@@ -42,6 +42,7 @@ namespace FPSBase.DebugTools
                         case "slide": ClumpContainer.SoilSlide = false; break;
                         case "pull": RealPull.On = false; break;
                         case "tyres": DumpPickup.TyreBodies = false; break;
+                        case "park": VehicleBase.ParkHold = false; break;
                     }
                 log.AppendLine($"INFO  switched off for this run: {off}");
             }
@@ -197,7 +198,8 @@ namespace FPSBase.DebugTools
             while (plant.hopper.volume > 0.01f && Time.time - t0 < 400f) yield return null;
             Time.timeScale = 1f;
             Check(plant.hopper.volume < 0.05f, $"hopper processed (left {plant.hopper.volume:0.00} m³)");
-            Check(plant.sluiceGold > 0.3f, $"sluice caught {plant.sluiceGold:0.00} g gold");
+            // (by how much gold went in: dug dirt bulks up, so the same digging brings out less of the ground, and less gold)
+            Check(plant.sluiceGold > 0.15f && plant.sluiceGold > dug.goldGrams * 0.18f, $"sluice caught {plant.sluiceGold:0.00} g gold of the {dug.goldGrams:0.00} g dug ({plant.sluiceGold / Mathf.Max(0.01f, dug.goldGrams) * 100f:0}%)");
 
             // clean up + sell
             float money0 = eco.Money;
@@ -726,15 +728,21 @@ namespace FPSBase.DebugTools
                 d.SetBlade(-0.15f);
                 Vector3 fw = d.transform.forward, rt = d.transform.right;
                 float before = site.TotalLoose();
+                // (what was lying there already, from earlier tests: only the change counts)
+                float gs = site.Cell; // (every square once, however fine the ground)
+                var was = new System.Collections.Generic.Dictionary<(int, int), float>();
+                for (int ia = 0; ia * gs <= 12f; ia++)
+                    for (int ib = 0; -d.bladeWidth * 1.5f + ib * gs <= d.bladeWidth * 1.5f; ib++)
+                        was[(ia, ib)] = site.LooseVolume(st + fw * (ia * gs) + rt * (-d.bladeWidth * 1.5f + ib * gs), gs * 0.5f, out _);
                 for (int i = 0; i < 300; i++) { Vector3 np = d.transform.position + fw * 0.02f; np.y = site.SurfaceY(np); d.transform.position = np; d.Work(1f, 0.02f); DirtGrains.Tick(0.02f); }
                 DirtGrains.FastForward(); site.SettleNow();
                 // where the pushed dirt went, sideways from the line the machine drove along
                 float sum = 0f, moment = 0f;
-                float gs = site.Cell; // (every square once, however fine the ground)
-                for (float a = 0f; a <= 12f; a += gs)
-                    for (float b = -d.bladeWidth * 1.5f; b <= d.bladeWidth * 1.5f; b += gs)
+                for (int ia = 0; ia * gs <= 12f; ia++)
+                    for (int ib = 0; -d.bladeWidth * 1.5f + ib * gs <= d.bladeWidth * 1.5f; ib++)
                     {
-                        float v = site.LooseVolume(st + fw * a + rt * b, gs * 0.5f, out _);
+                        float a = ia * gs, b = -d.bladeWidth * 1.5f + ib * gs;
+                        float v = Mathf.Max(0f, site.LooseVolume(st + fw * a + rt * b, gs * 0.5f, out _) - was[(ia, ib)]);
                         sum += v; moment += v * b;
                     }
                 float side = sum > 1e-4f ? moment / sum : 0f;
@@ -2745,6 +2753,19 @@ namespace FPSBase.DebugTools
             yield return null;
         }
 
+        static string Overlapping(Component a, Component b)
+        {
+            var sb = new StringBuilder();
+            foreach (var ca in a.GetComponentsInChildren<Collider>())
+            {
+                if (ca.isTrigger || !ca.enabled) continue;
+                foreach (var cb in b.GetComponentsInChildren<Collider>())
+                    if (!cb.isTrigger && cb.enabled && Physics.ComputePenetration(ca, ca.transform.position, ca.transform.rotation, cb, cb.transform.position, cb.transform.rotation, out _, out float d))
+                        sb.Append($" {ca.name}/{cb.name} {d:0.00}");
+            }
+            return sb.Length == 0 ? "none" : sb.ToString();
+        }
+
         /// <summary>Drop the lowboy's neck, drive the machine on over the front: both tracks stay on the deck and it's chained down.</summary>
         IEnumerator WideLoad(SemiTruck s, string machine, PlayerInteractor pi)
         {
@@ -2770,10 +2791,14 @@ namespace FPSBase.DebugTools
             var mex = m as MiniExcavator; var mem = m as EarthmoverBase;
             void Go(float t) { if (mex != null) mex.TestControl(t == 0f ? (MiniExcavator.Inputs?)null : new MiniExcavator.Inputs { tracks = t }); else mem?.TestDrive(t); }
             var tb = m.GetComponent<BoxCollider>(); // the track frame: gauge plus a shoe across, track length long
+            // (in its travel pose before it's put down: a big machine's bucket, out flat, reaches over the end of the
+            // deck and it was set down with it through the deck, which flung the trailer away)
+            if (mex != null) mex.SetPose(30f, -70f, -100f, 0f);
             Vector3 front = low.deckSocket.position + low.transform.forward * ((tb != null ? tb.size.z * 0.5f : 3f) + 0.8f);
             m.transform.SetPositionAndRotation(VehicleDealer.GroundAt(front) + Vector3.up * 0.3f, Quaternion.LookRotation(-low.transform.forward));
             var mrb = m.GetComponent<Rigidbody>(); mrb.isKinematic = false; mrb.position = m.transform.position; mrb.rotation = m.transform.rotation;
             Physics.SyncTransforms();
+            log.AppendLine($"INFO  {m.displayName} set down: deck-local {low.deckArea.InverseTransformPoint(m.transform.position)}, overlapping the trailer: {Overlapping(m, low)}");
             if (mex != null)
             {
                 // boom up a bit so the bucket rides clear of the deck
@@ -3066,7 +3091,8 @@ namespace FPSBase.DebugTools
             Check(rock.Held && inBucket < 1.2f, $"the rock rides in the raised bucket ({inBucket:0.00} m from the teeth)");
             var trb = truck.GetComponent<Rigidbody>(); trb.isKinematic = true;
             truck.SetTilt(0f); truck.load = default;
-            Vector3 bucketPos = ex.bucketTip.position;
+            // (the bed goes under where the load comes out of the bucket, which is a little out past the teeth)
+            Vector3 bucketPos = ex.DumpAim;
             truck.transform.SetPositionAndRotation(new Vector3(bucketPos.x, at.y + 0.1f, bucketPos.z) - truck.transform.forward * 0f, Quaternion.Euler(0f, 90f, 0f));
             Vector3 bedC = truck.bedVolume.transform.TransformPoint(truck.bedVolume.center);
             truck.transform.position += new Vector3(bucketPos.x - bedC.x, 0f, bucketPos.z - bedC.z);
@@ -5559,7 +5585,7 @@ namespace FPSBase.DebugTools
             float moved = Vector3.Distance(blk.transform.position, p0), turned = Quaternion.Angle(blk.transform.rotation, r0);
             log.AppendLine($"INFO  set-down barrier block under clods and heaped dirt: moved {moved * 100f:0.0} cm, turned {turned:0.0}°, pinned {blk.Pinned}");
             Check(moved < 0.02f && turned < 1f, $"clods and dirt heaped round a set-down block don't shove it ({moved * 100f:0.0} cm, {turned:0.0}°)");
-            // a machine does move it: a dozer driven into it, blade up (on firm ground, clear of the loose bed above)
+            // a machine does move it: a dozer driven into it, blade low (on firm ground, clear of the loose bed above)
             var dealer = FindFirstObjectByType<VehicleDealer>();
             GameObject dzPrefab = null;
             foreach (var l in dealer.listings) if (dzPrefab == null && l.prefab != null && l.prefab.GetComponent<Bulldozer>() != null) dzPrefab = l.prefab;
@@ -5592,7 +5618,18 @@ namespace FPSBase.DebugTools
                 var drb = d.GetComponent<Rigidbody>();
                 drb.isKinematic = true;
                 d.transform.SetPositionAndRotation(from + Vector3.up * 0.3f, Quaternion.identity);
-                d.SetBlade(d.bladeRange.y);
+                // (the blade's edge held a hand above the bottom of the block, clear of the ground, as a driver pushes
+                // one: raised all the way it's as high as the block, which slipped in under it; at a fixed height,
+                // coming down the slope at it, the edge landed on top of the block and pressed it into the ground
+                // with the dozer's weight)
+                void PushAt()
+                {
+                    if (d.bladeEdge == null) { d.SetBlade(0.4f); return; }
+                    Vector3 e = d.bladeEdge.position;
+                    float want = Mathf.Max(blk.transform.position.y + 0.3f, site.SurfaceY(e) + 0.1f);
+                    d.SetBlade(d.BladeHeight + (want - e.y) * 0.5f);
+                }
+                d.SetBlade(0.4f);
                 Physics.SyncTransforms();
                 yield return null;
                 drb.isKinematic = false;
@@ -5600,7 +5637,7 @@ namespace FPSBase.DebugTools
                 d.fuel = d.fuelCapacity;
                 d.TestDrive(1f);
                 int sh0 = FPSBase.City.ConcreteBlock.Shoves; float closest = 99f; FPSBase.City.ConcreteBlock.LastTouch = "";
-                for (int i = 0; i < 50 * 10; i++) { d.SetBlade(d.bladeRange.y); yield return new WaitForFixedUpdate(); closest = Mathf.Min(closest, Vector3.Distance(d.transform.position, bp)); }
+                for (int i = 0; i < 50 * 10; i++) { PushAt(); yield return new WaitForFixedUpdate(); closest = Mathf.Min(closest, Vector3.Distance(d.transform.position, bp)); }
                 d.TestDrive(0f);
                 float shoved = Vector3.Distance(new Vector3(blk.transform.position.x, 0f, blk.transform.position.z), new Vector3(bp.x, 0f, bp.z));
                 log.AppendLine($"INFO  dozer driven into the set-down block: block moved {shoved:0.00} m, knocked loose {FPSBase.City.ConcreteBlock.Shoves - sh0} times, last touch {FPSBase.City.ConcreteBlock.LastTouch}, dozer closest {closest:0.0} m");
@@ -6162,7 +6199,11 @@ namespace FPSBase.DebugTools
             var rb = e.GetComponent<Rigidbody>();
             at.y = site.SurfaceY(at);
             rb.isKinematic = true;
+            // (teleported: no smoothing from where it was, or the bucket is still back in the last test's hole for a
+            // frame or two and the drag measured from there)
+            var interp = rb.interpolation; rb.interpolation = RigidbodyInterpolation.None;
             e.transform.SetPositionAndRotation(at, Quaternion.identity);
+            rb.position = at; rb.rotation = Quaternion.identity;
             e.SetPose(10f, -70f, 0f, 0f);
             Physics.SyncTransforms();
             for (int i = 0; i < 5; i++) yield return null;
@@ -6173,6 +6214,7 @@ namespace FPSBase.DebugTools
                 e.bucketLoad = new MaterialLoad(e.bucketCapacity, 0f);
                 yield return null;
             }
+            yield return new WaitForFixedUpdate();
             Vector3 p0 = e.bucketTip.position; int st0 = e.Stalls;
             Vector3 mid = Vector3.Lerp(p0, e.transform.position, 0.3f);
             float g0 = site.SurfaceY(mid);
@@ -6198,8 +6240,10 @@ namespace FPSBase.DebugTools
             if (!MiniExcavator.HeapAhead)
             {
                 // against the old way: a fraction of what used to fall back into the ditch
-                Check(lastDragRefill < Mathf.Max(0.15f, refill * 0.25f), $"{e.displayName}: pulling a full bucket in barely fills the ditch behind it ({lastDragRefill:0.00} m, against {refill:0.00} m spilling it off the back the old way)");
-                e.bucketLoad = default; yield break;
+                // (only if the old way got its bucket past where it dug: stalled short of it, there's nothing behind to compare)
+                if (behind > 0) Check(lastDragRefill < Mathf.Max(0.15f, refill * 0.25f), $"{e.displayName}: pulling a full bucket in barely fills the ditch behind it ({lastDragRefill:0.00} m, against {refill:0.00} m spilling it off the back the old way)");
+                else log.AppendLine($"INFO  {e.displayName}: the old-way drag didn't get past its own ditch, nothing to compare");
+                e.bucketLoad = default; rb.interpolation = interp; yield break;
             }
             lastDragRefill = refill;
             Check(behind == 0 || refill < 0.6f * e.sizeScale, $"{e.displayName}: pulling a full bucket in doesn't bury the ditch behind it ({refill:0.00} m)");
@@ -6210,7 +6254,7 @@ namespace FPSBase.DebugTools
             // (only where it has gone past: short of it, the heap it's dragging towards the machine lands there)
             if (Vector3.Dot(mid - p1, dir) > 0.5f * e.sizeScale)
                 Check(cutDown > 0.05f, $"{e.displayName}: a full bucket dragged in still cuts and pulls the dirt along ({cutDown:0.00} m off the ground it went through)");
-            e.bucketLoad = default;
+            e.bucketLoad = default; rb.interpolation = interp;
         }
 
         /// <summary>
@@ -6901,6 +6945,10 @@ namespace FPSBase.DebugTools
                         Vector3 q = a + dirS * (4f + i * 1.2f) + Vector3.forward * (k * 0.5f);
                         probe.Add(q); h0.Add(site.SurfaceY(q));
                     }
+                // (moved along by hand: held in the physics, no smoothing, so where it's put is where it is. Left a
+                // free body after the earlier tests, it lagged behind and fought its wheels, and the strip came out patchy)
+                var trbS = truck.GetComponent<Rigidbody>(); bool kinS = trbS.isKinematic; var interpS = trbS.interpolation;
+                trbS.isKinematic = true; trbS.interpolation = RigidbodyInterpolation.None;
                 truck.gateSetting = System.Array.IndexOf(DumpPickup.GateSettings, 0.25f);
                 truck.load = MaterialLoad.Mix(truck.capacity, 0f, 0.15f, 0.75f, 0.02f);
                 // the gate end of the truck starts behind the strip: drive forward... the pour comes out the back,
@@ -6920,10 +6968,11 @@ namespace FPSBase.DebugTools
                 for (float t = 0f; t < 7.5f; t += Time.deltaTime)
                 {
                     tp += dirS * 2.2f * Time.deltaTime;
-                    truck.transform.position = tp;
+                    truck.transform.position = tp; trbS.position = tp;
                     yield return null;
                 }
                 truck.SetTilt(0f);
+                trbS.interpolation = interpS; trbS.isKinematic = kinS;
                 for (int i = 0; i < 30; i++) yield return null;
                 DirtGrains.FastForward();
                 site.SettleNow();

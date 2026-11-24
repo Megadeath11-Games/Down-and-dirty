@@ -27,7 +27,10 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>Would a machine with local bounds `lb` fit standing at ground point `at` facing `yaw`?</summary>
-        public static bool IsClear(Vector3 at, float yaw, Bounds lb, Transform ignore, float margin = 0.4f)
+        public static bool IsClear(Vector3 at, float yaw, Bounds lb, Transform ignore, float margin = 0.4f) => IsClear(at, yaw, lb, ignore, margin, false);
+
+        /// <summary>As above; `flat` = only near-level ground (about 5° at most), not just "not a steep slope".</summary>
+        public static bool IsClear(Vector3 at, float yaw, Bounds lb, Transform ignore, float margin, bool flat)
         {
             var rot = Quaternion.Euler(0f, yaw, 0f);
             Vector3 half = new Vector3(lb.extents.x + margin, Mathf.Max(0.3f, lb.extents.y * 0.5f), lb.extents.z + margin);
@@ -51,23 +54,29 @@ namespace FPSBase.Vehicles
                 float y = VehicleDealer.GroundAt(k).y;
                 lo = Mathf.Min(lo, y); hi = Mathf.Max(hi, y);
             }
-            return hi - lo < Mathf.Max(0.8f, lb.size.z * 0.25f);
+            return hi - lo < (flat ? Mathf.Max(0.3f, lb.size.z * 0.09f) : Mathf.Max(0.8f, lb.size.z * 0.25f));
         }
 
         /// <summary>The clear spot nearest `near` (searching rings outward), on the ground. Falls back to `near`.</summary>
         public static Vector3 FindFree(Vector3 near, float yaw, Bounds lb, Transform ignore, float maxRadius = 40f)
         {
             Vector3 g = VehicleDealer.GroundAt(near);
-            if (IsClear(g, yaw, lb, ignore)) return g;
-            float step = Mathf.Max(1.5f, Mathf.Min(lb.size.x, lb.size.z) * 0.6f);
-            for (float rad = step; rad <= maxRadius; rad += step)
+            // level ground first (set down on a hillside, a truck and its trailer came to rest at different angles);
+            // only if there's none near enough, any ground that isn't too steep
+            for (int pass = 0; pass < 2; pass++)
             {
-                int count = Mathf.Max(8, Mathf.CeilToInt(2f * Mathf.PI * rad / step));
-                for (int i = 0; i < count; i++)
+                bool flat = pass == 0;
+                if (IsClear(g, yaw, lb, ignore, 0.4f, flat)) return g;
+                float step = Mathf.Max(1.5f, Mathf.Min(lb.size.x, lb.size.z) * 0.6f);
+                for (float rad = step; rad <= maxRadius; rad += step)
                 {
-                    float a = i / (float)count * Mathf.PI * 2f;
-                    Vector3 p = VehicleDealer.GroundAt(near + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * rad);
-                    if (IsClear(p, yaw, lb, ignore)) return p;
+                    int count = Mathf.Max(8, Mathf.CeilToInt(2f * Mathf.PI * rad / step));
+                    for (int i = 0; i < count; i++)
+                    {
+                        float a = i / (float)count * Mathf.PI * 2f;
+                        Vector3 p = VehicleDealer.GroundAt(near + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * rad);
+                        if (IsClear(p, yaw, lb, ignore, 0.4f, flat)) return p;
+                    }
                 }
             }
             return g;

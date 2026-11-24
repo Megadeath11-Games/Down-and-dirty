@@ -554,6 +554,8 @@ namespace FPSBase.Vehicles
 
         /// <summary>The bucket angle the load comes out at: now if it's open, else a typical dump (part way open).</summary>
         float AimAngle => bucket > dumpAngle ? bucket : Mathf.Lerp(dumpAngle, bucketRange.y, 0.5f);
+        /// <summary>Where the load will come out of the bucket (what the dump marker shows).</summary>
+        public Vector3 DumpAim => DumpPoint(AimAngle);
 
         /// <summary>
         /// Where the load leaves the bucket opened to `angle`: across its mouth, between the hinge and the teeth.

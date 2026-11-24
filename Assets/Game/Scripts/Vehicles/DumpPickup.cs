@@ -216,6 +216,25 @@ namespace FPSBase.Vehicles
         }
 
         float[] treadW, treadOff; Vector3[] treadC0;
+
+        /// <summary>Parked: the ground under its wheels (from the first wheel to the last, side to side) holds.</summary>
+        protected override bool ParkFootprint(out Vector3 min, out Vector3 max)
+        {
+            min = max = default;
+            if (wheels == null) return false;
+            bool any = false;
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var w = wheels[i];
+                if (w == null) continue;
+                float rest = w.suspensionDistance * (1f - w.suspensionSpring.targetPosition);
+                Vector3 c = transform.InverseTransformPoint(w.transform.TransformPoint(w.center - Vector3.up * rest));
+                float hw = (treadW != null && i < treadW.Length && treadW[i] > 0f ? treadW[i] : 0.4f) * 0.5f;
+                Vector3 a = c - new Vector3(hw, w.radius, w.radius), b = c + new Vector3(hw, w.radius, w.radius);
+                if (!any) { min = a; max = b; any = true; } else { min = Vector3.Min(min, a); max = Vector3.Max(max, b); }
+            }
+            return any;
+        }
         static readonly RaycastHit[] treadHits = new RaycastHit[12];
         /// <summary>How far each wheel stands off its middle, along the axle, onto the part of its tread with ground under it (m, for the test).</summary>
         public float TreadOffset(int i) => treadOff != null && i < treadOff.Length ? treadOff[i] : 0f;
@@ -446,6 +465,8 @@ namespace FPSBase.Vehicles
         /// as its setting lets it. The flow is set by the box angle and how far the gate is open, and it leaves along
         /// the whole width of the gate, so a cracked gate while driving lays down an even strip (gravel on a road).
         /// </summary>
+        Vector3 lastPourAt; bool pourTrail;
+
         void DumpStep(float dt)
         {
             float gate = GateSettings[Mathf.Clamp(gateSetting, 0, GateSettings.Length - 1)];
@@ -454,16 +475,28 @@ namespace FPSBase.Vehicles
             float want = tilt > pourStartTilt * 0.6f ? gate * tailgateMaxSwing * Mathf.Clamp01((tilt - pourStartTilt * 0.6f) / 12f) : 0f;
             gateSwing = Mathf.MoveTowards(gateSwing, want, 90f * dt);
             if (tailgate != null) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
-            if (!flowing || tailgatePour == null) return;
+            if (!flowing || tailgatePour == null) { pourTrail = false; return; }
             float f = Mathf.InverseLerp(pourStartTilt, maxTilt, tilt);
             // a fully unlatched gate lets the whole load rush out in a few seconds, like a real dump truck
             float rate = Mathf.Max(pourRate, capacity / Mathf.Max(0.5f, fullDumpSeconds) / 1.25f);
             var pour = load.Take(rate * (0.25f + f) * Mathf.Pow(gate, 1.2f) * dt);
             if (pour.IsEmpty) return;
             Poured += pour.volume;
-            // out along the gate's width (a random spot each frame: spread evenly over time)
-            Vector3 across = (bedPivot != null ? bedPivot.right : transform.right) * (Random.Range(-1f, 1f) * bedInnerSize.x * 0.45f);
-            MaterialTransfer.Pour(tailgatePour.position + across, pour, transform, clumps != null ? clumps.ClumpRadius : 0f);
+            // out along the gate's width, and along the ground the gate went over since last frame: in pieces, a random
+            // spot across the gate each. (All of a frame's pour in one spot, on a slow frame the truck had gone a hand's
+            // width or more and a cracked gate laid lumps with bare gaps between instead of an even strip.)
+            Vector3 at = tailgatePour.position, side = bedPivot != null ? bedPivot.right : transform.right;
+            Vector3 from = pourTrail && (at - lastPourAt).sqrMagnitude < 4f ? lastPourAt : at;
+            lastPourAt = at; pourTrail = true;
+            int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max((at - from).magnitude / 0.12f, pour.volume / 0.004f)), 1, 8);
+            float r = clumps != null ? clumps.ClumpRadius : 0f;
+            for (int k = 0; k < n; k++)
+            {
+                var part = k == n - 1 ? pour : pour.Take(pour.volume / (n - k));
+                if (part.IsEmpty) continue;
+                Vector3 across = side * (Random.Range(-1f, 1f) * bedInnerSize.x * 0.45f);
+                MaterialTransfer.Pour(Vector3.Lerp(from, at, (k + 0.5f) / n) + across, part, transform, r);
+            }
             UpdateContents();
         }
 

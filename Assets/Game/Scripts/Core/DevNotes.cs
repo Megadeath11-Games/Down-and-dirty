@@ -13,6 +13,13 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 60  ·  Nov 24, 2026", title = "Parked trucks hold their ground, and fixes",
+                body =
+                "• A parked truck with nobody in it holds the ground under its wheels, like a concrete block does. Dirt piled or poured round it banks up against the tyres instead of creeping in under them and lifting the truck up on top of the pile. Backfill round a parked truck and it really gets buried; dig one side clear and it can drive out. When you drive off, the ground is just ground again." + "\n" +
+                "• A truck bought or dropped into the dig field could be frozen as \"buried\" for no reason: it was measured while it was still falling in, with its wheels hanging down. Machines now check where their wheels really stand each time." + "\n" +
+                "• A cracked tailgate lays its gravel along the stretch the truck covered, not in one spot a frame, so the strip stays even when the game's running slow." + "\n" +
+                "• Reposition looks for level ground first, and makes room for a trailer on the hitch." + "\n" +
+                "• Behind the scenes: several of the game's own checks were fixed so they test the right thing (where a bucket's load really comes out, a dozer pushing a block with its blade at the block's face, big machines set down in their travel pose)." },
             new Post { date = "Update 59  ·  Nov 24, 2026", title = "Smooth dirt in and out of buckets, swell and wet ground",
                 body =
                 "• Dirt going into and out of buckets, beds and blades is smooth now. A clod tipped out of a bucket or a bed starts where that bit of dirt really was and at the speed it was going, instead of all of it appearing at one pour point. A clod landing in a bed carries on from where it landed. Clods cut by a dozer blade start at the blade's own speed (they used to jump up to a metre off the face)." + "\n" +
@@ -474,6 +481,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Park an empty truck in the dig field and pour or push dirt all round it: it banks up against the tyres and the truck doesn't rise up on the pile",
+            "Backfill dirt all round a parked truck until it's buried, then dig one side clear: it can drive out that way",
+            "Buy a truck and have it delivered to the dig field: it can be driven straight away, it's never stuck as buried",
+            "Drive slowly with the tailgate cracked open: the gravel strip is even, no lumps with gaps between",
+            "Tip a truck with a trailer over and Reposition it: both end up on level ground, the trailer upright behind",
             "Dump an excavator bucket into a truck bed slowly, then quickly: the clods flow out of the bucket's lip and settle in the bed without jumping",
             "Tip a loaded truck bed: the dirt runs out of the tailgate along its width, no burst from one spot",
             "Cut with a dozer blade down: clods come off the face with the blade, not flying ahead of it",

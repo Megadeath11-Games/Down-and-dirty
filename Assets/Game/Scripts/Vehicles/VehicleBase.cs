@@ -28,7 +28,7 @@ namespace FPSBase.Vehicles
         public static VehicleBase LastDriven { get; private set; }
 
         protected virtual void OnEnable() => all.Add(this);
-        protected virtual void OnDisable() => all.Remove(this);
+        protected virtual void OnDisable() { all.Remove(this); ParkRelease(); }
 
         EngineAudio engine;
 
@@ -175,15 +175,34 @@ namespace FPSBase.Vehicles
             hullHeight = Mathf.Max(0.5f, mx.y - mn.y);
             // the bottom of the tracks / wheels: the lowest point near the middle of the machine (not a bucket down a hole)
             hullMinY = mn.y;
+            GroundUnder();
+        }
+
+        /// <summary>
+        /// Where its wheels / tracks stand: the ground straight under its middle. Measured again at every check while
+        /// it isn't buried: measured once, when it was just bought and still dropping in (wheels hanging at full
+        /// stretch), a truck that then settled looked most of a metre deep in dirt all round and was frozen as buried.
+        /// </summary>
+        void GroundUnder()
+        {
             if (Physics.Raycast(transform.position + Vector3.up * 0.2f, Vector3.down, out var hit, 3f, ~0, QueryTriggerInteraction.Ignore) && hit.collider.GetComponentInParent<VehicleBase>() != this)
-                hullMinY = Mathf.Max(mn.y, transform.InverseTransformPoint(hit.point).y - 0.05f);
+                hullMinY = Mathf.Max(hullMin.y, transform.InverseTransformPoint(hit.point).y - 0.05f);
         }
 
         void BuryCheck()
         {
             var site = DigSite.At(transform.position);
-            if (site == null || !site.Contains(transform.position)) { if (Buried) Unbury(); return; }
+            if (site == null || !site.Contains(transform.position)) { ParkRelease(); if (Buried) Unbury(); return; }
+            if (body == null) body = GetComponent<Rigidbody>();
+            // (stopped dead for a moment: a truck creeping along spreading gravel off its tailgate isn't parked, nor
+            // one being moved along by something else, held still in the physics but going somewhere)
+            bool stopped = (transform.position - parkLast).sqrMagnitude < 0.015f * 0.015f
+                && (body == null || body.isKinematic || body.linearVelocity.sqrMagnitude < 0.0025f);
+            parkLast = transform.position;
+            parkStill = stopped && !Occupied && !DriveInput ? parkStill + 0.3f : 0f;
+            ParkCheck(site, parkStill >= 1.5f);
             if (!hullKnown) FindHull();
+            else if (!Buried) GroundUnder();
             // sample the ground just outside the machine's footprint, all the way round
             float sum = 0f; int deep = 0, n = 0;
             int[] sideN = new int[4], sideDeep = new int[4];
@@ -224,6 +243,47 @@ namespace FPSBase.Vehicles
         }
 
         float BuryAt => Mathf.Max(0.3f, hullHeight * 0.15f);
+
+        // ------------------------------------------------------------------ parked on the dirt
+
+        /// <summary>Off: loose dirt slumps in under a parked truck's tyres and floats it up (for the tests' comparison).</summary>
+        public static bool ParkHold = true;
+        DigSite parkSite; Vector3 parkPos; Quaternion parkRot; float parkStill; Vector3 parkLast;
+        readonly System.Collections.Generic.List<int> parkCells = new();
+
+        /// <summary>Where its wheels stand (local x/z min..max) and how high they come up (local y max), or false for none.</summary>
+        protected virtual bool ParkFootprint(out Vector3 min, out Vector3 max) { min = max = default; return false; }
+
+        /// <summary>
+        /// Standing still with nobody in it, the ground under its wheels is held, like under a concrete block: dirt
+        /// piled or poured round it banks up against the tyres instead of slumping in under them and lifting a 20 t
+        /// truck up on top of the pile. When it drives off, the ground is just ground again.
+        /// </summary>
+        void ParkCheck(DigSite site, bool still)
+        {
+            bool free = ParkHold && site != null && !Occupied && !DriveInput && !NetRemote;
+            // (stopped a while to take hold; once held, dirt landing against it jolting it a little doesn't let go:
+            // only really moving does)
+            bool want = free && (still || parkSite == site);
+            if (want && parkSite == site && (transform.position - parkPos).sqrMagnitude < 0.01f && Quaternion.Angle(transform.rotation, parkRot) < 2f) return;
+            ParkRelease();
+            if (!want || !ParkFootprint(out Vector3 mn, out Vector3 mx)) return;
+            var t = transform;
+            var wb = new Bounds(t.TransformPoint(mn), Vector3.zero);
+            for (int i = 1; i < 8; i++) wb.Encapsulate(t.TransformPoint(new Vector3((i & 1) == 0 ? mn.x : mx.x, (i & 2) == 0 ? mn.y : mx.y, (i & 4) == 0 ? mn.z : mx.z)));
+            parkCells.Clear();
+            site.CellsUnder(wb, p => { var l = t.InverseTransformPoint(p); return l.x >= mn.x && l.x <= mx.x && l.z >= mn.z && l.z <= mx.z; }, parkCells);
+            if (parkCells.Count == 0) return;
+            site.AddSolid(this, parkCells, t.TransformPoint(new Vector3(0f, mx.y, 0f)).y);
+            parkSite = site; parkPos = t.position; parkRot = t.rotation;
+        }
+
+        void ParkRelease()
+        {
+            if (parkSite == null) return;
+            parkSite.RemoveSolid(this);
+            parkSite = null;
+        }
         /// <summary>Being driven (or test-driven): a machine pushing into a berm isn't buried.</summary>
         protected virtual bool DriveInput => false;
         /// <summary>The driver is on the throttle (a trailer's brakes let go when it pulls away).</summary>
@@ -352,9 +412,24 @@ namespace FPSBase.Vehicles
             if (Occupied) return;
             TakeOver();
             float yaw = Heading();
-            Vector3 at = VehicleSpot.FindFree(transform.position, yaw, LocalBounds, transform, 25f);
+            Vector3 at = VehicleSpot.FindFree(transform.position, yaw, WithTrailers(), transform, 25f);
             Place(at, yaw);
             GameUI.Toast($"{displayName} repositioned");
+        }
+
+        /// <summary>Its footprint, and a hooked trailer's straight out behind it (it's set down there with it).</summary>
+        Bounds WithTrailers()
+        {
+            var b = LocalBounds;
+            foreach (var (t, _, _) in Trailer.Hooked(this))
+            {
+                if (t == null) continue;
+                var tb = VehicleSpot.LocalBounds(t.transform);
+                b.Encapsulate(new Vector3(b.center.x, b.min.y, b.min.z - tb.size.z));
+                b.Encapsulate(new Vector3(b.center.x - tb.extents.x, b.min.y, b.min.z));
+                b.Encapsulate(new Vector3(b.center.x + tb.extents.x, b.min.y, b.min.z));
+            }
+            return b;
         }
 
         /// <summary>The way it points on the map, even rolled on its side or roof (eulerAngles.y can swing round then).</summary>
@@ -456,6 +531,7 @@ namespace FPSBase.Vehicles
         {
             if (NetRemote)
             {
+                ParkRelease(); // (a friend runs it: it moves when they say)
                 workAmount = netWork;
                 if (Controls3D != null) Controls3D.Set(cab);
                 NetShow(Time.deltaTime);
@@ -465,6 +541,8 @@ namespace FPSBase.Vehicles
                 return;
             }
             if ((buryTimer -= Time.deltaTime) <= 0f) { buryTimer = 0.3f; BuryCheck(); }
+            // (someone got in, or it was moved: it's not standing there any more)
+            else if (parkSite != null && (Occupied || (transform.position - parkPos).sqrMagnitude > 0.01f)) ParkRelease();
             workAmount = 0f;
             hydraulicAmount = strainAmount = scrapeAmount = 0f;
             cab = default;

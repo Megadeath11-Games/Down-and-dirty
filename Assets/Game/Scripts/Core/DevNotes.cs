@@ -15,16 +15,11 @@ namespace FPSBase.Core
         {
             new Post { date = "Update 57  ·  Nov 23, 2026", title = "Real pull and grip",
                 body =
-                "• The machines that drive on tracks or big tyres (dozers, excavators, the loader, the grader and the semis) now push only as hard as their engine and the ground let them. Lots of pull at a crawl, less flat out, and never more than the ground grips.
-" +
-                "• A full blade is a real weight to shove: a dozer pushing a big heap slows right down instead of going a set fraction slower, and cutting hard ground takes pull too.
-" +
-                "• Ground matters: firm dry earth grips tracks best, gravel and sand less, loose fill less again, and steel tracks on concrete least. A slope that's too steep for the ground stops a dozer now (it used to drive straight up anything).
-" +
-                "• A semi with a heavy load on the lowboy pulls away a lot slower than an empty one.
-" +
-                "• Truck tyres grip less and drag more in loose fill and sand; packed-down ground grips again.
-" +
+                "• The machines that drive on tracks or big tyres (dozers, excavators, the loader, the grader and the semis) now push only as hard as their engine and the ground let them. Lots of pull at a crawl, less flat out, and never more than the ground grips.\n" +
+                "• A full blade is a real weight to shove: a dozer pushing a big heap slows right down instead of going a set fraction slower, and cutting hard ground takes pull too.\n" +
+                "• Ground matters: firm dry earth grips tracks best, gravel and sand less, loose fill less again, and steel tracks on concrete least. A slope that's too steep for the ground stops a dozer now (it used to drive straight up anything).\n" +
+                "• A semi with a heavy load on the lowboy pulls away a lot slower than an empty one.\n" +
+                "• Truck tyres grip less and drag more in loose fill and sand; packed-down ground grips again.\n" +
                 "• Figures are the usual earthmoving handbook ones for traction and rolling resistance." },
             new Post { date = "Update 56  ·  Nov 23, 2026", title = "Standing on a ledge, a lighter map, and a lag log",
                 body =

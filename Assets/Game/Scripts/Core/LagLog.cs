@@ -22,6 +22,28 @@ namespace FPSBase.Core
             var go = new GameObject("Lag Log");
             DontDestroyOnLoad(go);
             inst = go.AddComponent<LagLog>();
+            go.AddComponent<LagProbeEarly>();
+            go.AddComponent<LagProbeLate>();
+        }
+
+        readonly FrameTiming[] ft = new FrameTiming[1];
+        double sFixed, sPhys, sUpd, sRest, sGpu, sRender, wGpu; int nGpu;
+
+        /// <summary>The graphics card's and the render thread's time for the latest frame it has (ms), -1 if it can't say.</summary>
+        void Gpu(out double gpu, out double render)
+        {
+            gpu = -1; render = -1;
+            FrameTimingManager.CaptureFrameTimings();
+            if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { gpu = ft[0].gpuFrameTime; render = ft[0].cpuRenderThreadFrameTime; }
+        }
+
+        static string Ms(double v) => v < 0 ? "n/a" : $"{v:0.0} ms";
+
+        static string Setup()
+        {
+            string bat = SystemInfo.batteryStatus == BatteryStatus.Discharging ? $"ON BATTERY ({SystemInfo.batteryLevel * 100f:0}%)"
+                : SystemInfo.batteryStatus == BatteryStatus.Unknown ? "mains" : $"plugged in ({SystemInfo.batteryStatus})";
+            return $"{Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}, vsync {QualitySettings.vSyncCount}, fps limit {Application.targetFrameRate}, {bat}, {SystemInfo.graphicsDeviceName}";
         }
 
         double rb0, co0, up0, de0, rl0, ns0, nr0; long out0, in0; int gc0, gc1_0, rbn0; float fixed0;
@@ -40,6 +62,9 @@ namespace FPSBase.Core
         {
             float ms = Time.unscaledDeltaTime * 1000f;
             frames++; total += ms; worst = Mathf.Max(worst, ms);
+            Gpu(out double gpu, out double render);
+            sFixed += LagTiming.LastFixedScripts; sPhys += LagTiming.LastPhysics; sUpd += LagTiming.LastUpdate; sRest += LagTiming.LastRest;
+            if (gpu >= 0) { sGpu += gpu; sRender += render; nGpu++; wGpu = System.Math.Max(wGpu, gpu); }
             int gcNow = System.GC.CollectionCount(0);
             if (gcNow != gc0) gcs++;
             sumOut += NetSession.BytesOut - out0; sumIn += NetSession.BytesIn - in0;
@@ -56,13 +81,20 @@ namespace FPSBase.Core
                         + $"{steps} physics steps; memory clean-up {(gcNow != gc0 ? (System.GC.CollectionCount(1) != gc1_0 ? "YES (big)" : "yes") : "no")}; "
                         + $"network: ground out {NetSession.TerrainSendMs - ns0:0.0} ms / in {NetSession.TerrainReadMs - nr0:0.0} ms, {(NetSession.BytesOut - out0) / 1024f:0.0} KB out, {(NetSession.BytesIn - in0) / 1024f:0.0} KB in, {NetSession.Backlog} waiting; "
                         + $"in {(me != null ? me.displayName : "nothing (on foot)")}, {DirtGrains.Live} clods");
+                    // where the frame's time went, part by part (the frame just before this one, the one that was slow)
+                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {LagTiming.LastFixedScripts:0.0} ms, physics engine {LagTiming.LastPhysics:0.0} ms, frame scripts {LagTiming.LastUpdate:0.0} ms, drawing and waiting {LagTiming.LastRest:0.0} ms; graphics card {Ms(gpu)}, render thread {Ms(render)}");
                 }
             }
             if ((sumTimer += Time.unscaledDeltaTime) >= SummaryEvery)
             {
                 if (Time.unscaledTime > 20f)
+                {
                     Debug.Log($"[Lag] last {sumTimer:0} s: {frames / sumTimer:0} fps average, worst frame {worst:0} ms, {hitches} frames over {HitchMs:0} ms, {gcs} memory clean-ups, network {sumOut / 1024f / sumTimer:0.0} KB/s out, {sumIn / 1024f / sumTimer:0.0} KB/s in{(NetSession.InSession ? (NetSession.Instance.IsHost ? " (hosting)" : " (joined)") : "")}");
+                    int f = Mathf.Max(1, frames);
+                    Debug.Log($"[Lag]   average frame: physics-step scripts {sFixed / f:0.0} ms, physics engine {sPhys / f:0.0} ms, frame scripts {sUpd / f:0.0} ms, drawing and waiting {sRest / f:0.0} ms; graphics card {(nGpu > 0 ? $"{sGpu / nGpu:0.0} ms (worst {wGpu:0.0})" : "n/a")}, render thread {(nGpu > 0 ? $"{sRender / nGpu:0.0} ms" : "n/a")}; {Setup()}");
+                }
                 sumTimer = 0f; frames = 0; hitches = 0; gcs = 0; worst = 0f; total = 0f; sumOut = 0; sumIn = 0;
+                sFixed = sPhys = sUpd = sRest = sGpu = sRender = wGpu = 0; nGpu = 0;
             }
             Snap();
         }

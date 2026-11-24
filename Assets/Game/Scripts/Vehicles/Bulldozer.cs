@@ -169,7 +169,9 @@ namespace FPSBase.Vehicles
             if (!Occupied && !NetRemote)
             {
                 if (Mathf.Abs(ForwardSpeed) > 0.05f) Work(ForwardSpeed, Time.fixedDeltaTime);
-                else { speedFactor = 1f; heapVolume = 0f; heapTimer = 0f; resistForce = 0f; }
+                // (stopped: the heap it's up against still pushes back, or the machine lurches into it every time it
+                // nearly stalls and bounces off; it can't push the machine backwards, so parked it holds nothing)
+                else if (!RealPull.On) { speedFactor = 1f; heapVolume = 0f; heapTimer = 0f; resistForce = 0f; }
             }
             base.FixedUpdate();
         }
@@ -204,9 +206,11 @@ namespace FPSBase.Vehicles
         /// <summary>One step of blade (and ripper) work at forward speed `v` (m/s). Public so the automated test can drive it.</summary>
         /// <summary>Energy it takes the blade to break a cubic metre of unbroken ground (J).</summary>
         public const float BladeCutEnergy = 100000f;
-        float cutLoad;
+        float cutLoad, cutEnergyDensity = 45000f;
         /// <summary>What the blade's heap and cut are holding the dozer back with (N).</summary>
         public float BladeLoad => resistForce;
+        /// <summary>For the tests: the cut's share of the blade load (N).</summary>
+        public float CutLoad => cutLoad;
 
         public void Work(float v, float dt)
         {
@@ -224,6 +228,7 @@ namespace FPSBase.Vehicles
             Vector3 travel = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
             if (travel.sqrMagnitude > 0.5f && Vector3.Dot(f, travel) > 0f) f = Vector3.Slerp(travel, f, 0.75f).normalized;
             bool square = Mathf.Abs(bladeTilt) < 0.5f && Mathf.Abs(bladeAngle) < 0.5f;
+            double cutE0 = FPSBase.Mining.DigSite.CutEnergyJ, cutV0 = FPSBase.Mining.DigSite.CutBankM3;
             if (v > 0.05f && site.Contains(edge))
             {
                 // the blade cuts as deep as it's set below the tracks, not deeper: when the nose dips into the cut the
@@ -285,9 +290,16 @@ namespace FPSBase.Vehicles
                 // energy it takes to break a cubic metre of ground, times how much is cut per metre driven)
                 speedFactor = 1f;
                 float heapKg = heapVolume * 1700f;
-                cutLoad = Mathf.Lerp(cutLoad, BladeCutEnergy * hardRate / Mathf.Max(Mathf.Abs(v), 0.3f), 1f - Mathf.Exp(-dt * 8f));
-                // (only going forward into it: backing away, the heap's left behind)
-                resistForce = v > 0.02f ? heapKg * 9.81f * 1.3f + cutLoad : 0f;
+                // (what the soil it's cutting takes to break, per cubic metre: clay about three times sand; times the
+                // blade's cross-section in the bank, which is what it has to break for every metre it goes. Not the
+                // cut of the one step: the first touch takes a whole strip at once, which isn't a force)
+                double cv = FPSBase.Mining.DigSite.CutBankM3 - cutV0;
+                if (cv > 1e-5) cutEnergyDensity = Mathf.Lerp(cutEnergyDensity, (float)((FPSBase.Mining.DigSite.CutEnergyJ - cutE0) / cv), 0.3f);
+                float depthIn = Mathf.Max(0f, site.NativeY(edge + f * 0.4f) - edge.y);
+                float cutWant = v > 0.02f && cv > 1e-6 ? cutEnergyDensity * bladeWidth * depthIn : 0f;
+                cutLoad = Mathf.Lerp(cutLoad, cutWant, 1f - Mathf.Exp(-dt * 8f));
+                // (going forward into it, or stopped against it: backing away, the heap's left behind)
+                resistForce = v > -0.02f ? heapKg * 9.81f * 0.9f + cutLoad : 0f;
             }
             else
             {

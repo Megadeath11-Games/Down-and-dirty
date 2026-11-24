@@ -38,6 +38,21 @@ namespace FPSBase.Mining
             public bool onClod;   // sitting on other clods (last step)
             public float groundT; // seconds it has been on the dirt (rolling or not)
             public Vector3 born;  // where it started (for the tests)
+            // settling into the ground: seconds so far (0 = not), how long it takes, its size and dirt when it began
+            public float sinkT, sinkFor, sinkR, sinkVol;
+        }
+
+        /// <summary>Test switch: off = the old way (a clod that comes to rest is gone into the ground at once).</summary>
+        public static bool SmoothLanding = true;
+        /// <summary>For the tests: clods that sank into the ground (rather than vanishing), and the most dirt one put down in a step (m3).</summary>
+        public static int Sank; public static float BiggestLandStep, MaxPushJump;
+
+        /// <summary>A clod comes to rest: it starts settling into the ground (its dirt goes down bit by bit as it sinks).</summary>
+        static void BeginSink(ref Grain q, float seconds)
+        {
+            if (q.sinkT > 0f) return;
+            q.sinkT = 1e-4f; q.sinkFor = seconds; q.sinkR = q.r; q.sinkVol = Mathf.Max(1e-6f, q.load.volume);
+            q.v = Vector3.zero;
         }
 
         // ------------------------------------------------------------------ blades pushing clods
@@ -90,18 +105,33 @@ namespace FPSBase.Mining
             if (me.count + n > BladeClodCap) return false;
             var each = load.Scaled(1f / n);
             float r = RadiusOf(each.volume);
+            // (moving off with the blade that cut it, not standing still until the face catches it up)
+            Vector3 v0 = SmoothLanding ? me.BladeVelNear(at) : Vector3.zero;
             for (int i = 0; i < n; i++)
             {
                 me.g[me.count++] = new Grain
                 {
                     p = new Vector3(at.x + Random.Range(-0.5f, 0.5f) * cellSize, Mathf.Lerp(bottom + r, Mathf.Max(bottom + r, top), Random.value), at.z + Random.Range(-0.5f, 0.5f) * cellSize),
-                    v = Vector3.zero,
+                    v = v0 * Random.Range(0.85f, 1.05f),
                     rot = Random.rotation, spinAxis = Random.onUnitSphere, spin = 0f,
                     r = r * Random.Range(0.85f, 1.15f), mu = mu, bounce = bounce * 0.5f, settleTime = 0.45f,
                     load = visual ? default : each, ignore = ignore, cat = PickCategory(load), clod = false, visual = visual, pushed = true,
                 };
             }
             return true;
+        }
+
+        /// <summary>How fast the blade working nearest `p` is moving forward (zero if none is about).</summary>
+        Vector3 BladeVelNear(Vector3 p)
+        {
+            Vector3 best = Vector3.zero; float bd = 9f;
+            foreach (var b in pushers)
+            {
+                Vector3 d = p - b.edge; d.y = 0f;
+                float dd = d.sqrMagnitude;
+                if (dd < bd) { bd = dd; best = b.fwd * Mathf.Max(0f, Vector3.Dot(b.vel, b.fwd)); }
+            }
+            return best;
         }
 
         /// <summary>The spot just in front of the nearest blade face (for a clod that landed on the machine behind it).</summary>
@@ -174,8 +204,13 @@ namespace FPSBase.Mining
                     if (Mathf.Abs(lat) > b.halfW + q.r * 0.5f) continue;
                     float lon = Vector3.Dot(rel, b.fwd);
                     if (lon > q.r || lon < -0.9f) continue;
-                    // behind (or in) the face: out in front of it, moving with it
-                    q.p += b.fwd * (q.r - lon);
+                    // behind (or in) the face: out in front of it, moving with it (a few cm a step at most: a clod
+                    // well behind the face comes round in front over a few steps, not in one jump)
+                    float outBy = q.r - lon;
+                    if (SmoothLanding) outBy = Mathf.Min(outBy, Mathf.Max(0f, speed) * dt * 1.5f + 0.06f);
+                    if (outBy > MaxPushJump) MaxPushJump = outBy;
+                    q.p += b.fwd * outBy;
+                    if (q.sinkT > 0f) { q.sinkT = 0f; if (!q.visual) q.r = RadiusOf(q.load.volume) * Mathf.Max(0.6f, q.sinkR / Mathf.Max(1e-4f, RadiusOf(q.sinkVol))); }
                     float vf = Vector3.Dot(q.v, b.fwd);
                     float want = Mathf.Max(0f, speed) * Random.Range(1.0f, 1.12f);
                     if (vf < want) q.v += b.fwd * (want - vf);
@@ -220,7 +255,7 @@ namespace FPSBase.Mining
             {
                 ref Grain q = ref g[i];
                 q.onClod = false;
-                if (!q.pushed && q.age < 0.25f) { gSlot[i] = -1; continue; } // still falling out of a bucket
+                if ((!q.pushed && q.age < 0.25f) || q.sinkT > 0f) { gSlot[i] = -1; continue; } // still falling out of a bucket / settling in
                 gSlot[i] = 0;
                 live++; sumR += q.r;
                 if (q.r > maxR) maxR = q.r;
@@ -409,11 +444,46 @@ namespace FPSBase.Mining
         /// `ignore` = the machine doing the pouring (its own colliders don't catch the stream for the first moment).
         /// </summary>
         /// `grainR` = the size of the clods it pours (a bucket's own clumps: they come out as big as they were in it).
-        public static void Pour(Vector3 from, MaterialLoad load, Transform ignore, Vector3 velocity = default, float grainR = 0f)
+        /// `handed` = the caller already took the clump out of its container itself (a clump spilt over the rim).
+        public static void Pour(Vector3 from, MaterialLoad load, Transform ignore, Vector3 velocity = default, float grainR = 0f, bool handed = false)
         {
             if (load.IsEmpty) return;
             WorkSounds.Pour(from, load.volume);
+            if (!handed && Instance.SpawnHanded(from, load, ignore, false)) return;
             Instance.Spawn(from, load, ignore, velocity, Mathf.Clamp(Mathf.Pow(load.volume, 1f / 3f) * 0.35f, 0.08f, 0.6f), false, grainR);
+        }
+
+        static readonly List<ClumpContainer.Handed> handBuf = new();
+
+        /// <summary>
+        /// Dirt poured out of a bucket or bed that shows clumps: the clumps that held it leave the container now and
+        /// carry straight on as the falling clods, where they were, as big as they were, moving as they were (no jump
+        /// from the clumps vanishing to fresh dirt appearing at the lip). False if there's no container to hand from.
+        /// </summary>
+        bool SpawnHanded(Vector3 from, MaterialLoad load, Transform ignore, bool visual)
+        {
+            var cc = ClumpContainer.Of(ignore, from);
+            if (cc == null) return false;
+            handBuf.Clear();
+            cc.Release(from, handBuf);
+            int n = handBuf.Count;
+            if (n == 0) return false;
+            if (count + n > MaxGrains) return false;
+            Traits(load, out _, out float mu, out float bounce, out float settle, out _, out bool clod);
+            var each = load.Scaled(1f / n);
+            for (int i = 0; i < n; i++)
+            {
+                var h = handBuf[i];
+                g[count++] = new Grain
+                {
+                    p = h.p, born = h.p, v = h.v,
+                    rot = h.rot, spinAxis = Random.onUnitSphere, spin = Random.Range(60f, 300f),
+                    r = h.r, mu = mu, bounce = bounce, settleTime = settle,
+                    load = visual ? default : each, ignore = ignore, cat = h.cat, clod = clod && each.volume > 0.006f && !visual, visual = visual,
+                };
+            }
+            ClumpContainer.HandedOut += n;
+            return true;
         }
 
         /// <summary>
@@ -424,6 +494,7 @@ namespace FPSBase.Mining
         {
             if (load.IsEmpty) return;
             WorkSounds.Pour(from, load.volume);
+            if (Instance.SpawnHanded(from, load, ignore, true)) return;
             Instance.Spawn(from, load, ignore, velocity, Mathf.Clamp(Mathf.Pow(load.volume, 1f / 3f) * 0.35f, 0.08f, 0.6f), true);
         }
 
@@ -539,6 +610,11 @@ namespace FPSBase.Mining
                 var site = DigSite.At(q.p);
                 q.age += dt;
                 q.shoved += dt;
+                if (q.sinkT > 0f)
+                {
+                    if (Sink(ref q, site, dt)) { g[i] = g[--count]; i--; }
+                    continue;
+                }
                 bool held = q.pushed && q.shoved < 0.3f; // being pushed along by a blade: don't settle it yet
                 q.v += grav;
                 q.v *= 1f - 0.05f * dt; // air drag
@@ -606,8 +682,8 @@ namespace FPSBase.Mining
                             {
                                 // dropped from high up: it goes into the dirt where it hits (a puff of crumbs flies off)
                                 if (Random.value < 0.35f) Spray(q.p, n * Random.Range(0.6f, 1.4f) + Random.insideUnitSphere * 0.7f, q.cat, q.r * 0.4f);
-                                if (!q.visual) Land(site, ref q);
-                                gone = true;
+                                if (SmoothLanding) BeginSink(ref q, 0.12f); // (a splat: quickly into the dirt)
+                                else { if (!q.visual) Land(site, ref q); gone = true; }
                             }
                             else if (vn < 0f)
                             {
@@ -627,10 +703,11 @@ namespace FPSBase.Mining
                             q.groundT += dt;
                             if (q.v.sqrMagnitude < (Thud ? 0.09f : 0.04f)) q.rest += dt; else q.rest = 0f;
                             // (and it doesn't roll about for long: a moment on the dirt and it's part of it)
-                            if (!held && (q.rest > q.settleTime || q.age > 10f || (Thud && !q.pushed && q.groundT > 0.8f)))
+                            if (!held && q.sinkT <= 0f && (q.rest > q.settleTime || q.age > 10f || (Thud && !q.pushed && q.groundT > 0.8f)))
                             {
-                                if (!q.visual) Land(site, ref q);
-                                gone = true;
+                                // (not right in front of a working blade: it would only be cut up again next step)
+                                if (SmoothLanding) { if (!q.pushed || !NearBladeFace(q.p)) BeginSink(ref q, 0.35f); }
+                                else { if (!q.visual) Land(site, ref q); gone = true; }
                             }
                             }
                         }
@@ -641,7 +718,11 @@ namespace FPSBase.Mining
                     if (!gone && q.onClod && !held && q.pushed && site != null && site.Contains(q.p))
                     {
                         if (q.v.sqrMagnitude < 0.06f) q.rest += dt; else q.rest = 0f;
-                        if (q.rest > q.settleTime + 0.25f) { if (!q.visual) Land(site, ref q); gone = true; }
+                        if (q.rest > q.settleTime + 0.25f && q.sinkT <= 0f)
+                        {
+                            if (SmoothLanding) { if (!NearBladeFace(q.p)) BeginSink(ref q, 0.35f); }
+                            else { if (!q.visual) Land(site, ref q); gone = true; }
+                        }
                     }
                     if (!gone && q.age > 14f && !held) { if (!q.visual) DropBelow(q.p, ref q); gone = true; }
                 }
@@ -769,11 +850,12 @@ namespace FPSBase.Mining
         }
 
         /// <summary>A receiver (truck bed, hopper, yard bay, pile) whose catch area contains `p`, with room left.</summary>
-        IMaterialReceiver ReceiverAt(Vector3 p)
+        IMaterialReceiver ReceiverAt(Vector3 p, bool fixedOnly = false)
         {
             int n = Physics.OverlapSphereNonAlloc(p, 0.35f, overlaps, ~0, QueryTriggerInteraction.Collide);
             for (int k = 0; k < n; k++)
             {
+                if (fixedOnly && overlaps[k].attachedRigidbody != null) continue;
                 var rec = overlaps[k].GetComponentInParent<IMaterialReceiver>();
                 if (rec != null && rec.AcceptsAt(p) && rec.FreeSpace > 1e-4f) return rec;
             }
@@ -785,16 +867,70 @@ namespace FPSBase.Mining
         {
             float room = rec.FreeSpace;
             if (room <= 1e-4f) return false;
+            ClumpContainer.Catching(q.p)?.Arrive(q.p, q.v, q.r, q.cat);
             if (room >= q.load.volume) { rec.Receive(q.load); return true; }
             rec.Receive(q.load.Take(room));
             q.r = RadiusOf(q.load.volume);
             return q.load.IsEmpty;
         }
 
+        /// <summary>Is `p` just in front of (or at) a blade face working this step?</summary>
+        bool NearBladeFace(Vector3 p)
+        {
+            foreach (var b in pushers)
+            {
+                Vector3 rel = p - b.edge;
+                if (rel.y > b.height + 1f) continue;
+                float lon = Vector3.Dot(rel, b.fwd), lat = Vector3.Dot(rel, b.right);
+                if (lon > -0.3f && lon < 0.6f && Mathf.Abs(lat) < b.halfW + 0.2f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// One step of a clod settling into the ground: it sinks and shrinks, and its dirt goes into the ground under
+        /// it a little at a time (the ground comes up as the clod goes down). True when it's all in.
+        /// </summary>
+        bool Sink(ref Grain q, DigSite site, float dt)
+        {
+            float t0 = q.sinkT;
+            q.sinkT = Mathf.Min(q.sinkFor, q.sinkT + dt);
+            float f = q.sinkT / q.sinkFor;
+            if (site != null && site.Contains(q.p))
+            {
+                // what should be in the ground by now; it goes down in bits of at least a litre's tenth (a sliver
+                // smaller than that counts as no dirt at all and was lost: a dribble of small grains went nowhere),
+                // and the last step puts down everything that's left
+                bool last = q.sinkT >= q.sinkFor;
+                float due = q.load.volume - q.sinkVol * (1f - f);
+                if (!q.visual && !q.load.IsEmpty && (last || due >= 1e-4f))
+                {
+                    bool all = last || q.load.volume - due < 1e-4f;
+                    var part = all ? q.load : q.load.Take(due);
+                    if (all) q.load = default;
+                    if (part.volume > BiggestLandStep) BiggestLandStep = part.volume;
+                    // (a bay or a hopper sitting on the dirt takes it; the bucket or bed it's just come out of, still
+                    // right over it while it sinks, doesn't: that sent a dribble straight back in, over and over)
+                    var rec = ReceiverAt(q.p, true);
+                    if (rec != null && rec.FreeSpace >= part.volume) rec.Receive(part);
+                    else site.Land(q.p, part);
+                }
+                // down into the ground as it goes in (the ground rising round it does most of the hiding)
+                q.p.y = site.SurfaceY(q.p) + q.sinkR * Mathf.Lerp(0.55f, -0.6f, f);
+            }
+            else if (!q.visual && !q.load.IsEmpty) { DropBelow(q.p, ref q); q.load = default; return true; }
+            q.r = q.sinkR * Mathf.Lerp(1f, 0.45f, f);
+            if (q.sinkT < q.sinkFor) return false;
+            if (!q.visual && !q.load.IsEmpty && site != null) site.Land(q.p, q.load);
+            Sank++;
+            return true;
+        }
+
         void Land(DigSite site, ref Grain q)
         {
             float roll = new Vector2(q.p.x - q.born.x, q.p.z - q.born.z).magnitude;
             if (!q.pushed && q.born != Vector3.zero && roll > MaxRoll) MaxRoll = roll;
+            if (q.load.volume > BiggestLandStep) BiggestLandStep = q.load.volume;
             var rec = ReceiverAt(q.p); // e.g. the sand & gravel yard's bay sits on the dirt field
             if (rec != null && TryGive(rec, ref q)) return;
             site.Land(q.p, q.load);

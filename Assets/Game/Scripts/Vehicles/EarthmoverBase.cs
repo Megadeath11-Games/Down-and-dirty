@@ -45,6 +45,7 @@ namespace FPSBase.Vehicles
         protected virtual bool OnTyres => false;
         /// <summary>The last step's pull: what it pushed with, its limit, the ground's grip (for tests and readouts).</summary>
         public RealPull.Step Pull { get; private set; }
+
         public float DrivePower => drivePower > 0f ? drivePower : RealPull.DefaultPower(this, rb != null ? rb.mass : 10000f);
         Collider[] myColliders, tools;
         readonly HashSet<int> ignoredPiles = new();
@@ -114,9 +115,9 @@ namespace FPSBase.Vehicles
             Vector3 want = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * speed, n, grip) : Vector3.Lerp(v, fwd * speed + n * vn, grip);
             if (RealPull.On)
             {
-                want = RealPull.Limit(rb, this, v, want, fwd, n, DrivePower, !OnTyres, ExtraDriveWeight, resistForce, suspension.LastGround, grip, out var ps, suspension.HoldForce);
+                want = RealPull.Limit(rb, this, v, want, fwd, n, DrivePower, !OnTyres, ExtraDriveWeight, resistForce, suspension.LastGround, grip, out var ps, suspension.HoldForce, suspension.gravityScale);
                 Pull = ps;
-                suspension.HoldMu = ps.mu;
+                suspension.HoldMu = ps.mu * RealPull.StaticGrip;
                 suspension.Commit(want, n);
                 // (held back: what it's asked for creeps up from where it really is, so letting go doesn't lurch it)
                 float real = Vector3.Dot(want, fwd);

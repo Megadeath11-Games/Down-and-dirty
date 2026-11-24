@@ -635,9 +635,9 @@ namespace FPSBase.Vehicles
             Vector3 want = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * trackInput * driveSpeed, n, grip) : Vector3.Lerp(v, fwd * trackInput * driveSpeed + n * Vector3.Dot(v, n), grip);
             if (RealPull.On)
             {
-                want = RealPull.Limit(rb, this, v, want, fwd, n, RealPull.DefaultPower(this, rb.mass), true, 0f, 0f, suspension.LastGround, grip, out var ps, suspension.HoldForce);
+                want = RealPull.Limit(rb, this, v, want, fwd, n, RealPull.DefaultPower(this, rb.mass), true, 0f, 0f, suspension.LastGround, grip, out var ps, suspension.HoldForce, suspension.gravityScale);
                 Pull = ps;
-                suspension.HoldMu = ps.mu;
+                suspension.HoldMu = ps.mu * RealPull.StaticGrip;
                 suspension.Commit(want, n);
             }
             rb.linearVelocity = want;

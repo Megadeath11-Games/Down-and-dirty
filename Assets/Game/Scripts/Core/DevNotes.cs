@@ -13,6 +13,16 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 59  ·  Nov 24, 2026", title = "Smooth dirt in and out of buckets, swell and wet ground",
+                body =
+                "• Dirt going into and out of buckets, beds and blades is smooth now. A clod tipped out of a bucket or a bed starts where that bit of dirt really was and at the speed it was going, instead of all of it appearing at one pour point. A clod landing in a bed carries on from where it landed. Clods cut by a dozer blade start at the blade's own speed (they used to jump up to a metre off the face)." + "\n" +
+                "• Clods don't pop into the ground when they land any more: each one sinks in over a fraction of a second, so the ground grows smoothly under a dump instead of in steps." + "\n" +
+                "• A bucket or bed pours by what's in it: sticky clay hangs on to a steeper tip than dry sand, and a quick jolt doesn't let it go, you have to hold the tip a moment." + "\n" +
+                "• Swell: dirt dug out of the ground takes up more room loose than it did in the bank (sand a little, clay about a third more). A truck fills up sooner by the same amount of digging; packing it down brings it back." + "\n" +
+                "• Wet ground: dig deeper than about 3 m and the hole seeps. Wet walls give way sooner and lean back further, wet dirt stands at a flatter slope, and wet ground grips less. It dries out slowly once it's above the water again (wet ground isn't kept in saves yet)." + "\n" +
+                "• Cutting with a blade takes what the soil takes: clay about three times the pull of sand." + "\n" +
+                "• Heaps settle to the same shape with less work: a slope that has come to rest is left alone until it's a little past its angle." + "\n" +
+                "• Fixes from Update 57: tracked machines parked on a steep ramp slid down it after being dropped onto it, and a dozer cutting with its blade down stalled against its heap and bounced. Grip now counts the machines' full weight, and a heap you're stopped against still pushes back. And with that extra grip a dozer could shove a two-block wall apart: a block snapped in against a set-down one now locks both of them." },
             new Post { date = "Update 58  ·  Nov 23, 2026", title = "No more slow-motion hitches on foot",
                 body =
                 "• On foot, any frame slower than a 30th of a second used to move you less than it should: for that moment you went into slow motion, then back to speed. With the odd slow frame that felt like the game slowing down and speeding up, worst jumping and strafing. Now a slow frame is moved in small steps and you keep your real speed." + "\n" +
@@ -464,6 +474,15 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dump an excavator bucket into a truck bed slowly, then quickly: the clods flow out of the bucket's lip and settle in the bed without jumping",
+            "Tip a loaded truck bed: the dirt runs out of the tailgate along its width, no burst from one spot",
+            "Cut with a dozer blade down: clods come off the face with the blade, not flying ahead of it",
+            "Dump a bucket on the ground and watch it land: the heap grows smoothly instead of popping up",
+            "Tip a bucket of clay and one of sand: the clay hangs on to a steeper tip before it pours",
+            "Dig a hole deeper than about 3 m: its walls and floor go wet, slump more and grip less",
+            "Fill a truck with the same digging as before: it fills about a quarter sooner (dirt swells out of the bank)",
+            "Park a dozer facing up a steep ramp: it holds still",
+            "Drive a dozer in with the blade down: it cuts to depth and slows with the heap, without bouncing",
             "Run, jump and strafe around on foot in a busy save: no more slowing down and speeding up",
             "Push a big heap with a dozer, blade down: it slows right down as the heap grows, then picks up when you drop it",
             "Drive a dozer at a steep bank or ramp: one it could climb before may now be too steep, and loose ground grips less than firm",

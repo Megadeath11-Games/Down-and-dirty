@@ -27,6 +27,24 @@ namespace FPSBase.DebugTools
 
         IEnumerator Start()
         {
+            // SMOKE_OFF=swell,wet,band,handoff,smooth,slide,pull: run with those changes switched off (the old way)
+            string off = System.Environment.GetEnvironmentVariable("SMOKE_OFF") ?? "";
+            if (off.Length > 0)
+            {
+                foreach (var o in off.Split(','))
+                    switch (o.Trim())
+                    {
+                        case "swell": DigSite.SoilSwell = false; break;
+                        case "wet": DigSite.WetGround = false; break;
+                        case "band": DigSite.SettleBand = false; break;
+                        case "handoff": ClumpContainer.Handoff = false; break;
+                        case "smooth": DirtGrains.SmoothLanding = false; break;
+                        case "slide": ClumpContainer.SoilSlide = false; break;
+                        case "pull": RealPull.On = false; break;
+                        case "tyres": DumpPickup.TyreBodies = false; break;
+                    }
+                log.AppendLine($"INFO  switched off for this run: {off}");
+            }
             // SMOKE_ONLY=dig,machines,... runs just those parts (fast iteration); unset runs everything
             string only = System.Environment.GetEnvironmentVariable("SMOKE_ONLY");
             if (!string.IsNullOrEmpty(only))
@@ -87,6 +105,8 @@ namespace FPSBase.DebugTools
                         case "tyreledge": yield return TyreLedgeTests(); break;
                         case "perfsave": yield return PerfSaveTests(); break;
                         case "pull": yield return PullTests(); break;
+                        case "handoff": yield return HandoffTests(); break;
+                        case "soil": yield return SoilTests(); break;
                         case "washfuel": yield return WashFuelTests(); break;
                         case "slosh": yield return SloshTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;
@@ -3821,6 +3841,163 @@ namespace FPSBase.DebugTools
         }
 
         /// <summary>
+        /// The soil: dug out of the bank it swells; a hole below the water table is wet, and wet dirt stands flatter;
+        /// a heap settles to the same shape with less work (a slope at rest isn't fussed with).
+        /// </summary>
+        IEnumerator SoilTests()
+        {
+            var site = DigSite.Instance;
+            if (site == null) { Check(false, "found the dig ground"); yield break; }
+            Vector3 G(Vector3 p) { p.y = site.SurfaceY(p); return p; }
+            string[] how = { "new", "OLD" };
+
+            // ---- swell: what comes out of a hole takes more room than the hole
+            float[] ratio = new float[2];
+            for (int run = 0; run < 2; run++)
+            {
+                DigSite.SoilSwell = run == 0;
+                Vector3 at = G(new Vector3(-40f, 0f, -150f + run * 10f));
+                float v0 = site.ExcavatedVolume(at, 2.5f);
+                var got = new MaterialLoad();
+                for (int k = 0; k < 6; k++) got.Add(site.Dig(at + Vector3.down * (0.3f + k * 0.15f), 0.8f, 0.4f));
+                float hole = site.ExcavatedVolume(at, 2.5f) - v0;
+                ratio[run] = got.volume / Mathf.Max(1e-4f, hole);
+                log.AppendLine($"INFO  soil: dug a hole ({how[run]}): hole {hole:0.00} m3, the loose dirt out of it {got.volume:0.00} m3 (x{ratio[run]:0.00})");
+                site.Deposit(at + Vector3.right * 6f, got);
+                site.SettleNow();
+            }
+            DigSite.SoilSwell = true;
+            Check(ratio[0] > 1.08f && ratio[0] < 1.35f && Mathf.Abs(ratio[1] - 1f) < 0.03f, $"dug out, the dirt swells: {ratio[0]:0.00} times the hole (the old way {ratio[1]:0.00})");
+
+            // ---- wet ground: a heap on soaked ground stands flatter than the same heap on dry ground
+            float[] peak = new float[2];
+            for (int run = 0; run < 2; run++)
+            {
+                Vector3 at = G(new Vector3(-10f, 0f, -150f + run * 12f));
+                if (run == 0) site.Soak(at, 4f);
+                float b = site.SurfaceY(at);
+                site.Deposit(at + Vector3.up * 0.3f, MaterialLoad.Mix(3f, 0f, 0f, 0f, 0.6f), 0.6f);
+                site.SettleNow();
+                peak[run] = site.SurfaceY(at) - b;
+                log.AppendLine($"INFO  soil: 3 m3 of clayey dirt dropped on {(run == 0 ? "soaked" : "dry")} ground: the heap stands {peak[run]:0.00} m high (wet {site.WetnessAt(at):0.0})");
+            }
+            Check(peak[0] < peak[1] * 0.92f, $"wet dirt slumps flatter ({peak[0]:0.00} m high against {peak[1]:0.00} m dry)");
+            // a hole dug below the water table is wet
+            {
+                Vector3 at = G(new Vector3(20f, 0f, -150f));
+                int w0 = site.WetCells;
+                for (int k = 0; k < 40; k++) { var m = site.Dig(at + Vector3.down * (0.3f + k * 0.12f), 0.9f, 0.5f); if (k % 5 == 0) site.Deposit(at + Vector3.right * 8f, m); }
+                site.SettleNow();
+                float depth = site.OriginalY(at) - site.SurfaceY(at);
+                log.AppendLine($"INFO  soil: a hole dug {depth:0.0} m deep: {site.WetCells - w0} squares of wet ground, wet {site.WetnessAt(at):0.0} at the bottom");
+                Check(depth < site.waterTableDepth || site.WetnessAt(at) > 0.9f, $"a hole below the water table ({site.waterTableDepth:0} m) is wet at the bottom ({depth:0.0} m deep, wet {site.WetnessAt(at):0.0})");
+            }
+
+            // ---- settling: the same heap, less work
+            long[] looks = new long[2]; float[] h = new float[2];
+            for (int run = 0; run < 2; run++)
+            {
+                DigSite.SettleBand = run == 0;
+                Vector3 at = G(new Vector3(30f, 0f, -60f + run * 14f));
+                float b = site.SurfaceY(at);
+                long l0 = DigSite.RelaxLooks;
+                for (int k = 0; k < 8; k++) site.Deposit(at + Vector3.up * 0.3f, MaterialLoad.Mix(1.5f, 0f, 0.2f, 0f, 0f), 0.8f);
+                site.SettleNow();
+                looks[run] = DigSite.RelaxLooks - l0; h[run] = site.SurfaceY(at) - b;
+                log.AppendLine($"INFO  soil: 12 m3 heap settled ({how[run]}): {looks[run]} squares looked at, {h[run]:0.00} m high");
+            }
+            DigSite.SettleBand = true;
+            Check(looks[0] < looks[1] * 0.85f && Mathf.Abs(h[0] - h[1]) < h[1] * 0.12f, $"a heap settles to the same shape ({h[0]:0.00} m against {h[1]:0.00} m) with less work ({looks[0]} squares looked at, against {looks[1]})");
+        }
+
+        /// <summary>
+        /// Dirt going in and out of beds, buckets and blades smoothly, against the old way: poured out of a truck bed
+        /// it carries on from where its clumps were; dirt falling into a bed starts its clumps where it landed; clods
+        /// in front of a blade are eased out ahead of it (no big jumps); clods at rest sink into the ground a bit at a time.
+        /// </summary>
+        IEnumerator HandoffTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var site = DigSite.Instance;
+            var pf = Prefab0(dealer, "GMT400");
+            var dzPf = Prefab0(dealer, "Medium Dozer 22 t");
+            if (pf == null || dzPf == null || site == null) { Check(false, "found the pickup, the 22 t dozer and the dig ground"); yield break; }
+            Vector3 G(Vector3 p) { p.y = site.SurfaceY(p); return p; }
+            string[] how = { "smooth", "OLD" };
+
+            // ---- pouring out of a truck bed: the clumps carry on as the falling dirt
+            int[] handed = new int[2]; float[] fromClumps = new float[2];
+            for (int run = 0; run < 2; run++)
+            {
+                ClumpContainer.Handoff = run == 0; DirtGrains.SmoothLanding = run == 0;
+                Vector3 at = G(new Vector3(60f, 0f, -140f + run * 14f));
+                var pk = Instantiate(pf, at + Vector3.up * 1.2f, Quaternion.Euler(0f, 90f, 0f)).GetComponent<DumpPickup>();
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                pk.Receive(MaterialLoad.Mix(0.9f, 0f, 0f, 0f, 0.2f));
+                for (int i = 0; i < 60; i++) yield return null;
+                var cc = pk.GetComponent<ClumpContainer>();
+                int h0 = ClumpContainer.HandedOut;
+                Vector3 bed = cc != null ? cc.transform.position : pk.transform.position;
+                pk.gateSetting = 0; // (gate fully open)
+                for (int i = 0; i < 50 * 4; i++)
+                {
+                    pk.SetTilt(Mathf.Min(50f, i * 0.5f));
+                    yield return null;
+                }
+                handed[run] = ClumpContainer.HandedOut - h0;
+                log.AppendLine($"INFO  handoff: pickup bed tipped ({how[run]}): {handed[run]} clumps handed out as falling dirt, {pk.load.volume:0.00} m3 left in, clumps {(cc != null ? cc.Count : -1)}");
+                Destroy(pk.gameObject);
+                DirtGrains.FastForward(); site.SettleNow();
+                yield return null;
+            }
+            Check(handed[0] > 5 && handed[1] == 0, $"tipping a bed, the dirt pours out of it as the clumps that were in it ({handed[0]} handed on; the old way {handed[1]})");
+
+            // ---- dirt falling into a bed: its clumps start where it landed
+            {
+                ClumpContainer.Handoff = true; DirtGrains.SmoothLanding = true;
+                Vector3 at = G(new Vector3(60f, 0f, -110f));
+                var pk = Instantiate(pf, at + Vector3.up * 1.2f, Quaternion.Euler(0f, 90f, 0f)).GetComponent<DumpPickup>();
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                int a0 = ClumpContainer.ArrivedAt;
+                Vector3 over = (pk.bedVolume != null ? pk.bedVolume.transform.TransformPoint(pk.bedVolume.center) : pk.transform.position - pk.transform.forward * 1.2f) + Vector3.up * 2.5f;
+                DirtGrains.Pour(over, MaterialLoad.Mix(0.4f, 0f, 0f, 0f, 0.2f), null);
+                for (float t = 0f; t < 3f; t += Time.deltaTime) yield return null;
+                int arr = ClumpContainer.ArrivedAt - a0;
+                log.AppendLine($"INFO  handoff: 0.4 m3 dropped into an empty bed: {pk.load.volume:0.00} m3 caught, {arr} clumps began where the dirt landed");
+                Check(pk.load.volume > 0.2f && arr > 3, $"dirt dropped into a bed: its clumps start where it landed ({arr} of them, {pk.load.volume:0.00} m3 caught)");
+                Destroy(pk.gameObject);
+                yield return null;
+            }
+
+            // ---- a dozer pushing a windrow, then backing off: no big jumps, the heap goes into the ground gently
+            float[] jump = new float[2], landStep = new float[2]; int[] sank = new int[2];
+            for (int run = 0; run < 2; run++)
+            {
+                ClumpContainer.Handoff = run == 0; DirtGrains.SmoothLanding = run == 0;
+                Vector3 at = G(new Vector3(60f, 0f, -170f + run * 14f));
+                for (int k = 0; k < 10; k++) site.Deposit(G(at + Vector3.right * (4f + k * 1.2f)) + Vector3.up * 0.2f, MaterialLoad.Mix(2.2f, 0f, 0f, 0f, 0f), 1.6f);
+                site.SettleNow();
+                DirtGrains.MaxPushJump = 0f; DirtGrains.BiggestLandStep = 0f; int s0 = DirtGrains.Sank;
+                var m = Instantiate(dzPf, at + Vector3.up * 0.6f, Quaternion.Euler(0f, 90f, 0f)).GetComponent<Bulldozer>();
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                m.TestDrive(1f);
+                for (int i = 0; i < 50 * 8; i++) { m.SetBlade(0f); yield return new WaitForFixedUpdate(); }
+                m.TestDrive(-0.6f);
+                for (int i = 0; i < 50 * 2; i++) { m.SetBlade(0.9f); yield return new WaitForFixedUpdate(); }
+                m.TestDrive(0f);
+                for (int i = 0; i < 50 * 4; i++) yield return new WaitForFixedUpdate();
+                jump[run] = DirtGrains.MaxPushJump; landStep[run] = DirtGrains.BiggestLandStep; sank[run] = DirtGrains.Sank - s0;
+                log.AppendLine($"INFO  handoff: dozer pushing a windrow ({how[run]}): biggest jump of a clod in front of the blade {jump[run] * 100f:0} cm in a step, most dirt one clod put into the ground in a step {landStep[run] * 1000f:0.0} L, {sank[run]} clods sank in gently, {DirtGrains.Live} still about");
+                Destroy(m.gameObject);
+                DirtGrains.FastForward(); site.SettleNow();
+                yield return null;
+            }
+            Check(jump[0] < 0.25f && jump[0] < jump[1] * 0.7f, $"clods behind the blade face come out in front smoothly ({jump[0] * 100f:0} cm a step at most, the old way {jump[1] * 100f:0} cm)");
+            Check(sank[0] > 10 && landStep[0] < landStep[1] * 0.6f, $"clods at rest sink into the ground a bit at a time ({sank[0]} sank, at most {landStep[0] * 1000f:0.0} L a step against {landStep[1] * 1000f:0.0} L)");
+            ClumpContainer.Handoff = true; DirtGrains.SmoothLanding = true;
+        }
+
+        /// <summary>
         /// Real pull, against the old way (the machine simply went the speed it was asked): the same top speed on
         /// firm ground; a full blade slows a dozer; a steep ramp a dozer could drive straight up it can't any more; a
         /// loaded semi pulls away slower than an empty one; truck tyres grip less and drag in loose fill.
@@ -5872,7 +6049,8 @@ namespace FPSBase.DebugTools
             Check(worst < 0.2f, $"the menu's 20 t digging the same spot again and again leaves no spikes of dirt ({worst * 100f:0} cm tallest)");
             // (it used to heap what it cut and couldn't hold in front of its mouth, cut it again and heap it again, into
             // a pointed mound 0.7 m tall)
-            Check(worstMound < 0.5f, $"the menu's 20 t digging leaves no tall mound by the trench ({worstMound:0.00} m tallest above the ground)");
+            // (dug out of the bank the dirt swells, so the same digging stands a little taller)
+            Check(worstMound < (DigSite.SoilSwell ? 0.65f : 0.5f), $"the menu's 20 t digging leaves no tall mound by the trench ({worstMound:0.00} m tallest above the ground)");
             Destroy(e.gameObject);
             yield return null;
         }

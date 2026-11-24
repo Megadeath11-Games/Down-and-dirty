@@ -59,8 +59,11 @@ namespace FPSBase.Mining
             float l = loose[z, x];
             if (l < 0.03f) return maxStep;
             float lv = l * cellArea;
-            float a = reposeAngle + (looseGravel[z, x] / lv) * 4f - (looseSand[z, x] / lv) * 4.5f + (looseClay[z, x] / lv) * 8f
+            float sf = looseSand[z, x] / lv, gf = looseGravel[z, x] / lv, cf = looseClay[z, x] / lv;
+            float a = reposeAngle + gf * 4f - sf * 4.5f + cf * 8f
                 + packed[z, x] * 10f; // packed dirt stands a steeper face
+            float w = WetAt(x, z);
+            if (w > 0f) a -= w * WetSlump(sf, gf, cf); // (soaked, it slumps flatter)
             return cell * Mathf.Tan(a * Mathf.Deg2Rad);
         }
 
@@ -81,6 +84,13 @@ namespace FPSBase.Mining
                 case SoilKind.Gravel: ang = 60f; stand = 0.6f; delayMin = 0.6f; delayMax = 2.5f; break;
                 case SoilKind.PayGravel: ang = 62f; stand = 0.7f; delayMin = 0.8f; delayMax = 3f; break;
                 default: ang = 72f; stand = 1.5f; delayMin = 1.5f; delayMax = 5f; break; // topsoil: roots hold it together
+            }
+            // soaked (dug below the water table): it stands lower and leans back further, and gives way sooner
+            float wt = WetAt(x, z);
+            if (wt > 0f)
+            {
+                ang -= wt * 18f; stand *= 1f - 0.6f * wt;
+                delayMin *= 1f - 0.5f * wt; delayMax *= 1f - 0.5f * wt;
             }
             // a wall up to `stand` high holds straight up (a fresh ditch); a taller one leans back to its angle. It's
             // only as strong as the soil at its foot: firm ground over sand falls in when the sand runs out under it
@@ -392,7 +402,7 @@ namespace FPSBase.Mining
                                   : (kind == SoilKind.Sand ? 0.4f : kind == SoilKind.Gravel || kind == SoilKind.PayGravel ? 0.5f : 0.55f);
             float firmRoll = kind == SoilKind.Sand ? 0.06f : 0.03f;
             float l = loose[z, x];
-            if (l < 0.03f) { mu = firmMu; rolling = firmRoll; return; }
+            if (l < 0.03f) { mu = firmMu; rolling = firmRoll; Wet(x, z, ref mu, ref rolling); return; }
             float lv = Mathf.Max(1e-5f, l * cellArea);
             float sand = Mathf.Clamp01(looseSand[z, x] / lv), gravel = Mathf.Clamp01(looseGravel[z, x] / lv), clay = Mathf.Clamp01(looseClay[z, x] / lv);
             float looseMu = tracks ? 0.6f - sand * 0.3f + gravel * 0.05f + clay * 0.05f : 0.45f - sand * 0.1f;
@@ -401,6 +411,15 @@ namespace FPSBase.Mining
             float pk = Mathf.Clamp01(packed[z, x]);
             mu = Mathf.Lerp(looseMu, firmMu, pk);
             rolling = Mathf.Lerp(looseRoll, firmRoll, pk);
+            Wet(x, z, ref mu, ref rolling);
+        }
+
+        // (wet ground is slicker and softer)
+        void Wet(int x, int z, ref float mu, ref float rolling)
+        {
+            float w = WetAt(x, z);
+            if (w <= 0f) return;
+            mu *= 1f - 0.25f * w; rolling += 0.03f * w;
         }
 
         /// <summary>How packed the loose dirt at a point is (0..1).</summary>

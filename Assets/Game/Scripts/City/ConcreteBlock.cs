@@ -335,6 +335,12 @@ namespace FPSBase.City
             // or a bucket to pick up)
             Locked = InWall();
             Pin();
+            // (and the set-down block it went in against is part of the wall now too: left loose, a machine shoved
+            // it out from beside this one and the whole wall came apart)
+            if (Locked)
+                foreach (var o in all)
+                    if (o != null && o != this && !o.Locked && o.Pinned && o.HookedBy == null && o.ChainedTo == null
+                        && (o.transform.position - p).sqrMagnitude < 16f && o.InWall()) o.Locked = true;
         }
 
         /// <summary>

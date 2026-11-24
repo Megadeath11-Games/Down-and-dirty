@@ -239,6 +239,98 @@ namespace FPSBase.Mining
 
         System.Func<MaterialLoad> source;
         System.Func<Vector3?> spawnAt;
+
+        // ------------------------------------------------------------------ handing clumps in and out
+
+        /// <summary>Test switch: off = the old way (clumps vanish and the poured dirt starts afresh at the lip; dirt landing in pops in from above).</summary>
+        public static bool Handoff = true;
+        /// <summary>Test switch: off = the old way (every load pours from the same tip, at once).</summary>
+        public static bool SoilSlide = true;
+        float tipHeld;
+
+        /// <summary>A clump as it leaves (or a clod as it arrives): where it is in the world, how it's moving, its size and look.</summary>
+        public struct Handed { public Vector3 p, v; public Quaternion rot; public float r; public byte cat; }
+
+        int TargetFor(in MaterialLoad load) => load.IsEmpty ? 0 : Mathf.Clamp(Mathf.CeilToInt(load.volume / capacity * maxN), 1, maxN);
+        Vector3 FrameVel => hasLast ? lastVel : Vector3.zero;
+
+        /// <summary>The container of machine `owner` (its own, or a part's) nearest `p` that has clumps in it, if any.</summary>
+        public static ClumpContainer Of(Transform owner, Vector3 p)
+        {
+            if (!Handoff || owner == null) return null;
+            ClumpContainer best = null; float bd = 25f;
+            foreach (var c in all)
+            {
+                if (c == null || c.frame == null || c.clumps.Count == 0) continue;
+                if (c.transform != owner && !c.transform.IsChildOf(owner) && !owner.IsChildOf(c.transform)) continue;
+                float d = (c.Origin - p).sqrMagnitude;
+                if (d < bd) { bd = d; best = c; }
+            }
+            return best;
+        }
+
+        /// <summary>The container whose box (and the space just over its rim) `p` is in, if any: a clod landing in it.</summary>
+        public static ClumpContainer Catching(Vector3 p)
+        {
+            if (!Handoff) return null;
+            foreach (var c in all)
+            {
+                if (c == null || c.frame == null) continue;
+                Vector3 l = c.ToLocal(p);
+                float m = c.baseR * 3f + 0.3f;
+                if (Mathf.Abs(l.x) < c.half.x + m && Mathf.Abs(l.y) < c.half.y + m && Mathf.Abs(l.z) < c.half.z + m) return c;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Dirt is being poured out of this container (its load already taken down by it): the clumps that make up
+        /// that much, the ones nearest `near` (the lip), leave the container right now and are handed back as they
+        /// are, so the falling dirt carries straight on from where they were. If the pour is less than a clump's
+        /// worth, the nearest clump is only looked at (the dirt starts from it) and stays.
+        /// </summary>
+        public void Release(Vector3 near, List<Handed> into)
+        {
+            if (frame == null || clumps.Count == 0) return;
+            int k = clumps.Count - (source != null ? TargetFor(source()) : clumps.Count);
+            bool keep = k <= 0;
+            if (keep) k = 1;
+            Vector3 d = ToLocal(near), cv = FrameVel;
+            for (int j = 0; j < k && clumps.Count > 0; j++)
+            {
+                int best = 0; float bd = float.MaxValue;
+                for (int i = 0; i < clumps.Count; i++)
+                {
+                    float dd = (clumps[i].p - d).sqrMagnitude;
+                    if (dd < bd) { bd = dd; best = i; }
+                }
+                var c = clumps[best];
+                Vector3 wv = cv + Rot * c.v;
+                if (wv.sqrMagnitude > 9f) wv = wv.normalized * 3f;
+                // it leaves through the side the pour is on (the lip, the tailgate): out to that face at its own spot
+                // along it, never from deep in the box, where it would drop through the floor
+                Vector3 lp = c.p;
+                int face = -1; float most = 0f;
+                for (int a = 0; a < 3; a++) { float o = Mathf.Abs(d[a]) - half[a]; if (o > most) { most = o; face = a; } }
+                if (face >= 0) lp[face] = Mathf.Sign(d[face]) * Mathf.Max(Mathf.Abs(lp[face]), half[face] + c.r * 0.5f);
+                else { Vector3 off = lp - d; float lim = c.r * 1.5f; if (off.sqrMagnitude > lim * lim) lp = d + off.normalized * lim; }
+                into.Add(new Handed { p = ToWorld(lp), v = wv, rot = Rot * c.rot, r = c.r, cat = c.cat });
+                if (!keep) { clumps[best] = clumps[clumps.Count - 1]; clumps.RemoveAt(clumps.Count - 1); }
+            }
+            quiet = 0f;
+        }
+
+        Handed lastArrival;
+        struct Arrival { public Handed h; public float t; }
+        readonly List<Arrival> arriving = new();
+        /// <summary>A real clod just landed in this container at `p`: the clumps its dirt makes start there, moving as it was.</summary>
+        public void Arrive(Vector3 p, Vector3 v, float r, byte cat)
+        {
+            if (arriving.Count > 64) arriving.RemoveAt(0);
+            arriving.Add(new Arrival { h = new Handed { p = p, v = v, r = r, cat = cat, rot = Random.rotation }, t = Time.time });
+        }
+        /// <summary>For the tests: clumps that started where a clod came in, and clumps handed out to a pour.</summary>
+        public static int ArrivedAt, HandedOut;
         /// <summary>Where dirt is coming in through the mouth right now (a bucket cutting it), else null.</summary>
         public System.Func<Vector3?> enterAt;
         System.Func<Vector3> drainAt;
@@ -253,12 +345,32 @@ namespace FPSBase.Mining
         {
             if (frame == null) return;
             foreach (var r in hidden) if (r != null && r.enabled) r.enabled = false;
-            int target = load.IsEmpty ? 0 : Mathf.Clamp(Mathf.CeilToInt(load.volume / capacity * maxN), 1, maxN);
+            int target = TargetFor(load);
+            for (int i = arriving.Count - 1; i >= 0; i--) if (Time.time - arriving[i].t > 0.3f) arriving.RemoveAt(i);
             if (target == clumps.Count) return;
             quiet = 0f;
             int guard = 0;
+            int arrivalUsed = -1;
             while (clumps.Count < target && guard++ < 40)
             {
+                // a clod that just fell in: its clumps start where it hit, as fast as it was falling (no pop)
+                if (arriving.Count > 0 || arrivalUsed >= 0)
+                {
+                    Handed a;
+                    if (arriving.Count > 0) { a = arriving[0].h; arriving.RemoveAt(0); arrivalUsed = 1; }
+                    else { a = lastArrival; a.p += Random.insideUnitSphere * baseR; } // (a big clod: several clumps, round where it hit)
+                    lastArrival = a;
+                    Vector3 lp = ToLocal(a.p);
+                    // (inside the walls across; it may be up over the rim, falling in)
+                    lp.x = Mathf.Clamp(lp.x, -half.x + baseR, half.x - baseR);
+                    lp.z = Mathf.Clamp(lp.z, -half.z + baseR, half.z - baseR);
+                    lp.y = Mathf.Clamp(lp.y, -half.y + baseR, half.y + baseR * 6f);
+                    Vector3 lv = Quaternion.Inverse(Rot) * (a.v - FrameVel);
+                    if (lv.sqrMagnitude > 25f) lv = lv.normalized * 5f;
+                    clumps.Add(new Clump { p = lp, v = lv, rot = Quaternion.Inverse(Rot) * a.rot, r = Mathf.Clamp(a.r, baseR * 0.8f, baseR * 1.25f), cat = a.cat });
+                    ArrivedAt++;
+                    continue;
+                }
                 // dropped in from above (a bucket dumped into a bed): they come in falling, and splash the pile.
                 // Dug in (a bucket): they come in where the dirt was cut, through the mouth, and tumble on in
                 bool fromAbove = !spawnWorld.HasValue;
@@ -458,8 +570,19 @@ namespace FPSBase.Mining
             bool still = acc.sqrMagnitude < 0.6f;
             // a load at rest holds its heap (dirt sticks); shaken hard it shifts, but heavily, like wet dirt (not packing peanuts)
             float damp = still ? 4f : 2.2f, stick = still ? 0.18f : 0.12f;
-            // tipped toward mouth-down it pours: the dirt lets go of the steel and runs out freely
-            float pour = Mathf.InverseLerp(0.55f, -0.1f, Vector3.Dot(-gl, mouth));
+            // tipped toward mouth-down it pours: the dirt lets go of the steel and runs out freely. Sticky clay hangs
+            // on to a steeper tip than dry sand, and it takes holding the tip a moment (a jolt doesn't let it go)
+            float pour;
+            if (SoilSlide && source != null)
+            {
+                var ld = source();
+                float slide = 34f + ld.ClayF * 14f - ld.SandF * 6f + ld.GravelF * 2f;
+                float tipDeg = Mathf.Acos(Mathf.Clamp(Vector3.Dot(-gl, mouth), -1f, 1f)) * Mathf.Rad2Deg;
+                float start = slide + 22f;
+                tipHeld = tipDeg > start ? tipHeld + dt : Mathf.Max(0f, tipHeld - dt * 2f);
+                pour = Mathf.InverseLerp(start, start + 40f, tipDeg) * Mathf.Clamp01(tipHeld / 0.25f);
+            }
+            else pour = Mathf.InverseLerp(0.55f, -0.1f, Vector3.Dot(-gl, mouth));
             damp = Mathf.Lerp(damp, 0.8f, pour); stick = Mathf.Lerp(stick, 0.05f, pour);
             if (still && quiet > 0.6f && Vector3.Dot(gl, lastG) > 0.999f) { Draw(); return; }
             lastG = gl;
@@ -556,7 +679,7 @@ namespace FPSBase.Mining
                 Spilled += part.volume; SpillCount++;
                 Vector3 wp = ToWorld(c.p), wv = containerVel + Rot * c.v;
                 if (wv.sqrMagnitude > 9f) wv = wv.normalized * 3f; // (a jolted machine doesn't fling dirt across the site)
-                DirtGrains.Pour(wp, part, transform, wv, c.r); // as big out of the bucket as it was in it
+                DirtGrains.Pour(wp, part, transform, wv, c.r, true); // as big out of the bucket as it was in it
             }
         }
 

@@ -18,6 +18,9 @@ namespace FPSBase.Vehicles
         /// <summary>Tests: off = the old way (the machine simply goes the speed it's asked to).</summary>
         public static bool On = true;
 
+        /// <summary>Standing still the tracks grip better than sliding (static over sliding friction): what holds a parked machine.</summary>
+        public const float StaticGrip = 1.3f;
+
         /// <summary>Engine power at the tracks or wheels (W) a machine has if it doesn't say: from its weight and kind.</summary>
         public static float DefaultPower(VehicleBase v, float mass)
         {
@@ -44,13 +47,16 @@ namespace FPSBase.Vehicles
         /// engine and ground can push, after rolling drag and `resist` (N, a blade's load and so on) have had their share.
         /// </summary>
         public static Vector3 Limit(Rigidbody rb, VehicleBase machine, Vector3 v, Vector3 want, Vector3 fwd, Vector3 n, float power, bool tracks,
-                                    float extraWeight, float resist, Collider under, float grip, out Step s, float holding = 0f)
+                                    float extraWeight, float resist, Collider under, float grip, out Step s, float holding = 0f, float gravityScale = 1f)
         {
             s = default;
-            float dt = Time.fixedDeltaTime, m = Mathf.Max(1f, rb.mass), g = -Physics.gravity.y;
+            // (the machine's own weight, as its suspension and slope hold feel it: they use the same gravity)
+            float dt = Time.fixedDeltaTime, m = Mathf.Max(1f, rb.mass), g = -Physics.gravity.y * Mathf.Max(0.1f, gravityScale);
             Ground(rb.worldCenterOfMass, under, tracks, out s.mu, out s.rolling);
             // what's pressing it onto the ground (and, for a semi, the trailer's weight on the fifth wheel)
-            float N = (m * g * Mathf.Max(0.2f, n.y) + extraWeight) * Mathf.Clamp01(grip);
+            // (`grip` counts the track contacts touching: a dozer whose blade has lifted its nose rides on the back
+            // of its tracks, but its weight is still on them, so only a machine nearly off the ground loses its grip)
+            float N = (m * g * Mathf.Max(0.2f, n.y) + extraWeight) * (grip > 0.01f ? Mathf.Lerp(0.75f, 1f, Mathf.Clamp01(grip)) : 0f);
             float vl = Vector3.Dot(v, fwd);
             // the drag first: rolling (it's always there) and whatever holds it back, never more than stops it
             s.resist = resist;
@@ -61,8 +67,12 @@ namespace FPSBase.Vehicles
             float dl = wantL - vl2;
             // pushing on (or setting off): the engine and the grip; holding back or stopping: just the grip (brakes)
             bool driving = Mathf.Abs(vl2) < 0.05f || dl * vl2 > 0f;
-            // (what's already holding it on a slope comes out of the same grip)
-            float traction = Mathf.Max(0f, s.mu * N - holding);
+            // (what's already holding it on a slope comes out of the same grip; nearly stopped, it grips as well
+            // as standing still does, so a machine parked on a slope it can hold also stops on it)
+            // (and parked, the brakes lock the tracks and the grousers bite: it stops with its standing grip)
+            bool parked = Mathf.Abs(wantL) < 0.05f;
+            float muNow = s.mu * (parked ? StaticGrip : Mathf.Lerp(StaticGrip, 1f, Mathf.InverseLerp(0.1f, 0.5f, Mathf.Abs(vl))));
+            float traction = Mathf.Max(0f, muNow * N - holding);
             s.cap = driving ? Mathf.Min(traction, power * 0.85f / Mathf.Max(Mathf.Abs(vl2), 0.4f)) : traction;
             float maxDv = s.cap * dt / m;
             float applied = Mathf.Clamp(dl, -maxDv, maxDv);

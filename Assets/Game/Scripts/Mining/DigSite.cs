@@ -377,8 +377,12 @@ namespace FPSBase.Mining
                     float vol = cut * cellArea;
                     float wx = origin.x + x * cell, wz = origin.z + z * cell;
                     var layer = LayerAt(wx, wz, midDepth);
-                    got.Add(MaterialLoad.Mix(vol, vol * GradeAt(wx, wz, midDepth), layer.sand, layer.gravel, layer.clay));
+                    CutEnergyJ += vol * CutEnergyOf(layer.kind); CutBankM3 += vol;
+                    // (out of the bank it bulks up: the same dirt, and the same gold, in more room)
+                    float bulk = SoilSwell ? 1f + SwellOf(layer.kind) : 1f;
+                    got.Add(MaterialLoad.Mix(vol * bulk, vol * GradeAt(wx, wz, midDepth), layer.sand, layer.gravel, layer.clay));
                     native[z, x] -= cut;
+                    if (orig[z, x] - native[z, x] > waterTableDepth) Soak(x, z);
                 }
             }
             return got;
@@ -417,7 +421,11 @@ namespace FPSBase.Mining
                     if (w <= 0f) continue;
                     float target = Mathf.Max(tip.y, Floor(x, z));
                     float s = Surf(x, z);
-                    if (s > target) potential += (s - target) * w * cellArea;
+                    if (s <= target) continue;
+                    // (loose dirt comes out as it is; native ground bulks up as it comes out)
+                    float th = s - target, lo = Mathf.Min(th, loose[z, x]), na = th - lo;
+                    float bulk = SoilSwell && na > 0f ? 1f + SwellOf(LayerAt(origin.x + x * cell, origin.z + z * cell, orig[z, x] - native[z, x] + na * 0.5f).kind) : 1f;
+                    potential += (lo + na * bulk) * w * cellArea;
                 }
             if (potential <= 1e-6f) return removed;
             float scale = Mathf.Min(1f, maxVolume / potential);
@@ -693,6 +701,11 @@ namespace FPSBase.Mining
         }
 
         long relaxStop = long.MaxValue;
+        bool[] sliding;
+        /// <summary>Tests: off = the old way (every bit over its angle slides, however little).</summary>
+        public static bool SettleBand = true;
+        /// <summary>For the tests: squares the slumping looked at, and squares it actually moved dirt from.</summary>
+        public static long RelaxLooks, RelaxMoves;
 
         void RelaxCore(int budget)
         {
@@ -706,12 +719,18 @@ namespace FPSBase.Mining
                     if ((budget & 127) == 0 && relaxStop != long.MaxValue && System.Diagnostics.Stopwatch.GetTimestamp() > relaxStop) { budget = 0; break; } // (out of time: the rest waits)
                     int i = active[processed];
                     int x = i % res, z = i / res;
+                    RelaxLooks++;
                     CheckWall(x, z);
                     float l = loose[z, x];
                     if (l <= 1e-5f) continue;
                     float s = native[z, x] + l;
                     float total = 0f;
                     float step = MaxStepAt(x, z);
+                    // a slope that has come to rest stays put until it's a little (about 2°) past its angle; once
+                    // sliding it goes all the way down to its angle. So a heap near its angle isn't fussed with every
+                    // frame for nothing, and it settles to a clean slope instead of creeping.
+                    sliding ??= new bool[res * res];
+                    if (SettleBand && !sliding[i]) { float tn = step / cell; step += cell * 0.035f * (1f + tn * tn); }
                     for (int k = 0; k < 8; k++)
                     {
                         int ax = x + nx8[k], az = z + nz8[k];
@@ -719,9 +738,13 @@ namespace FPSBase.Mining
                         excess[k] = d > 0f ? (k < 4 ? d : d * 0.5f) : 0f; // (a diagonal is further: it takes less)
                         total += excess[k];
                     }
-                    if (total <= 1e-4f) continue;
+                    if (total <= 1e-4f) { sliding[i] = false; continue; }
                     // move a share of the excess (damped so piles settle smoothly instead of oscillating)
                     float move = Mathf.Min(l, total * 0.4f);
+                    // (a fraction of a millimetre: it's at rest)
+                    if (SettleBand && move < 2e-4f) { sliding[i] = false; continue; }
+                    sliding[i] = true;
+                    RelaxMoves++;
                     float fr = move / l;
                     float g = looseGold[z, x] * fr, sa = looseSand[z, x] * fr, gr = looseGravel[z, x] * fr, cl = looseClay[z, x] * fr;
                     loose[z, x] -= move; looseGold[z, x] -= g;
@@ -741,6 +764,7 @@ namespace FPSBase.Mining
                         loose[az, ax] += move * f; looseGold[az, ax] += g * f;
                         packed[az, ax] *= was / loose[az, ax];
                         looseSand[az, ax] += sa * f; looseGravel[az, ax] += gr * f; looseClay[az, ax] += cl * f;
+                        sliding[az * res + ax] = true;
                         Queue(ax, az);
                         MarkHeights(ax, az);
                     }
@@ -790,6 +814,7 @@ namespace FPSBase.Mining
         void Update()
         {
             Relax(slumpBudget, FrameSlumpMs);
+            DryOut(Time.deltaTime);
             ProcessCrumbles(false);
             DrawGrass();
             DrawClumps();

@@ -89,11 +89,22 @@ namespace FPSBase.Player
 
         void Update()
         {
-            float dt = Mathf.Min(Time.deltaTime, 1f / 30f);
+            // A slow frame is moved in small steps, not cut short: cutting it to a 30th of a second made the player
+            // go into slow motion on every frame slower than that (a hitch), then back to speed (it felt like the
+            // game slowing down and speeding up, worst jumping and strafing). Up to a quarter second is caught up.
+            float left = Mathf.Min(Time.deltaTime, 0.25f);
+            int steps = Mathf.Max(1, Mathf.CeilToInt(left / (1f / 30f) - 1e-3f));
+            float dt = left / steps;
+            for (int i = 0; i < steps; i++) Step(dt, i == 0);
+        }
+
+        void Step(float dt, bool first)
+        {
             jumpedThisFrame = false;
             slideCooldownTimer -= dt;
 
-            if (input.JumpPressed || (autoBhop && input.JumpHeld)) jumpBufferTimer = jumpBuffer + dt;
+            // (a press is the frame's, not each step's: only the first step takes it)
+            if ((input.JumpPressed && first) || (autoBhop && input.JumpHeld)) jumpBufferTimer = jumpBuffer + dt;
             else jumpBufferTimer -= dt;
 
             if (State == MoveState.Mantle) { UpdateMantle(dt); UpdateEye(dt); return; }

@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 58  ·  Nov 23, 2026", title = "No more slow-motion hitches on foot",
+                body =
+                "• On foot, any frame slower than a 30th of a second used to move you less than it should: for that moment you went into slow motion, then back to speed. With the odd slow frame that felt like the game slowing down and speeding up, worst jumping and strafing. Now a slow frame is moved in small steps and you keep your real speed." + "\n" +
+                "• The lag log in Player.log now also times each slow frame part by part (physics, the game's code, drawing, the graphics card) and notes the screen size, quality, vsync and whether the laptop's on battery." },
             new Post { date = "Update 57  ·  Nov 23, 2026", title = "Real pull and grip",
                 body =
                 "• The machines that drive on tracks or big tyres (dozers, excavators, the loader, the grader and the semis) now push only as hard as their engine and the ground let them. Lots of pull at a crawl, less flat out, and never more than the ground grips.\n" +
@@ -460,6 +464,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Run, jump and strafe around on foot in a busy save: no more slowing down and speeding up",
             "Push a big heap with a dozer, blade down: it slows right down as the heap grows, then picks up when you drop it",
             "Drive a dozer at a steep bank or ramp: one it could climb before may now be too steep, and loose ground grips less than firm",
             "Pull away in a semi with a heavy machine on the lowboy, then empty: loaded is much slower to get going",

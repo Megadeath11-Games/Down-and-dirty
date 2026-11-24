@@ -34,6 +34,18 @@ namespace FPSBase.Vehicles
         /// <summary>Set by subclasses: pushing a big heap slows the machine down (1 = full speed).</summary>
         protected float speedFactor = 1f;
         float speed;
+        [Header("Pull")]
+        [Tooltip("Engine power at the tracks/wheels (W). 0 = worked out from its weight and kind.")]
+        public float drivePower = 0f;
+        /// <summary>Set by subclasses: what's holding the machine back besides rolling drag (a full blade, a cut), N.</summary>
+        protected float resistForce;
+        /// <summary>Extra weight on its drive (a semi carries part of its trailer on the fifth wheel), N.</summary>
+        protected virtual float ExtraDriveWeight => 0f;
+        /// <summary>Rubber tyres (true) or tracks (false), for how it grips the ground.</summary>
+        protected virtual bool OnTyres => false;
+        /// <summary>The last step's pull: what it pushed with, its limit, the ground's grip (for tests and readouts).</summary>
+        public RealPull.Step Pull { get; private set; }
+        public float DrivePower => drivePower > 0f ? drivePower : RealPull.DefaultPower(this, rb != null ? rb.mass : 10000f);
         Collider[] myColliders, tools;
         readonly HashSet<int> ignoredPiles = new();
         float testThrottle;
@@ -99,7 +111,18 @@ namespace FPSBase.Vehicles
             Vector3 v = rb.linearVelocity;
             float vn = Vector3.Dot(v, n);
             float grip = suspension.Grip;
-            rb.linearVelocity = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * speed, n, grip) : Vector3.Lerp(v, fwd * speed + n * vn, grip);
+            Vector3 want = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * speed, n, grip) : Vector3.Lerp(v, fwd * speed + n * vn, grip);
+            if (RealPull.On)
+            {
+                want = RealPull.Limit(rb, this, v, want, fwd, n, DrivePower, !OnTyres, ExtraDriveWeight, resistForce, suspension.LastGround, grip, out var ps, suspension.HoldForce);
+                Pull = ps;
+                suspension.HoldMu = ps.mu;
+                suspension.Commit(want, n);
+                // (held back: what it's asked for creeps up from where it really is, so letting go doesn't lurch it)
+                float real = Vector3.Dot(want, fwd);
+                if (ps.limited && Mathf.Abs(speed) > Mathf.Abs(real)) speed = Mathf.MoveTowards(speed, real, Mathf.Abs(speed - real) * 0.5f);
+            }
+            rb.linearVelocity = want;
             float turnFactor = turnInPlace ? 1f : Mathf.Clamp(speed / 1.2f, -1f, 1f);
             if (!turnInPlace && Mathf.Abs(speed) < 0.05f) turnFactor = 0f;
             if (Mathf.Abs(steer) > 0.01f)

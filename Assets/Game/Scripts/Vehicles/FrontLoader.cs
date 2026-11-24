@@ -11,6 +11,7 @@ namespace FPSBase.Vehicles
     /// </summary>
     public class FrontLoader : EarthmoverBase
     {
+        protected override bool OnTyres => true;
         [Header("Loader arms & bucket")]
         public Transform armPivot;
         public Transform bucketPivot;

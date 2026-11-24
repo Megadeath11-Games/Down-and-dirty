@@ -86,6 +86,7 @@ namespace FPSBase.DebugTools
                         case "blocksupport": yield return BlockSupportTests(); break;
                         case "tyreledge": yield return TyreLedgeTests(); break;
                         case "perfsave": yield return PerfSaveTests(); break;
+                        case "pull": yield return PullTests(); break;
                         case "washfuel": yield return WashFuelTests(); break;
                         case "slosh": yield return SloshTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;
@@ -3817,6 +3818,143 @@ namespace FPSBase.DebugTools
             BodyDirt.On = true;
             Check(shoved > 0.01f, $"a truck's bumper hitting a clump of dirt shoves some of it aside ({shoved:0.00} m3)");
             Check(went[1] > 19f && went[1] >= went[0] - 0.5f, $"with the clump its bumper hits shoved over, the truck keeps going ({went[1]:0.0} m, against {went[0]:0.0} m hitting it like a wall)");
+        }
+
+        /// <summary>
+        /// Real pull, against the old way (the machine simply went the speed it was asked): the same top speed on
+        /// firm ground; a full blade slows a dozer; a steep ramp a dozer could drive straight up it can't any more; a
+        /// loaded semi pulls away slower than an empty one; truck tyres grip less and drag in loose fill.
+        /// </summary>
+        IEnumerator PullTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var site = DigSite.Instance;
+            var dzPf = Prefab0(dealer, "Medium Dozer 22 t");
+            if (dzPf == null || site == null) { Check(false, "found the 22 t dozer and the dig ground"); yield break; }
+            Vector3 G(Vector3 p) { p.y = site.SurfaceY(p); return p; }
+            IEnumerator Drive(GameObject pf, Vector3 at, Quaternion rot, float seconds, float blade, System.Action<EarthmoverBase, float, float> got)
+            {
+                var m = Instantiate(pf, at + Vector3.up * 0.6f, rot).GetComponent<EarthmoverBase>();
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                if (m is Bulldozer bd) bd.SetBlade(blade);
+                Vector3 p0 = m.transform.position;
+                m.TestDrive(1f);
+                float top = 0f, load = 0f;
+                for (int i = 0; i < 50 * seconds; i++)
+                {
+                    if (m is Bulldozer b2) { b2.SetBlade(blade); load = Mathf.Max(load, b2.BladeLoad); }
+                    yield return new WaitForFixedUpdate();
+                    top = Mathf.Max(top, m.ForwardSpeed);
+                }
+                m.TestDrive(0f);
+                got(m, Vector3.Distance(p0, m.transform.position), load);
+                Destroy(m.gameObject);
+                yield return null;
+            }
+
+            // ---- on firm dig ground, blade up: just as fast as before
+            float[] went = new float[2]; string[] how = { "real pull", "OLD" };
+            for (int run = 0; run < 2; run++)
+            {
+                RealPull.On = run == 0;
+                Vector3 at = G(new Vector3(40f, 0f, -120f + run * 14f));
+                float d = 0f; RealPull.Step ps = default;
+                yield return Drive(dzPf, at, Quaternion.Euler(0f, 90f, 0f), 8f, 0.9f, (m, dist, l) => { d = dist; ps = m.Pull; });
+                went[run] = d;
+                log.AppendLine($"INFO  pull: 22 t dozer, blade up, 8 s on firm ground ({how[run]}): {d:0.0} m (grip {ps.mu:0.00}, rolling {ps.rolling:0.000}, limit {ps.cap / 1000f:0} kN)");
+            }
+            Check(went[0] > went[1] * 0.85f, $"on firm ground a dozer drives about as fast as before ({went[0]:0.0} m against {went[1]:0.0} m in 8 s)");
+
+            // ---- pushing into a big heap, blade down: real pull slows it, and the load is a real force
+            float[] pushed = new float[2]; float heapLoad = 0f;
+            for (int run = 0; run < 2; run++)
+            {
+                RealPull.On = run == 0;
+                Vector3 at = G(new Vector3(40f, 0f, -150f + run * 14f));
+                // (a long windrow of loose dirt ahead of it: the blade gathers more and more)
+                for (int k = 0; k < 10; k++) site.Deposit(G(at + Vector3.right * (4f + k * 1.2f)) + Vector3.up * 0.2f, MaterialLoad.Mix(2.2f, 0f, 0f, 0f, 0f), 1.6f);
+                site.SettleNow();
+                float d = 0f, l = 0f; RealPull.Step ps = default;
+                yield return Drive(dzPf, at, Quaternion.Euler(0f, 90f, 0f), 8f, 0f, (m, dist, ld) => { d = dist; l = ld; ps = m.Pull; });
+                pushed[run] = d; if (run == 0) heapLoad = l;
+                log.AppendLine($"INFO  pull: 22 t dozer pushing a windrow, blade down ({how[run]}): {d:0.0} m in 8 s, blade load up to {l / 1000f:0} kN (pull limit {ps.cap / 1000f:0} kN, grip {ps.mu:0.00})");
+            }
+            Check(heapLoad > 20000f, $"the heap on the blade holds the dozer back with a real force ({heapLoad / 1000f:0} kN)");
+            Check(pushed[0] < went[0] * 0.8f, $"pushing a heap it goes slower than driving free ({pushed[0]:0.0} m against {went[0]:0.0} m)");
+
+            // ---- steep ramps (concrete): 14° it climbs; 32° (steeper than steel tracks grip on concrete) it can't now
+            var pad = TestPad(new Vector3(-200f, 300f, -400f), "Pull pad");
+            float[,] climbed = new float[2, 2];
+            float[] slopes = { 14f, 32f };
+            for (int si = 0; si < 2; si++)
+                for (int run = 0; run < 2; run++)
+                {
+                    RealPull.On = run == 0;
+                    Vector3 foot = new Vector3(-200f + si * 40f + run * 20f, 300f, -400f);
+                    var ramp = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    ramp.name = "Test Ramp";
+                    ramp.transform.localScale = new Vector3(8f, 0.5f, 30f);
+                    ramp.transform.rotation = Quaternion.Euler(-slopes[si], 0f, 0f);
+                    ramp.transform.position = foot + ramp.transform.forward * 15f + ramp.transform.up * -0.25f + Vector3.forward * 6f;
+                    Physics.SyncTransforms();
+                    float rose = 0f;
+                    yield return Drive(dzPf, foot, Quaternion.identity, 12f, 0.9f, (m, dist, l) => { rose = m.transform.position.y - 300f; });
+                    climbed[si, run] = rose;
+                    log.AppendLine($"INFO  pull: 22 t dozer up a {slopes[si]:0}° concrete ramp ({how[run]}): got {rose:0.0} m up in 12 s");
+                    Destroy(ramp);
+                }
+            Check(climbed[0, 0] > 3f, $"it drives up a 14° ramp ({climbed[0, 0]:0.0} m up)");
+            Check(climbed[1, 0] < climbed[1, 1] - 2f, $"a 32° concrete ramp is too steep for steel tracks to grip now ({climbed[1, 0]:0.0} m up, against {climbed[1, 1]:0.0} m the old way)");
+
+            // ---- a semi: loaded (60 t on the lowboy) pulls away slower than empty
+            var spf = Prefab0(dealer, "Semi Truck 55");
+            float[] at10 = new float[2];
+            RealPull.On = true;
+            for (int run = 0; run < 2 && spf != null; run++)
+            {
+                var s = Instantiate(spf, new Vector3(-150f + run * 30f, 300.5f, -420f), Quaternion.identity).GetComponent<SemiTruck>();
+                for (int i = 0; i < 50 * 3; i++) yield return new WaitForFixedUpdate();
+                var tw = s.Towing;
+                // (the trailer works out its own weight from what's on it: give it 60 t more of its own)
+                if (run == 1 && tw != null) { var fm = typeof(Trailer).GetField("emptyMass", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); if (fm != null) fm.SetValue(tw, (float)fm.GetValue(tw) + 60000f); }
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                s.TestDrive(1f);
+                float t = 0f;
+                for (int i = 0; i < 50 * 25 && s.ForwardSpeed < 8f; i++) { yield return new WaitForFixedUpdate(); t += Time.fixedDeltaTime; }
+                at10[run] = t;
+                log.AppendLine($"INFO  pull: 55 t semi {(run == 0 ? "empty" : "with 60 t on the lowboy")} (lowboy {(tw != null ? tw.Body.mass / 1000f : 0f):0} t): 0 to 8 m/s in {t:0.0} s (pull limit {s.Pull.cap / 1000f:0} kN, {s.DrivePower / 1000f:0} kW)");
+                s.TestDrive(0f);
+                if (tw != null) Destroy(tw.gameObject);
+                Destroy(s.gameObject);
+                yield return null;
+            }
+            Check(at10[1] > at10[0] * 1.4f, $"a loaded semi pulls away slower than an empty one ({at10[1]:0.0} s against {at10[0]:0.0} s to 8 m/s)");
+
+            // ---- a pickup's tyres in loose fill (a 25 cm spread of it): less grip, more drag, still drives through
+            float[] pkWent = new float[2]; float minGrip = 1f, maxDrag = 0f;
+            for (int run = 0; run < 2; run++)
+            {
+                RealPull.On = run == 0;
+                var pf = Prefab0(dealer, "GMT400");
+                Vector3 at = G(new Vector3(30f, 0f, -95f + run * 12f));
+                for (int k = 0; k < 14; k++) site.Deposit(G(at + Vector3.right * (k * 1.5f)) + Vector3.up * 0.05f, MaterialLoad.Mix(0.9f, 0f, 0f, 0f, 0f), 1.8f);
+                site.SettleNow();
+                float fill = site.SurfaceY(at + Vector3.right * 8f) - site.OriginalY(at + Vector3.right * 8f);
+                var pk = Instantiate(pf, G(at) + Vector3.up * 1.2f, Quaternion.Euler(0f, 90f, 0f)).GetComponent<DumpPickup>();
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                pk.TestDrive(0.6f);
+                Vector3 p0 = pk.transform.position;
+                for (int i = 0; i < 50 * 4; i++) { yield return new WaitForFixedUpdate(); if (run == 0) { minGrip = Mathf.Min(minGrip, pk.TyreGrip(2)); maxDrag = Mathf.Max(maxDrag, pk.GroundDrag); } }
+                pk.TestDrive(0f);
+                pkWent[run] = Vector3.Distance(p0, pk.transform.position);
+                log.AppendLine($"INFO  pull: pickup through {fill * 100f:0} cm of loose fill ({how[run]}): went {pkWent[run]:0.0} m in 4 s{(run == 0 ? $", tyre grip down to {minGrip:0.00} of a road's, ground drag up to {maxDrag:0} N" : "")}");
+                Destroy(pk.gameObject);
+                yield return null;
+            }
+            Check(minGrip < 0.8f && maxDrag > 100f, $"in loose fill the tyres grip less and the dirt drags on them (grip {minGrip:0.00}, drag {maxDrag:0} N)");
+            Check(pkWent[0] > 4f && pkWent[0] < pkWent[1] * 1.02f, $"and it still drives through, a bit slower ({pkWent[0]:0.0} m against {pkWent[1]:0.0} m the old way)");
+            RealPull.On = true;
+            Destroy(pad);
         }
 
         /// <summary>

@@ -1,0 +1,74 @@
+using FPSBase.Mining;
+using UnityEngine;
+
+namespace FPSBase.Vehicles
+{
+    /// <summary>
+    /// Real pulling force for the machines that drive by setting their speed (tracked machines, wheel loaders, the
+    /// grader and the semis). A machine can only push as hard as its engine and the ground let it:
+    ///  - the engine: pull = power / speed, so a crawler has huge pull at a crawl and much less flat out;
+    ///  - the ground: pull is at most grip x weight (firm dry earth grips tracks far better than loose fill or sand);
+    ///  - rolling drag: a few percent of the weight on firm ground, much more ploughing through loose dirt;
+    ///  - whatever holds it back (a full blade, a cut, a heavy trailer on the hitch, a hill) uses up that pull.
+    /// So a full blade slows a dozer down, a steep loose bank stops it, and a heavy lowboy makes a semi crawl uphill.
+    /// The figures are the usual earthmoving handbook ones (traction coefficients and rolling resistance by ground).
+    /// </summary>
+    public static class RealPull
+    {
+        /// <summary>Tests: off = the old way (the machine simply goes the speed it's asked to).</summary>
+        public static bool On = true;
+
+        /// <summary>Engine power at the tracks or wheels (W) a machine has if it doesn't say: from its weight and kind.</summary>
+        public static float DefaultPower(VehicleBase v, float mass)
+        {
+            float perKg = v is SemiTruck ? 18f : v is MiniExcavator ? 5.5f : v is MotorGrader ? 7f : v is FrontLoader ? 8f : 7f;
+            return Mathf.Clamp(mass * perKg, 20000f, 900000f);
+        }
+
+        /// <summary>Grip (traction coefficient) and rolling drag where a machine stands, for tracks or rubber tyres.</summary>
+        public static void Ground(Vector3 at, Collider under, bool tracks, out float mu, out float rolling)
+        {
+            var site = DigSite.At(at);
+            if (site != null && site.Contains(at) && (under == null || DigSite.IsSiteCollider(under))) { site.GripAt(at, tracks, out mu, out rolling); return; }
+            if (under is TerrainCollider) { mu = tracks ? 0.85f : 0.6f; rolling = tracks ? 0.04f : 0.035f; return; }
+            // concrete, a road, a deck, a building's slab: tyres grip it well, steel tracks don't
+            mu = tracks ? 0.5f : 0.85f; rolling = tracks ? 0.03f : 0.015f;
+        }
+
+        /// <summary>The result of one step (for the tests and the readouts).</summary>
+        public struct Step { public float pull, cap, mu, rolling, resist; public bool limited; }
+
+        /// <summary>
+        /// The velocity the machine actually gets this step, given the one its drive wants (`want`, from the tracks'
+        /// grip as before): sideways it's held as before, along the way it's going the change is limited to what the
+        /// engine and ground can push, after rolling drag and `resist` (N, a blade's load and so on) have had their share.
+        /// </summary>
+        public static Vector3 Limit(Rigidbody rb, VehicleBase machine, Vector3 v, Vector3 want, Vector3 fwd, Vector3 n, float power, bool tracks,
+                                    float extraWeight, float resist, Collider under, float grip, out Step s, float holding = 0f)
+        {
+            s = default;
+            float dt = Time.fixedDeltaTime, m = Mathf.Max(1f, rb.mass), g = -Physics.gravity.y;
+            Ground(rb.worldCenterOfMass, under, tracks, out s.mu, out s.rolling);
+            // what's pressing it onto the ground (and, for a semi, the trailer's weight on the fifth wheel)
+            float N = (m * g * Mathf.Max(0.2f, n.y) + extraWeight) * Mathf.Clamp01(grip);
+            float vl = Vector3.Dot(v, fwd);
+            // the drag first: rolling (it's always there) and whatever holds it back, never more than stops it
+            s.resist = resist;
+            float drag = (s.rolling * N + Mathf.Max(0f, resist)) * dt / m;
+            float vl2 = Mathf.MoveTowards(vl, 0f, drag);
+            float wantL = Vector3.Dot(want, fwd);
+            Vector3 lat = (want - v) - fwd * Vector3.Dot(want - v, fwd);
+            float dl = wantL - vl2;
+            // pushing on (or setting off): the engine and the grip; holding back or stopping: just the grip (brakes)
+            bool driving = Mathf.Abs(vl2) < 0.05f || dl * vl2 > 0f;
+            // (what's already holding it on a slope comes out of the same grip)
+            float traction = Mathf.Max(0f, s.mu * N - holding);
+            s.cap = driving ? Mathf.Min(traction, power * 0.85f / Mathf.Max(Mathf.Abs(vl2), 0.4f)) : traction;
+            float maxDv = s.cap * dt / m;
+            float applied = Mathf.Clamp(dl, -maxDv, maxDv);
+            s.limited = Mathf.Abs(applied) < Mathf.Abs(dl) - 1e-4f;
+            s.pull = applied * m / dt + (vl - vl2) * m / dt * Mathf.Sign(vl); // (what it's pushing with, drag included)
+            return v + lat + fwd * (vl2 - vl + applied);
+        }
+    }
+}

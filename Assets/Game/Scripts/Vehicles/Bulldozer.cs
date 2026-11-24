@@ -169,7 +169,7 @@ namespace FPSBase.Vehicles
             if (!Occupied && !NetRemote)
             {
                 if (Mathf.Abs(ForwardSpeed) > 0.05f) Work(ForwardSpeed, Time.fixedDeltaTime);
-                else { speedFactor = 1f; heapVolume = 0f; heapTimer = 0f; }
+                else { speedFactor = 1f; heapVolume = 0f; heapTimer = 0f; resistForce = 0f; }
             }
             base.FixedUpdate();
         }
@@ -202,6 +202,12 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>One step of blade (and ripper) work at forward speed `v` (m/s). Public so the automated test can drive it.</summary>
+        /// <summary>Energy it takes the blade to break a cubic metre of unbroken ground (J).</summary>
+        public const float BladeCutEnergy = 100000f;
+        float cutLoad;
+        /// <summary>What the blade's heap and cut are holding the dozer back with (N).</summary>
+        public float BladeLoad => resistForce;
+
         public void Work(float v, float dt)
         {
             var site = DigSite.At(transform.position);
@@ -271,9 +277,24 @@ namespace FPSBase.Vehicles
                 heapMix = site.LooseLoad(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f);
             }
             // a big heap slows the machine down, and so does cutting unbroken ground
-            speedFactor = Mathf.Lerp(1f, 0.35f, Mathf.Clamp01(heapVolume / (heapCapacity * 1.4f)));
             float hardRate = hard / Mathf.Max(dt, 1e-4f);
-            speedFactor *= Mathf.Lerp(1f, 0.6f, Mathf.Clamp01(hardRate / (bladeWidth * 0.5f)));
+            if (RealPull.On)
+            {
+                // as real forces the drive has to beat: the heap shoved along the ground (its weight times the
+                // dirt's friction on dirt, and more for the dirt rolling up and over the face), and the cut (the
+                // energy it takes to break a cubic metre of ground, times how much is cut per metre driven)
+                speedFactor = 1f;
+                float heapKg = heapVolume * 1700f;
+                cutLoad = Mathf.Lerp(cutLoad, BladeCutEnergy * hardRate / Mathf.Max(Mathf.Abs(v), 0.3f), 1f - Mathf.Exp(-dt * 8f));
+                // (only going forward into it: backing away, the heap's left behind)
+                resistForce = v > 0.02f ? heapKg * 9.81f * 1.3f + cutLoad : 0f;
+            }
+            else
+            {
+                speedFactor = Mathf.Lerp(1f, 0.35f, Mathf.Clamp01(heapVolume / (heapCapacity * 1.4f)));
+                speedFactor *= Mathf.Lerp(1f, 0.6f, Mathf.Clamp01(hardRate / (bladeWidth * 0.5f)));
+                resistForce = 0f;
+            }
 
             // ripper: shanks below the ground break the native ground into loose dirt as you drive
             float broken = 0f;

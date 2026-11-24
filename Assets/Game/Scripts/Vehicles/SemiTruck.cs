@@ -64,8 +64,13 @@ namespace FPSBase.Vehicles
             // the faster it goes, the wider it turns (a loaded rig even more)
             float v = Mathf.Abs(ForwardSpeed);
             turnSpeed = baseTurn * Mathf.Lerp(1f, 0.35f, Mathf.Clamp01(v / Mathf.Max(1f, driveSpeed))) * Mathf.Lerp(1f, 0.75f, LoadFraction);
-            speedFactor = Mathf.Lerp(1f, 0.5f, LoadFraction);
+            // (with real pull the trailer's weight holds it back by itself, through the hitch)
+            speedFactor = RealPull.On ? 1f : Mathf.Lerp(1f, 0.5f, LoadFraction);
         }
+
+        protected override bool OnTyres => true;
+        // (a third of the lowboy and its load rides on the fifth wheel: weight on the drive axles, so grip)
+        protected override float ExtraDriveWeight { get { var t = Towing; return t != null && t.Body != null ? t.Body.mass * 9.81f * 0.33f : 0f; } }
 
         /// <summary>How heavy the load on the lowboy is, 0..1 of its rating (overloaded counts as 1).</summary>
         public float LoadFraction

@@ -502,13 +502,14 @@ namespace FPSBase.Vehicles
                 sideGrip = new float[wheels.Length];
                 for (int i = 0; i < wheels.Length; i++) sideGrip[i] = wheels[i] != null ? wheels[i].sidewaysFriction.stiffness : 1f;
             }
+            GroundGrip();
             // (the rears a little too, or the bitier front swings the tail round at speed)
             for (int i = 0; i < wheels.Length; i++)
             {
                 if (wheels[i] == null) continue;
                 var sf = wheels[i].sidewaysFriction;
                 float g = Mathf.Clamp01(kmh / 60f);
-                float want = sideGrip[i] * (FirmSteering ? (i < 2 ? Mathf.Lerp(1.1f, 1.35f, g) : Mathf.Lerp(1f, 1.3f, g)) : 1f);
+                float want = sideGrip[i] * (FirmSteering ? (i < 2 ? Mathf.Lerp(1.1f, 1.35f, g) : Mathf.Lerp(1f, 1.3f, g)) : 1f) * TyreGrip(i);
                 if (Mathf.Abs(sf.stiffness - want) > 0.01f) { sf.stiffness = want; wheels[i].sidewaysFriction = sf; }
             }
             // S while rolling forward brakes. W while rolling back just drives forward (the engine fights the roll):
@@ -561,6 +562,61 @@ namespace FPSBase.Vehicles
         }
 
         float[] axleOut = new float[4];
+
+        // ------------------------------------------------------------------ the ground under each tyre
+
+        float[] fwdGrip0, tyreGrip, tyreRoll;
+        /// <summary>How well tyre `i` grips where it is now, against firm ground or a road (1), and its rolling drag (for the test).</summary>
+        public float TyreGrip(int i) => RealPull.On && tyreGrip != null && i < tyreGrip.Length ? tyreGrip[i] : 1f;
+        public float TyreRolling(int i) => tyreRoll != null && i < tyreRoll.Length ? tyreRoll[i] : 0f;
+        /// <summary>Tests: the extra drag of the ground on the tyres last step (N).</summary>
+        public float GroundDrag { get; private set; }
+
+        /// <summary>
+        /// Each tyre grips as well as the ground under it lets it (a road or firm dry earth well, loose fill less,
+        /// dry sand least), and ploughing through loose dirt drags on it. Driving it in packs it, and that grips again.
+        /// </summary>
+        void GroundGrip()
+        {
+            if (wheels == null) return;
+            if (fwdGrip0 == null || fwdGrip0.Length != wheels.Length)
+            {
+                fwdGrip0 = new float[wheels.Length]; tyreGrip = new float[wheels.Length]; tyreRoll = new float[wheels.Length];
+                for (int i = 0; i < wheels.Length; i++) { fwdGrip0[i] = wheels[i] != null ? wheels[i].forwardFriction.stiffness : 1f; tyreGrip[i] = 1f; }
+            }
+            GroundDrag = 0f;
+            Vector3 vel = rb.linearVelocity;
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var w = wheels[i];
+                if (w == null) continue;
+                float grip = 1f, roll = 0f;
+                if (RealPull.On && w.GetGroundHit(out WheelHit hit))
+                {
+                    RealPull.Ground(hit.point, hit.collider, false, out float mu, out float rolling);
+                    // (the tyres were set up for a road: grip there is 1. Never so slick it can't be driven out)
+                    grip = Mathf.Clamp(mu / 0.85f, 0.5f, 1.05f);
+                    roll = rolling;
+                    // the extra drag over a road's (the WheelCollider has none of its own), against the way it's rolling
+                    Vector3 pv = rb.GetPointVelocity(hit.point);
+                    Vector3 along = Vector3.ProjectOnPlane(pv, hit.normal);
+                    float sp = along.magnitude;
+                    float extra = Mathf.Max(0f, rolling - 0.015f) * Mathf.Max(0f, hit.force);
+                    if (sp > 0.2f && extra > 0f)
+                    {
+                        float f = Mathf.Min(extra, rb.mass * sp / Time.fixedDeltaTime * 0.25f / wheels.Length);
+                        // (this runs every frame, not every physics step: as an impulse for this frame's time, so it's
+                        // the same drag at any frame rate)
+                        rb.AddForceAtPosition(-along / sp * f * Mathf.Min(Time.deltaTime, 0.1f), hit.point, ForceMode.Impulse);
+                        GroundDrag += f;
+                    }
+                }
+                tyreGrip[i] = grip; tyreRoll[i] = roll;
+                var ff = w.forwardFriction;
+                float wantF = fwdGrip0[i] * grip;
+                if (Mathf.Abs(ff.stiffness - wantF) > 0.01f) { ff.stiffness = wantF; w.forwardFriction = ff; }
+            }
+        }
 
         /// <summary>A front wheel on the articulated front frame: swung about the hitch by the frame's angle, facing the frame's way.</summary>
         void Articulate(ref Vector3 p, ref Quaternion q, Quaternion steered)

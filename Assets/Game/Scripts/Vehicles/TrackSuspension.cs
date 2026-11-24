@@ -209,6 +209,15 @@ namespace FPSBase.Vehicles
             lastSet = set; hasLast = true;
             return set + n * Vector3.Dot(v, n);
         }
+        /// <summary>The velocity really given the body this step (when something limited what TrackVelocity asked for).</summary>
+        public void Commit(Vector3 v, Vector3 n) { lastSet = Vector3.ProjectOnPlane(v, n); hasLast = true; }
+        /// <summary>The ground's grip, from the last drive step (caps how steep a slope it's held on).</summary>
+        public float HoldMu = 0.9f;
+        /// <summary>The force holding it on the slope this step (N): taken out of what the tracks have left to drive with.</summary>
+        public float HoldForce { get; private set; }
+        /// <summary>A collider the contacts are standing on (for the ground's grip), null if not known.</summary>
+        public Collider LastGround { get; private set; }
+
         /// <summary>Off the ground (or not driving the body): forget the last step.</summary>
         public void ResetTrack() => hasLast = false;
 
@@ -269,14 +278,18 @@ namespace FPSBase.Vehicles
         /// </summary>
         void Hold()
         {
+            HoldForce = 0f;
             if (Touching == 0 || holdFriction <= 0f) return;
             Vector3 g = Physics.gravity * gravityScale;
             Vector3 n = GroundNormal;
             Vector3 along = Vector3.ProjectOnPlane(g, n);
             float a = along.magnitude;
             if (a < 1e-3f) return;
-            float hold = Mathf.Min(1f, holdFriction * Mathf.Abs(Vector3.Dot(g, n)) / a) * Grip;
+            // (with real pull, holding it on the slope is the tracks' grip too: no more than the ground gives)
+            float hf = RealPull.On ? Mathf.Min(holdFriction, HoldMu) : holdFriction;
+            float hold = Mathf.Min(1f, hf * Mathf.Abs(Vector3.Dot(g, n)) / a) * Grip;
             rb.AddForce(-along * hold, ForceMode.Acceleration);
+            HoldForce = hold * a * rb.mass;
         }
 
         bool Cast(Vector3 origin, Vector3 dir, float len, out RaycastHit best)
@@ -292,6 +305,7 @@ namespace FPSBase.Vehicles
                 if (ignore != null && ignore(h.collider)) continue;
                 if (h.distance < bd) { bd = h.distance; best = h; }
             }
+            if (bd < float.MaxValue) LastGround = best.collider;
             return bd < float.MaxValue;
         }
 

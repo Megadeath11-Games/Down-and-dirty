@@ -32,6 +32,8 @@ namespace FPSBase.Vehicles
 
         [Header("Tracks")]
         public float driveSpeed = 1.6f;   // m/s (mini excavators are slow)
+        /// <summary>The last step's pull (see RealPull).</summary>
+        public RealPull.Step Pull { get; private set; }
         public float turnSpeed = 35f;     // deg/s
 
         [Header("Bucket")]
@@ -630,7 +632,15 @@ namespace FPSBase.Vehicles
             Vector3 fwd = Vector3.ProjectOnPlane(transform.forward, n).normalized;
             Vector3 v = rb.linearVelocity;
             float grip = suspension.Grip;
-            rb.linearVelocity = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * trackInput * driveSpeed, n, grip) : Vector3.Lerp(v, fwd * trackInput * driveSpeed + n * Vector3.Dot(v, n), grip);
+            Vector3 want = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * trackInput * driveSpeed, n, grip) : Vector3.Lerp(v, fwd * trackInput * driveSpeed + n * Vector3.Dot(v, n), grip);
+            if (RealPull.On)
+            {
+                want = RealPull.Limit(rb, this, v, want, fwd, n, RealPull.DefaultPower(this, rb.mass), true, 0f, 0f, suspension.LastGround, grip, out var ps, suspension.HoldForce);
+                Pull = ps;
+                suspension.HoldMu = ps.mu;
+                suspension.Commit(want, n);
+            }
+            rb.linearVelocity = want;
             if (Mathf.Abs(turnInput) > 0.01f)
                 rb.MoveRotation(rb.rotation * Quaternion.Euler(0f, turnInput * turnSpeed * Time.fixedDeltaTime, 0f));
             rb.angularVelocity = new Vector3(rb.angularVelocity.x, 0f, rb.angularVelocity.z);

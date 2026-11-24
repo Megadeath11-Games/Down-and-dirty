@@ -376,6 +376,33 @@ namespace FPSBase.Mining
             Touch(x, z);
         }
 
+        /// <summary>
+        /// Grip and rolling drag on this ground at a point, for steel/rubber tracks or rubber tyres. Firm dry earth
+        /// grips tracks ~0.9 and tyres ~0.55; loose earth ~0.6 / 0.45; loose dry sand only ~0.3 / 0.35. Rolling drag is a
+        /// few percent on firm ground and climbs with how deep the loose dirt is (the machine ploughs through it).
+        /// Packing the loose dirt (driving over it) brings it back toward firm.
+        /// </summary>
+        public void GripAt(Vector3 world, bool tracks, out float mu, out float rolling)
+        {
+            Vector3 p = world - origin;
+            int x = Mathf.Clamp(Mathf.RoundToInt(p.x / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt(p.z / cell), 0, res - 1);
+            float wx = origin.x + x * cell, wz = origin.z + z * cell;
+            var kind = LayerAt(wx, wz, Mathf.Max(0.05f, orig[z, x] - native[z, x] + 0.05f)).kind;
+            float firmMu = tracks ? (kind == SoilKind.Sand ? 0.5f : kind == SoilKind.Gravel || kind == SoilKind.PayGravel ? 0.75f : 0.9f)
+                                  : (kind == SoilKind.Sand ? 0.4f : kind == SoilKind.Gravel || kind == SoilKind.PayGravel ? 0.5f : 0.55f);
+            float firmRoll = kind == SoilKind.Sand ? 0.06f : 0.03f;
+            float l = loose[z, x];
+            if (l < 0.03f) { mu = firmMu; rolling = firmRoll; return; }
+            float lv = Mathf.Max(1e-5f, l * cellArea);
+            float sand = Mathf.Clamp01(looseSand[z, x] / lv), gravel = Mathf.Clamp01(looseGravel[z, x] / lv), clay = Mathf.Clamp01(looseClay[z, x] / lv);
+            float looseMu = tracks ? 0.6f - sand * 0.3f + gravel * 0.05f + clay * 0.05f : 0.45f - sand * 0.1f;
+            // (deep fill: the tracks or tyres sink in and plough it)
+            float looseRoll = 0.04f + Mathf.Min(l, 0.6f) * (tracks ? 0.12f : 0.2f) + sand * 0.03f;
+            float pk = Mathf.Clamp01(packed[z, x]);
+            mu = Mathf.Lerp(looseMu, firmMu, pk);
+            rolling = Mathf.Lerp(looseRoll, firmRoll, pk);
+        }
+
         /// <summary>How packed the loose dirt at a point is (0..1).</summary>
         public float PackedAt(Vector3 world)
         {

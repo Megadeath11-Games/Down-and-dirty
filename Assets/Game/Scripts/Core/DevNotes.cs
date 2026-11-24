@@ -13,6 +13,19 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 57  ·  Nov 23, 2026", title = "Real pull and grip",
+                body =
+                "• The machines that drive on tracks or big tyres (dozers, excavators, the loader, the grader and the semis) now push only as hard as their engine and the ground let them. Lots of pull at a crawl, less flat out, and never more than the ground grips.
+" +
+                "• A full blade is a real weight to shove: a dozer pushing a big heap slows right down instead of going a set fraction slower, and cutting hard ground takes pull too.
+" +
+                "• Ground matters: firm dry earth grips tracks best, gravel and sand less, loose fill less again, and steel tracks on concrete least. A slope that's too steep for the ground stops a dozer now (it used to drive straight up anything).
+" +
+                "• A semi with a heavy load on the lowboy pulls away a lot slower than an empty one.
+" +
+                "• Truck tyres grip less and drag more in loose fill and sand; packed-down ground grips again.
+" +
+                "• Figures are the usual earthmoving handbook ones for traction and rolling resistance." },
             new Post { date = "Update 56  ·  Nov 23, 2026", title = "Standing on a ledge, a lighter map, and a lag log",
                 body =
                 "• A truck with a tyre half over a ledge now really stands on the half that's still on it: the wheel grips and holds there, and the tyre is drawn sitting on the edge instead of hanging down past it. Driving slowly along the edge of the wash plant deck, a haul truck stays up.\n" +
@@ -452,6 +465,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Push a big heap with a dozer, blade down: it slows right down as the heap grows, then picks up when you drop it",
+            "Drive a dozer at a steep bank or ramp: one it could climb before may now be too steep, and loose ground grips less than firm",
+            "Pull away in a semi with a heavy machine on the lowboy, then empty: loaded is much slower to get going",
+            "Drive a pickup through loose fill: it still gets through, a little slower than on firm ground",
+            "Drive the excavator, loader and grader around as usual: top speed on firm ground feels the same as before",
             "Drive a haul truck slowly along the edge of the wash plant deck with a tyre half over: it stays up, and the tyre sits on the edge",
             "Play a laggy save (like TJ) for a few minutes: the game feels a bit smoother, and Player.log has [Lag] lines",
             "Back a haul truck onto the wash plant deck with one side's tyres half over the edge: it stays up",

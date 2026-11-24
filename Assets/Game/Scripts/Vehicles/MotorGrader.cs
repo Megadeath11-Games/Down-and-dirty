@@ -14,6 +14,7 @@ namespace FPSBase.Vehicles
     /// </summary>
     public class MotorGrader : EarthmoverBase
     {
+        protected override bool OnTyres => true;
         [Header("Frames & wheels")]
         public Transform frontFrame, rearFrame;   // swing about the articulation hinge
         public Transform[] steerPivots, leanPivots;

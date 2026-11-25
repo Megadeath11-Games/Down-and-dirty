@@ -164,6 +164,7 @@ namespace FPSBase.Vehicles
 
         // ---- the bucket's steel: points all over its shell, so it cuts the ground in its own shape
         Vector3[] shellLocal, shellW, shellPrev, shellVel;
+        Vector3[] sweepW, sweepV; float[] sweepL; bool[] sweepS; // (the shell plus the teeth's path since the last frame)
         float[] shellLim; bool[] shellScoop, shellTooth;
         bool shellHasPrev;
         Vector3 shellMid;
@@ -375,7 +376,31 @@ namespace FPSBase.Vehicles
             site.GroundNameAt(bucketTip.position, out float ease);
             if (ease <= 0f) ease = 1f;
             float budget = digRate * 2.5f * ease * dt;
-            float cut = site.CarveBelow(shellW, shellLim, shellScoop, shellVel, n, budget, out var sc, out var pu, out var sAt, out var pAt);
+            // teeth that moved more than about a square since the last frame (a big bucket, or a slow frame) cut the
+            // squares they passed through on the way as well, not just where they are now: else a stump of ground is
+            // left standing in the middle of a bite
+            Vector3[] cW = shellW, cV = shellVel; float[] cL = shellLim; bool[] cS = shellScoop; int cn = n;
+            float sweepStep = site.Cell * 0.7f;
+            for (int i = 0; i < n; i++)
+            {
+                if (!shellTooth[i] || shellLim[i] < 0f) continue;
+                Vector3 d = shellVel[i] * dt;
+                int extra = Mathf.Min(8, Mathf.FloorToInt(d.magnitude / sweepStep));
+                if (extra <= 0) continue;
+                if (cW == shellW)
+                {
+                    if (sweepW == null || sweepW.Length < n + 64) { int cap = n * 2 + 64; sweepW = new Vector3[cap]; sweepV = new Vector3[cap]; sweepL = new float[cap]; sweepS = new bool[cap]; }
+                    System.Array.Copy(shellW, sweepW, n); System.Array.Copy(shellVel, sweepV, n);
+                    System.Array.Copy(shellLim, sweepL, n); System.Array.Copy(shellScoop, sweepS, n);
+                    cW = sweepW; cV = sweepV; cL = sweepL; cS = sweepS;
+                }
+                for (int j = 1; j <= extra && cn < cW.Length; j++)
+                {
+                    cW[cn] = shellW[i] - d * (j / (extra + 1f)); cV[cn] = shellVel[i]; cL[cn] = shellLim[i]; cS[cn] = shellScoop[i];
+                    cn++;
+                }
+            }
+            float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut <= 0f) return;
             if (!sc.IsEmpty)

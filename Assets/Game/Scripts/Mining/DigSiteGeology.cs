@@ -147,6 +147,25 @@ namespace FPSBase.Mining
         /// `scooped` = what went into the bucket; `pushed` = what the steel shoved, which lands just ahead of it
         /// (`pushDir`). Gold nuggets go with the dirt. Returns the volume cut.
         /// </summary>
+        /// <summary>The lowest cutting steel one or two squares from carve square <paramref name="k"/> one way (at
+        /// <paramref name="pos"/> along a row of <paramref name="len"/>, <paramref name="step"/> apart in the buffer), or
+        /// no lower than the sky if there is none.</summary>
+        float LowCut(int k, int pos, int dir, int step, int len, float[] limit, out int at)
+        {
+            float best = float.MaxValue; at = k;
+            int sgn = dir > 0 ? 1 : -1;
+            for (int d = 1; d <= 2; d++)
+            {
+                int p = pos + sgn * d;
+                if (p < 0 || p >= len) break;
+                int j = k + dir * d;
+                int who = carveWho[j];
+                if (who < 0 || limit[who] <= 0f) continue;
+                if (carveBuf[j] < best) { best = carveBuf[j]; at = j; }
+            }
+            return best;
+        }
+
         public float CarveBelow(Vector3[] pts, float[] limit, bool[] scoop, Vector3[] vel, int n, float nativeBudget,
             out MaterialLoad scooped, out MaterialLoad pushed, out Vector3 scoopAt, out Vector3 pushAt)
         {
@@ -202,6 +221,23 @@ namespace FPSBase.Mining
                         carveBuf[k] = hiA ? carveBuf[a] : carveBuf[b];
                         carveWho[k] = hiA ? carveWho[a] : carveWho[b];
                     }
+            // the dirt between two teeth: a square whose steel is higher than cutting steel close by on both sides of it
+            // (two squares at most, across or along) breaks out with them, down to the higher of the two, so no thin
+            // stump is left standing between the teeth where they bit in
+            for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                {
+                    int k = z * w + x;
+                    if (carveWho[k] < 0) continue;
+                    int wa, wb, wc, wd;
+                    float across = Mathf.Max(LowCut(k, x, -1, 1, w, limit, out wa), LowCut(k, x, 1, 1, w, limit, out wb));
+                    float along = Mathf.Max(LowCut(k, z, -w, w, h, limit, out wc), LowCut(k, z, w, w, h, limit, out wd));
+                    float to = Mathf.Min(across, along);
+                    if (to >= carveBuf[k]) continue;
+                    carveBuf[k] = to;
+                    carveWho[k] = to == across ? (carveBuf[wa] >= carveBuf[wb] ? carveWho[wa] : carveWho[wb])
+                                               : (carveBuf[wc] >= carveBuf[wd] ? carveWho[wc] : carveWho[wd]);
+                }
             Vector3 sAt = Vector3.zero, pAt = Vector3.zero, pDir = Vector3.zero;
             float sW = 0f, pW = 0f, total = 0f;
             for (int z = 0; z < h; z++)

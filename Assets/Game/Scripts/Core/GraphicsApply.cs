@@ -21,6 +21,7 @@ namespace FPSBase.Core
             QualitySettings.vSyncCount = GameSettings.VSync ? 1 : 0;
             Application.targetFrameRate = GameSettings.FpsLimit > 0 ? GameSettings.FpsLimit : -1;
             AudioListener.volume = GameSettings.MasterVolume;
+            Resolution();
             PostFx();
             Cameras();
             foreach (var site in FPSBase.Mining.DigSite.All) if (site != null) site.grassDrawDistance = GameSettings.GrassDistance;
@@ -59,7 +60,81 @@ namespace FPSBase.Core
             mb.intensity.value = GameSettings.MotionBlur ? 0.4f : 0f;
             if (!p.TryGet(out HDShadowSettings sh)) sh = p.Add<HDShadowSettings>();
             sh.maxShadowDistance.overrideState = true;
-            sh.maxShadowDistance.value = GameSettings.ShadowDistance;
+            sh.maxShadowDistance.value = Mathf.Min(GameSettings.ShadowDistance, Tier.shadowCap);
+            // clouds and fog light shafts are the dearest things HDRP draws: off on the lowest levels
+            if (!p.TryGet(out VolumetricClouds vc)) vc = p.Add<VolumetricClouds>();
+            vc.enable.overrideState = !Tier.clouds; vc.enable.value = false;
+            if (!p.TryGet(out Fog fog)) fog = p.Add<Fog>();
+            fog.enableVolumetricFog.overrideState = !Tier.volumetrics; fog.enableVolumetricFog.value = false;
+            // the sun's shadow map: sharper (and dearer) the higher the level
+            foreach (var l in Object.FindObjectsByType<HDAdditionalLightData>(FindObjectsSortMode.None))
+            {
+                var lt = l.GetComponent<Light>();
+                if (lt == null || lt.type != LightType.Directional) continue;
+                l.SetShadowResolutionOverride(true);
+                l.SetShadowResolution(Tier.sunShadow);
+            }
+        }
+
+        /// <summary>What each quality level (Very Low .. Ultra) really changes on the graphics card. They all share
+        /// one HDRP settings file, so without this every level drew exactly the same.</summary>
+        struct QualityTier
+        {
+            public int renderPercent, sunShadow; public float shadowCap;
+            public bool ssao, contactShadows, volumetrics, clouds, subsurface;
+        }
+        static readonly QualityTier[] Tiers =
+        {
+            new QualityTier { renderPercent = 60,  sunShadow = 1024, shadowCap = 40f },                                                         // Very Low
+            new QualityTier { renderPercent = 70,  sunShadow = 1024, shadowCap = 60f },                                                         // Low
+            new QualityTier { renderPercent = 80,  sunShadow = 2048, shadowCap = 90f,  ssao = true },                                           // Medium
+            new QualityTier { renderPercent = 90,  sunShadow = 2048, shadowCap = 120f, ssao = true, volumetrics = true, subsurface = true },     // High
+            new QualityTier { renderPercent = 100, sunShadow = 4096, shadowCap = 150f, ssao = true, volumetrics = true, clouds = true, subsurface = true, contactShadows = true }, // Very High
+            new QualityTier { renderPercent = 100, sunShadow = 4096, shadowCap = 1e6f, ssao = true, volumetrics = true, clouds = true, subsurface = true, contactShadows = true }, // Ultra
+        };
+        static QualityTier Tier => Tiers[Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, Tiers.Length - 1)];
+
+        static bool scalerSet;
+        /// <summary>Lower levels draw the 3D world at fewer pixels and scale it up (the menus stay sharp).</summary>
+        static void Resolution()
+        {
+            if (scalerSet) return;
+            scalerSet = true;
+            DynamicResolutionHandler.SetDynamicResScaler(() => Tier.renderPercent, DynamicResScalePolicyType.ReturnsPercentage);
+        }
+
+        static readonly FrameSettingsField[] TierFields =
+        {
+            FrameSettingsField.SSAO, FrameSettingsField.ContactShadows, FrameSettingsField.Volumetrics,
+            FrameSettingsField.VolumetricClouds, FrameSettingsField.SubsurfaceScattering, FrameSettingsField.Transmission,
+        };
+        static bool TierWants(FrameSettingsField f)
+        {
+            var t = Tier;
+            return f switch
+            {
+                FrameSettingsField.SSAO => t.ssao,
+                FrameSettingsField.ContactShadows => t.contactShadows,
+                FrameSettingsField.Volumetrics => t.volumetrics,
+                FrameSettingsField.VolumetricClouds => t.clouds,
+                _ => t.subsurface,
+            };
+        }
+
+        /// <summary>Turn this level's dear effects off on a camera that draws the game (not the shop previews).</summary>
+        static void CameraTier(HDAdditionalCameraData hd)
+        {
+            hd.allowDynamicResolution = true;
+            bool any = false;
+            foreach (var f in TierFields) if (!TierWants(f)) any = true;
+            if (!any && !hd.customRenderingSettings) return;
+            hd.customRenderingSettings = true;
+            foreach (var f in TierFields)
+            {
+                bool off = !TierWants(f);
+                hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = off;
+                if (off) hd.renderingPathCustomFrameSettings.SetEnabled(f, false);
+            }
         }
 
         /// <summary>Anti-aliasing on every camera, field of view on vehicle cameras (the player's is set by PlayerLook).</summary>
@@ -74,7 +149,11 @@ namespace FPSBase.Core
             };
             foreach (var cam in Camera.allCameras)
             {
-                if (cam.TryGetComponent(out HDAdditionalCameraData hd) && hd.antialiasing != aa) hd.antialiasing = aa;
+                if (cam.TryGetComponent(out HDAdditionalCameraData hd))
+                {
+                    if (hd.antialiasing != aa) hd.antialiasing = aa;
+                    if (cam.targetTexture == null) CameraTier(hd);
+                }
                 if (cam.GetComponentInParent<FPSBase.Player.PlayerLook>() == null && cam.targetTexture == null) cam.fieldOfView = GameSettings.Fov;
             }
         }

@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 62  ·  Nov 24, 2026", title = "Graphics levels that really change, and clean bites",
+                body =
+                "• The graphics quality levels didn't really change anything: Very Low drew exactly the same as Ultra. Now each level does. Lower levels draw the world at fewer pixels (the menus stay sharp), with shorter and softer shadows, and they turn off the dearest effects (shaded corners, fog light shafts, clouds). On a laptop, try Medium or Low for a big jump in frame rate." + "\n" +
+                "• A big excavator bucket (the 50 t most of all) could leave thin stumps of ground standing between its teeth where it first bit in, up to a metre tall. The dirt between the teeth breaks out with them now, so a bite comes out clean." + "\n" +
+                "• On a slow frame a bucket's teeth could jump past ground in one step and not cut it. They cut everything they pass through now, however fast the game is running." },
             new Post { date = "Update 61  ·  Nov 24, 2026", title = "Even tailgate strip on a slow frame",
                 body =
                 "• A cracked tailgate pours in small clods however fast or slow the game is running. On a slow frame it used to drop fewer, bigger clods, which left gaps in the strip; now it drops more of the small ones, so the strip comes out just as even." },
@@ -484,6 +489,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Switch graphics quality from Ultra to Very Low: the picture gets softer and the frame rate goes up (shown in the corner or the lag log)",
+            "Dig a few bites with the Heavy Excavator 50 t and look at the hole: no thin stumps of ground left standing between where the teeth went in",
             "With the game running slow (lots going on), crack a full truck's tailgate a quarter open and drive: the gravel strip is still even, with no gaps",
             "Park an empty truck in the dig field and pour or push dirt all round it: it banks up against the tyres and the truck doesn't rise up on the pile",
             "Backfill dirt all round a parked truck until it's buried, then dig one side clear: it can drive out that way",

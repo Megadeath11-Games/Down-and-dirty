@@ -488,7 +488,7 @@ namespace FPSBase.Vehicles
             Vector3 at = tailgatePour.position, side = bedPivot != null ? bedPivot.right : transform.right;
             Vector3 from = pourTrail && (at - lastPourAt).sqrMagnitude < 4f ? lastPourAt : at;
             lastPourAt = at; pourTrail = true;
-            int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max((at - from).magnitude / 0.12f, pour.volume / 0.004f)), 1, 8);
+            int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max((at - from).magnitude / 0.12f, pour.volume / 0.00035f)), 1, 8); // (a third of a litre a clod at most: on a slow frame, more clods, not bigger ones)
             float r = clumps != null ? clumps.ClumpRadius : 0f;
             for (int k = 0; k < n; k++)
             {

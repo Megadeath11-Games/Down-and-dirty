@@ -13,6 +13,9 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 61  ·  Nov 24, 2026", title = "Even tailgate strip on a slow frame",
+                body =
+                "• A cracked tailgate pours in small clods however fast or slow the game is running. On a slow frame it used to drop fewer, bigger clods, which left gaps in the strip; now it drops more of the small ones, so the strip comes out just as even." },
             new Post { date = "Update 60  ·  Nov 24, 2026", title = "Parked trucks hold their ground, and fixes",
                 body =
                 "• A parked truck with nobody in it holds the ground under its wheels, like a concrete block does. Dirt piled or poured round it banks up against the tyres instead of creeping in under them and lifting the truck up on top of the pile. Backfill round a parked truck and it really gets buried; dig one side clear and it can drive out. When you drive off, the ground is just ground again." + "\n" +
@@ -481,6 +484,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "With the game running slow (lots going on), crack a full truck's tailgate a quarter open and drive: the gravel strip is still even, with no gaps",
             "Park an empty truck in the dig field and pour or push dirt all round it: it banks up against the tyres and the truck doesn't rise up on the pile",
             "Backfill dirt all round a parked truck until it's buried, then dig one side clear: it can drive out that way",
             "Buy a truck and have it delivered to the dig field: it can be driven straight away, it's never stuck as buried",

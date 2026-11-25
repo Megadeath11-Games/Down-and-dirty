@@ -422,6 +422,22 @@ namespace FPSBase.DebugTools
             var listed = SaveGame.List(SaveGame.Mode.SinglePlayer).Find(s => s.name == "smoke test world");
             Check(listed != null && SaveGame.List(SaveGame.Mode.Multiplayer).Find(s => s.name == "smoke test world") == null, "the save is listed under single player (not multiplayer)");
             if (listed == null) yield break;
+            {
+                // closing a hosted world (Alt+F4) can end the session before it saves: it still saves as multiplayer
+                string wasName = SaveGame.CurrentName; var wasMode = SaveGame.CurrentMode;
+                SaveGame.CurrentName = "smoke hosted world"; SaveGame.CurrentMode = SaveGame.Mode.Multiplayer;
+                var m = SaveGame.ModeFor("smoke hosted world", false);
+                string e2 = SaveGame.Save("smoke hosted world", m);
+                var mp = SaveGame.List(SaveGame.Mode.Multiplayer).Find(s => s.name == "smoke hosted world");
+                string e3 = SaveGame.Save("smoke hosted world", SaveGame.ModeFor("smoke hosted world", false)); // saved again over itself
+                var mp2 = SaveGame.List(SaveGame.Mode.Multiplayer).Find(s => s.name == "smoke hosted world");
+                bool bak = mp2 != null && File.Exists(mp2.path + ".bak");
+                Check(m == SaveGame.Mode.Multiplayer && e2 == null && e3 == null && mp != null && mp2 != null && bak,
+                    $"a hosted world saved after its session has closed (closing the game) stays in the Multiplayer list, and saving over it keeps the last one as a backup (mode {m}, listed {mp2 != null}, backup {bak})");
+                if (mp2 != null) SaveGame.Delete(mp2);
+                Check(mp2 == null || (!File.Exists(mp2.path) && !File.Exists(mp2.path + ".bak")), "deleting a world deletes its backup too");
+                SaveGame.CurrentName = wasName; SaveGame.CurrentMode = wasMode;
+            }
             log.AppendLine($"INFO  save file {new FileInfo(listed.path).Length / 1024f:0.0} KB");
 
             // change everything

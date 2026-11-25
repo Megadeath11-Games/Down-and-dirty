@@ -72,7 +72,7 @@ namespace FPSBase.Core
             if (autoSaveOff || menuOpen || loading) return "not playing";
             string name = AutoSaveName();
             if (name == null) return "in a friend's world";
-            var mode = FPSBase.Net.NetSession.InSession ? SaveGame.Mode.Multiplayer : SaveGame.Mode.SinglePlayer;
+            var mode = SaveGame.ModeFor(name, FPSBase.Net.NetSession.InSession);
             string err = SaveGame.Save(name, mode);
             if (err == null) { saveName = name; Debug.Log($"[Save] {why}: saved \"{name}\""); }
             else Debug.LogWarning($"[Save] {why}: couldn't save: {err}");
@@ -91,7 +91,13 @@ namespace FPSBase.Core
         }
 
         /// <summary>Closing the game saves it first.</summary>
-        void OnApplicationQuit() => SaveNow("closing the game");
+        void OnApplicationQuit() { if (!quitSaved) SaveNow("closing the game"); }
+        bool quitSaved;
+
+        /// <summary>Asked to close (Alt+F4, the window's X): save first, while everything is still running.</summary>
+        bool SaveBeforeQuit() { if (!quitSaved) { quitSaved = true; SaveNow("closing the game"); } return true; }
+        static bool quitHooked;
+        static bool QuitHook() => Instance == null || Instance.SaveBeforeQuit();
 
         static string pendingMenuMessage;
 
@@ -107,6 +113,7 @@ namespace FPSBase.Core
         void MenuAwake()
         {
             FPSBase.UI.MenuScene.Allow();
+            if (!quitHooked) { quitHooked = true; Application.wantsToQuit += QuitHook; }
             menuOpen = !Application.isBatchMode || FPSBase.Net.NetSession.LanMode; // the automated tests start straight in the world
             screen = MenuScreen.Main;
             if (pendingMenuMessage != null) { menuMessage = pendingMenuMessage; pendingMenuMessage = null; screen = MenuScreen.Multi; }

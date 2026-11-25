@@ -37,6 +37,18 @@ namespace FPSBase.Core
         public static string CurrentName { get; set; }
         public static Mode CurrentMode { get; set; }
 
+        /// <summary>
+        /// Which list a save of `name` goes in. The world being played keeps the kind it was started as: closing the
+        /// game can shut a hosted game's session before the save is written, and a multiplayer world saved then as
+        /// single player went missing from the Multiplayer list.
+        /// </summary>
+        public static Mode ModeFor(string name, bool inSession)
+        {
+            if (inSession) return Mode.Multiplayer;
+            if (!string.IsNullOrWhiteSpace(CurrentName) && name != null && name.Trim() == CurrentName.Trim()) return CurrentMode;
+            return Mode.SinglePlayer;
+        }
+
         static string PathFor(string name)
         {
             foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
@@ -69,7 +81,7 @@ namespace FPSBase.Core
             return new Info { path = path, version = ver, mode = (Mode)r.ReadByte(), name = r.ReadString(), saved = new DateTime(r.ReadInt64()), money = r.ReadSingle() };
         }
 
-        public static void Delete(Info i) { try { File.Delete(i.path); } catch (Exception e) { Debug.LogWarning(e.Message); } }
+        public static void Delete(Info i) { try { File.Delete(i.path); if (File.Exists(i.path + ".bak")) File.Delete(i.path + ".bak"); } catch (Exception e) { Debug.LogWarning(e.Message); } }
 
         // ------------------------------------------------------------------ save
 
@@ -97,8 +109,13 @@ namespace FPSBase.Core
                     WriteSites(w);
                     WritePoses(w);
                 }
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(tmp, path);
+                // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
+                if (File.Exists(path))
+                {
+                    try { File.Replace(tmp, path, path + ".bak", true); }
+                    catch (Exception) { File.Copy(path, path + ".bak", true); File.Copy(tmp, path, true); File.Delete(tmp); }
+                }
+                else File.Move(tmp, path);
                 CurrentName = name.Trim(); CurrentMode = mode;
                 return null;
             }

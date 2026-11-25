@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 68  ·  Nov 25, 2026", title = "Rocks and boulders you really scoop up and balance",
+                body =
+                "• Loose rocks and boulders lie about the dig field and the land round it now: about 80 of them, from stones you can roll into a 20 t's bucket to boulders 3 m across that only a dozer will shift. They're bedded in where they lie and stay put until something knocks them." + "\n" +
+                "• A rock doesn't snap into the bucket any more. The bucket is steel you can lay a rock in: drag it in under a rock and curl, and the cutting edge wedges under it so it rolls in over the lip. It rides there only as long as friction holds it. Keep the bucket level and swing smoothly and it stays; tip it past about 30 degrees, or swing hard, and it slides out. A rock too big to fit can be balanced on top. Open the bucket and it tips out, into a truck bed or onto the ground." + "\n" +
+                "• Dirt piled in front of a full bucket shoves a rock along the ground ahead of it, the way a blade would, so scoop the rock up while the bucket still has room." },
             new Post { date = "Update 67  ·  Nov 25, 2026", title = "Dirt you really scoop up, and no field of spikes",
                 body =
                 "• Digging with an excavator, the dirt you cut used to appear inside the bucket. Now the cutting edge shaves it off onto the lip as clods, and only the clods that ride in over the edge as the mouth comes on through end up in the bucket. Curl too early, lift away, or dig with the mouth facing down and they're left behind on the ground, and you can go back and scoop them up again." + "\n" +
@@ -511,6 +516,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Find a loose rock in the dig field: drag an excavator bucket in under it and curl, it rolls in over the lip",
+            "Lift and swing with a rock in the bucket: it rides along; tip the bucket too far or swing hard and it slides out",
+            "Balance a big boulder on top of a bucket that it's too big to fit in, then set it down",
+            "Tip a rock from the bucket into a truck bed, and push a big boulder about with a dozer",
+            "Rocks and boulders lying about the hills round the field stay put until you knock them",
             "Dig with an excavator: the dirt comes off the teeth as clods and rolls in over the lip, it doesn't just appear in the bucket",
             "Curl the bucket early or lift away mid-cut: some clods are left lying in front, scoop them up on the next pass",
             "Press a bucket down flat into loose dirt and wiggle it: dirt it shoves aside beside the bucket doesn't end up in it",

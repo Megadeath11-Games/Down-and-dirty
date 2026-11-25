@@ -96,7 +96,7 @@ namespace FPSBase.Mining
         /// `bottom` and `top`): it becomes clods in place that the blade then pushes. False if there's no room for
         /// more clods (the caller drops it the old way).
         /// </summary>
-        public static bool Cut(Vector3 at, float cellSize, float bottom, float top, MaterialLoad load, Transform ignore, bool visual = false, float minClod = 0.006f, int cap = 0, bool lip = false)
+        public static bool Cut(Vector3 at, float cellSize, float bottom, float top, MaterialLoad load, Transform ignore, bool visual = false, float minClod = 0.006f, int cap = 0, bool lip = false, Vector3? vel = null)
         {
             if (load.IsEmpty) return true;
             var me = Instance;
@@ -111,7 +111,9 @@ namespace FPSBase.Mining
             var each = load.Scaled(1f / n);
             float r = RadiusOf(each.volume);
             // (moving off with the blade that cut it, not standing still until the face catches it up)
-            Vector3 v0 = SmoothLanding ? me.BladeVelNear(at) : Vector3.zero;
+            // (a clod shaved onto a bucket's lip moves with the teeth; a blade's pusher can jump about between frames,
+            // so what a cut clod takes from one is kept to a sensible speed)
+            Vector3 v0 = vel ?? (SmoothLanding ? Vector3.ClampMagnitude(me.BladeVelNear(at), 4f) : Vector3.zero);
             for (int i = 0; i < n; i++)
             {
                 me.g[me.count++] = new Grain

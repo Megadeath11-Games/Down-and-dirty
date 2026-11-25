@@ -443,7 +443,7 @@ namespace FPSBase.Vehicles
                     {
                         Vector3 p = lip + across * (k * hw0 * 0.55f);
                         if (cc.InMouth(p, 0.05f)) StatLipIn++; else StatLipOut++;
-                        asClods = DirtGrains.Cut(p, Mathf.Max(site.Cell, hw0 * 0.4f), p.y - lump, p.y + lump, part, transform, false, Mathf.Clamp(hw0 * 0.01f, 0.006f, 0.022f), DirtGrains.BucketClodCap, true);
+                        asClods = DirtGrains.Cut(p, Mathf.Max(site.Cell, hw0 * 0.4f), p.y - lump, p.y + lump, part, transform, false, Mathf.Clamp(hw0 * 0.01f, 0.006f, 0.022f), DirtGrains.BucketClodCap, true, Vector3.ClampMagnitude(vTip, 3f));
                         if (asClods) { into.Take(part.volume); onLip += part.volume; StatLip += part.volume; } // (what's left, if a cut finds no room, goes straight in)
                     }
                 }

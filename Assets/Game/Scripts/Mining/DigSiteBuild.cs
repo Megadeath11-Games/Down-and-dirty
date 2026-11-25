@@ -15,6 +15,22 @@ namespace FPSBase.Mining
         /// <summary>The surface (loose dirt included) of a square.</summary>
         public float CellSurface(int x, int z) => Surf(x, z);
 
+        /// <summary>(tests) cut the ground in a rectangle down to `heightAt(world x, world z)` (only ever lower; the
+        /// loose dirt there goes too, and it stops at bedrock).</summary>
+        public void TestCut(Vector3 center, float halfX, float halfZ, System.Func<float, float, float> heightAt)
+        {
+            Range(center, Mathf.Max(halfX, halfZ) * 1.42f, out int x0, out int z0, out int x1, out int z1);
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float wx = origin.x + x * cell, wz = origin.z + z * cell;
+                    if (Mathf.Abs(wx - center.x) > halfX || Mathf.Abs(wz - center.z) > halfZ) continue;
+                    float y = Mathf.Max(heightAt(wx, wz), Floor(x, z) + 0.05f), s = Surf(x, z);
+                    if (s > y) { Remove(x, z, s - y, y); Touch(x, z); }
+                }
+            AfterGroundMoved(center, Mathf.Max(halfX, halfZ) * 1.5f, center);
+        }
+
         /// <summary>Under a street or a house (can't be dug).</summary>
         public bool CellHard(int x, int z) => hard != null && hard[z, x];
 

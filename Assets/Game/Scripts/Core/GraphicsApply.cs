@@ -31,6 +31,7 @@ namespace FPSBase.Core
         public static void Window()
         {
             if (Application.isEditor) return; // don't fight the editor's game view
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-allocprobe") >= 0) return; // (a dev run in a small window)
             var mode = (FullScreenMode)GameSettings.WindowMode;
             int w = GameSettings.ResolutionW, h = GameSettings.ResolutionH;
             if (w <= 0 || h <= 0) { w = Display.main.systemWidth; h = Display.main.systemHeight; }

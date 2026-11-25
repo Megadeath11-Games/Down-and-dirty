@@ -101,8 +101,11 @@ namespace FPSBase.Mining
             var me = Instance;
             Traits(load, out float gv, out float mu, out float bounce, out _, out _, out bool clod);
             gv = Mathf.Max(gv, minClod); // (a big blade's clods are bigger: fewer of them for the same heap)
+            // lots of clods out already (a big push): fewer, bigger ones, so the cut stays clods instead of the
+            // ground in front of the heap rising up by itself
+            gv *= Mathf.Lerp(1f, 4f, Mathf.InverseLerp(BladeClodCap * 0.5f, BladeClodCap, me.count));
             int n = Mathf.Clamp(Mathf.CeilToInt(load.volume / gv), 1, 24);
-            if (me.count + n > BladeClodCap) return false;
+            if (me.count + n > BladeClodCap) return me.JoinNearby(at, cellSize, load);
             var each = load.Scaled(1f / n);
             float r = RadiusOf(each.volume);
             // (moving off with the blade that cut it, not standing still until the face catches it up)
@@ -119,6 +122,45 @@ namespace FPSBase.Mining
                 };
             }
             return true;
+        }
+
+        /// <summary>No room for more clods: the cut dirt joins the pushed clods right by it (they grow a little), so it
+        /// still moves as clods. False if none is near enough or they're all as big as a clod gets.</summary>
+        bool JoinNearby(Vector3 at, float cellSize, MaterialLoad load)
+        {
+            const float MaxVol = 0.26f; // (as big as RadiusOf draws a clod)
+            float reach = Mathf.Max(1.2f, cellSize * 3f), r2 = reach * reach;
+            int found = 0; int[] pick = joinPick;
+            for (int i = 0; i < count && found < pick.Length; i++)
+            {
+                ref Grain q = ref g[i];
+                if (q.visual || !q.pushed || q.sinkT > 0f || q.load.volume + load.volume / pick.Length > MaxVol) continue;
+                float dx = q.p.x - at.x, dz = q.p.z - at.z;
+                if (dx * dx + dz * dz > r2) continue;
+                pick[found++] = i;
+            }
+            if (found == 0) return false;
+            var each = load.Scaled(1f / found);
+            for (int k = 0; k < found; k++)
+            {
+                ref Grain q = ref g[pick[k]];
+                q.load.Add(each);
+                q.r = RadiusOf(q.load.volume);
+            }
+            return true;
+        }
+        readonly int[] joinPick = new int[4];
+
+        /// <summary>Is `p` at a working blade or in the heap it's pushing (a few metres ahead of the face)?</summary>
+        bool InBladeHeap(Vector3 p)
+        {
+            foreach (var b in pushers)
+            {
+                Vector3 rel = p - b.edge;
+                float lon = Vector3.Dot(rel, b.fwd), lat = Vector3.Dot(rel, b.right);
+                if (lon > -0.6f && lon < 4f && Mathf.Abs(lat) < b.halfW + 0.3f) return true;
+            }
+            return false;
         }
 
         /// <summary>How fast the blade working nearest `p` is moving forward (zero if none is about).</summary>
@@ -392,6 +434,8 @@ namespace FPSBase.Mining
         readonly Collider[] overlaps = new Collider[12];
 
         public static int Live => inst == null ? 0 : inst.count;
+        /// <summary>(tests) where every clod with dirt in it is.</summary>
+        public static void Positions(List<Vector3> into) { into.Clear(); if (inst != null) for (int i = 0; i < inst.count; i++) if (!inst.g[i].visual) into.Add(inst.g[i].p); }
         /// <summary>Every clod gone at once, without landing anywhere (the menu's machines packing up).</summary>
         public static void ClearAll() { if (inst != null) inst.count = 0; }
         /// <summary>Clods from a friend's blade, shown on this screen (their game has the real ones).</summary>
@@ -615,6 +659,9 @@ namespace FPSBase.Mining
                     if (Sink(ref q, site, dt)) { g[i] = g[--count]; i--; }
                     continue;
                 }
+                // a clod that's come off the blade (tumbled off its end, down a side hill) is just a clod again: it
+                // grips where it lands and settles, instead of skating on as if the blade still had it
+                if (q.pushed && q.shoved > 0.5f && (stepNo & 7) == (i & 7) && !InBladeHeap(q.p)) q.pushed = false;
                 bool held = q.pushed && q.shoved < 0.3f; // being pushed along by a blade: don't settle it yet
                 q.v += grav;
                 q.v *= 1f - 0.05f * dt; // air drag
@@ -690,15 +737,15 @@ namespace FPSBase.Mining
                                 if (q.clod && !q.visual && -vn > 4.5f && count < MaxGrains - 4) Break(i, n);
                                 else q.v -= (1f + q.bounce) * vn * n;
                                 if (-vn > 2.5f && Random.value < 0.25f) Spray(q.p, Vector3.Reflect(q.v, n) * 0.4f + Random.insideUnitSphere * 0.8f, q.cat, q.r * 0.4f);
-                                if (Thud && !q.pushed)
+                                if (Thud && !held)
                                 {
-                                    // (a lump of dirt doesn't skate: the hit takes most of its speed across the ground too)
+                                    // (a lump of dirt doesn't skate (nor one that's just come off a blade: only the ones the face has hold of): the hit takes most of its speed across the ground too)
                                     Vector3 vnn = Vector3.Dot(q.v, n) * n;
                                     q.v = vnn + (q.v - vnn) * Mathf.Clamp01(1f - -vn * 0.4f);
                                 }
                             }
                             if (!gone) {
-                            Friction(ref q, n, dt);
+                            Friction(ref q, n, dt, held ? 1f : 1.6f); // (a clod the blade isn't shoving digs into the dirt it rolls on)
                             onSomething = true;
                             q.groundT += dt;
                             if (q.v.sqrMagnitude < (Thud ? 0.09f : 0.04f)) q.rest += dt; else q.rest = 0f;
@@ -797,13 +844,17 @@ namespace FPSBase.Mining
         static string Describe(in Grain q) => $"{(q.visual ? "show " : "")}{(q.pushed ? "pushed " : "")}{(q.clod ? "clod " : "grain ")}r {q.r:0.00} age {q.age:0.00} at {q.p}, started at {q.born}, going {q.v}";
 
         /// <summary>Coulomb-style friction: gravity along a slope steeper than atan(mu) keeps it sliding, gentler slopes stop it.</summary>
-        static void Friction(ref Grain q, Vector3 n, float dt)
+        static void Friction(ref Grain q, Vector3 n, float dt, float grip = 1f)
         {
             Vector3 vn = Vector3.Dot(q.v, n) * n;
             Vector3 vt = q.v - vn;
             float sp = vt.magnitude;
-            float dec = q.mu * 9.81f * Mathf.Max(0.3f, n.y) * dt * 1.15f;
-            vt = sp <= dec ? Vector3.zero : vt * (1f - dec / sp);
+            float dec = q.mu * grip * 9.81f * Mathf.Max(0.3f, n.y) * dt * 1.15f;
+            // nearly stopped, it holds on a slope a third steeper than it slides on (a lump of dirt digs in: it
+            // doesn't creep off down a side hill)
+            float tanSlope = Mathf.Sqrt(Mathf.Max(0f, 1f - n.y * n.y)) / Mathf.Max(0.05f, n.y);
+            if (sp < 0.35f && tanSlope < q.mu * 1.35f) vt = Vector3.zero;
+            else vt = sp <= dec ? Vector3.zero : vt * (1f - dec / sp);
             q.v = vt + (Vector3.Dot(vn, n) > 0f ? vn : Vector3.zero);
         }
 

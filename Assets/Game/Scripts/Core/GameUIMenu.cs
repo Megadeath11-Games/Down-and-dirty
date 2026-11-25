@@ -47,7 +47,7 @@ namespace FPSBase.Core
                 if (autoSaveOffState == 0)
                 {
                     var args = System.Environment.GetCommandLineArgs();
-                    autoSaveOffState = Application.isBatchMode || System.Array.IndexOf(args, "-menushot") >= 0 || System.Array.IndexOf(args, "-vehshot") >= 0 ? 1 : 2;
+                    autoSaveOffState = Application.isBatchMode || System.Array.IndexOf(args, "-menushot") >= 0 || System.Array.IndexOf(args, "-vehshot") >= 0 || System.Array.IndexOf(args, "-allocprobe") >= 0 ? 1 : 2;
                 }
                 return autoSaveOffState == 1;
             }
@@ -117,6 +117,59 @@ namespace FPSBase.Core
             // dev: "-vehshot <folder> <name part>,<name part>,..." photographs those dealer machines close up, then quits
             int vs = System.Array.IndexOf(args, "-vehshot");
             if (vs >= 0 && vs + 2 < args.Length) { menuOpen = false; StartCoroutine(VehicleShots(args[vs + 1], args[vs + 2].Split(','))); }
+            // dev: "-allocprobe <file>" stands in the world, finds which scripts make the throwaway memory that sets off
+            // the memory clean-ups (the hitches), writes the list to the file, then quits
+            int ap = System.Array.IndexOf(args, "-allocprobe");
+            if (ap >= 0 && ap + 1 < args.Length) { menuOpen = false; StartCoroutine(AllocProbe(args[ap + 1])); }
+        }
+
+        /// <summary>Main-thread bytes made per frame and memory clean-ups, over `frames` frames.</summary>
+        System.Collections.IEnumerator AllocMeasure(int frames, double[] result)
+        {
+            int gc0 = System.GC.CollectionCount(0);
+            long b0 = System.GC.GetAllocatedBytesForCurrentThread();
+            float t0 = Time.realtimeSinceStartup;
+            for (int i = 0; i < frames; i++) yield return null;
+            result[0] = (System.GC.GetAllocatedBytesForCurrentThread() - b0) / (double)frames;
+            result[1] = System.GC.CollectionCount(0) - gc0;
+            result[2] = frames / Mathf.Max(0.001f, Time.realtimeSinceStartup - t0);
+        }
+
+        System.Collections.IEnumerator AllocProbe(string file)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < 600; i++) yield return null; // (the world loads and settles)
+            var r = new double[3];
+            yield return AllocMeasure(300, r);
+            double baseline = r[0];
+            sb.AppendLine($"standing about: {baseline / 1024.0:0.0} KB a frame, {r[1]} clean-ups in 300 frames, {r[2]:0} fps");
+            // each kind of script switched off in turn: how much less is made without it
+            var types = new System.Collections.Generic.Dictionary<System.Type, System.Collections.Generic.List<MonoBehaviour>>();
+            foreach (var mb in Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            {
+                if (mb == null || !mb.isActiveAndEnabled) continue;
+                var t = mb.GetType();
+                string ns = t.Namespace ?? "";
+                if (ns.StartsWith("UnityEngine") || ns.StartsWith("Unity.") || ns.StartsWith("TMPro")) continue; // (the engine's own: the camera needs them)
+                if (!types.TryGetValue(t, out var list)) types[t] = list = new System.Collections.Generic.List<MonoBehaviour>();
+                list.Add(mb);
+            }
+            var saved = new System.Collections.Generic.List<(string name, int n, double kb)>();
+            foreach (var kv in types)
+            {
+                foreach (var mb in kv.Value) if (mb != null) mb.enabled = false;
+                for (int i = 0; i < 10; i++) yield return null;
+                yield return AllocMeasure(90, r);
+                foreach (var mb in kv.Value) if (mb != null) mb.enabled = true;
+                for (int i = 0; i < 10; i++) yield return null;
+                saved.Add((kv.Key.FullName, kv.Value.Count, (baseline - r[0]) / 1024.0));
+            }
+            saved.Sort((a, b) => b.kb.CompareTo(a.kb));
+            sb.AppendLine("switched off, this much less a frame:");
+            foreach (var s in saved) if (s.kb > 0.05) sb.AppendLine($"  {s.kb,8:0.0} KB  {s.name} (x{s.n})");
+            System.IO.File.WriteAllText(file, sb.ToString());
+            Debug.Log("[AllocProbe]\n" + sb);
+            Application.Quit();
         }
 
         System.Collections.IEnumerator VehicleShots(string folder, string[] names)

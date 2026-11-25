@@ -536,6 +536,9 @@ namespace FPSBase.Mining
             finally { PushMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
         }
 
+        /// <summary>(tests) dirt a blade cut that went straight onto the ground ahead instead of becoming clods, m^3.</summary>
+        public static float BladeAsGround;
+
         float BladePushCore(Vector3 edge, Vector3 forward, float width, float bottomY, float ahead, float nativeLimit, out float fromNative)
         {
             fromNative = 0f;
@@ -573,6 +576,7 @@ namespace FPSBase.Mining
                     if (clods && detail > 1) AddCutBlock(x / detail, z / detail, m, s, lat, band);
                     else if (!(clods && DirtGrains.Cut(new Vector3(origin.x + x * cell, 0f, origin.z + z * cell), cell, bottomY, s, m, null, false, Mathf.Clamp(bladeWidthNow * 0.004f, 0.006f, 0.022f))))
                     {
+                        if (clods) BladeAsGround += m.volume;
                         Vector3 to = edge + right * lat + forward * (ahead + band * Mathf.Max(cell * 1.5f, ahead * 0.6f));
                         AddLoose(Mathf.RoundToInt((to.x - origin.x) / cell), Mathf.RoundToInt((to.z - origin.z) / cell), m);
                     }
@@ -590,6 +594,7 @@ namespace FPSBase.Mining
                 var at = new Vector3(origin.x + (cb.bx * detail + half) * cell, 0f, origin.z + (cb.bz * detail + half) * cell);
                 if (!DirtGrains.Cut(at, cell * detail, bottomY, cb.top, cb.m, null, false, Mathf.Clamp(bladeWidthNow * 0.004f, 0.006f, 0.022f)))
                 {
+                    BladeAsGround += cb.m.volume;
                     // (spread over a block of squares as big as the one it was cut from: all in one fine square made
                     // a spike metres tall that took the slumping half a second a frame to bring down)
                     Vector3 to = edge + right * (cb.lat / cb.n) + forward * (ahead + cb.band / cb.n * Mathf.Max(cell * 1.5f, ahead * 0.6f));

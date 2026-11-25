@@ -75,6 +75,7 @@ namespace FPSBase.DebugTools
                         case "dozerblade": yield return DozerBladeTests(); break;
                         case "dozercut": yield return DozerCutTests(); break;
                         case "dozerperf": yield return DozerPerfTests(); break;
+                        case "sidehill": yield return SideHillClodTests(); break;
                         case "blocks": yield return BlockTests(); break;
                         case "grade": yield return GradeTests(); break;
                         case "fine": yield return FineGroundTests(); break;
@@ -335,6 +336,7 @@ namespace FPSBase.DebugTools
             yield return DigCycleTests();
             yield return MenuDigTests();
             yield return DozerPerfTests();
+            yield return SideHillClodTests();
             yield return LoaderDigTests();
             yield return TrailerSwayTests();
             yield return BlockDirtTests();
@@ -568,6 +570,49 @@ namespace FPSBase.DebugTools
         /// What dozer pushing costs a frame: each dozer cuts in and pushes a growing berm for 10 s on fresh ground,
         /// timed part by part (clods, ground redraw, slumping, the blade), with how much dirt it moved.
         /// </summary>
+        /// <summary>Clods that come off a blade onto a steep side hill (38°) dig in where they land: they don't skate
+        /// metres down it.</summary>
+        IEnumerator SideHillClodTests()
+        {
+            var site = DigSite.Instance;
+            const float slope = 38f, len = 9f;
+            float tan = Mathf.Tan(slope * Mathf.Deg2Rad);
+            // a side hill cut into the dig field: the ground falls away to +x at 38 degrees for 9 m, then a flat floor
+            Vector3 c = new Vector3(110f, 0f, -85f); c.y = site.SurfaceY(c); // (well clear of where the other tests drive)
+            if (!site.Contains(c)) { log.AppendLine("INFO  side hill: the spot isn't in the dig field"); yield break; }
+            float xTop = c.x - 7f, top = c.y;
+            bool collapse = site.wallCollapse; site.wallCollapse = false;
+            site.TestCut(c, 7f, 7f, (wx, wz) => top - tan * Mathf.Clamp(wx - xTop, 0f, len));
+            DirtGrains.ClearAll();
+            for (int i = 0; i < 5; i++) yield return null;
+            // clods come off the end of a blade a third of the way down
+            float dropX = xTop + 3f;
+            for (int i = 0; i < 30; i++)
+            {
+                Vector3 at = new Vector3(dropX + Random.Range(-0.4f, 0.4f), 0f, c.z + Random.Range(-2.5f, 2.5f));
+                at.y = site.SurfaceY(at) + 0.25f;
+                DirtGrains.Cut(at, 0.25f, at.y, at.y + 0.35f, MaterialLoad.Mix(0.03f, 0f, 0.3f, 0.3f, 0.2f), null);
+            }
+            var pos = new System.Collections.Generic.List<Vector3>();
+            float far = 0f, worst = 0f; // (how far down the furthest tenth of them got, and the very furthest one)
+            var down = new System.Collections.Generic.List<float>();
+            for (float t = 0f; t < 4f; t += Time.deltaTime)
+            {
+                yield return null;
+                DirtGrains.Positions(pos);
+                down.Clear();
+                foreach (var p in pos) if (Mathf.Abs(p.z - c.z) < 4f) down.Add((p.x - (dropX + 0.4f)) / Mathf.Cos(slope * Mathf.Deg2Rad));
+                if (down.Count == 0) continue;
+                down.Sort();
+                far = Mathf.Max(far, down[(int)(down.Count * 0.9f)]);
+                worst = Mathf.Max(worst, down[down.Count - 1]);
+            }
+            log.AppendLine($"INFO  side hill: ground at the drop {site.SurfaceY(new Vector3(dropX, 0f, c.z)) - top:0.00} m, 3 m on {site.SurfaceY(new Vector3(dropX + 3f, 0f, c.z)) - top:0.00} m");
+            Check(far < 1.3f, $"clods of dirt coming off a blade onto a {slope:0}° side hill stay about where they land, they don't slide down it (the furthest tenth {far:0.0} m, the very furthest {worst:0.0} m)");
+            DirtGrains.ClearAll();
+            site.wallCollapse = collapse;
+        }
+
         IEnumerator DozerPerfTests()
         {
             var site = DigSite.Instance;
@@ -591,6 +636,7 @@ namespace FPSBase.DebugTools
                 for (float t = 0f; t < 1.5f; t += Time.deltaTime) { d.SetBlade(Mathf.MoveTowards(d.BladeHeight, d.bladeRange.x, 0.5f * Time.deltaTime)); yield return null; }
                 double g0 = DirtGrains.StepMs, gp0 = DirtGrains.PushersMs, gc0 = DirtGrains.CollideMs, gd0 = DirtGrains.DrawMs;
                 double r0 = DigSite.RebuildMs, u0 = DigSite.UploadMs, c0 = DigSite.ColliderMs, x0 = DigSite.RelaxMs, p0 = DigSite.PushMs, dc0 = DigSite.DecorMs;
+                float asGround0 = DigSite.BladeAsGround;
                 float tStart = Time.realtimeSinceStartup, worst = 0f, moved = 0f; int frames = 0, most = 0, slow = 0;
                 var ft = new System.Collections.Generic.List<float>();
                 for (float t = 0f; t < 10f; t += Time.deltaTime)
@@ -611,6 +657,9 @@ namespace FPSBase.DebugTools
                 // (a huge heap on fine ground used to take the slumping half a second a frame, and the clods bumping
                 // each other twice a frame once it was slow made it slower still)
                 Check(worst < 250f && slow < frames / 5, $"{d.displayName}: pushing a big heap doesn't stall the game (slowest frame {worst:0} ms, {slow} of {frames} over 40 ms)");
+                // all the pushed dirt moves as clods: none of it just appears on the ground in front of the heap
+                float asGround = DigSite.BladeAsGround - asGround0;
+                Check(asGround < Mathf.Max(0.05f, moved * 0.03f), $"{d.displayName}: a big push stays clods, the ground in front doesn't rise by itself ({asGround * 1000f:0} L of {moved:0.0} m³ went straight onto the ground)");
                 Destroy(d.gameObject);
                 yield return null;
             }

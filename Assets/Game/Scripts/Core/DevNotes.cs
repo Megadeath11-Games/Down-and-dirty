@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 63  ·  Nov 24, 2026", title = "Dozing: it stays clods, and clods grip a side hill",
+                body =
+                "• Pushing a big heap with a dozer, the ground in front of the clods could rise up by itself: once there were a lot of clods out, the blade put the rest of what it cut straight onto the ground. Now the clods just get fewer and bigger as the count climbs, and at the limit the cut dirt joins the clods beside it, so everything you push moves as clods." + "\n" +
+                "• Clods that spill off the end of the blade (down a side hill while you cut a road) don't skate on as if the blade still had them: they land with a thud, dig into the dirt and stop about where they fall, so the low side builds up under your blade instead of the dirt running metres down the hill." },
             new Post { date = "Update 62  ·  Nov 24, 2026", title = "Graphics levels that really change, and clean bites",
                 body =
                 "• The graphics quality levels didn't really change anything: Very Low drew exactly the same as Ultra. Now each level does. Lower levels draw the world at fewer pixels (the menus stay sharp), with shorter and softer shadows, and they turn off the dearest effects (shaded corners, fog light shafts, clouds). On a laptop, try Medium or Low for a big jump in frame rate." + "\n" +
@@ -489,6 +493,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Cut a road across a side hill with a dozer: the dirt off the low end of the blade stops just below it and builds the edge up, it doesn't run down the hill",
+            "Push a really big heap with a dozer for a while: the dirt in front of the heap stays clods, the ground ahead doesn't rise up by itself",
             "Switch graphics quality from Ultra to Very Low: the picture gets softer and the frame rate goes up (shown in the corner or the lag log)",
             "Dig a few bites with the Heavy Excavator 50 t and look at the hole: no thin stumps of ground left standing between where the teeth went in",
             "With the game running slow (lots going on), crack a full truck's tailgate a quarter open and drive: the gravel strip is still even, with no gaps",

@@ -388,6 +388,20 @@ namespace FPSBase.Mining
             return got;
         }
 
+        /// <summary>Cut dirt with nowhere else to go, put down at `to` over a patch about as wide as it is deep would be
+        /// tall (no square more than about 25 cm higher for it).</summary>
+        void DropSpread(Vector3 to, MaterialLoad m)
+        {
+            float depthOne = (m.volume - m.rock) / cellArea;
+            if (depthOne <= 0.25f) { AddLoose(Mathf.RoundToInt((to.x - origin.x) / cell), Mathf.RoundToInt((to.z - origin.z) / cell), m); return; }
+            // (area needed for ~0.25 m deep, as a disc; the weights fall off to the edge, so a little wider)
+            float r = Mathf.Clamp(Mathf.Sqrt(m.volume / (0.25f * Mathf.PI)) * 1.3f, cell * 1.5f, 2.5f);
+            Deposit(to, m, r);
+        }
+
+        /// <summary>(tests) the most dirt put into one square at once, and what put it there.</summary>
+        public static bool WatchDrops; public static float BigDrop; public static string BigDropWho = "";
+
         void AddLoose(int x, int z, MaterialLoad l)
         {
             x = Mathf.Clamp(x, 1, res - 2); z = Mathf.Clamp(z, 1, res - 2);
@@ -396,6 +410,7 @@ namespace FPSBase.Mining
             if (v <= 0f) return;
             float was = loose[z, x];
             loose[z, x] += v / cellArea;
+            if (WatchDrops && v / cellArea > BigDrop) { BigDrop = v / cellArea; BigDropWho = new System.Diagnostics.StackTrace(1, false).ToString().Replace(System.Environment.NewLine, " < "); }
             packed[z, x] *= was / loose[z, x]; // fresh fluffy dirt on top
             looseGold[z, x] += l.goldGrams;
             looseSand[z, x] += l.sand; looseGravel[z, x] += l.gravel; looseClay[z, x] += l.clay;
@@ -578,7 +593,9 @@ namespace FPSBase.Mining
                     {
                         if (clods) BladeAsGround += m.volume;
                         Vector3 to = edge + right * lat + forward * (ahead + band * Mathf.Max(cell * 1.5f, ahead * 0.6f));
-                        AddLoose(Mathf.RoundToInt((to.x - origin.x) / cell), Mathf.RoundToInt((to.z - origin.z) / cell), m);
+                        // (spread over a patch as big as the dirt is: a machine's hull dragged through a deep heap cut a
+                        // column metres tall, and all of it into the one square ahead stood up as a spike)
+                        DropSpread(to, m);
                     }
                     // a few bits fly off the cut
                     if (Random.value < (clods ? 0.05f : 0.18f) / (detail * detail))
@@ -599,8 +616,12 @@ namespace FPSBase.Mining
                     // a spike metres tall that took the slumping half a second a frame to bring down)
                     Vector3 to = edge + right * (cb.lat / cb.n) + forward * (ahead + cb.band / cb.n * Mathf.Max(cell * 1.5f, ahead * 0.6f));
                     int tx = Mathf.RoundToInt((to.x - origin.x) / cell) - detail / 2, tz = Mathf.RoundToInt((to.z - origin.z) / cell) - detail / 2;
-                    var part = cb.m.Scaled(1f / (detail * detail));
-                    for (int dz = 0; dz < detail; dz++) for (int dx = 0; dx < detail; dx++) AddLoose(tx + dx, tz + dz, part);
+                    if (cb.m.volume / (cellArea * detail * detail) > 0.25f) DropSpread(to, cb.m);
+                    else
+                    {
+                        var part = cb.m.Scaled(1f / (detail * detail));
+                        for (int dz = 0; dz < detail; dz++) for (int dx = 0; dx < detail; dx++) AddLoose(tx + dx, tz + dz, part);
+                    }
                 }
             }
             cutBlocks.Clear();

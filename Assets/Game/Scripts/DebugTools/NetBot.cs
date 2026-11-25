@@ -391,6 +391,128 @@ namespace FPSBase.DebugTools
                 }
             }
 
+            // ---------------- rocks and trees: the same on both games, each run by whoever's game moved it last
+            {
+                var gs = DigSite.Instance;
+                string RockList() { var sb = new StringBuilder(); foreach (var b in Boulder.All) if (b != null) sb.Append($"{b.NetId}={V(b.transform.position)}|"); return sb.ToString(); }
+                Share("rocks0", RockList()); Share("trees0", FPSBase.World.KnockTree.All.Count.ToString());
+                yield return Sync("rocks0");
+                if (!host)
+                {
+                    var theirs = File.ReadAllText(Path.Combine(dir, "host.val.rocks0")).Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries);
+                    var mine = new Dictionary<int, Vector3>(); foreach (var b in Boulder.All) if (b != null) mine[b.NetId] = b.transform.position;
+                    int missing = 0; float worst = 0f;
+                    foreach (var s in theirs) { var kv = s.Split('='); int id = int.Parse(kv[0]); if (!mine.TryGetValue(id, out var p)) { missing++; continue; } worst = Mathf.Max(worst, Vector3.Distance(p, PV(kv[1]))); }
+                    Check(theirs.Length > 20 && missing == 0 && mine.Count == theirs.Length && worst < 0.3f, $"the host's rocks are on your game, where they lie ({theirs.Length} on theirs, {mine.Count} here, {missing} missing, worst {worst:0.00} m off)");
+                    int ht = int.Parse(File.ReadAllText(Path.Combine(dir, "host.val.trees0")));
+                    Check(ht > 100 && FPSBase.World.KnockTree.All.Count == ht, $"and their trees ({ht} on theirs, {FPSBase.World.KnockTree.All.Count} here)");
+                }
+
+                // the host's game knocks a rock rolling: you see it lie where it stopped
+                int rid = 0;
+                if (host)
+                {
+                    Boulder pick = null;
+                    foreach (var b in Boulder.All) if (b != null && b.NetMine && !b.embedded && b.IsScattered && gs.Contains(b.transform.position) && b.radius < 0.8f) { pick = b; break; }
+                    if (pick != null)
+                    {
+                        rid = pick.NetId;
+                        pick.GetComponent<Rigidbody>().linearVelocity = new Vector3(3f, 1.5f, 0f);
+                        yield return Seconds(6f);
+                        Share("rock1", $"{rid};{V(pick.transform.position)}");
+                    }
+                    else Share("rock1", "0;0,0,0");
+                }
+                yield return Sync("rock1");
+                {
+                    var parts = File.ReadAllText(Path.Combine(dir, "host.val.rock1")).Split(';'); rid = int.Parse(parts[0]); Vector3 rp = PV(parts[1]);
+                    Boulder Rock() { foreach (var b in Boulder.All) if (b != null && b.NetId == rid) return b; return null; }
+                    if (!host) yield return Expect(() => Rock() != null && !Rock().NetMine && Vector3.Distance(Rock().transform.position, rp) < 0.3f, 5f, "a rock the host's game knocked rolling lies where it stopped on your game too",
+                        () => Rock() != null ? $"{Vector3.Distance(Rock().transform.position, rp):0.00} m off, ours {Rock().NetMine}" : "not here");
+                    yield return Sync("rock1-seen");
+                    // your machine comes up to it: your game runs it now; you shove it; the host sees where it went
+                    if (!host)
+                    {
+                        var dz = ById(int.Parse(File.ReadAllText(Path.Combine(dir, "join.val.bigdozer"))));
+                        var rock = Rock();
+                        if (dz != null && rock != null)
+                        {
+                            var drb = dz.GetComponent<Rigidbody>();
+                            Vector3 was = dz.transform.position; Quaternion wasQ = dz.transform.rotation;
+                            dz.Interact(Me); yield return Frames(5);
+                            Vector3 at = rock.transform.position + Vector3.back * 5.5f; at.y = gs.SurfaceY(at) + 0.6f;
+                            drb.isKinematic = true; dz.transform.SetPositionAndRotation(at, Quaternion.identity); drb.position = at; drb.rotation = Quaternion.identity; drb.isKinematic = false; Physics.SyncTransforms();
+                            yield return Expect(() => rock.NetMine, 3f, "your machine comes up to the rock: your game runs it now", () => $"ours {rock.NetMine}, {Vector3.Distance(dz.transform.position, rock.transform.position):0.0} m from the dozer");
+                            dz.Exit(); yield return Frames(5);
+                            drb.isKinematic = true; dz.transform.SetPositionAndRotation(was, wasQ); drb.position = was; drb.rotation = wasQ; drb.isKinematic = false; Physics.SyncTransforms();
+                            rock.GetComponent<Rigidbody>().linearVelocity = new Vector3(-3f, 1.5f, 0f);
+                            yield return Seconds(6f);
+                            Share("rock2", V(rock.transform.position));
+                        }
+                        else { Fail("a dozer and the rock to shove"); Share("rock2", "0,0,0"); }
+                    }
+                    yield return Sync("rock2");
+                    if (host)
+                    {
+                        Vector3 p2 = PV(File.ReadAllText(Path.Combine(dir, "join.val.rock2")));
+                        yield return Expect(() => Rock() != null && !Rock().NetMine && Vector3.Distance(Rock().transform.position, p2) < 0.3f, 5f, "your friend's game took the rock over and shoved it: it lies where they left it on yours",
+                            () => Rock() != null ? $"{Vector3.Distance(Rock().transform.position, p2):0.00} m off, ours {Rock().NetMine}" : "gone");
+                        // and you scoop it up: it's gone from their game
+                        var rk = Rock();
+                        var load = rk != null ? Boulder.TryScoop(rk.transform.position, rk.radius + 0.5f, 99f) : default;
+                        Check(!load.IsEmpty && Rock() == null, "you scoop the rock up into a load");
+                    }
+                    yield return Sync("scooped");
+                    if (!host) yield return Expect(() => Rock() == null, 5f, "the host scooped the rock up: it's gone from your game too");
+                }
+
+                // the host fells a tree: it falls on your game too, and lies the same (the host's game runs it)
+                if (host)
+                {
+                    FPSBase.World.KnockTree pick = null;
+                    foreach (var t in FPSBase.World.KnockTree.All) if (t != null && !t.Down && t.index >= 0 && gs.Contains(t.Base)) { pick = t; break; }
+                    if (pick != null) { pick.Fall(Vector3.right, 0.6f); yield return Seconds(9f); Share("tree1", $"{pick.index};{V(pick.transform.position)};{pick.BrokenBranches}"); }
+                    else Share("tree1", "-1;0,0,0;0");
+                }
+                yield return Sync("tree1");
+                if (!host)
+                {
+                    var parts = File.ReadAllText(Path.Combine(dir, "host.val.tree1")).Split(';'); int ix = int.Parse(parts[0]); Vector3 tp = PV(parts[1]); int hb = int.Parse(parts[2]);
+                    FPSBase.World.KnockTree T() { foreach (var t in FPSBase.World.KnockTree.All) if (t != null && t.index == ix) return t; return null; }
+                    yield return Expect(() => T() != null && T().Down && !T().NetMine && Vector3.Distance(T().transform.position, tp) < 0.3f && T().BrokenBranches == hb, 5f,
+                        "a tree the host felled is down on your game, lying where it lies on theirs, the same branches snapped off",
+                        () => T() != null ? $"down {T().Down}, ours {T().NetMine}, {Vector3.Distance(T().transform.position, tp):0.00} m off, {T().BrokenBranches} vs {hb} snapped" : "no tree");
+                }
+                yield return Sync("tree1-seen");
+
+                // a rock the host digs out of the ground is on your game (stuck in the ground there too); you dig round
+                // it on yours: no second rock comes out of the ground
+                if (host)
+                {
+                    int b0 = Boulder.All.Count;
+                    if (gs.NearestBuriedBoulder(new Vector3(130f, 0f, -60f), out Vector3 bp, out float br))
+                    {
+                        for (int i = 0; i < 400 && Boulder.All.Count == b0; i++) { Vector3 q = bp; q.y = bp.y - br * 0.4f; gs.Dig(q + new Vector3(UnityEngine.Random.Range(-1f, 1f), 0f, UnityEngine.Random.Range(-1f, 1f)) * br, 1.2f, 0.3f); }
+                        gs.Flush(99999);
+                    }
+                    var dug = Boulder.All.Count > b0 ? Boulder.All[Boulder.All.Count - 1] : null;
+                    Share("dug", dug != null ? $"{dug.NetId};{V(dug.transform.position)};{F(dug.radius)}" : "0;0,0,0;0");
+                }
+                yield return Sync("dug");
+                if (!host)
+                {
+                    var parts = File.ReadAllText(Path.Combine(dir, "host.val.dug")).Split(';'); int did = int.Parse(parts[0]); Vector3 dp = PV(parts[1]); float dr = P(parts[2]);
+                    int Near() { int k = 0; foreach (var b in Boulder.All) if (b != null && Vector3.Distance(b.transform.position, dp) < dr + 1.5f) k++; return k; }
+                    yield return Expect(() => { foreach (var b in Boulder.All) if (b != null && b.NetId == did) return true; return false; }, 5f, "a rock the host dug out is on your game, where they dug");
+                    int k0 = Near();
+                    for (int i = 0; i < 80; i++) gs.Dig(dp + new Vector3(UnityEngine.Random.Range(-1.5f, 1.5f), -dr * 0.6f, UnityEngine.Random.Range(-1.5f, 1.5f)), 1.2f, 0.3f);
+                    gs.Flush(99999);
+                    yield return Frames(10);
+                    Check(did != 0 && Near() == k0, $"you dig round it: no second rock comes out of the ground there ({k0} there before, {Near()} after)");
+                }
+                yield return Sync("nature-done");
+            }
+
             // ---------------- working together: the host dozes while the friend digs with the excavator (the lag case)
             {
                 int myDozer = int.Parse(File.ReadAllText(Path.Combine(dir, "host.val.meddozer")));

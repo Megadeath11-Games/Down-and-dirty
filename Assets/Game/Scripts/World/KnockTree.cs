@@ -30,7 +30,8 @@ namespace FPSBase.World
 
         public bool pine;
         public float size = 1f;
-        public int index = -1;                      // its place in the scatter (for saves)
+        public int index = -1;                      // its place in the scatter (for saves, and its number in multiplayer)
+        public int seed; public float yaw;          // how it was made (a friend joining makes the same trees)
         public float height;
         public bool Down { get; private set; }
         public float Lean => leanVec.magnitude + bend.magnitude;
@@ -106,7 +107,7 @@ namespace FPSBase.World
             float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
             var go = new GameObject(pine ? "Knock Pine" : "Knock Tree");
             var t = go.AddComponent<KnockTree>();
-            t.pine = pine; t.size = size;
+            t.pine = pine; t.size = size; t.seed = seed; t.yaw = yaw;
             go.transform.SetPositionAndRotation(foot, Quaternion.Euler(0f, yaw, 0f));
             t.basePos = foot; t.standRot = go.transform.rotation;
             var foliage = pine ? needles[rng.Next(needles.Count)] : leaves[rng.Next(leaves.Count)];
@@ -238,6 +239,9 @@ namespace FPSBase.World
             if (Down) { Ground(c, trunkCol != null ? trunkCol.radius : 0.2f, Body); return; }
             var rb = c.rigidbody;
             if (rb == null || rb.isKinematic && rb.GetComponentInParent<FPSBase.Vehicles.VehicleBase>() == null) return;
+            // (a friend's machine: their game pushes the tree, and sends how far it leans)
+            var vb = rb.GetComponentInParent<FPSBase.Vehicles.VehicleBase>();
+            if (vb != null && vb.NetRemote) return;
             // (a person walking into it doesn't shift it; a machine, a boulder, a falling tree does)
             float mass = rb.isKinematic ? 20000f : rb.mass;
             if (mass < 80f) return;
@@ -267,6 +271,7 @@ namespace FPSBase.World
             if (pushMoment.sqrMagnitude < 1e-6f && bend.sqrMagnitude < 1e-6f) return;
             float M = pushMoment.magnitude, strength = RootStrength;
             if (M > MaxMoment) MaxMoment = M;
+            if (M > 1e-3f) NetLeanDirty = true; // (pushed on our game: friends see it lean)
             Vector3 axis = M > 1e-3f ? pushMoment / M : Vector3.zero;
             pushMoment = Vector3.zero;
             float dt = Time.fixedDeltaTime;
@@ -292,7 +297,9 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (Down || !inField) return;
+            if (Down) { if (!NetMine) NetFollow(); return; }
+            if (!inField) return;
+            if (NetFollower != null && NetFollower()) return; // (a friend's game: the host's game fells the undermined ones)
             if ((checkTimer -= Time.deltaTime) > 0f) return;
             checkTimer = 0.5f;
             // dug out from under: the ground round its foot gone, it falls (toward the hole)
@@ -322,6 +329,8 @@ namespace FPSBase.World
         {
             if (Down) return;
             Down = true; downAt = Time.time;
+            if (tearGround) { NetMine = true; NetSeq++; NetOwner = NetMe; } // (it fell on our game: ours to run)
+            NetDirty = true;
             if (inTile) { inTile = false; Tiles.Dirty(this); }
             ShowOwn(true);
             rootBall.SetActive(true);
@@ -617,6 +626,11 @@ namespace FPSBase.World
         {
             // (every tree stands again first: the machines working behind the main menu may have knocked some)
             ResetAll();
+            ReadDown(r);
+        }
+
+        static void ReadDown(BinaryReader r)
+        {
             int n = r.ReadInt32();
             for (int i = 0; i < n; i++)
             {
@@ -664,6 +678,219 @@ namespace FPSBase.World
                 if (b.rb != null) { b.rb.position = b.go.transform.position; b.rb.rotation = b.go.transform.rotation; b.rb.linearVelocity = b.rb.angularVelocity = Vector3.zero; }
             }
             Physics.SyncTransforms();
+        }
+
+        // ------------------------------------------------------------------ multiplayer
+
+        // A standing tree is pushed on the game of whoever's machine is pushing it: that game sends how far it leans.
+        // A fallen tree is run by one game (whoever felled it; then whoever's machine last came up to it at rest):
+        // it's moved by physics there and sent while it moves; everyone else's copy follows (kinematic). The ground it
+        // tears up and dents goes out as ground, like any dig. Trees go by their number (`index`): a friend joining
+        // makes the host's trees, the same ones in the same order.
+        [System.NonSerialized] public bool NetMine = true;
+        [System.NonSerialized] public int NetSeq;
+        [System.NonSerialized] public ulong NetOwner;
+        [System.NonSerialized] public bool NetDirty, NetLeanDirty, NetWasMoving;
+        [System.NonSerialized] public float NetHeard = -99f;
+        [System.NonSerialized] public Vector3 NetSentP;
+        /// <summary>A friend's game is moving it right now: leave it to them.</summary>
+        public bool NetBusy => !NetMine && Time.time - NetHeard < 0.6f;
+        /// <summary>Hooked up by NetSession: true on a friend's game; this player's id.</summary>
+        public static System.Func<bool> NetFollower;
+        public static ulong NetMe;
+
+        Vector3 netP; Quaternion netQ = Quaternion.identity; bool netHas;
+        Vector3[] netBP; Quaternion[] netBQ; bool[] netBHas;
+
+        /// <summary>Down, and still moving on this game (falling, rolling, a branch tumbling).</summary>
+        public bool NetMoving
+        {
+            get
+            {
+                if (!Down || Body == null || Body.isKinematic) return false;
+                if (!Body.IsSleeping() && (Body.linearVelocity.sqrMagnitude > 1e-3f || Body.angularVelocity.sqrMagnitude > 1e-3f)) return true;
+                foreach (var b in branches)
+                    if (b.broken && b.rb != null && !b.rb.isKinematic && !b.rb.IsSleeping() && (b.rb.linearVelocity.sqrMagnitude > 1e-3f || b.rb.angularVelocity.sqrMagnitude > 1e-3f)) return true;
+                return false;
+            }
+        }
+
+        /// <summary>How far it leans now (standing): sent to friends.</summary>
+        public void NetWriteLean(BinaryWriter w) { W3(w, leanVec); W3(w, bend); }
+
+        /// <summary>A friend's machine is pushing it on their game: it leans the same here (never past falling: their game fells it).</summary>
+        public void NetReadLean(BinaryReader r)
+        {
+            Vector3 l = R3(r), bd = R3(r);
+            if (Down) return;
+            if (l.magnitude >= leanVec.magnitude - 0.01f) leanVec = Vector3.ClampMagnitude(l, FallLean - 0.05f);
+            bend = bd;
+            if (inTile) { inTile = false; ShowOwn(true); Tiles.Dirty(this); }
+            Pose();
+        }
+
+        /// <summary>Down: where the trunk lies and each branch (on it, snapped off and where, or gone).</summary>
+        public void NetWriteDown(BinaryWriter w)
+        {
+            W3(w, transform.position); WQ(w, transform.rotation);
+            w.Write((byte)branches.Count);
+            foreach (var b in branches)
+            {
+                byte s = (byte)(b.go == null ? 2 : b.broken ? 1 : 0);
+                w.Write(s);
+                if (s == 1) { W3(w, b.go.transform.position); WQ(w, b.go.transform.rotation); }
+            }
+        }
+
+        public void NetReadDown(BinaryReader r)
+        {
+            Vector3 p = R3(r); Quaternion q = RQ(r);
+            int n = r.ReadByte();
+            if (netBP == null || netBP.Length != branches.Count) { netBP = new Vector3[branches.Count]; netBQ = new Quaternion[branches.Count]; netBHas = new bool[branches.Count]; }
+            for (int i = 0; i < n; i++)
+            {
+                byte s = r.ReadByte();
+                Vector3 bp = default; Quaternion bq = Quaternion.identity;
+                if (s == 1) { bp = R3(r); bq = RQ(r); }
+                if (i >= branches.Count) continue;
+                var b = branches[i];
+                if (s == 2) { if (b.go != null) Destroy(b.go); b.go = null; b.broken = true; continue; }
+                if (s == 1)
+                {
+                    if (!b.broken) { if (b.joint != null) Destroy(b.joint); b.joint = null; b.broken = true; if (b.go != null) b.go.transform.SetPositionAndRotation(bp, bq); }
+                    netBP[i] = bp; netBQ[i] = bq; netBHas[i] = true;
+                }
+            }
+            if ((p - netP).sqrMagnitude > 1e-6f || Quaternion.Angle(q, netQ) > 0.2f || !netHas) NetHeard = Time.time;
+            netP = p; netQ = q; netHas = true;
+        }
+
+        /// <summary>It fell on a friend's game: down here too, as theirs (their game tore up the ground: that comes as ground).</summary>
+        public void NetFall(int seq, ulong owner)
+        {
+            if (!Down) { Fall(Vector3.right, 0f, false); netHas = false; }
+            NetDirty = false;
+            NetSetRemote(seq, owner);
+        }
+
+        /// <summary>A friend's game runs it (down): it follows what they send.</summary>
+        public void NetSetRemote(int seq, ulong owner)
+        {
+            NetSeq = seq; NetOwner = owner;
+            if (!NetMine || !Down) return;
+            NetMine = false;
+            if (hinge != null) { Destroy(hinge); hinge = null; }
+            if (Body != null) { if (!Body.isKinematic) { Body.linearVelocity = Body.angularVelocity = Vector3.zero; } Body.isKinematic = true; Body.interpolation = RigidbodyInterpolation.None; }
+            foreach (var b in branches)
+                if (b.rb != null) { if (!b.rb.isKinematic) { b.rb.linearVelocity = b.rb.angularVelocity = Vector3.zero; } b.rb.isKinematic = true; b.rb.interpolation = RigidbodyInterpolation.None; }
+            if (!netHas) { netP = transform.position; netQ = transform.rotation; netHas = true; }
+        }
+
+        /// <summary>Our machine came up to it (at rest on a friend's game): our game runs it now.</summary>
+        public void Claim()
+        {
+            if (!NetMine && Down)
+            {
+                NetMine = true; NetSeq++; NetOwner = NetMe;
+                // the branches still on it sit where they grew on it, so their joints start relaxed
+                foreach (var b in branches)
+                    if (b.go != null && !b.broken) b.go.transform.SetPositionAndRotation(transform.TransformPoint(b.localPos), transform.rotation * b.localRot);
+                Physics.SyncTransforms();
+                if (Body != null) { Body.isKinematic = false; Body.interpolation = RigidbodyInterpolation.Interpolate; Body.WakeUp(); }
+                foreach (var b in branches)
+                    if (b.rb != null && b.go != null) { b.rb.isKinematic = false; b.rb.interpolation = RigidbodyInterpolation.Interpolate; b.rb.WakeUp(); }
+                netHas = false;
+            }
+            NetMine = true;
+            NetDirty = true;
+        }
+
+        /// <summary>(a friend's game runs it) drawn between their updates.</summary>
+        void NetFollow()
+        {
+            if (!netHas) return;
+            float k = 1f - Mathf.Exp(-Time.deltaTime * 12f);
+            if ((transform.position - netP).sqrMagnitude > 25f) transform.SetPositionAndRotation(netP, netQ);
+            else transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netP, k), Quaternion.Slerp(transform.rotation, netQ, k));
+            for (int i = 0; i < branches.Count; i++)
+            {
+                var b = branches[i];
+                if (b.go == null) continue;
+                if (!b.broken) b.go.transform.SetPositionAndRotation(transform.TransformPoint(b.localPos), transform.rotation * b.localRot);
+                else if (netBHas != null && i < netBHas.Length && netBHas[i])
+                    b.go.transform.SetPositionAndRotation(Vector3.Lerp(b.go.transform.position, netBP[i], k), Quaternion.Slerp(b.go.transform.rotation, netBQ[i], k));
+            }
+        }
+
+        /// <summary>Whether any part of it (down) is within `margin` of a box (a machine).</summary>
+        public bool NetNear(Bounds box, float margin)
+        {
+            box.Expand(2f * (margin + (trunkCol != null ? trunkCol.radius : 0.2f)));
+            Vector3 up = transform.up;
+            for (int i = 0; i <= 8; i++) if (box.Contains(transform.position + up * (height * i / 8f))) return true;
+            foreach (var b in branches) if (b.broken && b.go != null && box.Contains(b.go.transform.position)) return true;
+            return false;
+        }
+
+        /// <summary>The host's trees, for a friend joining: how each was made, how far the standing ones lean, the fallen ones.</summary>
+        public static void NetWriteWorld(BinaryWriter w, ulong me)
+        {
+            var list = new List<KnockTree>();
+            foreach (var t in All) if (t != null && t.index >= 0) list.Add(t);
+            list.Sort((a, b) => a.index.CompareTo(b.index));
+            w.Write(list.Count);
+            foreach (var t in list) { W3(w, t.basePos); w.Write(t.pine); w.Write(t.size); w.Write(t.yaw); w.Write(t.seed); }
+            var leaning = list.FindAll(t => !t.Down && t.leanVec.sqrMagnitude > 1e-4f);
+            w.Write(leaning.Count);
+            foreach (var t in leaning) { w.Write(t.index); t.NetWriteLean(w); }
+            var down = list.FindAll(t => t.Down);
+            w.Write(down.Count);
+            foreach (var t in down) { w.Write(t.index); w.Write(t.NetSeq); w.Write(t.NetMine ? me : t.NetOwner); t.NetWriteDown(w); }
+        }
+
+        /// <summary>A friend's game: make the host's trees (every one here goes first), lean and lay them as theirs.</summary>
+        public static void NetReadWorld(BinaryReader r)
+        {
+            int n = r.ReadInt32();
+            var made = new List<(Vector3 p, bool pine, float s, float yaw, int seed)>();
+            for (int i = 0; i < n; i++) made.Add((R3(r), r.ReadBoolean(), r.ReadSingle(), r.ReadSingle(), r.ReadInt32()));
+            foreach (var t in new List<KnockTree>(All)) if (t != null) DestroyImmediate(t.gameObject);
+            All.Clear();
+            Tiles.Clear();
+            if (claimed.Count == 0 && scenery.Count == 0) ClaimNearField();
+            foreach (var t in claimed) if (t != null) Destroy(t.gameObject);
+            fieldSpots.Clear();
+            for (int i = 0; i < made.Count; i++)
+            {
+                var m = made[i];
+                var k = Make(m.p, m.pine, m.s, m.seed, m.yaw);
+                k.index = i;
+                if (m.seed >= 3000) fieldSpots.Add((m.p, m.pine, m.s, m.yaw));
+            }
+            Tiles.RebuildAll();
+            var byIndex = new Dictionary<int, KnockTree>();
+            foreach (var t in All) byIndex[t.index] = t;
+            int nl = r.ReadInt32();
+            for (int i = 0; i < nl; i++) { int ix = r.ReadInt32(); if (byIndex.TryGetValue(ix, out var t)) t.NetReadLean(r); else { R3(r); R3(r); } }
+            int nd = r.ReadInt32();
+            for (int i = 0; i < nd; i++)
+            {
+                int ix = r.ReadInt32(); int seq = r.ReadInt32(); ulong owner = r.ReadUInt64();
+                if (byIndex.TryGetValue(ix, out var t))
+                {
+                    t.NetFall(seq, owner); t.NetReadDown(r);
+                    t.transform.SetPositionAndRotation(t.netP, t.netQ);
+                    t.NetFollow();
+                }
+                else SkipDown(r);
+            }
+        }
+
+        public static void SkipDown(BinaryReader r)
+        {
+            R3(r); RQ(r);
+            int n = r.ReadByte();
+            for (int i = 0; i < n; i++) if (r.ReadByte() == 1) { R3(r); RQ(r); }
         }
 
         static void W3(BinaryWriter w, Vector3 v) { w.Write(v.x); w.Write(v.y); w.Write(v.z); }

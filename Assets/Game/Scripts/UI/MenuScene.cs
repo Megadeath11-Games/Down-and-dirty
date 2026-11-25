@@ -24,8 +24,12 @@ namespace FPSBase.UI
         public static void Allow() => stopped = false;
 
         /// <summary>Called every frame by the menu: on while the main menu is up.</summary>
+        /// <summary>(tests) keep the menu's machines working with the menu closed.</summary>
+        public static bool TestKeep;
+
         public static void Want(bool on)
         {
+            if (!on && TestKeep) return;
             if (!on)
             {
                 tried = false;

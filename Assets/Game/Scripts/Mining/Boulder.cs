@@ -54,7 +54,7 @@ namespace FPSBase.Mining
             Boulder best = null; float bd = float.MaxValue;
             foreach (var b in all)
             {
-                if (b == null || b.embedded || b.Held || b.volume > maxVolume || b.radius > maxRadius) continue;
+                if (b == null || b.embedded || b.Held || b.NetBusy || b.volume > maxVolume || b.radius > maxRadius) continue;
                 float d = Vector3.Distance(b.transform.position, p) - b.radius;
                 if (d < reach && d < bd) { bd = d; best = b; }
             }
@@ -72,19 +72,28 @@ namespace FPSBase.Mining
 
         public static Boulder Spawn(Vector3 pos, float radius, bool embedded)
         {
+            var rot = Random.rotation;
+            var squash = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.7f, 0.95f), Random.Range(0.85f, 1.2f));
+            int variant = Random.Range(0, 4);
+            return Make(pos, rot, radius, squash, variant, embedded, NewId());
+        }
+
+        static Boulder Make(Vector3 pos, Quaternion rot, float radius, Vector3 squash, int variant, bool embedded, int id)
+        {
             if (all.Count >= MaxBoulders)
             {
                 // (the oldest dug-out or dumped one goes, not one of the rocks lying about the map)
                 Boulder old = all[0];
                 foreach (var o in all) if (o != null && !scattered.Contains(o)) { old = o; break; }
+                NetGone?.Invoke(old);
                 Destroy(old.gameObject);
+                all.Remove(old);
             }
             var go = new GameObject("Boulder") { layer = RockShell.RockLayer };
             RockShell.SetLayers();
-            go.transform.SetPositionAndRotation(pos, Random.rotation);
-            var squash = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.7f, 0.95f), Random.Range(0.85f, 1.2f));
+            go.transform.SetPositionAndRotation(pos, rot);
             go.transform.localScale = squash * radius;
-            var mesh = RockMesh(Random.Range(0, 4));
+            var mesh = RockMesh(variant);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
             var site = DigSite.Instance;
@@ -92,6 +101,7 @@ namespace FPSBase.Mining
             var mc = go.AddComponent<MeshCollider>();
             mc.sharedMesh = mesh; mc.convex = true;
             var b = go.AddComponent<Boulder>();
+            b.NetId = id; b.Variant = variant; b.Squash = squash;
             b.radius = radius;
             b.volume = 0.8f * 4.18879f * radius * radius * radius * squash.x * squash.y * squash.z;
             b.rb = go.GetComponent<Rigidbody>();
@@ -129,12 +139,13 @@ namespace FPSBase.Mining
             Boulder best = null; float bd = float.MaxValue;
             foreach (var b in all)
             {
-                if (b == null || b.embedded || b.volume > freeSpace) continue;
+                if (b == null || b.embedded || b.NetBusy || b.volume > freeSpace) continue;
                 float d = Vector3.Distance(b.transform.position, tip) - b.radius;
                 if (d < reach && d < bd) { bd = d; best = b; }
             }
             if (best == null) return default;
             var load = MaterialLoad.Rocks(best.volume);
+            NetGone?.Invoke(best);
             Destroy(best.gameObject);
             all.Remove(best);
             return load;
@@ -150,7 +161,9 @@ namespace FPSBase.Mining
         public void Free()
         {
             if (!embedded) return;
+            if (!NetMine) Claim(); // (our machine broke it loose: our game runs it now)
             embedded = false;
+            NetDirty = true;
             var site = DigSite.At(transform.position);
             if (site != null && site.Contains(transform.position))
             {
@@ -213,7 +226,7 @@ namespace FPSBase.Mining
 
         void FixedUpdate()
         {
-            if (Held) return;
+            if (Held || !NetMine) return; // (a friend's game runs it: it follows what they send)
             if (!embedded) Carry();
             var site = DigSite.At(transform.position);
             // a rock tipped into the sand & gravel yard's bay is sold there
@@ -223,6 +236,7 @@ namespace FPSBase.Mining
                 if (rb.linearVelocity.sqrMagnitude < 1f && MaterialTransfer.FindReceiverBelow(transform.position + Vector3.up * radius, null, out _) is AggregateYard yard)
                 {
                     yard.Receive(MaterialLoad.Rocks(volume));
+                    NetGone?.Invoke(this);
                     Destroy(gameObject);
                     return;
                 }
@@ -232,7 +246,7 @@ namespace FPSBase.Mining
                 if (site == null || !site.Contains(transform.position) || site.SurfaceY(transform.position) < transform.position.y - radius * 0.3f) Free();
                 shoved = Mathf.Max(0f, shoved - Time.fixedDeltaTime * 0.5f);
             }
-            else if (transform.position.y < -60f) Destroy(gameObject);
+            else if (transform.position.y < -60f) { NetGone?.Invoke(this); Destroy(gameObject); }
             else if (rb.linearVelocity.sqrMagnitude > 64f) rb.linearVelocity = rb.linearVelocity.normalized * 8f; // a bucket clipping it doesn't fire it across the map
             else if (site != null && site.Contains(transform.position) && transform.position.y < site.SurfaceY(transform.position) - radius * 1.2f)
             {
@@ -250,6 +264,7 @@ namespace FPSBase.Mining
         }
 
         bool bedded;
+        public bool Bedded => bedded;
         static PhysicsMaterial bedMat;
         void Bed()
         {
@@ -270,6 +285,7 @@ namespace FPSBase.Mining
 
         void OnCollisionStay(Collision c)
         {
+            if (!NetMine) return;
             if (c.collider != null && c.rigidbody != null) LastHit = c.collider.name;
             if (!embedded && !Held && c.collider != null && c.collider.name.StartsWith("Tool Bucket Shell"))
                 foreach (var s in RockShell.All)
@@ -308,10 +324,13 @@ namespace FPSBase.Mining
             void Update()
             {
                 if (++frames < 20) return;
-                if (ScatterOnLoad && Scattered == 0) Scatter();
+                // (a friend's game: the rocks are the host's, sent when we join)
+                if (ScatterOnLoad && Scattered == 0 && !(NetFollower != null && NetFollower())) Scatter();
                 Destroy(gameObject);
             }
         }
+
+        public bool IsScattered => scattered.Contains(this);
 
         /// <summary>The smoke tests: take away the rocks lying about (they'd be in the way of the test spots).</summary>
         public static void ClearScattered()
@@ -381,6 +400,120 @@ namespace FPSBase.Mining
             // (a rock that's lain there for years is bedded in: it doesn't roll off down the hill by itself, until
             // something knocks it)
             b.Bed();
+            b.NetDirty = false; // (every game has its own till a friend joins: then the host's are sent)
+        }
+
+        // ------------------------------------------------------------------ multiplayer
+
+        // Each rock is run by one player's game (whoever's machine last moved it; at first whoever dug it out or
+        // dumped it, and the host for the ones lying about). That game moves it by physics and sends where it is
+        // while it moves; on everyone else's game it's a copy that follows (kinematic: their machines don't shove
+        // it, and it never sells or falls on its own there). A machine coming up to a rock at rest takes it over.
+        public int NetId;
+        [System.NonSerialized] public bool NetMine = true;
+        [System.NonSerialized] public int NetSeq;
+        [System.NonSerialized] public ulong NetOwner;
+        /// <summary>Changed in a way a friend must hear about now (spawned, broken loose, taken over).</summary>
+        [System.NonSerialized] public bool NetDirty = true;
+        /// <summary>When a friend's update last moved it (it's still on their game a moment after they stop sending).</summary>
+        [System.NonSerialized] public float NetHeard = -99f;
+        /// <summary>A friend's game is moving it right now: leave it to them.</summary>
+        public bool NetBusy => !NetMine && Time.time - NetHeard < 0.5f;
+        /// <summary>(sending) where it was when last sent, and whether it was moving.</summary>
+        [System.NonSerialized] public Vector3 NetSentP; [System.NonSerialized] public Quaternion NetSentQ; [System.NonSerialized] public bool NetWasMoving;
+        /// <summary>Riding in a friend's bucket or truck bed (on their game).</summary>
+        public bool NetHeldThere { get; private set; }
+        public int Variant { get; private set; }
+        public Vector3 Squash { get; private set; }
+        /// <summary>Which buried rock of the ground it was (-1: not one): a friend's ground marks it dug out.</summary>
+        [System.NonSerialized] public int BuriedIndex = -1;
+        /// <summary>Hooked up by NetSession: a rock is gone (scooped into a load, sold, fell off the world).</summary>
+        public static System.Action<Boulder> NetGone;
+        /// <summary>Hooked up by NetSession: true on a friend's game (the host's rocks are the ones there).</summary>
+        public static System.Func<bool> NetFollower;
+        /// <summary>Hooked up by NetSession: this player's id.</summary>
+        public static ulong NetMe;
+
+        static System.Random idRng;
+        static int NewId()
+        {
+            idRng ??= new System.Random(System.Environment.TickCount ^ System.Diagnostics.Process.GetCurrentProcess().Id * 7919);
+            return idRng.Next(1, int.MaxValue);
+        }
+
+        /// <summary>Our game runs it now (our machine came up to it, picked it up, broke it loose).</summary>
+        public void Claim()
+        {
+            if (!NetMine)
+            {
+                NetMine = true; NetSeq++; NetOwner = NetMe;
+                NetHeldThere = false;
+                foreach (var c in GetComponents<Collider>()) c.enabled = !Held;
+                rb.isKinematic = embedded || Held;
+                rb.interpolation = Held ? RigidbodyInterpolation.None : RigidbodyInterpolation.Interpolate;
+                netHas = false;
+                if (!rb.isKinematic) rb.WakeUp();
+            }
+            NetDirty = true;
+        }
+
+        /// <summary>A friend's game runs it: from now on it follows what they send.</summary>
+        public void NetSetRemote(int seq, ulong owner)
+        {
+            NetSeq = seq; NetOwner = owner;
+            if (!NetMine) return;
+            NetMine = false;
+            Held = false; // (a container of ours holding it lets go: see ClumpContainer)
+            if (!rb.isKinematic) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
+            rb.isKinematic = true;
+            rb.interpolation = RigidbodyInterpolation.None;
+        }
+
+        Vector3 netPos; Quaternion netRot; bool netHas;
+
+        /// <summary>What a friend's game sent for it.</summary>
+        public void NetApply(Vector3 p, Quaternion q, bool isEmbedded, bool heldThere, bool isBedded)
+        {
+            if ((p - netPos).sqrMagnitude > 1e-6f || Quaternion.Angle(q, netRot) > 0.2f || !netHas) NetHeard = Time.time;
+            if (!netHas && (transform.position - p).sqrMagnitude > 1e-6f) transform.SetPositionAndRotation(p, q);
+            netPos = p; netRot = q; netHas = true;
+            embedded = isEmbedded;
+            if (heldThere != NetHeldThere) { NetHeldThere = heldThere; foreach (var c in GetComponents<Collider>()) c.enabled = !heldThere; }
+            if (isBedded && !bedded) Bed(); else if (!isBedded && bedded) Unbed();
+        }
+
+        void Update()
+        {
+            if (NetMine || !netHas) return;
+            float k = 1f - Mathf.Exp(-Time.deltaTime * 14f);
+            if ((transform.position - netPos).sqrMagnitude > 25f) transform.SetPositionAndRotation(netPos, netRot);
+            else transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Slerp(transform.rotation, netRot, k));
+        }
+
+        /// <summary>A rock a friend's game sent that we haven't got: made here, as theirs.</summary>
+        public static Boulder NetMake(int id, Vector3 p, Quaternion q, float radius, Vector3 squash, int variant, bool isEmbedded, bool isScattered, int seq, ulong owner)
+        {
+            var b = Make(p, q, radius, squash, Mathf.Clamp(variant, 0, 3), isEmbedded, id);
+            if (isScattered) scattered.Add(b);
+            b.NetDirty = false;
+            b.NetSetRemote(seq, owner);
+            return b;
+        }
+
+        /// <summary>Gone on a friend's game: gone here (not sent back).</summary>
+        public void NetRemove()
+        {
+            scattered.Remove(this);
+            all.Remove(this);
+            Destroy(gameObject);
+        }
+
+        /// <summary>A friend joined our game, or we joined theirs: every rock here goes (the host's come next).</summary>
+        public static void NetClearAll()
+        {
+            foreach (var b in new List<Boulder>(all)) if (b != null) Destroy(b.gameObject);
+            all.Clear();
+            scattered.Clear();
         }
 
         static Material Fallback()

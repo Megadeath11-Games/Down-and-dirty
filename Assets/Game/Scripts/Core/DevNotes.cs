@@ -13,11 +13,13 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
-            new Post { date = "Update 69  ·  Nov 25, 2026", title = "Trees you can knock down, and Alt+F4 keeps your world",
+            new Post { date = "Update 69  ·  Nov 25, 2026", title = "Trees you can knock down, rocks and trees in multiplayer, and Alt+F4 keeps your world",
                 body =
                 "• The trees through the dig field and on the hills round it can be knocked down now. Their roots hold them: push on one with a blade, a bucket or the arm and it bends and springs back; push harder and the roots start to tear, it leans over and stays leaning, and past about 9 degrees it goes over, pivoting on its foot as the root plate rips up the ground. Push high up the trunk and it goes over easier. Small machines can shift small trees; the big ones need a big machine." + "\n" +
                 "• Its branches are their own pieces: they bend when it lands, and the ones that hit hardest snap off and lie where they fall. Down, a tree is a log you can push and drag about. It dents the dig field's ground where it lands and ploughs a furrow where it's dragged. Dig the ground out from under a tree and it falls into the hole." + "\n" +
                 "• Saves keep the trees you've knocked down, lying where they fell." + "\n" +
+                "• Multiplayer: rocks and trees are the same on everyone's game now. A rock or a fallen tree is run by the game of whoever moved it last (dug it out, dumped it, knocked it over, or drove a machine up to it while it lay still), and everyone else sees it move where it goes. A tree a friend is pushing leans on your screen too, and the ground it tears up comes across like any dig. A friend joining gets the host's rocks and trees, the knocked-down ones lying where they lie. (A rock a friend dug out no longer comes out of the ground a second time when you dig in the same spot.)" + "\n" +
+                "• Fixed: the spike of dirt that stood up for a moment while digging (you could see it behind the main menu, where the dozer pushes dirt to the 20 t). A machine's body dragging through a deep heap, with lots of clods about already, put the whole column of dirt it shoved into one square ahead of it, up to a couple of metres tall. It goes down spread out now." + "\n" +
                 "• Fixed: closing the game with Alt+F4 (or the window's X) while hosting a multiplayer world saved it as a single player world, so it went missing from the Multiplayer list. It saves as the world it is now, before the game shuts down, and saving over a world keeps the last copy as a backup (a .bak file next to it in the save folder)." },
             new Post { date = "Update 68  ·  Nov 25, 2026", title = "Rocks and boulders you really scoop up and balance",
                 body =
@@ -522,6 +524,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Multiplayer: knock a rock rolling, your friend sees it stop in the same place",
+            "Multiplayer: drive up to a rock your friend moved and push it: it moves for both of you",
+            "Multiplayer: knock a tree down, your friend sees it fall and lie the same way",
+            "Multiplayer: join a world where trees are already knocked down: they're down for you too",
+            "Watch the main menu for a few minutes: no spike of dirt stands up where the dozer meets the digger",
             "Drive a dozer into a tree in the dig field: it leans, then the roots give and it falls",
             "Watch a tree land: some branches snap off, and it dents the ground where it falls",
             "Push and drag a fallen tree about with a machine: it ploughs the dirt",

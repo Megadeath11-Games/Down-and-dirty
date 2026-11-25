@@ -383,9 +383,16 @@ namespace FPSBase.Mining
                         if (b.exposed) continue;
                         if (SurfaceY(b.pos) > b.pos.y + b.radius * 0.35f) continue;
                         b.exposed = true; buried[i] = b;
-                        Boulder.Spawn(b.pos, b.radius, true);
+                        Boulder.Spawn(b.pos, b.radius, true).BuriedIndex = i;
                     }
                 }
+        }
+
+        /// <summary>A friend dug buried rock `i` out on their game (it's their rock now): it's not buried here either.</summary>
+        public void NetExposed(int i)
+        {
+            if (i < 0 || i >= buried.Count || buried[i].exposed) return;
+            var b = buried[i]; b.exposed = true; buried[i] = b;
         }
 
         /// <summary>Test helper: the nearest still-buried boulder to a point.</summary>

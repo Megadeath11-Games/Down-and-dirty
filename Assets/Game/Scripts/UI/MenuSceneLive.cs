@@ -20,6 +20,9 @@ namespace FPSBase.UI
         public static bool Live => inst != null && inst.live;
 
         DigSite liveSite;
+        /// <summary>(tests) the menu's own excavator and dozer while it's live.</summary>
+        public static MiniExcavator LiveExcavator => inst != null && inst.live ? inst.lEx : null;
+        public static Bulldozer LiveBulldozer => inst != null && inst.live ? inst.lDz : null;
         readonly List<GameObject> liveMade = new();
         MiniExcavator lEx;
         Bulldozer lDz;

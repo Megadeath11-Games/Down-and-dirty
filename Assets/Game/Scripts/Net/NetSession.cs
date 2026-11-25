@@ -129,6 +129,7 @@ namespace FPSBase.Net
             DontDestroyOnLoad(gameObject); // survives "quit to main menu" (a scene reload): Steam stays up
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneReloaded;
             AssignSceneIds();
+            HookNature();
             VehicleBase.NetEntered = v => { if (InSession) SendClaim(v, true); };
             VehicleBase.NetExited = v => { if (InSession) SendClaim(v, false); };
             VehicleBase.NetForwardLoad = ForwardLoad;
@@ -206,6 +207,7 @@ namespace FPSBase.Net
             foreach (var a in avatars.Values) if (a.root != null) Destroy(a.root);
             avatars.Clear();
             localPlayer = null;
+            ResetNature();
             AssignSceneIds();
             if (pendingJoin.IsValid()) { var j = pendingJoin; pendingJoin = CSteamID.Nil; Join(j); }
             if (lanJoinAfterReload) { lanJoinAfterReload = false; LanStart(false); }
@@ -364,6 +366,7 @@ namespace FPSBase.Net
             // every machine runs on this game again
             foreach (var v in VehicleBase.All) v.SetNetRemote(false);
             owner.Clear();
+            NatureAllMine(); // (and every rock and tree)
             Status = "Left the game";
             if (wasClient && toMenu && GameUI.Instance != null) GameUI.Instance.ReturnToMainMenu("You left your friend's game.");
         }
@@ -410,6 +413,7 @@ namespace FPSBase.Net
                     if (IsHost) { t.NetHeldBy = 0; t.NetMine = true; }
                     else t.NetHeldBy = HostSteam.m_SteamID;
                 }
+            NaturePeerLeft(p);
             CloseSession(p);
         }
 
@@ -612,6 +616,9 @@ namespace FPSBase.Net
                 case MsgBlocks: ReadBlocks(from, r); break;
                 case MsgSites: ReadSites(r); break;
                 case MsgChat: ReadChat(from, r); break;
+                case MsgRocks: ReadRocks(from, r); break;
+                case MsgRockGone: ReadRockGone(r); break;
+                case MsgTrees: ReadTrees(from, r); break;
                 case MsgBye: break;
             }
         }
@@ -640,6 +647,7 @@ namespace FPSBase.Net
             if ((terrainTimer -= dt) <= 0f) { terrainTimer = 0.12f; SendTerrain(); SendPiles(null, false); }
             BlocksTick(dt);
             SitesTick(dt);
+            NatureTick(dt);
             ShowRemotes(Time.deltaTime);
         }
 
@@ -1281,6 +1289,7 @@ namespace FPSBase.Net
             SendTrailers(true, to); // and the trailers this game runs
             SendBlocksTo(to); // and the concrete blocks (after the trailers they may be chained to)
             SendSitesTo(to); // and the houses being built
+            SendNatureTo(to); // and the rocks and trees
         }
 
         // ------------------------------------------------------------------ helpers

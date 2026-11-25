@@ -71,6 +71,7 @@ namespace FPSBase.DebugTools
                         case "spike": yield return SpikeTests(); break;
                         case "bigdig": yield return BigDigSpikeTests(); break;
                         case "rocks": yield return RockTests(); break;
+                        case "menulive": yield return MenuLiveSpikeTests(); break;
                         case "trees": yield return TreeTests(); break;
                         case "bigdigold": DirtGrains.SinkSpread = false; DirtGrains.OldBucketCap = true; MiniExcavator.PhysicalScoop = false; yield return BigDigSpikeTests(); DirtGrains.SinkSpread = true; DirtGrains.OldBucketCap = false; MiniExcavator.PhysicalScoop = true; break;
                         case "spikesink": DirtGrains.SinkSpread = false; yield return SpikeTests(); DirtGrains.SinkSpread = true; break;
@@ -6690,6 +6691,84 @@ namespace FPSBase.DebugTools
             }
         }
 
+        // a spike of dirt standing up for a moment while a machine digs (gone again by the time the digging stops):
+        // the ground round the bucket looked at every frame
+        bool watching; Transform watchTip; string watchPhase = "";
+        float watchSpike, watchLoose; Vector3 watchAt; string watchWhen = "";
+        IEnumerator SpikeWatch()
+        {
+            var site = DigSite.Instance;
+            while (watching)
+            {
+                if (watchTip != null)
+                {
+                    float c = site.Cell, r2 = 2f * c;
+                    Vector3 o = watchTip.position;
+                    for (float x = -3.5f; x <= 3.5f; x += c)
+                        for (float z = -3.5f; z <= 3.5f; z += c)
+                        {
+                            Vector3 p = new Vector3(o.x + x, 0f, o.z + z);
+                            if (!site.Contains(p)) continue;
+                            float hh = site.SurfaceY(p), nb = float.MinValue;
+                            for (int a = 0; a < 8; a++) { float ang = a * Mathf.PI / 4f; nb = Mathf.Max(nb, site.SurfaceY(p + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r2)); }
+                            if (hh - nb > watchSpike)
+                            {
+                                watchSpike = hh - nb; watchAt = p; watchLoose = hh - site.NativeY(p);
+                                watchWhen = $"{watchPhase}, {Vector3.Distance(new Vector3(o.x, 0f, o.z), p):0.0} m from the teeth, the teeth {o.y - hh:0.00} m over it, {DirtGrains.Live} clods";
+                            }
+                        }
+                }
+                yield return null;
+            }
+        }
+
+        /// <summary>The main menu's own machines at work (the 20 t digging, the dozer pushing dirt to it): the ground
+        /// round them looked at every frame for a spike of dirt standing up.</summary>
+        IEnumerator MenuLiveSpikeTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.UI.MenuScene.Allow();
+            FPSBase.UI.MenuScene.TestKeep = true;
+            float t0 = Time.time;
+            while (FPSBase.UI.MenuScene.LiveExcavator == null && Time.time - t0 < 10f) { FPSBase.UI.MenuScene.Want(true); yield return null; }
+            var ex = FPSBase.UI.MenuScene.LiveExcavator; var dz = FPSBase.UI.MenuScene.LiveBulldozer;
+            if (ex == null) { Check(false, "the main menu's machines start working behind it"); FPSBase.UI.MenuScene.TestKeep = false; FPSBase.UI.MenuScene.Want(false); yield break; }
+            float worst = 0f; string worstAt = ""; int over = 0, frames = 0;
+            float c = site.Cell, r2 = 2f * c;
+            DigSite.WatchDrops = true; DigSite.BigDrop = 0f;
+            for (float t = 0f; t < 120f; t += Time.deltaTime)
+            {
+                FPSBase.UI.MenuScene.Want(true);
+                yield return null;
+                frames++;
+                float frameWorst = 0f;
+                foreach (var (o, who) in new[] { (ex.bucketTip.position, "the excavator's teeth"), (dz != null && dz.bladeEdge != null ? dz.bladeEdge.position : ex.bucketTip.position, "the dozer's blade") })
+                    for (float x = -4f; x <= 4f; x += c)
+                        for (float z = -4f; z <= 4f; z += c)
+                        {
+                            Vector3 p = new Vector3(o.x + x, 0f, o.z + z);
+                            if (!site.Contains(p)) continue;
+                            float hh = site.SurfaceY(p), nb = float.MinValue;
+                            for (int a = 0; a < 8; a++) { float ang = a * Mathf.PI / 4f; nb = Mathf.Max(nb, site.SurfaceY(p + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r2)); }
+                            frameWorst = Mathf.Max(frameWorst, hh - nb);
+                            if (hh - nb > worst)
+                            {
+                                worst = hh - nb;
+                                worstAt = $"{t:0.0} s in, {Vector3.Distance(new Vector3(o.x, 0f, o.z), p):0.0} m from {who}, loose {hh - site.NativeY(p):0.00} m, {hh - site.OriginalY(p):0.00} m over the ground it started as, {DirtGrains.Live} clods, excavator boom {ex.BoomAngle:0} stick {ex.StickAngle:0} swing {ex.SwingAngle:0}";
+                            }
+                        }
+                if (frameWorst > 0.3f) over++;
+                if (frames % 600 == 0) log.AppendLine($"INFO  menu live {t:0} s: tallest spike so far {worst:0.00} m ({worstAt})");
+            }
+            log.AppendLine($"INFO  menu live: tallest spike {worst:0.00} m ({worstAt}); {over} of {frames} frames had one over 30 cm");
+            log.AppendLine($"INFO  menu live: the most dirt put into one square at once {DigSite.BigDrop:0.00} m deep, by {DigSite.BigDropWho}");
+            DigSite.WatchDrops = false;
+            Check(worst < 0.35f, $"the main menu's machines at work never stand the dirt up in a spike ({worst * 100f:0} cm tallest, {over} frames over 30 cm)");
+            FPSBase.UI.MenuScene.TestKeep = false;
+            FPSBase.UI.MenuScene.Want(false);
+            yield return null;
+        }
+
         IEnumerator MenuDigTests()
         {
             var site = DigSite.Instance;
@@ -6723,15 +6802,21 @@ namespace FPSBase.DebugTools
                 for (float t = 0f; t < secs && (until == null || !until()); t += Time.deltaTime) { e.TestControl(i); yield return null; }
                 e.TestControl(new MiniExcavator.Inputs());
             }
-            float worst = 0f, worstMound = 0f;
+            float worst = 0f, worstMound = 0f, worstLive = 0f; string worstLiveAt = "";
+            watching = true; watchTip = e.bucketTip; StartCoroutine(SpikeWatch());
             for (int cyc = 0; cyc < 6; cyc++)
             {
+                watchSpike = 0f; watchPhase = "lining up";
                 yield return To(10f, -70f, 0f, 0f, 3f);
+                watchPhase = "lowering the boom";
                 yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
                 float t0c = Time.time;
+                watchPhase = "crowding in";
                 yield return Hold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, 5f, () => e.bucketLoad.volume >= cap * 0.95f);
                 float crowdSecs = Time.time - t0c, atCrowd = e.bucketLoad.volume;
+                watchPhase = "curling and lifting out";
                 yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2.2f);
+                watchPhase = "swinging away";
                 float got = e.bucketLoad.volume;
                 log.AppendLine($"INFO    crowding {crowdSecs:0.0} s to {atCrowd:0.00} m³");
                 log.AppendLine($"INFO    so far: cut {e.StatCut:0.00}, onto the lip {e.StatLip:0.00}, caught {e.StatCaught:0.00}, straight in {e.StatDirect:0.00}, shoved aside {e.StatShoved:0.00} m³; {DirtGrains.Live} clods out; lip points in the mouth {e.StatLipIn}, not {e.StatLipOut}; scooping with the mouth facing down {e.StatMouthDown} frames");
@@ -6783,10 +6868,14 @@ namespace FPSBase.DebugTools
                         if (hh > mound) { mound = hh; mAt = p; }
                     }
                 worstMound = Mathf.Max(worstMound, mound);
+                log.AppendLine($"INFO    tallest spike at any moment of the cycle: {watchSpike:0.00} m ({watchWhen}; loose dirt there {watchLoose:0.00} m deep)");
+                if (watchSpike > worstLive) { worstLive = watchSpike; worstLiveAt = watchWhen; }
                 log.AppendLine($"INFO    mound {mound:0.00} m above the ground ({heapVol:0.00} m³ above it in all) at {Vector3.Dot(mAt - at, e.transform.forward):0.0} out, {Vector3.Dot(mAt - at, e.transform.right):0.0} across");
                 log.AppendLine($"INFO  menu dig cycle {cyc + 1}: scooped {got:0.00} of {cap:0.00} m³; tallest spike {spike:0.00} m at {Vector3.Dot(lp, e.transform.right):0.0} across, {Vector3.Dot(lp, e.transform.forward):0.0} out (loose {site.SurfaceY(sp) - site.NativeY(sp):0.00} m, packed {site.PackedAt(sp):0.00}); steepest loose dirt {steep:0} deg at {Vector3.Dot(stAt - at, e.transform.forward):0.0} out (packed {site.PackedAt(stAt):0.00}), {DirtGrains.Live} clods about");
             }
+            watching = false;
             Check(worst < 0.2f, $"the menu's 20 t digging the same spot again and again leaves no spikes of dirt ({worst * 100f:0} cm tallest)");
+            Check(worstLive < 0.3f, $"and no spike of dirt stands up round its bucket at any moment while it digs ({worstLive * 100f:0} cm tallest, {worstLiveAt})");
             // (it used to heap what it cut and couldn't hold in front of its mouth, cut it again and heap it again, into
             // a pointed mound 0.7 m tall)
             // (dug out of the bank the dirt swells, so the same digging stands a little taller)

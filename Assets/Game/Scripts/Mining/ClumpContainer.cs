@@ -567,6 +567,7 @@ namespace FPSBase.Mining
 
         void Take(Boulder b)
         {
+            b.Claim(); // (ours to carry now)
             b.Hold();
             rocks.Add(new HeldRock { b = b, p = ToLocal(b.transform.position), q = Quaternion.Inverse(Rot) * b.transform.rotation });
             heldVol += b.volume;
@@ -596,7 +597,7 @@ namespace FPSBase.Mining
                 float rMax = MaxRockRadius;
                 foreach (var b in Boulder.All)
                 {
-                    if (b == null || b.embedded || b.Held || b.radius > rMax || justDropped.ContainsKey(b)) continue;
+                    if (b == null || b.embedded || b.Held || b.NetBusy || b.radius > rMax || justDropped.ContainsKey(b)) continue;
                     Vector3 l = ToLocal(b.transform.position);
                     float m = b.radius * 0.3f;
                     if (Mathf.Abs(l.x) > half.x + m || Mathf.Abs(l.y) > half.y + m || Mathf.Abs(l.z) > half.z + m) continue;
@@ -611,6 +612,8 @@ namespace FPSBase.Mining
             {
                 var h = rocks[i];
                 if (h.b == null) { rocks.RemoveAt(i); continue; }
+                // a friend's game took it over (their machine grabbed it): it's theirs to move now
+                if (!h.b.NetMine) { heldVol -= h.b.volume; rocks.RemoveAt(i); continue; }
                 float r = h.b.radius * 0.85f;
                 if (up < holdCos) h.leaving = true;
                 if (h.leaving)

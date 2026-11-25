@@ -65,6 +65,9 @@ namespace FPSBase.DebugTools
                         case "mixer": yield return MixerTests(); break;
                         case "bucket": yield return BucketTests(); break;
                         case "press": yield return PressProbe(); break;
+                        case "spike": yield return SpikeTests(); break;
+                        case "dumpclods": yield return DumpClodTests(); break;
+                        case "spikeold": MiniExcavator.ClodsAhead = false; yield return SpikeTests(); MiniExcavator.ClodsAhead = true; break;
                         case "multi": yield return MultiControlTests(); break;
                         case "fleet2": yield return Fleet2Tests(); break;
                         case "net": yield return NetSyncTests(); yield return NetMirrorTests(); break;
@@ -354,6 +357,9 @@ namespace FPSBase.DebugTools
             yield return HeavyTests();
             yield return SkidCarryTests();
             yield return EquipTrailerTests();
+            yield return LooseHillTests();
+            yield return SpikeTests();
+            yield return DumpClodTests();
             Finish();
         }
 
@@ -3553,6 +3559,107 @@ namespace FPSBase.DebugTools
         /// The bucket cuts the ground in its own shape (no steel buried in drawn dirt), scoops only through its
         /// mouth, shoves dirt with its back; the ground pushes back on a bucket, arm or blade forced into it.
         /// </summary>
+        /// <summary>Every excavator (the 150 t shovel too) tips a full bucket out: the clumps in it carry on as the
+        /// falling clods, as big and the same colour, not fresh smaller clods of the load's mix.</summary>
+        IEnumerator DumpClodTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<ExcavatorLinkage>() == null) continue;
+                var e = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                if (e == null) continue;
+                var rb = e.GetComponent<Rigidbody>();
+                Vector3 at = new Vector3(-25f + k * 40f, 0f, -150f); at.y = site.SurfaceY(at);
+                rb.isKinematic = true;
+                e.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+                e.SetPose(40f, -40f, -120f, 0f);
+                e.fuel = e.fuelCapacity;
+                Physics.SyncTransforms();
+                yield return null;
+                rb.isKinematic = false;
+                e.bucketLoad = MaterialLoad.Mix(e.bucketCapacity * 0.9f, 0f, 0.15f, 0.2f, 0.25f);
+                for (int i = 0; i < 90; i++) yield return null;
+                var cc = e.GetComponentInChildren<ClumpContainer>();
+                int clumps = cc != null ? cc.Count : 0, h0 = ClumpContainer.HandedOut, f0 = DirtGrains.FreshFromContainer;
+                float v0 = e.bucketLoad.volume;
+                for (float t = 0f; t < 4f && e.bucketLoad.volume > v0 * 0.05f; t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { bucket = 1f });
+                    yield return null;
+                }
+                e.TestControl(null);
+                int handed = ClumpContainer.HandedOut - h0, fresh = DirtGrains.FreshFromContainer - f0;
+                log.AppendLine($"INFO  dump {e.displayName}: {clumps} clumps in the bucket, {handed} carried on as the falling clods, {fresh} pours fell as fresh clods instead; {v0 - e.bucketLoad.volume:0.00} of {v0:0.00} m3 out");
+                Check(clumps == 0 || (handed >= clumps / 2 && fresh <= Mathf.Max(1, handed / 10)), $"{e.displayName}: tipping the bucket out, the clods falling are the ones that were in it, as big and the same colour ({handed} of {clumps} handed on, {fresh} fresh pours)");
+                e.bucketLoad = default;
+                Destroy(e.gameObject); k++;
+                DirtGrains.ClearAll();
+                yield return null;
+            }
+        }
+
+        /// <summary>Every excavator digs in and pulls its bucket towards itself (empty and open, then full): the dirt it
+        /// shoves or heaps up comes off as clods, the ground beside the steel never stands up in a spike.</summary>
+        IEnumerator SpikeTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<ExcavatorLinkage>() == null) continue;
+                var e = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                if (e == null) continue;
+                var rb = e.GetComponent<Rigidbody>();
+                for (int full = 0; full < 2; full++)
+                {
+                    Vector3 at = new Vector3(-25f + k * 40f + full * 18f, 0f, -186f); // (along the south edge of the dig field)
+                    if (!site.Contains(at)) { log.AppendLine($"INFO  spike: no room for {e.displayName}"); continue; }
+                    at.y = site.SurfaceY(at);
+                    DirtGrains.ClearAll();
+                    rb.isKinematic = true;
+                    e.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+                    e.SetPose(10f, -70f, -60f, 0f);
+                    e.bucketLoad = default; e.fuel = e.fuelCapacity;
+                    Physics.SyncTransforms();
+                    yield return null;
+                    rb.isKinematic = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                    for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                    // the ground ahead of the machine as it was
+                    float reach = 9f * e.sizeScale, stepG = 0.5f * Mathf.Max(0.5f, e.sizeScale);
+                    var spots = new System.Collections.Generic.List<(Vector3 p, float y)>();
+                    for (float zz = 0f; zz <= reach; zz += stepG) for (float xx = -2.5f * e.sizeScale; xx <= 2.5f * e.sizeScale; xx += stepG)
+                        { Vector3 q = at + new Vector3(xx, 0f, zz); spots.Add((q, site.SurfaceY(q))); }
+                    for (float t = 0f; t < 6f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale); t += Time.deltaTime)
+                    {
+                        e.TestControl(new MiniExcavator.Inputs { boom = -1f });
+                        if (full == 1) e.bucketLoad = new MaterialLoad(e.bucketCapacity, 0f);
+                        yield return null;
+                    }
+                    float clods = 0f;
+                    for (float t = 0f; t < 5f; t += Time.deltaTime)
+                    {
+                        e.TestControl(new MiniExcavator.Inputs { stick = -1f, boom = -0.15f });
+                        yield return null;
+                        clods = Mathf.Max(clods, DirtGrains.Live);
+                    }
+                    e.TestControl(null);
+                    for (int i = 0; i < 30; i++) yield return null;
+                    float rise = 0f; Vector3 where = at;
+                    foreach (var (q, y) in spots) { float d = site.SurfaceY(q) - y; if (d > rise) { rise = d; where = q; } }
+                    log.AppendLine($"INFO  spike {e.displayName} {(full == 1 ? "full bucket" : "empty bucket")} pulled in{(MiniExcavator.ClodsAhead ? "" : " (OLD: shoved dirt straight onto the ground)")}: highest the ground rose {rise:0.00} m ({Vector3.Distance(where, at):0.0} m out), up to {clods:0} clods, load {e.bucketLoad.volume / e.bucketCapacity * 100f:0}%");
+                    Check(!MiniExcavator.ClodsAhead || rise < Mathf.Max(0.5f, 0.45f * e.sizeScale), $"{e.displayName}: pulling the {(full == 1 ? "full" : "empty")} bucket in through the dirt doesn't stand the ground up in a spike (it rose {rise:0.00} m at most)");
+                }
+                e.bucketLoad = default;
+                Destroy(e.gameObject); k++;
+                yield return null;
+            }
+            DirtGrains.ClearAll();
+        }
+
         /// <summary>Every excavator pressed down flat with its weight, on unbroken and on loose dirt: the weight alone
         /// doesn't fill the bucket (a big one pressed into loose dirt used to fill in a couple of frames).</summary>
         IEnumerator PressProbe()

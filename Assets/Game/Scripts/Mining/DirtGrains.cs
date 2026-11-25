@@ -494,10 +494,35 @@ namespace FPSBase.Mining
             if (load.IsEmpty) return;
             WorkSounds.Pour(from, load.volume);
             if (!handed && Instance.SpawnHanded(from, load, ignore, false)) return;
+            if (!handed && ClumpContainer.OwnsAny(ignore)) FreshFromContainer++;
             Instance.Spawn(from, load, ignore, velocity, Mathf.Clamp(Mathf.Pow(load.volume, 1f / 3f) * 0.35f, 0.08f, 0.6f), false, grainR);
         }
 
+        /// <summary>
+        /// One clump going over a bucket's or bed's rim carries on as one falling clod: where it was, as big as it was,
+        /// the same colour, turning as it was (respawned from its share of the load it came out smaller, in a colour
+        /// picked from the load's mix: grey rock in the bucket turned to sand or clay on the way down).
+        /// </summary>
+        public static void PourClump(Vector3 p, MaterialLoad load, Transform ignore, Vector3 v, float r, byte cat, Quaternion rot)
+        {
+            if (load.IsEmpty) return;
+            WorkSounds.Pour(p, load.volume);
+            var me = Instance;
+            if (me.count >= MaxGrains) { MaterialTransfer.PourInstant(p, load, ignore); return; }
+            Traits(load, out _, out float mu, out float bounce, out float settle, out _, out bool clod);
+            me.g[me.count++] = new Grain
+            {
+                p = p, born = p, v = v,
+                rot = rot, spinAxis = Random.onUnitSphere, spin = Random.Range(60f, 300f),
+                r = r, mu = mu, bounce = bounce, settleTime = settle,
+                load = load, ignore = ignore, cat = cat, clod = clod && load.volume > 0.006f,
+            };
+            ClumpContainer.HandedOut++;
+        }
+
         static readonly List<ClumpContainer.Handed> handBuf = new();
+        /// <summary>(tests) pours out of a bucket or bed with clumps in it that fell as fresh clods instead of its clumps.</summary>
+        public static int FreshFromContainer;
 
         /// <summary>
         /// Dirt poured out of a bucket or bed that shows clumps: the clumps that held it leave the container now and

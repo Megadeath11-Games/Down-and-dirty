@@ -432,7 +432,9 @@ namespace FPSBase.Vehicles
                     float hw = BucketHalfWidth(), spread = Mathf.Max(site.Cell * 1.5f, hw * 0.5f);
                     Vector3 off = sAt + ahead * (reach + spread * 0.8f), side = Vector3.Cross(Vector3.up, ahead);
                     var third = sc.Scaled(1f / 3f);
-                    for (int k = -1; k <= 1; k++) site.Deposit(off + side * (k * hw * 0.6f), third, spread);
+                    for (int k = -1; k <= 1; k++) Shove(site, off + side * (k * hw * 0.6f), third, spread);
+                    // (and the bucket shoves those clods along in front of it, like a little blade)
+                    if (ClodsAhead) DirtGrains.Blade(sAt + ahead * reach, ahead, hw * 2f, Mathf.Max(0.3f, hw));
                     LastHeaped = HeapAhead ? sc.volume : 0f;
                     // (the heap is taken on again every frame, so this is its size: a bucketful heaped in front holds it right back)
                     if (HeapAhead) HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01(sc.volume / Mathf.Max(0.01f, bucketCapacity)) * 0.85f);
@@ -445,11 +447,28 @@ namespace FPSBase.Vehicles
                 float hw = BucketHalfWidth(), spread = Mathf.Max(site.Cell * 1.5f, hw * 0.4f);
                 Vector3 pv = Vector3.ProjectOnPlane(vTip, Vector3.up), side = pv.sqrMagnitude > 1e-6f ? Vector3.Cross(Vector3.up, pv.normalized) : transform.right;
                 var third = pu.Scaled(1f / 3f);
-                for (int k = -1; k <= 1; k++) site.Deposit(pAt + side * (k * hw * 0.6f), third, spread);
+                for (int k = -1; k <= 1; k++) Shove(site, pAt + side * (k * hw * 0.6f), third, spread);
                 LastSpread = pu.volume;
+                if (ClodsAhead && pv.sqrMagnitude > 1e-4f) DirtGrains.Blade(pAt - pv.normalized * spread * 0.5f, pv.normalized, hw * 2f, Mathf.Max(0.3f, hw));
             }
             strainAmount = Mathf.Max(strainAmount, Mathf.Clamp01(cut / dt / Mathf.Max(0.01f, digRate * 2f)));
             if (scooping && Random.value < 0.15f) PourFx.Dig(bucketTip.position);
+        }
+
+        /// <summary>(tests) false: dirt the bucket heaps up or shoves goes straight onto the ground, the old way.</summary>
+        public static bool ClodsAhead = true;
+
+        // dirt the bucket shoves or heaps up in front of it: clods, not the ground itself rising (pulled in, the
+        // ground beside the steel stood up in spikes taller than the machine)
+        void Shove(DigSite site, Vector3 at, MaterialLoad load, float spread)
+        {
+            if (load.IsEmpty) return;
+            if (ClodsAhead)
+            {
+                float y = site.SurfaceY(at);
+                if (DirtGrains.Cut(at, spread * 2f, y, y + Mathf.Max(0.2f, spread), load, null, false, Mathf.Clamp(BucketHalfWidth() * 0.01f, 0.006f, 0.022f))) return;
+            }
+            site.Deposit(at, load, spread);
         }
 
         /// <summary>The operator's inputs this frame (-1..1 each), for the cab controls and the network.</summary>

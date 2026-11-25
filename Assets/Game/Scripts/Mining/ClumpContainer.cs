@@ -255,16 +255,27 @@ namespace FPSBase.Mining
         Vector3 FrameVel => hasLast ? lastVel : Vector3.zero;
 
         /// <summary>The container of machine `owner` (its own, or a part's) nearest `p` that has clumps in it, if any.</summary>
+        /// <summary>Has `owner` a container with clumps in it?</summary>
+        public static bool OwnsAny(Transform owner)
+        {
+            if (owner == null) return false;
+            foreach (var c in all)
+                if (c != null && c.clumps.Count > 0 && (c.transform == owner || c.transform.IsChildOf(owner) || owner.IsChildOf(c.transform))) return true;
+            return false;
+        }
+
         public static ClumpContainer Of(Transform owner, Vector3 p)
         {
             if (!Handoff || owner == null) return null;
-            ClumpContainer best = null; float bd = 25f;
+            ClumpContainer best = null; float bd = float.MaxValue;
             foreach (var c in all)
             {
                 if (c == null || c.frame == null || c.clumps.Count == 0) continue;
                 if (c.transform != owner && !c.transform.IsChildOf(owner) && !owner.IsChildOf(c.transform)) continue;
-                float d = (c.Origin - p).sqrMagnitude;
-                if (d < bd) { bd = d; best = c; }
+                // (measured from its box: a 150 t shovel's bucket is bigger than the 5 m a small one's pour reaches,
+                // and missed, its clumps vanished and smaller fresh clods of the load's mix fell instead)
+                float d = (c.Origin - p).sqrMagnitude, reach = c.half.magnitude + 5f;
+                if (d < bd && d < reach * reach) { bd = d; best = c; }
             }
             return best;
         }
@@ -679,7 +690,7 @@ namespace FPSBase.Mining
                 Spilled += part.volume; SpillCount++;
                 Vector3 wp = ToWorld(c.p), wv = containerVel + Rot * c.v;
                 if (wv.sqrMagnitude > 9f) wv = wv.normalized * 3f; // (a jolted machine doesn't fling dirt across the site)
-                DirtGrains.Pour(wp, part, transform, wv, c.r, true); // as big out of the bucket as it was in it
+                DirtGrains.PourClump(wp, part, transform, wv, c.r, c.cat, Rot * c.rot); // the same clod, as big and the same colour
             }
         }
 

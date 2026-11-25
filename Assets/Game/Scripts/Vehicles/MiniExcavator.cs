@@ -323,6 +323,7 @@ namespace FPSBase.Vehicles
         void Carve(bool room, float digInput, float dt)
         {
             LastSpread = 0f; LastScooped = 0f; LastHeaped = 0f; scoopedAt = null; Pressing = false;
+            onLip *= Mathf.Exp(-dt / 0.6f); // (what didn't go in falls off the lip and is gone after a moment)
             HeapDrag = Mathf.MoveTowards(HeapDrag, 0f, dt * 2.5f);
             if (shellLocal == null || bucketTip == null || bucketPivot == null) return;
             int n = shellLocal.Length;
@@ -406,17 +407,45 @@ namespace FPSBase.Vehicles
             // (pressed deep into loose dirt, a nudge of the stick used to put everything above the whole bucket in it at once)
             float stroke = scooping ? Mathf.Max(0f, Vector3.Dot(vTip, mouthW)) * dt : 0f;
             float scoopBudget = scooping ? bucketCapacity * (stroke / Mathf.Max(0.1f, shellSpan * 0.8f) + 0.01f) : float.MaxValue;
+            // clods in the mouth or on the lip go in (the ones it cut last frame, and any lying where it scoops)
+            float roomNow = Mathf.Max(0f, bucketCapacity * (scooping ? Mathf.Max(HoldFraction, 0.75f) : HoldFraction) - bucketLoad.volume - (cc != null ? cc.HeldRockVolume : 0f));
+            if (PhysicalScoop && cc != null && Vector3.Dot(mouthW, Vector3.up) > -0.7f) TakeClodsIn(cc, roomNow);
+            else if (PhysicalScoop && cc != null && scooping) StatMouthDown++;
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
             if (cut > 0f && scooping) lastCutAt = Time.time;
+            if (cut > 0f) StatCut += cut;
             if (cut <= 0f) return;
             if (!sc.IsEmpty)
             {
                 // (dragged through the dirt, the ground packs the load in: an open bucket fills to three quarters before
                 // what it cuts heaps up in front of it, not a fifth; right to the brim still takes curling it in)
                 float space = Mathf.Max(0f, bucketCapacity * (scooping ? Mathf.Max(HoldFraction, 0.75f) : HoldFraction) - bucketLoad.volume - (cc != null ? cc.HeldRockVolume : 0f));
+                // (clods already shaved off onto the lip and not in yet count too: else every frame sliced off a whole
+                // bucket's room again and the extra was left heaped in front)
+                if (PhysicalScoop) space = Mathf.Max(0f, space - onLip);
                 var into = sc.Take(Mathf.Min(space, scoopBudget)); // (the rest heaps up in front of the mouth)
-                bucketLoad.Add(into);
-                LastScooped = into.volume;
+                // the cutting edge slices it off into clods right there, on the lip: they ride in over it (next frame,
+                // as the mouth comes on over them), not appearing inside the bucket
+                bool asClods = false;
+                if (PhysicalScoop && cc != null && !into.IsEmpty)
+                {
+                    // (along the lip, just behind the teeth, across the bucket's width: the dirt the edge shaves off rolls
+                    // over it into the mouth. Put down where the cut was, under the bucket's floor on a deep bite, the
+                    // mouth never came over it and it was left behind in a heap)
+                    float hw0 = BucketHalfWidth();
+                    Vector3 lip = Vector3.Lerp(bucketTip.position, cc.BoxCenter, 0.25f), across = bucketPivot.right;
+                    float lump = Mathf.Clamp(hw0 * 0.15f, 0.04f, 0.3f);
+                    var part = into.Scaled(1f / 3f);
+                    asClods = true;
+                    for (int k = -1; k <= 1 && asClods; k++)
+                    {
+                        Vector3 p = lip + across * (k * hw0 * 0.55f);
+                        if (cc.InMouth(p, 0.05f)) StatLipIn++; else StatLipOut++;
+                        asClods = DirtGrains.Cut(p, Mathf.Max(site.Cell, hw0 * 0.4f), p.y - lump, p.y + lump, part, transform, false, Mathf.Clamp(hw0 * 0.01f, 0.006f, 0.022f), DirtGrains.BucketClodCap, true);
+                        if (asClods) { into.Take(part.volume); onLip += part.volume; StatLip += part.volume; } // (what's left, if a cut finds no room, goes straight in)
+                    }
+                }
+                if (!asClods && !into.IsEmpty) { bucketLoad.Add(into); LastScooped += into.volume; StatDirect += into.volume; }
                 scoopedAt = sAt;
                 if (!sc.IsEmpty) // heaped over: the full bucket drags the rest along in front of its mouth
                 {
@@ -461,6 +490,24 @@ namespace FPSBase.Vehicles
             if (scooping && Random.value < 0.15f) PourFx.Dig(bucketTip.position);
         }
 
+        /// <summary>(tests) false: what the bucket cuts goes straight into it, the old way (clumps appearing at the lip).</summary>
+        public static bool PhysicalScoop = true;
+        float onLip; // m^3 shaved off onto the lip, not in the bucket yet
+        /// <summary>(tests) running totals, m^3: cut off the ground, put on the lip as clods, caught in the bucket, shoved or heaped aside, put straight in.</summary>
+        public float StatCut, StatLip, StatCaught, StatShoved, StatDirect; public int StatLipIn, StatLipOut, StatMouthDown;
+        readonly System.Collections.Generic.List<DirtGrains.Caught> caught = new();
+
+        // the clods in the mouth or on the lip go into the bucket: each one's dirt joins the load, and the clump it
+        // makes starts where it was, moving as it was
+        void TakeClodsIn(ClumpContainer cc, float room)
+        {
+            float got = DirtGrains.TakeIn(cc.BoxCenter, cc.BoxReach + 0.5f, cc.InMouth, cc.InBox, transform, room, caught);
+            onLip = Mathf.Max(0f, onLip - got); StatCaught += got;
+            if (got <= 0f) return;
+            foreach (var c in caught) { cc.Arrive(c.p, c.v, c.r, c.cat); bucketLoad.Add(c.load); }
+            LastScooped += got;
+        }
+
         /// <summary>(tests) false: dirt the bucket heaps up or shoves goes straight onto the ground, the old way.</summary>
         public static bool ClodsAhead = true;
 
@@ -469,14 +516,15 @@ namespace FPSBase.Vehicles
         void Shove(DigSite site, Vector3 at, MaterialLoad load, float spread)
         {
             if (load.IsEmpty) return;
+            StatShoved += load.volume;
             if (ClodsAhead)
             {
                 // (on top of the highest ground they're scattered over: beside a trench wall the middle is low)
                 float y = site.SurfaceY(at);
                 for (int c = 0; c < 4; c++) y = Mathf.Max(y, site.SurfaceY(at + new Vector3((c & 1) == 0 ? -spread : spread, 0f, (c & 2) == 0 ? -spread : spread)));
-                if (DirtGrains.Cut(at, spread * 2f, y, y + Mathf.Max(0.2f, spread), load, transform, false, Mathf.Clamp(BucketHalfWidth() * 0.01f, 0.006f, 0.022f))) return;
+                if (DirtGrains.Cut(at, spread * 2f, y, y + Mathf.Max(0.2f, spread), load, transform, false, Mathf.Clamp(BucketHalfWidth() * 0.01f, 0.006f, 0.022f), DirtGrains.BucketClodCap)) return;
             }
-            site.Deposit(at, load, spread);
+            site.Deposit(at, load, spread * (ClodsAhead ? 2.5f : 1f)); // (no room for clods: spread wide, not a spike)
         }
 
         /// <summary>The operator's inputs this frame (-1..1 each), for the cab controls and the network.</summary>

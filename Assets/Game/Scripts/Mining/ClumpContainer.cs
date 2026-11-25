@@ -281,6 +281,40 @@ namespace FPSBase.Mining
         }
 
         /// <summary>The container whose box (and the space just over its rim) `p` is in, if any: a clod landing in it.</summary>
+        /// <summary>Is a clod (radius `r`) at `p` in this bucket: inside its box or on the lip plate out to the cutting edge?</summary>
+        /// <summary>Is a clod of radius `r` at `p` really inside (most of it within the box)?</summary>
+        public bool InBox(Vector3 p, float r)
+        {
+            if (frame == null) return false;
+            Vector3 l = ToLocal(p);
+            float m = r * 0.3f;
+            return Mathf.Abs(l.x) < half.x + m && Mathf.Abs(l.y) < half.y + m && Mathf.Abs(l.z) < half.z + m;
+        }
+
+        public bool InMouth(Vector3 p, float r)
+        {
+            if (frame == null) return false;
+            Vector3 l = ToLocal(p);
+            // the box, out past its open sides as far as the cutting edge (the lip plate), and a little under it there
+            // (the lip is the floor running on out, the teeth below the box's bottom)
+            float m = r + 0.15f * Mathf.Min(half.x, Mathf.Min(half.y, half.z));
+            bool past = false;
+            for (int k = 0; k < 3; k++)
+            {
+                float lo = -half[k] - m - (openLo[k] ? TipPastBox : 0f), hi = half[k] + m + (openHi[k] ? TipPastBox : 0f);
+                if (l[k] < lo || l[k] > hi) return false;
+                if ((openLo[k] && l[k] < -half[k]) || (openHi[k] && l[k] > half[k])) past = true;
+            }
+            if (!past) return true;
+            // out on the lip: not further from the floor than the box is tall
+            return Vector3.Dot(l, mouth) < Support + TipPastBox + r;
+        }
+        /// <summary>(tests) the box as it sees `p`.</summary>
+        public string Explain(Vector3 p) => $"local {ToLocal(p)}, half {half}, mouth {mouth}, support {Support:0.00}, lip {TipPastBox:0.00}, frame scale {frame.lossyScale}";
+        /// <summary>The middle of the box in the world, and how far its corners and lip reach from it.</summary>
+        public Vector3 BoxCenter => Origin;
+        public float BoxReach => half.magnitude + TipPastBox;
+
         public static ClumpContainer Catching(Vector3 p)
         {
             if (!Handoff) return null;

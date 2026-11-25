@@ -41,14 +41,18 @@ namespace FPSBase.Mining
         }
 
         /// <summary>A clod came to rest here: it becomes part of the loose dirt.</summary>
-        public void Land(Vector3 p, MaterialLoad l)
+        public void Land(Vector3 p, MaterialLoad l) => Land(p, l, 0f);
+
+        /// <summary>As above, spread over at least `footprint` m round it (a piece of a big clod sinking in a bit at a
+        /// time goes over the whole clod's footprint: each piece into the one square under it stood up in a spike).</summary>
+        public void Land(Vector3 p, MaterialLoad l, float footprint)
         {
             if (l.IsEmpty) return;
             var rocks = l.TakeRocks();
             if (!rocks.IsEmpty) Boulder.SpawnFromLoad(p, rocks);
             if (l.IsEmpty) return;
             // (over the clod's own footprint: a big clod tipped into one 12.5 cm square stood up as a thin spike)
-            float r = Mathf.Pow(l.volume, 1f / 3f) * 0.9f;
+            float r = Mathf.Max(footprint, Mathf.Pow(l.volume, 1f / 3f) * 0.9f);
             if (r <= cell * 0.75f) AddLoose(Mathf.RoundToInt((p.x - origin.x) / cell), Mathf.RoundToInt((p.z - origin.z) / cell), l);
             else Deposit(p, l, r);
         }

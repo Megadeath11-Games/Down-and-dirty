@@ -66,7 +66,11 @@ namespace FPSBase.DebugTools
                         case "bucket": yield return BucketTests(); break;
                         case "press": yield return PressProbe(); break;
                         case "spike": yield return SpikeTests(); break;
+                        case "bigdig": yield return BigDigSpikeTests(); break;
+                        case "bigdigold": DirtGrains.SinkSpread = false; DirtGrains.OldBucketCap = true; MiniExcavator.PhysicalScoop = false; yield return BigDigSpikeTests(); DirtGrains.SinkSpread = true; DirtGrains.OldBucketCap = false; MiniExcavator.PhysicalScoop = true; break;
+                        case "spikesink": DirtGrains.SinkSpread = false; yield return SpikeTests(); DirtGrains.SinkSpread = true; break;
                         case "dumpclods": yield return DumpClodTests(); break;
+                        case "dumpold": DirtGrains.SinkSpread = false; MiniExcavator.PhysicalScoop = false; yield return DumpClodTests(); DirtGrains.SinkSpread = true; MiniExcavator.PhysicalScoop = true; break;
                         case "spikeold": MiniExcavator.ClodsAhead = false; yield return SpikeTests(); MiniExcavator.ClodsAhead = true; break;
                         case "multi": yield return MultiControlTests(); break;
                         case "fleet2": yield return Fleet2Tests(); break;
@@ -3595,11 +3599,110 @@ namespace FPSBase.DebugTools
                 int handed = ClumpContainer.HandedOut - h0, fresh = DirtGrains.FreshFromContainer - f0;
                 log.AppendLine($"INFO  dump {e.displayName}: {clumps} clumps in the bucket, {handed} carried on as the falling clods, {fresh} pours fell as fresh clods instead; {v0 - e.bucketLoad.volume:0.00} of {v0:0.00} m3 out");
                 Check(clumps == 0 || (handed >= clumps / 2 && fresh <= Mathf.Max(1, handed / 10)), $"{e.displayName}: tipping the bucket out, the clods falling are the ones that were in it, as big and the same colour ({handed} of {clumps} handed on, {fresh} fresh pours)");
+                // where it landed: no field of spikes while the clods sink in (each sinking clod used to put all its
+                // dirt into the one square under it). Three bucketfuls onto the same heap, watched for a while.
+                Vector3 under = e.bucketTip.position; under.y = 0f;
+                float worstSpike = 0f, worstAt = 0f;
+                for (int round = 0; round < 3; round++)
+                {
+                    if (round > 0)
+                    {
+                        e.TestControl(null);
+                        e.SetPose(40f, -40f, -120f, 0f);
+                        e.bucketLoad = MaterialLoad.Mix(e.bucketCapacity * 0.9f, 0f, 0.15f, 0.2f, 0.25f);
+                        for (int i = 0; i < 60; i++) yield return null;
+                        for (float t = 0f; t < 4f && e.bucketLoad.volume > v0 * 0.05f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = 1f }); yield return null; }
+                        e.TestControl(null);
+                    }
+                    for (float t = 0f; t < (round == 2 ? 12f : 4f); t += Time.deltaTime)
+                    {
+                        yield return null;
+                        if (Time.frameCount % 10 != 0) continue;
+                        float c = site.Cell, r2 = 2f * c, reach = 3f * Mathf.Max(1f, e.sizeScale);
+                        for (float x = -reach; x <= reach; x += c)
+                            for (float z = -reach; z <= reach; z += c)
+                            {
+                                Vector3 p = under + new Vector3(x, 0f, z);
+                                float hh = site.SurfaceY(p), nb = float.MinValue;
+                                for (int a = 0; a < 8; a++) { float ang = a * Mathf.PI / 4f; nb = Mathf.Max(nb, site.SurfaceY(p + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r2)); }
+                                if (hh - nb > worstSpike) { worstSpike = hh - nb; worstAt = round * 100 + t; }
+                            }
+                    }
+                }
+                log.AppendLine($"INFO  dump {e.displayName}: three bucketfuls on one heap: tallest spike {worstSpike:0.00} m over the ground round it (round {(int)(worstAt / 100) + 1}, {worstAt % 100:0.0} s after tipping), {DirtGrains.Live} clods still out");
+                Check(worstSpike < 0.25f, $"{e.displayName}: tipped out, the dirt lands as a heap, not a field of spikes ({worstSpike:0.00} m tallest)");
                 e.bucketLoad = default;
                 Destroy(e.gameObject); k++;
                 DirtGrains.ClearAll();
                 yield return null;
             }
+        }
+
+        /// <summary>The 150 t shovel digs and dumps beside itself five times over: the ground round about never stands
+        /// up in a field of thin spikes (they used to appear and slump away again over a minute).</summary>
+        IEnumerator BigDigSpikeTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject pf = null; foreach (var l in dealer.listings) if (l.name.Contains("150")) pf = l.prefab;
+            if (pf == null) { Check(false, "found the 150 t shovel"); yield break; }
+            var e = Instantiate(pf, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>();
+            bool old = !DirtGrains.SinkSpread;
+            Vector3 at = new Vector3(old ? 40f : 120f, 0f, -150f); at.y = site.SurfaceY(at);
+            DirtGrains.ClearAll();
+            rb.isKinematic = true;
+            e.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+            e.SetPose(10f, -70f, -60f, 0f);
+            e.bucketLoad = default; e.fuel = e.fuelCapacity;
+            Physics.SyncTransforms();
+            yield return null;
+            rb.isKinematic = false;
+            for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+            float worst = 0f, worstT = 0f; int refused0 = DirtGrains.CutRefused, most = 0; float t0 = Time.time;
+            float nextLook = 0f;
+            IEnumerator Look()
+            {
+                if (Time.time < nextLook) yield break;
+                nextLook = Time.time + 0.5f;
+                float c = site.Cell, r2 = 2f * c;
+                for (float x = -15f; x <= 15f; x += c * 2f)
+                    for (float z = -6f; z <= 24f; z += c * 2f)
+                    {
+                        Vector3 p = at + new Vector3(x, 0f, z);
+                        if (!site.Contains(p)) continue;
+                        float hh = site.SurfaceY(p), nb = float.MinValue;
+                        for (int a = 0; a < 8; a++) { float ang = a * Mathf.PI / 4f; nb = Mathf.Max(nb, site.SurfaceY(p + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r2)); }
+                        if (hh - nb > worst) { worst = hh - nb; worstT = Time.time - t0; }
+                    }
+            }
+            IEnumerator Hold(MiniExcavator.Inputs inp, float secs, System.Func<bool> until = null)
+            {
+                for (float t = 0f; t < secs && (until == null || !until()); t += Time.deltaTime)
+                {
+                    e.TestControl(inp); yield return null;
+                    most = Mathf.Max(most, DirtGrains.Live);
+                    yield return Look();
+                }
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+            for (int cyc = 0; cyc < 5; cyc++)
+            {
+                yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 5f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
+                yield return Hold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, 6f, () => e.bucketLoad.volume >= e.bucketCapacity * 0.95f);
+                yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2.5f);
+                yield return Hold(new MiniExcavator.Inputs { swing = 1f, boom = 0.3f }, 4f, () => Mathf.Abs(Mathf.DeltaAngle(e.SwingAngle, 70f)) < 5f);
+                yield return Hold(new MiniExcavator.Inputs { bucket = 1f, stick = 0.5f }, 4f, () => e.bucketLoad.volume < e.bucketCapacity * 0.05f);
+                yield return Hold(new MiniExcavator.Inputs { swing = -1f, stick = 1f }, 4f, () => Mathf.Abs(Mathf.DeltaAngle(e.SwingAngle, 0f)) < 5f);
+            }
+            yield return Hold(new MiniExcavator.Inputs(), 10f);
+            e.TestControl(null);
+            log.AppendLine($"INFO  big dig 150 t{(old ? " (OLD: Update 66)" : "")}: five dig-and-dump cycles, up to {most} clods out, cut dirt with no room to be clods {DirtGrains.CutRefused - refused0} times, tallest thin spike {worst:0.00} m ({worstT:0} s in)");
+            yield return ShotAt(at + new Vector3(-14f, 7f, -10f), at + new Vector3(0f, 0f, 10f), old ? "Screenshots/bigdig_old.png" : "Screenshots/bigdig.png");
+            if (!old) Check(worst < 0.35f, $"the 150 t digging and dumping over and over: no field of thin spikes round it ({worst:0.00} m tallest)");
+            Destroy(e.gameObject);
+            DirtGrains.ClearAll();
+            yield return null;
         }
 
         /// <summary>Every excavator digs in and pulls its bucket towards itself (empty and open, then full): the dirt it
@@ -3640,7 +3743,7 @@ namespace FPSBase.DebugTools
                         if (full == 1) e.bucketLoad = new MaterialLoad(e.bucketCapacity, 0f);
                         yield return null;
                     }
-                    float clods = 0f;
+                    float clods = 0f; int refused0 = DirtGrains.CutRefused;
                     for (float t = 0f; t < 5f; t += Time.deltaTime)
                     {
                         e.TestControl(new MiniExcavator.Inputs { stick = -1f, boom = -0.15f });
@@ -3651,6 +3754,26 @@ namespace FPSBase.DebugTools
                     for (int i = 0; i < 30; i++) yield return null;
                     float rise = 0f; Vector3 where = at;
                     foreach (var (q, y) in spots) { float d = site.SurfaceY(q) - y; if (d > rise) { rise = d; where = q; } }
+                    // then while the shoved clods sink in: no field of thin spikes (a big clod sinking used to put all
+                    // its dirt into the one square under it, many metres tall, until it slumped a minute later)
+                    float thin = 0f;
+                    for (float t = 0f; t < 10f; t += Time.deltaTime)
+                    {
+                        yield return null;
+                        if (Time.frameCount % 15 != 0) continue;
+                        float c = site.Cell, r2 = 2f * c;
+                        foreach (var (q, y) in spots)
+                            for (float ox = 0f; ox < stepG; ox += c * 2f)
+                                for (float oz = 0f; oz < stepG; oz += c * 2f)
+                                {
+                                    Vector3 pp = q + new Vector3(ox, 0f, oz);
+                                    float hh = site.SurfaceY(pp), nb = float.MinValue;
+                                    for (int a = 0; a < 8; a++) { float ang = a * Mathf.PI / 4f; nb = Mathf.Max(nb, site.SurfaceY(pp + new Vector3(Mathf.Cos(ang), 0f, Mathf.Sin(ang)) * r2)); }
+                                    thin = Mathf.Max(thin, hh - nb);
+                                }
+                    }
+                    log.AppendLine($"INFO  spike {e.displayName} {(full == 1 ? "full" : "empty")}{(DirtGrains.SinkSpread ? "" : " (OLD: sinking clods into one square)")}: tallest thin spike while the clods sank in {thin:0.00} m; cut dirt with no room to be clods {DirtGrains.CutRefused - refused0} times");
+                    Check(!DirtGrains.SinkSpread || thin < 0.3f, $"{e.displayName}: the clods it shoved sink in without standing the ground up in thin spikes ({thin:0.00} m)");
                     log.AppendLine($"INFO  spike {e.displayName} {(full == 1 ? "full bucket" : "empty bucket")} pulled in{(MiniExcavator.ClodsAhead ? "" : " (OLD: shoved dirt straight onto the ground)")}: highest the ground rose {rise:0.00} m ({Vector3.Distance(where, at):0.0} m out), up to {clods:0} clods, load {e.bucketLoad.volume / e.bucketCapacity * 100f:0}%");
                     Check(!MiniExcavator.ClodsAhead || rise < Mathf.Max(0.5f, 0.45f * e.sizeScale), $"{e.displayName}: pulling the {(full == 1 ? "full" : "empty")} bucket in through the dirt doesn't stand the ground up in a spike (it rose {rise:0.00} m at most)");
                 }
@@ -3694,6 +3817,7 @@ namespace FPSBase.DebugTools
                         for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
                         e.bucketLoad = default;
                         int pr = 0, sc = 0, n2 = 0; float lift = 0f, scoopedL = 0f, spreadL = 0f;
+                        e.StatCut = e.StatLip = e.StatCaught = e.StatShoved = e.StatDirect = 0f; int live0 = DirtGrains.Live;
                         for (float t = 0f; t < 5f; t += Time.deltaTime)
                         {
                             e.TestControl(new MiniExcavator.Inputs { boom = -1f, stick = stickIn });
@@ -3704,7 +3828,7 @@ namespace FPSBase.DebugTools
                         e.TestControl(new MiniExcavator.Inputs());
                         float full = e.bucketLoad.volume / e.bucketCapacity;
                         string where = $"{e.displayName} pressed down flat on {(loose == 1 ? "loose" : "unbroken")} ground, {tag}";
-                        log.AppendLine($"INFO  {where}: bucket {full * 100f:0}% full ({scoopedL * 1000f:0} L scooped, {spreadL * 1000f:0} L shoved), pressing {pr}/{n2} frames, scooping {sc}/{n2}, lift {lift * 100f:0}%");
+                        log.AppendLine($"INFO  {where}: bucket {full * 100f:0}% full ({scoopedL * 1000f:0} L scooped, {spreadL * 1000f:0} L shoved), pressing {pr}/{n2} frames, scooping {sc}/{n2}, lift {lift * 100f:0}%; cut {e.StatCut * 1000f:0} L, onto the lip {e.StatLip * 1000f:0}, caught {e.StatCaught * 1000f:0}, straight in {e.StatDirect * 1000f:0}, shoved {e.StatShoved * 1000f:0}, clods {live0} then {DirtGrains.Live}");
                         // the weight alone never fills it; dragging it a little fills it a little, never the lot in a moment
                         if (stickIn == 0f) Check(full < 0.03f, $"{where}: the weight alone puts nothing in the bucket ({full * 100f:0}% full)");
                         else Check(sc == 0 || full / sc < 0.05f, $"{where}: it only fills as the mouth slices through ({full * 100f:0}% in {sc} frames of scooping)");
@@ -6315,6 +6439,8 @@ namespace FPSBase.DebugTools
                 yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2.2f);
                 float got = e.bucketLoad.volume;
                 log.AppendLine($"INFO    crowding {crowdSecs:0.0} s to {atCrowd:0.00} m³");
+                log.AppendLine($"INFO    so far: cut {e.StatCut:0.00}, onto the lip {e.StatLip:0.00}, caught {e.StatCaught:0.00}, straight in {e.StatDirect:0.00}, shoved aside {e.StatShoved:0.00} m³; {DirtGrains.Live} clods out; lip points in the mouth {e.StatLipIn}, not {e.StatLipOut}; scooping with the mouth facing down {e.StatMouthDown} frames");
+                { var bx = e.GetComponentInChildren<ClumpContainer>(); if (bx != null) log.AppendLine($"INFO    bucket tip: {bx.Explain(e.bucketTip.position)}; box centre {bx.Explain(bx.BoxCenter)}"); }
                 yield return To(44f, -40f, -130f, e.SwingAngle, 2.5f);
                 yield return To(44f, -40f, -130f, 90f, 4f);
                 yield return To(44f, -40f, 18f, 90f, 2f);

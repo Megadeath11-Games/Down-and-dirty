@@ -34,6 +34,7 @@ namespace FPSBase.Mining
             public byte cat;
             public bool visual, clod;
             public bool pushed;   // cut by a blade: part of the heap rolling in front of it
+            public bool lip;      // shaved off onto a bucket's lip by its cutting edge (it rides in over the edge)
             public float shoved;  // seconds since a blade last shoved it
             public bool onClod;   // sitting on other clods (last step)
             public float groundT; // seconds it has been on the dirt (rolling or not)
@@ -95,7 +96,7 @@ namespace FPSBase.Mining
         /// `bottom` and `top`): it becomes clods in place that the blade then pushes. False if there's no room for
         /// more clods (the caller drops it the old way).
         /// </summary>
-        public static bool Cut(Vector3 at, float cellSize, float bottom, float top, MaterialLoad load, Transform ignore, bool visual = false, float minClod = 0.006f)
+        public static bool Cut(Vector3 at, float cellSize, float bottom, float top, MaterialLoad load, Transform ignore, bool visual = false, float minClod = 0.006f, int cap = 0, bool lip = false)
         {
             if (load.IsEmpty) return true;
             var me = Instance;
@@ -103,9 +104,10 @@ namespace FPSBase.Mining
             gv = Mathf.Max(gv, minClod); // (a big blade's clods are bigger: fewer of them for the same heap)
             // lots of clods out already (a big push): fewer, bigger ones, so the cut stays clods instead of the
             // ground in front of the heap rising up by itself
-            gv *= Mathf.Lerp(1f, 4f, Mathf.InverseLerp(BladeClodCap * 0.5f, BladeClodCap, me.count));
+            if (cap <= 0) cap = BladeClodCap;
+            gv *= Mathf.Lerp(1f, 4f, Mathf.InverseLerp(cap * 0.5f, cap, me.count));
             int n = Mathf.Clamp(Mathf.CeilToInt(load.volume / gv), 1, 24);
-            if (me.count + n > BladeClodCap) return me.JoinNearby(at, cellSize, load);
+            if (me.count + n > cap) { if (me.JoinNearby(at, cellSize, load)) return true; CutRefused++; return false; }
             var each = load.Scaled(1f / n);
             float r = RadiusOf(each.volume);
             // (moving off with the blade that cut it, not standing still until the face catches it up)
@@ -118,7 +120,7 @@ namespace FPSBase.Mining
                     v = v0 * Random.Range(0.85f, 1.05f),
                     rot = Random.rotation, spinAxis = Random.onUnitSphere, spin = 0f,
                     r = r * Random.Range(0.85f, 1.15f), mu = mu, bounce = bounce * 0.5f, settleTime = 0.45f,
-                    load = visual ? default : each, ignore = ignore, cat = PickCategory(load), clod = false, visual = visual, pushed = true,
+                    load = visual ? default : each, ignore = ignore, cat = PickCategory(load), clod = false, visual = visual, pushed = true, lip = lip,
                 };
             }
             return true;
@@ -150,6 +152,56 @@ namespace FPSBase.Mining
             return true;
         }
         readonly int[] joinPick = new int[4];
+
+        /// <summary>A clod a bucket took in (where it was, how it was moving, its size and colour, its dirt).</summary>
+        public struct Caught { public Vector3 p, v; public float r; public byte cat; public MaterialLoad load; }
+
+        /// <summary>
+        /// A bucket scooping: the clods within `radius` of `center` that `inside` says are in it (in its mouth or on
+        /// its lip) leave the ground and go in, up to `room` m^3 (the last one only partly: the rest of it stays out).
+        /// Clods its own bucket has just tipped out aren't taken straight back. Returns the volume taken.
+        /// </summary>
+        /// <summary>(tests) cut dirt that couldn't become clods (too many out, none near to join): it went onto the ground.</summary>
+        public static int CutRefused;
+        /// <summary>The most clods a bucket may have out (its shoved and scooped dirt): all but a margin of the lot.</summary>
+        public static int BucketClodCap => OldBucketCap ? BladeClodCap : MaxGrains - 600;
+        /// <summary>(tests) true: a bucket's clods share the blades' smaller limit, the old way.</summary>
+        public static bool OldBucketCap;
+        /// <summary>(tests) false: a sinking clod puts each bit into the one square under it, the old way.</summary>
+        public static bool SinkSpread = true;
+
+        /// <summary>The clods a bucket catches: ones its edge shaved onto its lip, in `onLip` (the mouth and just past
+        /// its edge); any other only once it's really inside (`inside`): dirt it shoved aside beside it isn't in it.</summary>
+        public static float TakeIn(Vector3 center, float radius, System.Func<Vector3, float, bool> onLip, System.Func<Vector3, float, bool> inside, Transform owner, float room, List<Caught> into)
+        {
+            into.Clear();
+            var me = inst;
+            if (me == null || room <= 1e-5f) return 0f;
+            float got = 0f, r2 = radius * radius;
+            for (int i = 0; i < me.count && got < room - 1e-5f; i++)
+            {
+                ref Grain q = ref me.g[i];
+                if (q.visual || q.sinkT > 0f || q.load.IsEmpty) continue;
+                if (owner != null && q.ignore == owner && !q.pushed && q.age < 1.5f) continue; // (just tipped out of it)
+                if ((q.p - center).sqrMagnitude > r2) continue;
+                if (!(q.lip && q.ignore == owner ? onLip(q.p, q.r) : inside(q.p, q.r))) continue;
+                float want = room - got;
+                if (q.load.volume <= want + 1e-5f)
+                {
+                    into.Add(new Caught { p = q.p, v = q.v, r = q.r, cat = q.cat, load = q.load });
+                    got += q.load.volume;
+                    me.g[i] = me.g[--me.count]; i--;
+                }
+                else
+                {
+                    var part = q.load.Take(want);
+                    into.Add(new Caught { p = q.p, v = q.v, r = q.r, cat = q.cat, load = part });
+                    got += part.volume;
+                    q.r = RadiusOf(q.load.volume);
+                }
+            }
+            return got;
+        }
 
         /// <summary>Is `p` at a working blade or in the heap it's pushing (a few metres ahead of the face)?</summary>
         bool InBladeHeap(Vector3 p)
@@ -991,7 +1043,7 @@ namespace FPSBase.Mining
                     // right over it while it sinks, doesn't: that sent a dribble straight back in, over and over)
                     var rec = ReceiverAt(q.p, true);
                     if (rec != null && rec.FreeSpace >= part.volume) rec.Receive(part);
-                    else site.Land(q.p, part);
+                    else site.Land(q.p, part, SinkSpread ? Mathf.Pow(q.sinkVol, 1f / 3f) * 0.9f : 0f);
                 }
                 // down into the ground as it goes in (the ground rising round it does most of the hiding)
                 q.p.y = site.SurfaceY(q.p) + q.sinkR * Mathf.Lerp(0.55f, -0.6f, f);

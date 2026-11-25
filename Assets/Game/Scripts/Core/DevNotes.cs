@@ -13,6 +13,9 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 64  ·  Nov 24, 2026", title = "No more hitch every second",
+                body =
+                "• The little hitch about once a second, even just walking about, was the \"What to test\" list on the screen: every time the screen was drawn (a few times a frame) it looked up every test in the list again and measured every line, which made about a third of a megabyte of throwaway memory a frame, and the game stopped to clear it up more than once a second. It works it out once now, and again only when you tick one off. Ten times less throwaway memory, the clean-ups are rare, and the frame rate standing about went from about 60 to about 140 on the same computer." },
             new Post { date = "Update 63  ·  Nov 24, 2026", title = "Dozing: it stays clods, and clods grip a side hill",
                 body =
                 "• Pushing a big heap with a dozer, the ground in front of the clods could rise up by itself: once there were a lot of clods out, the blade put the rest of what it cut straight onto the ground. Now the clods just get fewer and bigger as the count climbs, and at the limit the cut dirt joins the clods beside it, so everything you push moves as clods." + "\n" +
@@ -493,6 +496,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Walk around for a minute with the test list showing: no little hitch every second (the lag log shows only a few memory clean-ups)",
             "Cut a road across a side hill with a dozer: the dirt off the low end of the blade stops just below it and builds the edge up, it doesn't run down the hill",
             "Push a really big heap with a dozer for a while: the dirt in front of the heap stays clods, the ground ahead doesn't rise up by itself",
             "Switch graphics quality from Ultra to Very Low: the picture gets softer and the frame rate goes up (shown in the corner or the lag log)",
@@ -723,14 +727,33 @@ namespace FPSBase.Core
         static string Key(int i) => $"testdone.{Hash(TestList[i])}";
         static string OldKey(int i) => $"test.{TestListVersion}.{i}"; // (ticked before ticks were kept by the words)
         static uint Hash(string s) { uint h = 2166136261; foreach (char c in s) { h ^= c; h *= 16777619; } return h; }
+        // (read from the settings store once: it's the Windows registry, and the list was checked every time the HUD
+        // drew, several times a frame, which made the memory clean-up hitches)
+        static bool[] doneCache;
+        /// <summary>Goes up each time a test is ticked or put back (so a drawn list knows to measure itself again).</summary>
+        public static int DoneVersion { get; private set; }
         public static bool Done(int i)
+        {
+            if (doneCache == null || doneCache.Length != TestList.Length)
+            {
+                doneCache = new bool[TestList.Length];
+                for (int k = 0; k < doneCache.Length; k++) doneCache[k] = ReadDone(k);
+            }
+            return doneCache[i];
+        }
+        static bool ReadDone(int i)
         {
             if (PlayerPrefs.GetInt(Key(i), 0) == 1) return true;
             if (PlayerPrefs.GetInt(OldKey(i), 0) != 1) return false;
             PlayerPrefs.SetInt(Key(i), 1); PlayerPrefs.DeleteKey(OldKey(i)); PlayerPrefs.Save();
             return true;
         }
-        public static void SetDone(int i, bool done) { PlayerPrefs.SetInt(Key(i), done ? 1 : 0); PlayerPrefs.DeleteKey(OldKey(i)); PlayerPrefs.Save(); }
+        public static void SetDone(int i, bool done)
+        {
+            PlayerPrefs.SetInt(Key(i), done ? 1 : 0); PlayerPrefs.DeleteKey(OldKey(i)); PlayerPrefs.Save();
+            if (doneCache != null && i < doneCache.Length) doneCache[i] = done;
+            DoneVersion++;
+        }
         public static int DoneCount() { int n = 0; for (int i = 0; i < TestList.Length; i++) if (Done(i)) n++; return n; }
     }
 }

@@ -127,10 +127,17 @@ namespace FPSBase.Core
         System.Collections.IEnumerator AllocMeasure(int frames, double[] result)
         {
             int gc0 = System.GC.CollectionCount(0);
-            long b0 = System.GC.GetAllocatedBytesForCurrentThread();
             float t0 = Time.realtimeSinceStartup;
-            for (int i = 0; i < frames; i++) yield return null;
-            result[0] = (System.GC.GetAllocatedBytesForCurrentThread() - b0) / (double)frames;
+            // (how much the managed heap grows each frame; a frame it shrinks in is a clean-up, not counted)
+            long prev = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong(); double grown = 0; int counted = 0;
+            for (int i = 0; i < frames; i++)
+            {
+                yield return null;
+                long now = UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong();
+                if (now >= prev) { grown += now - prev; counted++; }
+                prev = now;
+            }
+            result[0] = counted > 0 ? grown / counted : 0;
             result[1] = System.GC.CollectionCount(0) - gc0;
             result[2] = frames / Mathf.Max(0.001f, Time.realtimeSinceStartup - t0);
         }
@@ -534,6 +541,8 @@ namespace FPSBase.Core
         int lastTicked = -1;
 
         /// <summary>The "what to test" checklist down the left of the screen. Tick items off in a menu (the mouse is free there).</summary>
+        System.Collections.Generic.List<int> testLeft; float[] testHeights; int testLeftVersion = -1, testLeftStyle; float testLeftW; string testTitle;
+
         void DrawTestList(bool clickable)
         {
             if (!GameSettings.ShowTestList) return;
@@ -541,21 +550,32 @@ namespace FPSBase.Core
             testHead ??= new GUIStyle(hudSmall) { fontSize = 14, fontStyle = FontStyle.Bold, richText = true };
             // (ticked off: gone from the list for good)
             var all = DevNotes.TestList;
-            var left = new System.Collections.Generic.List<int>();
-            for (int i = 0; i < all.Length; i++) if (!DevNotes.Done(i)) left.Add(i);
             float w = Mathf.Clamp(Screen.width * 0.22f, 240f, 330f);
+            // (what's left and how tall each line is, worked out again only when a tick or the width changes: doing it
+            // every time the HUD drew made a third of a megabyte of throwaway memory a frame)
+            if (testLeft == null || testLeftVersion != DevNotes.DoneVersion || testLeftW != w || testLeftStyle != testStyle.fontSize)
+            {
+                testLeft ??= new System.Collections.Generic.List<int>();
+                testLeft.Clear();
+                for (int i = 0; i < all.Length; i++) if (!DevNotes.Done(i)) testLeft.Add(i);
+                testHeights = new float[testLeft.Count];
+                var gc = new GUIContent();
+                for (int k = 0; k < testLeft.Count; k++) { gc.text = all[testLeft[k]]; testHeights[k] = Mathf.Max(18f, testStyle.CalcHeight(gc, w - 36f)) + 2f; }
+                testLeftVersion = DevNotes.DoneVersion; testLeftW = w; testLeftStyle = testStyle.fontSize;
+                testTitle = $"What to test  <color=#aaa>({testLeft.Count} left)</color>";
+            }
+            var left = testLeft; var heights = testHeights;
             float x = 10f, y = menuOpen ? 40f : 84f; // in the game: under the key hints
             float maxH = Screen.height - y - (ActiveVehicle != null && !menuOpen ? 230f : 20f);
             // measure
             float h = 46f;
-            var heights = new float[left.Count];
-            for (int k = 0; k < left.Count; k++) { heights[k] = Mathf.Max(18f, testStyle.CalcHeight(new GUIContent(all[left[k]]), w - 36f)) + 2f; h += heights[k]; }
+            for (int k = 0; k < left.Count; k++) h += heights[k];
             if (clickable) h += 24f;
             h = Mathf.Min(h, maxH);
             GUI.color = Color.white;
             GUI.Box(new Rect(x, y, w, h), GUIContent.none, menuOpen ? menuPanel : box);
             GUI.BeginGroup(new Rect(x, y, w, h));
-            GUI.Label(new Rect(8, 4, w - 16, 20), $"What to test  <color=#aaa>({left.Count} left)</color>", testHead);
+            GUI.Label(new Rect(8, 4, w - 16, 20), testTitle, testHead);
             GUI.Label(new Rect(8, 22, w - 16, 18), clickable ? "<color=#aaa>click to tick off (it goes for good)</color>" : "<color=#aaa>tick off in the pause menu (Esc)</color>", testStyle);
             float cy = 44f;
             for (int k = 0; k < left.Count && cy < h - 4f; k++)

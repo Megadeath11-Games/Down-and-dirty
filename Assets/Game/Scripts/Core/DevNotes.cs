@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 66  ·  Nov 24, 2026", title = "4x4 that climbs, wheels and tracks that spin, no dirt spikes",
+                body =
+                "• The 4x4 pickup lost almost all its drive on a freshly dozed road: every time a tyre bounced off the lumpy fill for a moment, the open diffs cut both axles to about an eighth of their pull, so it bogged down on a gentle hill. The diffs now go by how hard each tyre has been pressed down over the last moment, so a bounce doesn't cut the drive, and the 3/4-ton has the extra pull of first gear at a crawl. Empty, it drives up a dozed loose road in 4-high; 4-low is for towing and the really steep stuff." + "\n" +
+                "• Stuck, the wheels spin now: floored against a bank it can't climb, a truck's tyres spin in the loose dirt (about as fast as first gear lets them) instead of standing still. A dozer or excavator bogged down pushing more than its tracks can grip spins its tracks too." + "\n" +
+                "• Pulling an excavator bucket in towards you through dirt could stand the ground up in tall spikes: dirt the bucket couldn't take, or shoved out of the way, went straight onto the ground beside the steel, again and again in the same spot. It comes off as clods now, and the bucket shoves them along in front of it like a little blade." + "\n" +
+                "• Tipping out a big bucket (the 150 t shovel most of all), the clods got smaller as they left the bucket and some changed colour, grey rock turning into sand or clay. Each clod in the bucket now carries on as the same clod as it falls: as big, and the same colour." },
             new Post { date = "Update 65  ·  Nov 24, 2026", title = "Twice the clods, quicker, and buckets that don't fill by themselves",
                 body =
                 "• Twice as many clods: a big push can have 3000 clods going instead of 1500, so a heap stays fine-grained for longer before the clods start getting bigger. Clods bumping into each other in a heap now runs as compiled native code (the same steps in the same order, so heaps behave the same), about three times quicker: a big dozer push with 3000 clods runs faster than one with 1500 did before." + "\n" +
@@ -500,6 +506,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Empty 3/4-ton in 4-high: drive up a freshly dozed loose road on a hill, no 4-low needed",
+            "Floor a truck against a bank it can't climb: the tyres spin in the dirt instead of standing still",
+            "Bog a dozer down pushing a huge heap: its tracks keep turning, slipping, even though it's stopped",
+            "Dig with any excavator and pull the bucket in towards you: no tall spikes of dirt, what it shoves comes off as clods",
+            "Tip out a full bucket on the 150 t shovel: the clods fall out as big as they were and the same colour",
             "Press a big excavator's bucket flat into loose dirt with the boom until the machine lifts, then nudge the stick: the bucket only takes a little, it doesn't fill up by itself",
             "Push a huge heap with the Mining Dozer: lots of small clods, and the game stays smooth",
             "Walk around for a minute with the test list showing: no little hitch every second (the lag log shows only a few memory clean-ups)",

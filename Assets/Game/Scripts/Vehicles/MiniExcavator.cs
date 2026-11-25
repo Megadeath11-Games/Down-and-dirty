@@ -438,6 +438,12 @@ namespace FPSBase.Vehicles
                     LastHeaped = HeapAhead ? sc.volume : 0f;
                     // (the heap is taken on again every frame, so this is its size: a bucketful heaped in front holds it right back)
                     if (HeapAhead) HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01(sc.volume / Mathf.Max(0.01f, bucketCapacity)) * 0.85f);
+                    // (as clods, the heap isn't cut again each frame: it's the clods piled up in front of the mouth that hold it)
+                    if (HeapAhead && ClodsAhead)
+                    {
+                        float piled = DirtGrains.VolumeNear(sAt + ahead * (reach + spread), Mathf.Max(hw * 1.3f, spread * 1.5f), out _);
+                        HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01((piled + sc.volume) / Mathf.Max(0.01f, bucketCapacity)) * 0.85f);
+                    }
                 }
             }
             if (!pu.IsEmpty)
@@ -465,8 +471,10 @@ namespace FPSBase.Vehicles
             if (load.IsEmpty) return;
             if (ClodsAhead)
             {
+                // (on top of the highest ground they're scattered over: beside a trench wall the middle is low)
                 float y = site.SurfaceY(at);
-                if (DirtGrains.Cut(at, spread * 2f, y, y + Mathf.Max(0.2f, spread), load, null, false, Mathf.Clamp(BucketHalfWidth() * 0.01f, 0.006f, 0.022f))) return;
+                for (int c = 0; c < 4; c++) y = Mathf.Max(y, site.SurfaceY(at + new Vector3((c & 1) == 0 ? -spread : spread, 0f, (c & 2) == 0 ? -spread : spread)));
+                if (DirtGrains.Cut(at, spread * 2f, y, y + Mathf.Max(0.2f, spread), load, transform, false, Mathf.Clamp(BucketHalfWidth() * 0.01f, 0.006f, 0.022f))) return;
             }
             site.Deposit(at, load, spread);
         }

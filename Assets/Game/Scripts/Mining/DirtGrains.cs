@@ -740,14 +740,15 @@ namespace FPSBase.Mining
                         {
                             Vector3 n = site.SurfaceNormal(q.p);
                             float lift = s + sink - q.p.y;
-                            if (lift > MaxLift && !q.visual) { MaxLift = lift; MaxLiftWhat = Describe(q); } // (show dirt that far under is just removed)
                             // (a bit of show dirt that ended up buried, under a heap dumped on it: it's gone, it doesn't
-                            // shoot up out of the ground; a real one comes up without any speed)
-                            if (lift > Mathf.Max(0.3f, q.r * 3f))
-                            {
-                                if (q.visual) { g[i] = g[--count]; i--; continue; }
-                                q.v = Vector3.zero;
-                            }
+                            // shoot up out of the ground. A real clod lying still that a bucketful lands on is buried too: it
+                            // becomes part of the ground there, it doesn't pop up on top of the new heap)
+                            bool buried = lift > Mathf.Max(0.3f, q.r * 3f);
+                            if (buried && q.visual) { g[i] = g[--count]; i--; continue; }
+                            if (buried && ((q.age > 0.5f && q.v.sqrMagnitude < 1f) || lift > Mathf.Max(0.6f, q.r * 5f))) { q.p.y = s; Land(site, ref q); gone = true; } // (or swallowed deep by a wall slumping in)
+                            if (!gone && lift > MaxLift && !q.visual) { MaxLift = lift; MaxLiftWhat = Describe(q); }
+                            if (buried) q.v = Vector3.zero;
+                            if (!gone) {
                             q.p.y = s + sink;
                             float vn = Vector3.Dot(q.v, n);
                             if (vn < 0f && Thud && !held && !q.pushed && -vn > 3.2f)
@@ -782,6 +783,7 @@ namespace FPSBase.Mining
                                 else { if (!q.visual) Land(site, ref q); gone = true; }
                             }
                             }
+                            } // (not buried)
                         }
                     }
                     else if (q.p.y < -60f) gone = true;

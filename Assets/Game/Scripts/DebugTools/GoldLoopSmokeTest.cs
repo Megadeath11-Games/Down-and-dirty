@@ -2315,7 +2315,7 @@ namespace FPSBase.DebugTools
                 bool goose = which == 1;
                 Vector3 padAt = new Vector3(150f, 400f, goose ? 250f : -250f);
                 var pad = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                pad.name = "Test pad"; pad.transform.position = padAt + Vector3.down * 0.5f; pad.transform.localScale = new Vector3(40f, 1f, 200f);
+                pad.name = "Test pad"; pad.transform.position = padAt + Vector3.down * 0.5f; pad.transform.localScale = new Vector3(40f, 1f, 400f); // (long: towing briskly covers ground)
                 Physics.SyncTransforms();
                 var pk = Instantiate(pkPrefab, padAt + new Vector3(0f, 1.2f, 30f), Quaternion.identity).GetComponent<DumpPickup>();
                 var prb = pk.GetComponent<Rigidbody>();

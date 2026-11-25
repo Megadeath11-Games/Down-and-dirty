@@ -2480,6 +2480,7 @@ namespace FPSBase.DebugTools
                     for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
                     pk.Reposition();
                     for (int i = 0; i < 50 * 2; i++) yield return new WaitForFixedUpdate();
+                    log.AppendLine($"INFO    reposition spot: truck at {pk.transform.position}, ground there leans {Vector3.Angle(Vector3.up, Physics.Raycast(pk.transform.position + Vector3.up * 3f, Vector3.down, out RaycastHit rh, 10f) ? rh.normal : Vector3.up):0} deg, trailer roll vs world {Vector3.Angle(trl.transform.up, Vector3.up):0}, truck {Vector3.Angle(pk.transform.up, Vector3.up):0}");
                     float roll = Vector3.Angle(trl.transform.up, pk.transform.up); // (the reposition spot may be on a slope: upright with the truck)
                     log.AppendLine($"INFO  after reposition: trailer euler {trl.transform.eulerAngles}, truck euler {pk.transform.eulerAngles}, trailer y {trl.transform.position.y - padAt.y:0.00}, truck y {pk.transform.position.y - padAt.y:0.00}");
                     float gapH = Vector3.Distance(trl.couplerPoint.position, hitch.transform.position);

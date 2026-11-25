@@ -37,6 +37,19 @@ namespace FPSBase.World
         public float Lean => leanVec.magnitude + bend.magnitude;
         public float PlasticLean => leanVec.magnitude;
         public Rigidbody Body { get; private set; }
+        /// <summary>Down and off its stump, lying loose (an excavator's thumb can pick it up).</summary>
+        public bool Loose => Down && Body != null && hinge == null;
+        /// <summary>Held in an excavator's thumb and bucket (it goes where the arm goes).</summary>
+        [System.NonSerialized] public bool Gripped;
+        /// <summary>Where the trunk crosses the plane through `p` square to `n` (a thumb's jaws), and how thick it is there.</summary>
+        public bool TrunkCrossing(Vector3 p, Vector3 n, out Vector3 c, out float rad)
+        {
+            Vector3 foot = transform.position, up = transform.up;
+            float dn = Vector3.Dot(up, n);
+            float s = Mathf.Abs(dn) > 0.2f ? Vector3.Dot(p - foot, n) / dn : Vector3.Dot(p - foot, up);
+            c = foot + up * s; rad = trunkR * Mathf.Lerp(1f, 0.3f, Mathf.Clamp01(s / Mathf.Max(0.1f, height)));
+            return s >= 0f && s <= height * 0.9f;
+        }
         public Vector3 Base => basePos;
         public readonly List<Branch> branches = new();
         public int BrokenBranches { get { int n = 0; foreach (var b in branches) if (b.broken) n++; return n; } }
@@ -707,6 +720,7 @@ namespace FPSBase.World
         {
             get
             {
+                if (Gripped) return true;
                 if (!Down || Body == null || Body.isKinematic) return false;
                 if (!Body.IsSleeping() && (Body.linearVelocity.sqrMagnitude > 1e-3f || Body.angularVelocity.sqrMagnitude > 1e-3f)) return true;
                 foreach (var b in branches)

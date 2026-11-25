@@ -45,6 +45,8 @@ namespace FPSBase.Mining
 
         /// <summary>As above, spread over at least `footprint` m round it (a piece of a big clod sinking in a bit at a
         /// time goes over the whole clod's footprint: each piece into the one square under it stood up in a spike).</summary>
+        readonly System.Collections.Generic.Dictionary<int, float> landed = new();
+        int landedAt = -1;
         public void Land(Vector3 p, MaterialLoad l, float footprint)
         {
             if (l.IsEmpty) return;
@@ -53,9 +55,46 @@ namespace FPSBase.Mining
             if (l.IsEmpty) return;
             // (over the clod's own footprint: a big clod tipped into one 12.5 cm square stood up as a thin spike)
             float r = Mathf.Max(footprint, Mathf.Pow(l.volume, 1f / 3f) * 0.9f);
+            p = RollOff(p, l.volume);
             if (r <= cell * 0.75f) AddLoose(Mathf.RoundToInt((p.x - origin.x) / cell), Mathf.RoundToInt((p.z - origin.z) / cell), l);
             else Deposit(p, l, r);
         }
+
+        /// <summary>
+        /// Lots of clods sinking in on the same spot at once (a heap of them in front of a blade, all settling the same
+        /// frame) went one after another into the one square and stood it up a metre or more for a moment. Once a square
+        /// has had a quarter of a metre this frame, the next one rolls on down the side, a square at a time, for as long
+        /// as it would stand steeper there than that dirt holds (clay stands up, sand runs out; into a hole, not over its
+        /// rim). Returns where it comes to rest.
+        /// </summary>
+        Vector3 RollOff(Vector3 p, float volume)
+        {
+            int ix = Mathf.RoundToInt((p.x - origin.x) / cell), iz = Mathf.RoundToInt((p.z - origin.z) / cell), key = iz * res + ix;
+            if (landedAt != Time.frameCount) { landed.Clear(); landedAt = Time.frameCount; }
+            landed.TryGetValue(key, out float before);
+            landed[key] = before + volume;
+            if (before / cellArea <= RollAfter) return p;
+            int x0 = ix, z0 = iz;
+            float add = volume / cellArea;
+            for (int step = 0; step < 4 && ix > 1 && iz > 1 && ix < res - 2 && iz < res - 2; step++)
+            {
+                int bx = ix, bz = iz; float bs = float.MaxValue;
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        if (dx == 0 && dz == 0) continue;
+                        float s = Surf(ix + dx, iz + dz);
+                        if (dx != 0 && dz != 0) s += 0.41f * MaxStepAt(ix, iz); // (a diagonal is further away)
+                        if (s < bs) { bs = s; bx = ix + dx; bz = iz + dz; }
+                    }
+                if (Surf(ix, iz) + Mathf.Min(add, 0.5f * MaxStepAt(ix, iz)) - bs <= MaxStepAt(ix, iz)) break;
+                ix = bx; iz = bz;
+            }
+            p.x += (ix - x0) * cell; p.z += (iz - z0) * cell;
+            return p;
+        }
+        /// <summary>(tests) how deep a square fills in one frame before clods landing on it roll off down its sides (m).</summary>
+        public static float RollAfter = 0.25f;
 
         /// <summary>Steepest step (m per cell) the loose dirt in this cell can hold: dry sand ~30°, dirt ~34°, clay ~42°.</summary>
         float MaxStepAt(int x, int z)

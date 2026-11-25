@@ -85,7 +85,9 @@ namespace FPSBase.Mining
             {
                 var o = me.pushers[best];
                 float dt = now - o.t;
-                p.vel = dt > 1e-4f ? Vector3.Lerp(o.vel, (edge - o.edge) / dt, 0.5f) : o.vel;
+                // (no faster than a blade or a bucket really goes: a face that jumped across between two close steps,
+                // a bucket swung through the dirt, read as tens of metres a second and fired its clods off)
+                p.vel = Vector3.ClampMagnitude(dt > 1e-4f ? Vector3.Lerp(o.vel, (edge - o.edge) / dt, 0.5f) : o.vel, MaxPushSpeed);
                 me.pushers[best] = p;
             }
             else me.pushers.Add(p);
@@ -289,7 +291,7 @@ namespace FPSBase.Mining
                 b.life -= dt;
                 if (b.life <= 0f) { b.life = 4f; recent.Add(b); pushers.RemoveAt(k); continue; }
                 pushers[k] = b;
-                float speed = Vector3.Dot(b.vel, b.fwd);
+                float speed = Mathf.Min(Vector3.Dot(b.vel, b.fwd), MaxPushSpeed);
                 for (int i = 0; i < count; i++)
                 {
                     ref Grain q = ref g[i];
@@ -871,7 +873,16 @@ namespace FPSBase.Mining
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (bumpThisStep) { if (BurstBump) CollideClodsBurst(); else CollideClods(); }
             for (int i = 0; i < count; i++)
+            {
+                // (dirt shoved along by steel goes no faster across the ground than the steel can shove it)
+                if (g[i].pushed && !g[i].visual)
+                {
+                    float sx = g[i].v.x, sz = g[i].v.z, s2 = sx * sx + sz * sz, cap = MaxPushSpeed * 1.4f;
+                    if (s2 > cap * cap) { float k = cap / Mathf.Sqrt(s2); g[i].v.x = sx * k; g[i].v.z = sz * k; }
+                }
                 if (g[i].v.y > MaxUp) { MaxUp = g[i].v.y; MaxUpWhat = Describe(g[i]); }
+                if (!g[i].visual) { float side = new Vector2(g[i].v.x, g[i].v.z).magnitude; if (side > MaxSide) { MaxSide = side; MaxSideWhat = Describe(g[i]); } }
+            }
             if (count > MostLive) MostLive = count;
             long t3 = System.Diagnostics.Stopwatch.GetTimestamp();
             double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency;
@@ -914,7 +925,12 @@ namespace FPSBase.Mining
         public static float MaxUp, MaxLift; public static string MaxUpWhat = "", MaxLiftWhat = ""; public static int MostLive;
         /// <summary>For the tests: the furthest across the ground a clod ended up from where it was poured (m).</summary>
         public static float MaxRoll;
-        public static void ResetStats() { MaxUp = MaxLift = MaxRoll = 0f; MaxUpWhat = MaxLiftWhat = ""; MostLive = 0; }
+        /// <summary>The fastest a blade or bucket face shoves its clods along (m/s): about the most a machine's steel moves.</summary>
+        public const float MaxPushSpeed = 4f;
+
+        /// <summary>(tests) the fastest a clod has moved across the ground (m/s), and which.</summary>
+        public static float MaxSide; public static string MaxSideWhat = "";
+        public static void ResetStats() { MaxUp = MaxLift = MaxRoll = MaxSide = 0f; MaxUpWhat = MaxLiftWhat = MaxSideWhat = ""; MostLive = 0; }
 
         /// <summary>
         /// Dirt lands like dirt (off only for the tests' comparison): a clod that hits the ground hard (dropped from

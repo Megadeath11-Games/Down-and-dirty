@@ -346,7 +346,7 @@ namespace FPSBase.Mining
             if (!rocks.IsEmpty) Boulder.SpawnFromLoad(ground, rocks);
             if (load.IsEmpty) return;
             var site = At(ground);
-            if (site != null && site.Contains(ground)) site.Deposit(ground, load);
+            if (site != null && site.Contains(ground)) site.Deposit(site.RollOff(ground, load.volume), load);
             else DirtPile.DropAt(ground, load);
         }
 
@@ -401,6 +401,10 @@ namespace FPSBase.Mining
 
         /// <summary>(tests) the most dirt put into one square at once, and what put it there.</summary>
         public static bool WatchDrops; public static float BigDrop; public static string BigDropWho = "";
+        /// <summary>(tests) the most loose dirt put into one square over one frame (m), how many drops made it, and the last one's caller.</summary>
+        public static float BigFrame; public static int BigFrameDrops; public static string BigFrameWho = "";
+        static readonly System.Collections.Generic.Dictionary<int, (float d, int n)> frameAdds = new();
+        static int frameAddsAt = -1;
 
         void AddLoose(int x, int z, MaterialLoad l)
         {
@@ -411,6 +415,12 @@ namespace FPSBase.Mining
             float was = loose[z, x];
             loose[z, x] += v / cellArea;
             if (WatchDrops && v / cellArea > BigDrop) { BigDrop = v / cellArea; BigDropWho = new System.Diagnostics.StackTrace(1, false).ToString().Replace(System.Environment.NewLine, " < "); }
+            if (WatchDrops)
+            {
+                if (frameAddsAt != Time.frameCount) { frameAdds.Clear(); frameAddsAt = Time.frameCount; }
+                int key = z * res + x; frameAdds.TryGetValue(key, out var fa); fa.d += v / cellArea; fa.n++; frameAdds[key] = fa;
+                if (fa.d > BigFrame) { BigFrame = fa.d; BigFrameDrops = fa.n; BigFrameWho = new System.Diagnostics.StackTrace(1, false).ToString().Replace(System.Environment.NewLine, " < "); }
+            }
             packed[z, x] *= was / loose[z, x]; // fresh fluffy dirt on top
             looseGold[z, x] += l.goldGrams;
             looseSand[z, x] += l.sand; looseGravel[z, x] += l.gravel; looseClay[z, x] += l.clay;

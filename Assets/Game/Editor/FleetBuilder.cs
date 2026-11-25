@@ -615,6 +615,47 @@ namespace FPSBase.EditorTools
             gD.Attach(dog, id + "_DogBone");
             rams.Add(new Ram { name = "Bucket Ram", parent = upper, a = bA, b = joint, barrelR = SD * 0.16f, rodR = SD * 0.095f });
 
+            // --- F. hydraulic thumb (20 t - 90 t): a toothed jaw on the bucket pin that folds up under the stick and
+            // swings down to close on the bucket (finger and thumb), worked by a ram from a bracket under the stick
+            Transform thumbPivot = null; float thumbLen = 0f, droop = 0f, thumbW = 0f;
+            if (c.tonnes > 15f && c.tonnes < 120f)
+            {
+                thumbPivot = Node(stickPivot, "ThumbPivot", F(SL, 0f, 0f));
+                thumbLen = bR * 1.42f; thumbW = bW * 0.6f;
+                droop = Mathf.Asin(Mathf.Clamp((SD * 0.5f + bR * 0.12f) / (thumbLen * 0.6f), 0.1f, 0.8f)) * Mathf.Rad2Deg;
+                float dr = droop * Mathf.Deg2Rad;
+                Vector2 dA = new Vector2(-Mathf.Cos(dr), -Mathf.Sin(dr)); // along the thumb, folded (x along the stick, y up)
+                Vector2 gF = new Vector2(Mathf.Sin(dr), -Mathf.Cos(dr));  // its gripping face (toward the bucket)
+                Vector3 At(float along, float off, float z) { var p = dA * along + gF * off; return F(p.x, p.y, z); }
+                var tRot = RZ(Mathf.Atan2(dA.y, dA.x));
+                var gT = new Geo();
+                float pl = bR * 0.075f + 0.02f, armH = bR * 0.26f;
+                foreach (int s in new[] { -1, 1 })
+                    gT.Box(paint, At(thumbLen * 0.36f, 0f, s * (thumbW * 0.5f - pl * 0.5f)), FS(thumbLen * 0.72f, armH, pl), tRot);
+                int tines = bW > 2f ? 4 : 3;
+                for (int k = 0; k < tines; k++)
+                {
+                    float z = -thumbW * 0.5f + pl * 0.7f + k / (float)(tines - 1) * (thumbW - pl * 1.4f);
+                    gT.Box(paint, At(thumbLen * 0.55f, 0f, z), FS(thumbLen * 0.9f, armH * 0.7f, pl * 1.3f), tRot);
+                    // the tine's hooked end, turned over toward the bucket
+                    gT.Box(fm.wear, At(thumbLen * 0.96f, armH * 0.32f, z), FS(thumbLen * 0.12f, armH * 0.95f, pl * 1.4f), tRot);
+                }
+                gT.Box(fm.dark, At(thumbLen * 0.3f, -armH * 0.1f, 0f), FS(armH * 0.5f, armH * 0.5f, thumbW), tRot);
+                gT.Box(fm.dark, At(thumbLen * 0.72f, 0f, 0f), FS(armH * 0.4f, armH * 0.4f, thumbW), tRot);
+                Pin(gT, fm, Vector3.zero, SD * 0.17f, thumbW);
+                // the ram's lug, on the thumb's back
+                Vector3 lug = At(thumbLen * 0.34f, -armH * 0.75f, 0f);
+                gT.Box(fm.dark, At(thumbLen * 0.34f, -armH * 0.5f, 0f), FS(armH * 0.7f, armH * 0.6f, SD * 0.4f), tRot);
+                Pin(gT, fm, lug, SD * 0.1f, SD * 0.5f);
+                gT.Attach(thumbPivot, id + "_Thumb");
+                var tB = Node(thumbPivot, "ThumbRamRod", lug);
+                Vector2 tBase = new Vector2(SL * 0.42f, -SD * 0.55f);
+                gS.Box(fm.dark, F(tBase.x, -SD * 0.42f, 0f), FS(SD * 0.5f, SD * 0.3f, SD * 0.42f));
+                Pin(gS, fm, F(tBase.x, tBase.y, 0f), SD * 0.1f, SD * 0.5f);
+                var tA = Node(stickPivot, "ThumbRamBase", F(tBase.x, tBase.y, 0f));
+                rams.Add(new Ram { name = "Thumb Ram", parent = upper, a = tA, b = tB, barrelR = SD * 0.12f, rodR = SD * 0.072f });
+            }
+
             gH.Attach(upper, id + "_House");
             gBoom.Attach(boomPivot, id + "_Boom");
             gS.Attach(stickPivot, id + "_Stick");
@@ -639,10 +680,12 @@ namespace FPSBase.EditorTools
             // the bucket opens toward the lip (source -x), a little up: the back is +x, the bottom -y
             ex.bucketMouth = F(-0.95f, 0.3f, 0f).normalized;
             if (bladePivot != null) { ex.blade = bladePivot; ex.bladeEdge = bladeEdge; ex.bladeWidth = TG + SW; }
+            if (thumbPivot != null) { ex.thumb = thumbPivot; ex.thumbDroop = droop; ex.thumbReach = thumbLen; ex.thumbHalfWidth = thumbW * 0.5f; }
 
             // stroke of every ram over the joints' full travel
-            void Pose(float boom, float stick, float bucket, float blade)
+            void Pose(float boom, float stick, float bucket, float blade, float thumbDeg = 0f)
             {
+                if (thumbPivot != null) thumbPivot.localRotation = Quaternion.Euler(-thumbDeg, 0f, 0f);
                 boomPivot.localRotation = Quaternion.Euler(-boom, 0f, 0f);
                 stickPivot.localRotation = Quaternion.Euler(-stick, 0f, 0f);
                 bucketPivot.localRotation = Quaternion.Euler(-bucket, 0f, 0f);
@@ -654,9 +697,9 @@ namespace FPSBase.EditorTools
             {
                 float u = i / 16f;
                 Pose(Mathf.Lerp(ex.boomRange.x, ex.boomRange.y, u), Mathf.Lerp(ex.stickRange.x, ex.stickRange.y, u),
-                     Mathf.Lerp(ex.bucketRange.x, ex.bucketRange.y, u), Mathf.Lerp(ex.bladeRange.x, ex.bladeRange.y, u));
+                     Mathf.Lerp(ex.bucketRange.x, ex.bucketRange.y, u), Mathf.Lerp(ex.bladeRange.x, ex.bladeRange.y, u), Mathf.Lerp(ex.thumbRange.x, ex.thumbRange.y, u));
                 Pose(Mathf.Lerp(ex.boomRange.y, ex.boomRange.x, u), Mathf.Lerp(ex.stickRange.x, ex.stickRange.y, u),
-                     Mathf.Lerp(ex.bucketRange.y, ex.bucketRange.x, u), 0f);
+                     Mathf.Lerp(ex.bucketRange.y, ex.bucketRange.x, u), 0f, Mathf.Lerp(ex.thumbRange.y, ex.thumbRange.x, u));
             }
             Pose(15f, -95f, -60f, 8f); // the script's start pose
             foreach (var r in rams) BuildRam(r, fm, r.name.StartsWith("Blade") ? fm.dark : paint, id);

@@ -12,7 +12,7 @@ namespace FPSBase.Vehicles
     /// Digs where the bucket tip is underground while curling or pulling the stick in; dumps when the bucket opens.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class MiniExcavator : VehicleBase
+    public partial class MiniExcavator : VehicleBase
     {
         [Header("Rig")]
         public Transform upper;        // swings
@@ -176,6 +176,14 @@ namespace FPSBase.Vehicles
         Vector3[] armLocal; Transform[] armFrame;
         /// <summary>Points on the bucket's steel (for the test).</summary>
         public int ShellPoints => shellLocal != null ? shellLocal.Length : 0;
+        /// <summary>(tests) the bucket's steel points where they are now, in the world.</summary>
+        public Vector3[] ShellWorld()
+        {
+            if (shellLocal == null || bucketPivot == null) return new Vector3[0];
+            var m = bucketPivot.localToWorldMatrix; var w = new Vector3[shellLocal.Length];
+            for (int i = 0; i < w.Length; i++) w[i] = m.MultiplyPoint3x4(shellLocal[i]);
+            return w;
+        }
         /// <summary>How deep the bucket's steel is under the drawn dirt right now, at its deepest point (m; for the test).</summary>
         public float DeepestInDirt()
         {
@@ -190,6 +198,51 @@ namespace FPSBase.Vehicles
             }
             return d;
         }
+        /// <summary>(tests) false: the swing moves a buried bucket as freely as one in the air, the old way.</summary>
+        public static bool SwingResist = true;
+        /// <summary>How much the dirt round the bucket held the swing back last frame (0 free .. 1 buried).</summary>
+        public float SwingHeld { get; private set; }
+
+        /// <summary>
+        /// How much dirt stands right beside the bucket the way it's swinging (`swingDir` +1 / -1; 0: either side,
+        /// whichever has more), as a share of the bucket's steel (0..1): the dirt it would have to shove sideways.
+        /// Unbroken ground counts in full, loose dirt by how deep the steel is under it. (A bucket down in its own cut has the
+        /// cut's walls either side of it.)
+        /// </summary>
+        public float SideBuried(float swingDir = 0f)
+        {
+            if (swingDir == 0f) return Mathf.Max(SideBuried(1f), SideBuried(-1f));
+            var site = DigSite.At(transform.position);
+            if (site == null || shellLocal == null || bucketPivot == null) return 0f;
+            var m = bucketPivot.localToWorldMatrix;
+            Vector3 axis = transform.position, up = transform.up;
+            float ahead = Mathf.Max(Mathf.Max(0.12f, 0.1f * sizeScale), 1.6f * site.Cell), sgn = Mathf.Sign(swingDir);
+            // the bucket's middle, and the way its steel moves round the machine's upright as it swings (+ turns right)
+            Vector3 c = Vector3.zero;
+            for (int i = 0; i < shellLocal.Length; i++) c += m.MultiplyPoint3x4(shellLocal[i]);
+            c /= shellLocal.Length;
+            Vector3 tan = Vector3.Cross(up, c - axis); tan.y = 0f;
+            if (tan.sqrMagnitude < 1e-6f) return 0f;
+            tan = tan.normalized * sgn;
+            // how far the bucket's side reaches that way, so every point is read just past its leading side (the
+            // bucket's own hole in the dirt doesn't count; the dirt standing beside it does)
+            float reach = 0f;
+            for (int i = 0; i < shellLocal.Length; i++) reach = Mathf.Max(reach, Vector3.Dot(m.MultiplyPoint3x4(shellLocal[i]) - c, tan));
+            float sum = 0f; int n = 0;
+            for (int i = 0; i < shellLocal.Length; i += 3)
+            {
+                Vector3 p = m.MultiplyPoint3x4(shellLocal[i]);
+                n++;
+                Vector3 q = p + tan * (reach + ahead - Vector3.Dot(p - c, tan));
+                if (!site.Contains(q)) continue;
+                if (site.NativeY(q) > q.y + 0.02f) sum += 1f;
+                // loose dirt: the deeper the steel is under it, the harder it is to shove aside (a bucket buried in a
+                // heap has the whole heap's weight on the dirt in its way)
+                else { float over = site.SurfaceY(q) - q.y; if (over > 0.02f) sum += 0.85f * Mathf.Clamp01(over / (0.5f * sizeScale)); }
+            }
+            return n > 0 ? sum / n : 0f;
+        }
+
         /// <summary>Whether the bucket was being dragged mouth first through the dirt last frame (for the test).</summary>
         public bool LastScooping { get; private set; }
         /// <summary>Dirt the bucket took in through its mouth last frame (m^3).</summary>
@@ -556,13 +609,27 @@ namespace FPSBase.Vehicles
             // a full bucket shoving a heap along: the arm works hard and slows (the stick most, it does the dragging)
             float heapSlow = 1f - 0.6f * HeapDrag, heapSlowBoom = 1f - 0.35f * HeapDrag;
             stickIn *= heapSlow; swingIn *= heapSlowBoom; boomIn *= heapSlowBoom;
+            // a bucket down in the dirt swung sideways has to shove all the dirt beside it out of the way, flat side
+            // on: the swing motor hasn't the power for a buried bucket (it creeps, the relief valve groans). Lift it
+            // out, or dig it out, to swing
+            SwingHeld = 0f;
+            if (SwingResist && Mathf.Abs(swingIn) > 0.01f)
+            {
+                float f = SideBuried(swingIn);
+                SwingHeld = Mathf.Clamp01((f - 0.15f) / 0.6f);
+                swingIn *= 1f - 0.95f * SwingHeld;
+                if (SwingHeld > 0.2f) strainAmount = Mathf.Max(strainAmount, 0.5f + 0.4f * SwingHeld);
+            }
             if (HeapDrag > 0.1f) strainAmount = Mathf.Max(strainAmount, 0.4f + 0.4f * HeapDrag);
             // (each function as quick as the player has set it in the settings)
             swing += swingIn * swingSpeed * GameSettings.ExSwingSens * dt;
             boom = Mathf.Clamp(boom + boomIn * boomSpeed * GameSettings.ExBoomSens * dt, boomRange.x, boomRange.y);
             stick = Mathf.Clamp(stick + stickIn * stickSpeed * GameSettings.ExStickSens * dt, stickRange.x, stickRange.y);
             bucket = Mathf.Clamp(bucket + bucketIn * bucketSpeed * GameSettings.ExBucketSens * dt, bucketRange.x, bucketRange.y);
+            // the thumb (on the blade keys: the machines with one have no blade): it and the bucket close on each other
+            if (thumb != null) ThumbWork(bladeIn, bucket0, dt);
             ApplyPose();
+            ThumbCarry(dt);
 
             workAmount = Mathf.Clamp01(Mathf.Abs(boomIn) + Mathf.Abs(stickIn) * 0.5f + Mathf.Abs(bucketIn) * 0.5f + Mathf.Abs(trackInput) + Mathf.Abs(swingIn) * 0.3f);
             hydraulicAmount = Mathf.Clamp01(Mathf.Abs(boomIn) + Mathf.Abs(stickIn) * 0.8f + Mathf.Abs(bucketIn) * 0.7f + Mathf.Abs(swingIn) * 0.6f + Mathf.Abs(bladeIn) * 0.5f);
@@ -833,6 +900,7 @@ namespace FPSBase.Vehicles
             if (stickPivot != null) stickPivot.localRotation = Quaternion.Euler(-stick, 0f, 0f);
             if (bucketPivot != null) bucketPivot.localRotation = Quaternion.Euler(-bucket, 0f, 0f);
             if (blade != null) blade.localRotation = Quaternion.Euler(-bladeAngle, 0f, 0f);
+            if (thumb != null) thumb.localRotation = Quaternion.Euler(-thumbAngle, 0f, 0f);
         }
 
         public bool HasBlade => blade != null;
@@ -841,7 +909,7 @@ namespace FPSBase.Vehicles
         public override void NetWrite(System.IO.BinaryWriter w)
         {
             base.NetWrite(w);
-            w.Write(boom); w.Write(stick); w.Write(bucket); w.Write(swing); w.Write(bladeAngle);
+            w.Write(boom); w.Write(stick); w.Write(bucket); w.Write(swing); w.Write(thumb != null ? thumbAngle : bladeAngle); // (a thumb machine has no blade)
             NetIO.Write(w, bucketLoad);
         }
         public override void NetRead(System.IO.BinaryReader r)
@@ -858,7 +926,8 @@ namespace FPSBase.Vehicles
         {
             if (netPose == null) return;
             boom = NetIO.Ease(boom, netPose[0], dt); stick = NetIO.Ease(stick, netPose[1], dt); bucket = NetIO.Ease(bucket, netPose[2], dt);
-            swing = Mathf.LerpAngle(swing, netPose[3], 1f - Mathf.Exp(-14f * dt)); bladeAngle = NetIO.Ease(bladeAngle, netPose[4], dt);
+            swing = Mathf.LerpAngle(swing, netPose[3], 1f - Mathf.Exp(-14f * dt));
+            if (thumb != null) thumbAngle = NetIO.Ease(thumbAngle, netPose[4], dt); else bladeAngle = NetIO.Ease(bladeAngle, netPose[4], dt);
             ApplyPose(); UpdateBucketVisual();
             if (netSpill > 1e-5f)
             {
@@ -868,11 +937,13 @@ namespace FPSBase.Vehicles
             }
         }
 
-        public override float[] SavePose() => new[] { boom, stick, bucket, swing, bladeAngle };
+        public override float[] SavePose() => new[] { boom, stick, bucket, swing, thumb != null ? thumbAngle : bladeAngle };
         public override void LoadPose(float[] p)
         {
             if (p == null || p.Length < 5) return;
-            bladeAngle = Mathf.Clamp(p[4], bladeRange.x, bladeRange.y);
+            // (the last slot is the thumb on a machine with one; a save from before it had one says 8, the blade's rest)
+            if (thumb != null) thumbAngle = p[4] <= 8.5f ? 0f : Mathf.Clamp(p[4], thumbRange.x, thumbRange.y);
+            else bladeAngle = Mathf.Clamp(p[4], bladeRange.x, bladeRange.y);
             netPose = null;
             SetPose(p[0], p[1], p[2], p[3]);
         }
@@ -931,6 +1002,7 @@ namespace FPSBase.Vehicles
             $"Controls: {(GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic ? "Realistic" : "Simplified")} (change in Esc menu)\n" +
             $"Moving now: {MovingNow()}" +
             (blade != null ? $"\nFront blade {(bladeAngle < -1f ? "down (pushes when you drive forward)" : bladeAngle > 6f ? "up" : "at ground")} - {N(GameAction.ExBladeUp)}/{N(GameAction.ExBladeDown)} blade up/down" : "") +
+            ThumbLine +
             ChainLine();
 
         public override float HudBar => bucketLoad.volume / bucketCapacity;

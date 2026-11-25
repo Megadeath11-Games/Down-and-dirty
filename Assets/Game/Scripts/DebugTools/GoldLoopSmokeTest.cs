@@ -71,7 +71,11 @@ namespace FPSBase.DebugTools
                         case "spike": yield return SpikeTests(); break;
                         case "bigdig": yield return BigDigSpikeTests(); break;
                         case "rocks": yield return RockTests(); break;
+                        case "swingdig": yield return SwingDigTests(); break;
+                        case "thumb": yield return ThumbTests(); break;
+                        case "swingdigold": MiniExcavator.SwingResist = false; yield return SwingDigTests(); MiniExcavator.SwingResist = true; break;
                         case "menulive": yield return MenuLiveSpikeTests(); break;
+                        case "menuliveold": MiniExcavator.SwingResist = false; yield return MenuLiveSpikeTests(); MiniExcavator.SwingResist = true; break;
                         case "trees": yield return TreeTests(); break;
                         case "bigdigold": DirtGrains.SinkSpread = false; DirtGrains.OldBucketCap = true; MiniExcavator.PhysicalScoop = false; yield return BigDigSpikeTests(); DirtGrains.SinkSpread = true; DirtGrains.OldBucketCap = false; MiniExcavator.PhysicalScoop = true; break;
                         case "spikesink": DirtGrains.SinkSpread = false; yield return SpikeTests(); DirtGrains.SinkSpread = true; break;
@@ -6724,6 +6728,17 @@ namespace FPSBase.DebugTools
 
         /// <summary>The main menu's own machines at work (the 20 t digging, the dozer pushing dirt to it): the ground
         /// round them looked at every frame for a spike of dirt standing up.</summary>
+        /// <summary>(the spike tests) the nearest rock and fallen tree to `p`.</summary>
+        static string NearThings(Vector3 p)
+        {
+            Boulder br = null; float bd = 99f;
+            foreach (var b in Boulder.All) if (b != null) { var q = b.transform.position; float d = Vector2.Distance(new Vector2(q.x, q.z), new Vector2(p.x, p.z)); if (d < bd) { bd = d; br = b; } }
+            FPSBase.World.KnockTree tr = null; float td = 99f;
+            foreach (var t in FPSBase.World.KnockTree.All) if (t != null) { var q = t.transform.position + t.transform.up * Mathf.Clamp(Vector3.Dot(p - t.transform.position, t.transform.up), 0f, t.height); float d = Vector2.Distance(new Vector2(q.x, q.z), new Vector2(p.x, p.z)); if (d < td) { td = d; tr = t; } }
+            return (br != null ? $"nearest rock {bd:0.0} m (r {br.radius:0.00}{(br.embedded ? ", embedded" : "")}{(br.Bedded ? ", bedded" : "")}{(br.Held ? ", held" : "")})" : "no rocks") +
+                   (tr != null ? $", nearest tree {td:0.0} m ({(tr.Down ? "down" : "standing")})" : "");
+        }
+
         IEnumerator MenuLiveSpikeTests()
         {
             var site = DigSite.Instance;
@@ -6735,7 +6750,7 @@ namespace FPSBase.DebugTools
             if (ex == null) { Check(false, "the main menu's machines start working behind it"); FPSBase.UI.MenuScene.TestKeep = false; FPSBase.UI.MenuScene.Want(false); yield break; }
             float worst = 0f; string worstAt = ""; int over = 0, frames = 0;
             float c = site.Cell, r2 = 2f * c;
-            DigSite.WatchDrops = true; DigSite.BigDrop = 0f;
+            DigSite.WatchDrops = true; DigSite.BigDrop = 0f; DigSite.BigFrame = 0f;
             for (float t = 0f; t < 120f; t += Time.deltaTime)
             {
                 FPSBase.UI.MenuScene.Want(true);
@@ -6754,7 +6769,7 @@ namespace FPSBase.DebugTools
                             if (hh - nb > worst)
                             {
                                 worst = hh - nb;
-                                worstAt = $"{t:0.0} s in, {Vector3.Distance(new Vector3(o.x, 0f, o.z), p):0.0} m from {who}, loose {hh - site.NativeY(p):0.00} m, {hh - site.OriginalY(p):0.00} m over the ground it started as, {DirtGrains.Live} clods, excavator boom {ex.BoomAngle:0} stick {ex.StickAngle:0} swing {ex.SwingAngle:0}";
+                                worstAt = $"{t:0.0} s in, {Vector3.Distance(new Vector3(o.x, 0f, o.z), p):0.0} m from {who}, loose {hh - site.NativeY(p):0.00} m, {hh - site.OriginalY(p):0.00} m over the ground it started as, {DirtGrains.Live} clods, excavator boom {ex.BoomAngle:0} stick {ex.StickAngle:0} swing {ex.SwingAngle:0}; {NearThings(p)}";
                             }
                         }
                 if (frameWorst > 0.3f) over++;
@@ -6762,11 +6777,152 @@ namespace FPSBase.DebugTools
             }
             log.AppendLine($"INFO  menu live: tallest spike {worst:0.00} m ({worstAt}); {over} of {frames} frames had one over 30 cm");
             log.AppendLine($"INFO  menu live: the most dirt put into one square at once {DigSite.BigDrop:0.00} m deep, by {DigSite.BigDropWho}");
+            log.AppendLine($"INFO  menu live: the most put into one square in one frame {DigSite.BigFrame:0.00} m deep, in {DigSite.BigFrameDrops} drops, the last by {DigSite.BigFrameWho}");
             DigSite.WatchDrops = false;
             Check(worst < 0.35f, $"the main menu's machines at work never stand the dirt up in a spike ({worst * 100f:0} cm tallest, {over} frames over 30 cm)");
             FPSBase.UI.MenuScene.TestKeep = false;
             FPSBase.UI.MenuScene.Want(false);
             yield return null;
+        }
+
+        /// <summary>The 20 t - 90 t excavators have a thumb (the 5 t and the 150 t shovel don't). Folded up, the bucket
+        /// curls as far as ever; down, the thumb's tines and the bucket's teeth meet but don't pass; a rock between them
+        /// is gripped, carried as the arm lifts and swings, and let go (it falls) when the thumb opens.</summary>
+        IEnumerator ThumbTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<ExcavatorLinkage>() == null) continue;
+                var e = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                if (e == null) continue;
+                string n = e.displayName;
+                bool should = n.Contains(" 20 t") || n.Contains(" 50 t") || n.Contains(" 70 t") || n.Contains(" 90 t");
+                Check(e.HasThumb == should, $"{n}: {(should ? "has a thumb" : "has no thumb")}");
+                if (!e.HasThumb) { Destroy(e.gameObject); yield return null; continue; }
+                var rb = e.GetComponent<Rigidbody>();
+                Vector3 at = new Vector3(-20f + k * 34f, 0f, 12f); at.y = site.SurfaceY(at);
+                rb.isKinematic = true;
+                e.transform.SetPositionAndRotation(at + Vector3.up * 4f * e.sizeScale, Quaternion.identity);
+                e.fuel = e.fuelCapacity; e.bucketLoad = default;
+                e.SetPose(10f, -80f, -20f, 0f); e.SetThumb(0f);
+                Physics.SyncTransforms();
+                for (int i = 0; i < 5; i++) yield return null;
+
+                // folded up: the bucket curls all the way, as it always did
+                for (float t = 0f; t < 5f && e.BucketAngle > e.bucketRange.x + 0.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f }); yield return null; }
+                Check(e.BucketAngle <= e.bucketRange.x + 0.5f, $"{n}: with the thumb folded up the bucket curls all the way ({e.BucketAngle:0} deg)");
+
+                // thumb down and the bucket curled onto it: they meet, and don't pass
+                e.TestControl(new MiniExcavator.Inputs()); e.SetPose(10f, -80f, -20f, 0f); yield return null;
+                float minGap = 999f; bool pressed = false;
+                for (float t = 0f; t < 5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, blade = -1f }); yield return null; minGap = Mathf.Min(minGap, e.JawGap); pressed |= e.ThumbPressing; }
+                log.AppendLine($"INFO  thumb {n}: reach {e.thumbReach:0.00} m, closed on the bucket: thumb {e.ThumbAngle:0} deg, bucket {e.BucketAngle:0} deg, {minGap:0.0} deg apart at the closest");
+                Check(pressed && minGap > -1f && minGap < 12f, $"{n}: the thumb's tines and the bucket's teeth meet but don't pass ({minGap:0.0} deg apart at the closest)");
+
+                // a rock between them: gripped
+                e.TestControl(new MiniExcavator.Inputs());
+                e.SetPose(10f, -80f, -20f, 0f); e.SetThumb(55f);
+                Physics.SyncTransforms(); yield return null;
+                Vector3 tipV = e.stickPivot.InverseTransformPoint(e.bucketTip.position) - e.bucketPivot.localPosition;
+                float tipA = Mathf.Atan2(tipV.y, tipV.z) * Mathf.Rad2Deg; while (tipA < 90f) tipA += 360f; while (tipA >= 450f) tipA -= 360f;
+                float jawA = 180f + e.thumbDroop + e.ThumbAngle;
+                float mid = (tipA + jawA) * 0.5f * Mathf.Deg2Rad, rr = e.thumbReach * 0.7f;
+                Vector3 rockAt = e.stickPivot.TransformPoint(e.bucketPivot.localPosition + new Vector3(0f, Mathf.Sin(mid) * rr, Mathf.Cos(mid) * rr));
+                float rockR = Mathf.Clamp(rr * Mathf.Sin((tipA - jawA) * 0.25f * Mathf.Deg2Rad), 0.1f, e.ThumbMaxRock * 0.8f);
+                var rock = Boulder.Spawn(rockAt, rockR, false);
+                var rrb = rock.GetComponent<Rigidbody>(); rrb.isKinematic = true; // (held still till the jaws close on it)
+                for (float t = 0f; t < 6f && !e.Gripping; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, blade = -1f }); yield return null; }
+                Check(e.GripRock == rock, $"{n}: a rock ({rockR:0.00} m) between the thumb and the bucket is gripped (thumb {e.ThumbAngle:0} deg, bucket {e.BucketAngle:0} deg, {(e.Gripping ? "holding something" : "holding nothing")})");
+                if (e.GripRock == rock)
+                {
+                    float d0 = Vector3.Distance(rock.transform.position, e.bucketPivot.position);
+                    Vector3 p0 = rock.transform.position;
+                    float closedT = e.ThumbAngle, closedB = e.BucketAngle;
+                    for (float t = 0f; t < 2f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = 1f, swing = 1f, bucket = -1f, blade = -1f }); yield return null; }
+                    float d1 = Vector3.Distance(rock.transform.position, e.bucketPivot.position), moved = Vector3.Distance(rock.transform.position, p0);
+                    Check(e.Gripping && Mathf.Abs(d1 - d0) < 0.05f && moved > 0.8f, $"{n}: the gripped rock goes where the arm goes (moved {moved:0.0} m, {Mathf.Abs(d1 - d0) * 100f:0} cm off its place in the jaws)");
+                    Check(e.ThumbAngle <= closedT + 0.5f && e.BucketAngle >= closedB - 0.5f, $"{n}: the jaws don't close through the rock they hold (thumb {closedT:0} -> {e.ThumbAngle:0}, bucket {closedB:0} -> {e.BucketAngle:0})");
+                    for (float t = 0f; t < 0.6f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { blade = 1f }); yield return null; }
+                    e.TestControl(new MiniExcavator.Inputs());
+                    float y0 = rock.transform.position.y;
+                    for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                    Check(!e.Gripping && !rock.Held && rock.transform.position.y < y0 - 0.3f, $"{n}: opening the thumb lets the rock go, and it falls ({y0 - rock.transform.position.y:0.0} m)");
+                }
+                e.TestControl(null);
+                if (rock != null) Destroy(rock.gameObject);
+                Destroy(e.gameObject); k++;
+                yield return null;
+            }
+        }
+
+        /// <summary>Every excavator with its bucket pushed down into the dirt, then swung: it can't shove that much dirt
+        /// sideways (it creeps), and no clods shoot off; lifted clear it swings at full speed.</summary>
+        IEnumerator SwingDigTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<ExcavatorLinkage>() == null) continue;
+                var e = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                if (e == null) continue;
+                var rb = e.GetComponent<Rigidbody>();
+                Vector3 at = new Vector3(-20f + k * 34f, 0f, -20f); at.y = site.SurfaceY(at);
+                DirtGrains.ClearAll();
+                rb.isKinematic = true;
+                e.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+                e.SetPose(10f, -70f, -40f, 0f);
+                e.bucketLoad = default; e.fuel = e.fuelCapacity;
+                Physics.SyncTransforms();
+                yield return null;
+                rb.isKinematic = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                // in the air: full speed
+                e.SetPose(40f, -40f, -40f, 0f);
+                for (int i = 0; i < 10; i++) yield return null;
+                float s0 = e.SwingAngle;
+                for (float t = 0f; t < 1f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return null; }
+                float freeRate = Mathf.Abs(Mathf.DeltaAngle(s0, e.SwingAngle));
+                for (float t = 0f; t < 1f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = -1f }); yield return null; }
+                e.TestControl(new MiniExcavator.Inputs());
+                e.SetPose(10f, -70f, -40f, e.SwingAngle);
+                for (int i = 0; i < 10; i++) yield return null;
+                // lowered down into the unbroken ground in a slot it cut for itself (the dirt where the steel goes is
+                // dug out as it goes and thrown away), till the bucket's buried with solid walls either side of it
+                for (float t = 0f; t < 8f && e.SideBuried() < 0.6f; t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { boom = -1f, stick = -0.3f });
+                    var pts = e.ShellWorld();
+                    for (int i = 0; i < pts.Length; i += 2)
+                        if (site.SurfaceY(pts[i]) > pts[i].y - 0.15f * e.sizeScale) site.Dig(pts[i] + Vector3.down * 0.15f * e.sizeScale, 0f, 10f);
+                    e.bucketLoad = default;
+                    yield return null;
+                }
+                DirtGrains.ClearAll();
+                log.AppendLine($"INFO    lowered in: bucket {e.DeepestInDirt():0.00} m in, {e.SideBuried(1f) * 100f:0}% walled the way it'll swing");
+                e.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 20; i++) yield return null;
+                float buried = e.SideBuried(), deep = e.DeepestInDirt();
+                DirtGrains.ResetStats();
+                s0 = e.SwingAngle;
+                float held = 0f;
+                for (float t = 0f; t < 3f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return null; held = Mathf.Max(held, e.SwingHeld); }
+                e.TestControl(null);
+                for (int i = 0; i < 30; i++) yield return null;
+                float swung = Mathf.Abs(Mathf.DeltaAngle(s0, e.SwingAngle));
+                log.AppendLine($"INFO  swing dig {e.displayName}{(MiniExcavator.SwingResist ? "" : " (OLD: swings free in the dirt)")}: free {freeRate:0} deg/s; bucket {deep:0.00} m into the dirt ({buried * 100f:0}% of its steel), swung {swung:0.0} deg in 3 s (held back {held * 100f:0}%); clods up to {DirtGrains.MostLive}, fastest across {DirtGrains.MaxSide:0.0} m/s ({DirtGrains.MaxSideWhat}), up {DirtGrains.MaxUp:0.0} m/s");
+                Check(freeRate > 15f, $"{e.displayName}: lifted clear, it swings at full speed ({freeRate:0} deg/s)");
+                Check(!MiniExcavator.SwingResist || buried < 0.5f || swung < freeRate * 3f * 0.45f, $"{e.displayName}: with the bucket down in the dirt ({buried * 100f:0}% of it) the swing can't shove it sideways, it only creeps ({swung:0.0} deg in 3 s, {freeRate * 3f:0} in the air)");
+                Check(DirtGrains.MaxSide < 7f, $"{e.displayName}: swinging in the dirt doesn't shoot clods out ({DirtGrains.MaxSide:0.0} m/s fastest)");
+                e.bucketLoad = default;
+                Destroy(e.gameObject); k++;
+                yield return null;
+            }
+            DirtGrains.ClearAll();
         }
 
         IEnumerator MenuDigTests()

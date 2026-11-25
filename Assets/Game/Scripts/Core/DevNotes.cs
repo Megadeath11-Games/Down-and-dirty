@@ -13,13 +13,17 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
-            new Post { date = "Update 69  ·  Nov 25, 2026", title = "Trees you can knock down, rocks and trees in multiplayer, and Alt+F4 keeps your world",
+            new Post { date = "Update 69  ·  Nov 25, 2026", title = "Trees you can knock down, a thumb for the excavators, rocks and trees in multiplayer, and Alt+F4 keeps your world",
                 body =
                 "• The trees through the dig field and on the hills round it can be knocked down now. Their roots hold them: push on one with a blade, a bucket or the arm and it bends and springs back; push harder and the roots start to tear, it leans over and stays leaning, and past about 9 degrees it goes over, pivoting on its foot as the root plate rips up the ground. Push high up the trunk and it goes over easier. Small machines can shift small trees; the big ones need a big machine." + "\n" +
                 "• Its branches are their own pieces: they bend when it lands, and the ones that hit hardest snap off and lie where they fall. Down, a tree is a log you can push and drag about. It dents the dig field's ground where it lands and ploughs a furrow where it's dragged. Dig the ground out from under a tree and it falls into the hole." + "\n" +
                 "• Saves keep the trees you've knocked down, lying where they fell." + "\n" +
+                "• The 20 t, 50 t, 70 t and 90 t excavators have a hydraulic thumb now: a toothed jaw on the bucket's pin that folds up under the stick, out of the way, and swings down to close on the bucket. Q and E move it (LB and RB on a controller), the keys the 5 t's blade uses. Bring the thumb down, get the bucket round a rock or a fallen tree, and curl: the bucket and the thumb pinch it between them and hold it, and it goes where the arm goes (lifted, swung, carried) until you open either one. The thumb and the bucket meet but don't pass through each other, or through what they hold. Folded up, the bucket digs as it always did." + "\n" +
+                "• A bucket down in the ground can't be swung sideways as if it were in the air any more: the dirt beside it has to be shoved out of the way and the swing hasn't the power, so it creeps (and the hydraulics groan) until you lift the bucket out or dig it free." + "\n" +
+                "• Fixed: clods shooting out across the ground when you swung the bucket through dirt. Steel that moved a long way between two frames read as moving tens of metres a second, and fired the clods it touched off that fast. Clods are shoved along no faster than the steel can really move now." + "\n" +
                 "• Multiplayer: rocks and trees are the same on everyone's game now. A rock or a fallen tree is run by the game of whoever moved it last (dug it out, dumped it, knocked it over, or drove a machine up to it while it lay still), and everyone else sees it move where it goes. A tree a friend is pushing leans on your screen too, and the ground it tears up comes across like any dig. A friend joining gets the host's rocks and trees, the knocked-down ones lying where they lie. (A rock a friend dug out no longer comes out of the ground a second time when you dig in the same spot.)" + "\n" +
                 "• Fixed: the spike of dirt that stood up for a moment while digging (you could see it behind the main menu, where the dozer pushes dirt to the 20 t). A machine's body dragging through a deep heap, with lots of clods about already, put the whole column of dirt it shoved into one square ahead of it, up to a couple of metres tall. It goes down spread out now." + "\n" +
+                "• Fixed: another spike of dirt behind the main menu, where the dozer pushes its berm up: a pile of clods in front of the blade all sinking into the ground in the same moment went one after another into the one small square under them and stood it up a metre or more. Clods landing together on one spot pour off into the lowest ground beside it now, the way a pile does." + "\n" +
                 "• Fixed: closing the game with Alt+F4 (or the window's X) while hosting a multiplayer world saved it as a single player world, so it went missing from the Multiplayer list. It saves as the world it is now, before the game shuts down, and saving over a world keeps the last copy as a backup (a .bak file next to it in the save folder)." },
             new Post { date = "Update 68  ·  Nov 25, 2026", title = "Rocks and boulders you really scoop up and balance",
                 body =
@@ -524,6 +528,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Excavator thumb (20 t to 90 t): Q and E fold it up and bring it down; curl the bucket onto it and they meet without passing through",
+            "Thumb: bring it down past a rock, curl the bucket round it, and the rock is gripped; lift and swing and it stays in the jaws; open the thumb and it drops",
+            "Thumb: grab a fallen tree the same way and carry it about",
+            "Multiplayer: your friend sees your thumb move, and the rock or log you hold go with it",
+            "Dig the bucket down into the ground and swing: it only creeps (and groans) until you lift it out",
+            "Swing the bucket through loose dirt: no clods shoot out across the ground",
             "Multiplayer: knock a rock rolling, your friend sees it stop in the same place",
             "Multiplayer: drive up to a rock your friend moved and push it: it moves for both of you",
             "Multiplayer: knock a tree down, your friend sees it fall and lie the same way",

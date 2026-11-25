@@ -348,6 +348,9 @@ namespace FPSBase.Mining
                 float r = Mathf.Lerp(0.3f, 1.1f, Mathf.Pow(Random.value, 1.6f));
                 var p = new Vector3(Random.Range(f.xMin + 8f, f.xMax - 8f), 0f, Random.Range(f.yMin + 8f, f.yMax - 8f));
                 p.y = site.SurfaceY(p);
+                // (not on a steep bank: it'd roll off it)
+                float s = r + 0.5f, dx = site.SurfaceY(p + Vector3.right * s) - site.SurfaceY(p - Vector3.right * s), dz = site.SurfaceY(p + Vector3.forward * s) - site.SurfaceY(p - Vector3.forward * s);
+                if (Mathf.Sqrt(dx * dx + dz * dz) / (2f * s) > 0.33f) continue;
                 if (!Clear(p, r)) continue;
                 Put(p, r); n++; made++;
             }

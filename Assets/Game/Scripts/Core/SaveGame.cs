@@ -108,6 +108,7 @@ namespace FPSBase.Core
                     WriteBlocks(w);
                     WriteSites(w);
                     WritePoses(w);
+                    WriteTrees(w);
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -314,6 +315,23 @@ namespace FPSBase.Core
             return list;
         }
 
+        const int TreesTag = 0x54524545; // "TREE": the trees knocked down, where they lie. Older saves end before it (every tree stands).
+
+        static void WriteTrees(BinaryWriter w)
+        {
+            var ms = new MemoryStream();
+            FPSBase.World.KnockTree.Write(new BinaryWriter(ms));
+            w.Write(TreesTag); w.Write((int)ms.Length); w.Write(ms.GetBuffer(), 0, (int)ms.Length);
+        }
+
+        static void ReadTrees(BinaryReader r)
+        {
+            long at = r.BaseStream.Position;
+            if (r.BaseStream.Length - at < 8 || r.ReadInt32() != TreesTag) { r.BaseStream.Position = at; FPSBase.World.KnockTree.ResetAll(); return; }
+            int len = r.ReadInt32();
+            FPSBase.World.KnockTree.Read(new BinaryReader(new MemoryStream(r.ReadBytes(len))));
+        }
+
         const int SitesTag = 0x53495445; // "SITE": the houses being built (which plan, where, the pad height, the stage). Older saves end before it.
 
         static void WriteSites(BinaryWriter w)
@@ -490,6 +508,7 @@ namespace FPSBase.Core
                 // the arms / blades / boxes where they were left
                 var poses = ReadPoses(r);
                 for (int i = 0; i < poses.Count && i < machines.Count; i++) if (machines[i] != null && poses[i] != null) machines[i].LoadPose(poses[i]);
+                ReadTrees(r);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

@@ -170,6 +170,7 @@ namespace FPSBase.UI
                 Debug.Log($"[MenuScene] live: put back {n} squares of ground ({before} worked round the machines before, {liveSite.CountWorkedNear(c, 40f)} after)");
             }
             liveSite = null;
+            FPSBase.World.KnockTree.ResetAll(); // (any tree the machines knocked while the menu was up stands again)
         }
 
         float nextLog;

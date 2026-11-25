@@ -29,6 +29,7 @@ namespace FPSBase.DebugTools
         {
             // (the rocks lying about the map would be in the way of the test spots)
             Boulder.ScatterOnLoad = false; Boulder.ClearScattered();
+            FPSBase.World.KnockTree.ScatterOnLoad = false; FPSBase.World.KnockTree.ClearAll();
             // SMOKE_OFF=swell,wet,band,handoff,smooth,slide,pull: run with those changes switched off (the old way)
             string off = System.Environment.GetEnvironmentVariable("SMOKE_OFF") ?? "";
             if (off.Length > 0)
@@ -70,6 +71,7 @@ namespace FPSBase.DebugTools
                         case "spike": yield return SpikeTests(); break;
                         case "bigdig": yield return BigDigSpikeTests(); break;
                         case "rocks": yield return RockTests(); break;
+                        case "trees": yield return TreeTests(); break;
                         case "bigdigold": DirtGrains.SinkSpread = false; DirtGrains.OldBucketCap = true; MiniExcavator.PhysicalScoop = false; yield return BigDigSpikeTests(); DirtGrains.SinkSpread = true; DirtGrains.OldBucketCap = false; MiniExcavator.PhysicalScoop = true; break;
                         case "spikesink": DirtGrains.SinkSpread = false; yield return SpikeTests(); DirtGrains.SinkSpread = true; break;
                         case "dumpclods": yield return DumpClodTests(); break;
@@ -368,6 +370,7 @@ namespace FPSBase.DebugTools
             yield return SpikeTests();
             yield return DumpClodTests();
             yield return RockTests();
+            yield return TreeTests();
             Finish();
         }
 
@@ -3675,6 +3678,142 @@ namespace FPSBase.DebugTools
         /// up in a field of thin spikes (they used to appear and slump away again over a minute).</summary>
         /// <summary>Rocks lying about the map, and a bucket that really scoops one up: it rolls in over the lip, rides
         /// along on a swing (friction holding it), and slides out when the bucket's opened. Nothing snaps in.</summary>
+        /// <summary>Trees: they stand still till something knocks them; a dozer pushes one over, it falls, its branches snap, it dents the ground; digging under one fells it; a save keeps them down.</summary>
+        IEnumerator TreeTests()
+        {
+            var site = DigSite.Instance;
+            // ---- trees about
+            FPSBase.World.KnockTree.ClearAll();
+            for (int i = 0; i < 2; i++) yield return null;
+            int made = FPSBase.World.KnockTree.Scatter();
+            int inField = 0, pines = 0;
+            foreach (var t in FPSBase.World.KnockTree.All) { if (site.Contains(t.Base)) inField++; if (t.pine) pines++; }
+            Check(made >= 100 && inField >= 25, $"trees stand about the dig field and the hills round it ({made} put down, {inField} in the field, {pines} pines)");
+            for (float t = 0f; t < 4f; t += Time.deltaTime) yield return null;
+            int down = 0, leaning = 0;
+            foreach (var t in FPSBase.World.KnockTree.All) { if (t.Down) down++; else if (t.Lean > 0.3f) leaning++; }
+            Check(down == 0 && leaning == 0, $"they stand still, none falling or leaning by themselves ({down} down, {leaning} leaning)");
+            FPSBase.World.KnockTree.ClearAll();
+            yield return null;
+
+            // ---- a dozer drives into a pine and pushes it over
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            Bulldozer d = null;
+            foreach (var l in dealer.listings)
+                if (l.prefab != null && l.prefab.GetComponent<Bulldozer>() != null) { d = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<Bulldozer>(); break; }
+            if (d == null) { Check(false, "a dozer to push a tree with"); yield break; }
+            var drb = d.GetComponent<Rigidbody>();
+            drb.isKinematic = true;
+            Vector3 st = new Vector3(120f, 0f, -150f); st.y = site.SurfaceY(st);
+            d.transform.SetPositionAndRotation(st + Vector3.up * 0.3f, Quaternion.identity);
+            d.SetBlade(0.5f);
+            Physics.SyncTransforms();
+            yield return null;
+            drb.isKinematic = false;
+            for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+            Vector3 foot = st + Vector3.forward * 10f; foot.y = site.SurfaceY(foot);
+            var tree = FPSBase.World.KnockTree.Make(foot, true, 1.1f, 77, 0f);
+            float footY0 = foot.y;
+            float dented0 = FPSBase.World.KnockTree.Dented;
+            for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+            d.fuel = d.fuelCapacity;
+            d.TestDrive(1f);
+            float tPush = 0f, leanMax = 0f;
+            for (; tPush < 14f && !tree.Down; tPush += Time.deltaTime) { leanMax = Mathf.Max(leanMax, tree.Lean); yield return null; }
+            d.TestDrive(0f);
+            log.AppendLine($"INFO  tree: pushed {tPush:0.0} s, leaned up to {leanMax:0.0} deg, biggest push at its foot {tree.MaxMoment / 1000f:0} kN m (its roots hold {FPSBase.World.KnockTree.RootMoment * tree.size * tree.size * tree.size / 1000f:0} kN m), dozer at {d.transform.position}");
+            Check(tree.Down, $"driving a dozer into a pine pushes it over: the roots give ({tPush:0.0} s, leaned {leanMax:0.0} deg first)");
+            if (!tree.Down) { Destroy(d.gameObject); yield break; }
+            for (float t = 0f; t < 1.2f; t += Time.deltaTime) { d.TestDrive(-1f); yield return null; }
+            d.TestDrive(0f);
+            for (float t = 0f; t < 6f; t += Time.deltaTime) yield return null;
+            float tilt = Vector3.Angle(tree.transform.up, Vector3.up);
+            float speed = tree.Body.linearVelocity.magnitude;
+            int broke = tree.BrokenBranches;
+            log.AppendLine($"INFO  tree down: tilted {tilt:0} deg, moving {speed:0.00} m/s, {broke} of {tree.branches.Count} branches snapped off, trunk at {tree.transform.position} (foot was {foot})");
+            Check(tilt > 60f && speed < 0.5f, $"it falls and lies on the ground ({tilt:0} deg over, still moving {speed:0.00} m/s)");
+            Check(broke >= 1 && broke < tree.branches.Count, $"landing snaps some branches off, not all ({broke} of {tree.branches.Count})");
+            float dentVol = FPSBase.World.KnockTree.Dented - dented0;
+            log.AppendLine($"INFO  ground: {dentVol * 1000f:0} L pressed or shoved, the foot {(site.SurfaceY(foot) - footY0) * 100f:0.0} cm");
+            Check(dentVol > 0.02f, $"it dents the dig field where it lands, and its roots tear up the ground at its foot ({dentVol * 1000f:0} L moved)");
+            Destroy(d.gameObject);
+            yield return null;
+
+            // ---- a 20 t excavator swings its arm into a tree and knocks it over
+            {
+                MiniExcavator ex = null;
+                foreach (var l in dealer.listings)
+                    if (l.prefab != null && l.prefab.GetComponent<MiniExcavator>() != null && l.prefab.GetComponent<MiniExcavator>().displayName.Contains("20 t"))
+                    { ex = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>(); break; }
+                if (ex != null)
+                {
+                    var erb = ex.GetComponent<Rigidbody>();
+                    Vector3 at = new Vector3(60f, 0f, -110f); at.y = site.SurfaceY(at);
+                    erb.isKinematic = true;
+                    ex.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+                    ex.SetPose(0f, -40f, -60f, 0f);
+                    ex.fuel = ex.fuelCapacity;
+                    Physics.SyncTransforms();
+                    yield return null;
+                    erb.isKinematic = false;
+                    for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                    Vector3 tip = ex.bucketTip.position, c0 = ex.transform.position;
+                    Vector3 reach = tip - c0; reach.y = 0f;
+                    var hitTrees = new System.Collections.Generic.List<FPSBase.World.KnockTree>();
+                    foreach (float a in new[] { 50f, -50f })
+                    {
+                        Vector3 fp = c0 + Quaternion.Euler(0f, a, 0f) * (reach * 0.8f); fp.y = site.SurfaceY(fp);
+                        hitTrees.Add(FPSBase.World.KnockTree.Make(fp, false, 1f, 90 + hitTrees.Count, 0f));
+                    }
+                    for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                    float tSw = 0f;
+                    bool anyDown() { foreach (var h in hitTrees) if (h.Down) return true; return false; }
+                    for (; tSw < 10f && !anyDown(); tSw += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return null; }
+                    ex.TestControl(null);
+                    float mm = 0f; foreach (var h in hitTrees) mm = Mathf.Max(mm, h.MaxMoment);
+                    Check(anyDown(), $"swinging a 20 t excavator's arm into a tree knocks it over ({tSw:0.0} s swinging, biggest push at its foot {mm / 1000f:0} kN m, its roots hold {FPSBase.World.KnockTree.RootMoment / 1000f:0} kN m)");
+                    Destroy(ex.gameObject);
+                    foreach (var h in hitTrees) if (h != null) Destroy(h.gameObject);
+                    yield return null;
+                }
+            }
+
+            // ---- digging out from under a tree fells it
+            Vector3 f2 = new Vector3(150f, 0f, -110f); f2.y = site.SurfaceY(f2);
+            var t2 = FPSBase.World.KnockTree.Make(f2, false, 1f, 78, 0f);
+            for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+            for (int i = 0; i < 6; i++) site.Dig(f2 + Vector3.right * (0.4f * i - 1f) + Vector3.down * 1.2f, 1.2f, 3f);
+            site.Flush(9999);
+            for (float t = 0f; t < 2f && !t2.Down; t += Time.deltaTime) yield return null;
+            Check(t2.Down, $"digging the ground out from under a tree fells it (the ground {f2.y - site.SurfaceY(f2):0.00} m down at its foot)");
+            FPSBase.World.KnockTree.ClearAll();
+            yield return null;
+
+            // ---- a save keeps the fallen ones down, where they lie
+            FPSBase.World.KnockTree.Scatter();
+            FPSBase.World.KnockTree pick = null;
+            foreach (var t in FPSBase.World.KnockTree.All) if (site.Contains(t.Base)) { pick = t; break; }
+            pick.Fall(Vector3.right, 0.6f);
+            for (float t = 0f; t < 5f; t += Time.deltaTime) yield return null;
+            Vector3 grew = pick.Base, lay = pick.transform.position;
+            string err = SaveGame.Save("smoke test trees", SaveGame.Mode.SinglePlayer);
+            var listed = SaveGame.List(SaveGame.Mode.SinglePlayer).Find(x => x.name == "smoke test trees");
+            FPSBase.World.KnockTree.ResetAll();
+            yield return null;
+            bool stoodUp = true;
+            foreach (var t in FPSBase.World.KnockTree.All) if (t.Down) stoodUp = false;
+            string loadErr = "never finished";
+            if (listed != null) yield return SaveGame.Load(listed.path, e => loadErr = e);
+            FPSBase.World.KnockTree back = null; int downAfter = 0;
+            foreach (var t in FPSBase.World.KnockTree.All) if (t.Down) { downAfter++; if ((t.Base - grew).sqrMagnitude < 0.25f) back = t; }
+            float off = back != null ? Vector3.Distance(back.transform.position, lay) : 99f;
+            Check(err == null && loadErr == null && stoodUp && back != null && downAfter == 1 && off < 0.3f,
+                $"a save keeps a fallen tree down where it lay ({err ?? "saved"}, {loadErr ?? "loaded"}, {downAfter} down, {off:0.00} m from where it lay)");
+            if (listed != null) SaveGame.Delete(listed);
+            FPSBase.World.KnockTree.ClearAll();
+            yield return null;
+        }
+
         IEnumerator RockTests()
         {
             var site = DigSite.Instance;

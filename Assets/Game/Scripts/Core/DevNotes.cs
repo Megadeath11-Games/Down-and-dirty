@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 69  ·  Nov 25, 2026", title = "Trees you can knock down, and Alt+F4 keeps your world",
+                body =
+                "• The trees through the dig field and on the hills round it can be knocked down now. Their roots hold them: push on one with a blade, a bucket or the arm and it bends and springs back; push harder and the roots start to tear, it leans over and stays leaning, and past about 9 degrees it goes over, pivoting on its foot as the root plate rips up the ground. Push high up the trunk and it goes over easier. Small machines can shift small trees; the big ones need a big machine." + "\n" +
+                "• Its branches are their own pieces: they bend when it lands, and the ones that hit hardest snap off and lie where they fall. Down, a tree is a log you can push and drag about. It dents the dig field's ground where it lands and ploughs a furrow where it's dragged. Dig the ground out from under a tree and it falls into the hole." + "\n" +
+                "• Saves keep the trees you've knocked down, lying where they fell." + "\n" +
+                "• Fixed: closing the game with Alt+F4 (or the window's X) while hosting a multiplayer world saved it as a single player world, so it went missing from the Multiplayer list. It saves as the world it is now, before the game shuts down, and saving over a world keeps the last copy as a backup (a .bak file next to it in the save folder)." },
             new Post { date = "Update 68  ·  Nov 25, 2026", title = "Rocks and boulders you really scoop up and balance",
                 body =
                 "• Loose rocks and boulders lie about the dig field and the land round it now: about 80 of them, from stones you can roll into a 20 t's bucket to boulders 3 m across that only a dozer will shift. They're bedded in where they lie and stay put until something knocks them." + "\n" +
@@ -516,6 +522,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Drive a dozer into a tree in the dig field: it leans, then the roots give and it falls",
+            "Watch a tree land: some branches snap off, and it dents the ground where it falls",
+            "Push and drag a fallen tree about with a machine: it ploughs the dirt",
+            "Dig the ground out from under a tree: it falls into the hole",
+            "Knock a tree down, save, then load: it's still lying where it fell",
+            "Host a multiplayer world, close the game with Alt+F4, start again: the world is still in the Multiplayer list",
             "Find a loose rock in the dig field: drag an excavator bucket in under it and curl, it rolls in over the lip",
             "Lift and swing with a rock in the bucket: it rides along; tip the bucket too far or swing hard and it slides out",
             "Balance a big boulder on top of a bucket that it's too big to fit in, then set it down",

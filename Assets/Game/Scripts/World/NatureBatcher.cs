@@ -21,6 +21,7 @@ namespace FPSBase.World
         {
             var root = GameObject.Find("Nature");
             if (root == null || root.GetComponent<NatureBatcher>() != null) return;
+            KnockTree.ClaimNearField(); // (the trees near the dig field are knocked down: they're left out)
             root.AddComponent<NatureBatcher>().Merge();
         }
 
@@ -36,7 +37,7 @@ namespace FPSBase.World
             int merged = 0;
             foreach (var mr in GetComponentsInChildren<MeshRenderer>(false))
             {
-                if (!mr.enabled || !IsNature(mr.name)) continue;
+                if (!mr.enabled || !IsNature(mr.name) || KnockTree.Claims(mr.transform)) continue;
                 var mf = mr.GetComponent<MeshFilter>();
                 var mesh = mf != null ? mf.sharedMesh : null;
                 if (mesh == null || !mesh.isReadable) continue;

@@ -737,6 +737,7 @@ namespace FPSBase.Core
             P("Sand lenses — loose, digs FAST, some gold.");
             P("Pay gravel (inside the claim) / gravel — the gold-bearing layer. Bedrock stops you at the bottom.");
             P("Boulders are buried in the gravel. Dig around one, rip it or shove it hard to break it loose. Loose rocks lie about the field and the land round it too. Drag the bucket in under one and curl it: it rolls in over the lip and rides there as long as you keep the bucket level; tip it too far or swing too hard and it slides out. Big ones can be balanced on top, or pushed with a dozer. The wash plant's grizzly throws rocks out.");
+            P("Trees in the dig field and on the hills round it can be knocked down: push one with a blade, the bucket or the arm (high up the trunk goes easier) till its roots give. Branches snap off when it lands. A fallen tree can be pushed and dragged; dig out under one and it falls.");
             P("The excavator HUD shows what the bucket tip is in. Truck and bucket HUDs show what the load is made of.");
             H("Selling dirt");
             P("The Sand & Gravel Yard pays for what a load is made of (gravel, sand, rock, clay, dirt) — handy for overburden, tailings and rocks. Gold in a load you sell there is lost!");

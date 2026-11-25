@@ -187,6 +187,55 @@ namespace FPSBase.Mining
 
         // ------------------------------------------------------------------ ruts
 
+        /// <summary>Whether the ground at `world` is hard standing (a road, a pad, the town): nothing dents or grows there.</summary>
+        public bool IsHardAt(Vector3 world)
+        {
+            if (!Contains(world)) return false;
+            int x = Mathf.Clamp(Mathf.RoundToInt((world.x - origin.x) / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt((world.z - origin.z) / cell), 0, res - 1);
+            return hard[z, x];
+        }
+
+        /// <summary>
+        /// Something heavy lands on the ground at `at` (a tree coming down, a log dropped): it presses a dent up to
+        /// `depth` deep across `radius`, deepest in the middle. Loose dirt is shoved out to a lip round it; firm
+        /// ground packs down a little under it (a few centimetres at most); hard ground doesn't give. Returns m^3 moved.
+        /// </summary>
+        public float Dent(Vector3 at, float radius, float depth)
+        {
+            if (depth <= 0.002f || radius <= 0f || !Contains(at)) return 0f;
+            Range(at, radius, out int x0, out int z0, out int x1, out int z1);
+            float moved = 0f;
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    if (hard[z, x]) continue;
+                    float rx = origin.x + x * cell - at.x, rz = origin.z + z * cell - at.z;
+                    float d2 = (rx * rx + rz * rz) / (radius * radius);
+                    if (d2 > 1f) continue;
+                    float want = depth * (1f - d2);
+                    float fromLoose = Mathf.Min(want, loose[z, x]);
+                    if (fromLoose > 0.001f)
+                    {
+                        var m = Remove(x, z, fromLoose, native[z, x]);
+                        // out to the lip, the way it was from the middle
+                        float d = Mathf.Sqrt(rx * rx + rz * rz);
+                        Vector2 dir = d > 1e-3f ? new Vector2(rx / d, rz / d) : Random.insideUnitCircle.normalized;
+                        float to = radius + cell;
+                        AddLoose(Mathf.RoundToInt((at.x + dir.x * to - origin.x) / cell), Mathf.RoundToInt((at.z + dir.y * to - origin.z) / cell), m);
+                        moved += m.volume;
+                    }
+                    float press = Mathf.Min(want - fromLoose, 0.04f, native[z, x] - Floor(x, z));
+                    if (press > 0.001f)
+                    {
+                        native[z, x] -= press; // (packed down: the same dirt in less room)
+                        packed[z, x] = Mathf.Max(packed[z, x], 0.6f);
+                        moved += press * cellArea;
+                    }
+                    if (fromLoose > 0.001f || press > 0.001f) { trampled[z, x] = true; Touch(x, z); }
+                }
+            return moved;
+        }
+
         /// <summary>
         /// A wheel or track pad rolling over loose dirt at `at` with `massOnContact` kg on it: presses a rut and
         /// squeezes the dirt up into little berms either side. Only loose dirt ruts; firm ground just loses its grass.

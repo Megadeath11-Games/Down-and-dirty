@@ -58,6 +58,14 @@ namespace FPSBase.Vehicles
         public int NetId { get; set; }
         /// <summary>Chained down on a trailer deck: it moves with the trailer, its own wheels and tracks don't turn.</summary>
         public bool RidingTrailer { get; set; }
+        /// <summary>How much faster than the machine is really going its tracks are running (m/s, + forward): stuck,
+        /// with the ground too slick for the pull, they spin.</summary>
+        public float BeltSlip { get; protected set; }
+        protected void SetBeltSlip(in RealPull.Step ps, float asked, float real)
+        {
+            float want = ps.slipping && asked * real >= 0f && Mathf.Abs(asked) > Mathf.Abs(real) ? asked - real : 0f;
+            BeltSlip = Mathf.MoveTowards(BeltSlip, want, 4f * Time.fixedDeltaTime);
+        }
         float netWork;
         RigidbodyInterpolation netInterp = RigidbodyInterpolation.Interpolate;
         /// <summary>The local player got in / out (the network session claims the machine).</summary>

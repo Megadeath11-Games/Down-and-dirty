@@ -672,6 +672,7 @@ namespace FPSBase.Vehicles
                 Pull = ps;
                 suspension.HoldMu = ps.mu * RealPull.StaticGrip;
                 suspension.Commit(want, n);
+                SetBeltSlip(ps, trackInput * driveSpeed, Vector3.Dot(want, fwd));
             }
             rb.linearVelocity = want;
             if (Mathf.Abs(turnInput) > 0.01f)

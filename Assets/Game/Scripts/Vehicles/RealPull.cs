@@ -39,7 +39,7 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>The result of one step (for the tests and the readouts).</summary>
-        public struct Step { public float pull, cap, mu, rolling, resist; public bool limited; }
+        public struct Step { public float pull, cap, mu, rolling, resist; public bool limited, slipping; }
 
         /// <summary>
         /// The velocity the machine actually gets this step, given the one its drive wants (`want`, from the tracks'
@@ -73,10 +73,13 @@ namespace FPSBase.Vehicles
             bool parked = Mathf.Abs(wantL) < 0.05f;
             float muNow = s.mu * (parked ? StaticGrip : Mathf.Lerp(StaticGrip, 1f, Mathf.InverseLerp(0.1f, 0.5f, Mathf.Abs(vl))));
             float traction = Mathf.Max(0f, muNow * N - holding);
-            s.cap = driving ? Mathf.Min(traction, power * 0.85f / Mathf.Max(Mathf.Abs(vl2), 0.4f)) : traction;
+            float engine = power * 0.85f / Mathf.Max(Mathf.Abs(vl2), 0.4f);
+            s.cap = driving ? Mathf.Min(traction, engine) : traction;
             float maxDv = s.cap * dt / m;
             float applied = Mathf.Clamp(dl, -maxDv, maxDv);
             s.limited = Mathf.Abs(applied) < Mathf.Abs(dl) - 1e-4f;
+            // (held back by the ground's grip, not the engine: the tracks spin)
+            s.slipping = s.limited && driving && traction < engine;
             s.pull = applied * m / dt + (vl - vl2) * m / dt * Mathf.Sign(vl); // (what it's pushing with, drag included)
             return v + lat + fwd * (vl2 - vl + applied);
         }

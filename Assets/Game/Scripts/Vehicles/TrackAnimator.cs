@@ -128,7 +128,9 @@ namespace FPSBase.Vehicles
                     {
                         b.travelled += v;
                         // counter-clockwise belt: the bottom run (on the ground) runs backward past the machine
-                        b.offset = Mathf.Repeat(b.offset - v, b.perimeter);
+                        // (stuck and spinning: the belts run on past what the machine moves)
+                        float slip = owner != null ? owner.BeltSlip * Time.deltaTime : 0f;
+                        b.offset = Mathf.Repeat(b.offset - v - slip, b.perimeter);
                     }
                 }
                 b.lastWorld = w; b.has = true;

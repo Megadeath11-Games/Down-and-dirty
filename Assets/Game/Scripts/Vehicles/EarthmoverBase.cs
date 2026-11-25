@@ -121,6 +121,7 @@ namespace FPSBase.Vehicles
                 suspension.Commit(want, n);
                 // (held back: what it's asked for creeps up from where it really is, so letting go doesn't lurch it)
                 float real = Vector3.Dot(want, fwd);
+                SetBeltSlip(ps, target, real);
                 if (ps.limited && Mathf.Abs(speed) > Mathf.Abs(real)) speed = Mathf.MoveTowards(speed, real, Mathf.Abs(speed - real) * 0.5f);
             }
             rb.linearVelocity = want;

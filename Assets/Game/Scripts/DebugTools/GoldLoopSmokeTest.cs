@@ -83,6 +83,7 @@ namespace FPSBase.DebugTools
                         case "fine": yield return FineGroundTests(); break;
                         case "dirtphys": yield return DirtPhysicsTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "hill": yield return PickupHillTests(); break;
+                        case "loosehill": yield return LooseHillTests(); break;
                         case "heavy": yield return HeavyTests(); break;
                         case "skidcarry": yield return SkidCarryTests(); break;
                         case "equip": yield return EquipTrailerTests(); break;
@@ -640,7 +641,7 @@ namespace FPSBase.DebugTools
                 double r0 = DigSite.RebuildMs, u0 = DigSite.UploadMs, c0 = DigSite.ColliderMs, x0 = DigSite.RelaxMs, p0 = DigSite.PushMs, dc0 = DigSite.DecorMs;
                 float asGround0 = DigSite.BladeAsGround;
                 double lfix = 0, lphys = 0, lupd = 0, lall = 0, lgpu = 0; int lgn = 0; var ftm = new FrameTiming[1];
-                float tStart = Time.realtimeSinceStartup, worst = 0f, moved = 0f; int frames = 0, most = 0, slow = 0;
+                float tStart = Time.realtimeSinceStartup, worst = 0f, moved = 0f, slipMax = 0f; int frames = 0, most = 0, slow = 0;
                 var ft = new System.Collections.Generic.List<float>();
                 for (float t = 0f; t < 10f; t += Time.deltaTime)
                 {
@@ -648,7 +649,7 @@ namespace FPSBase.DebugTools
                     frames++; ft.Add(Time.unscaledDeltaTime * 1000f);
                     worst = Mathf.Max(worst, Time.unscaledDeltaTime * 1000f);
                     most = Mathf.Max(most, DirtGrains.Live);
-                    moved = Mathf.Max(moved, d.HeapVolume);
+                    moved = Mathf.Max(moved, d.HeapVolume); slipMax = Mathf.Max(slipMax, d.BeltSlip);
                     if (Time.unscaledDeltaTime > 0.04f) slow++;
                     lfix += FPSBase.Core.LagTiming.LastFixedScripts; lphys += FPSBase.Core.LagTiming.LastPhysics; lupd += FPSBase.Core.LagTiming.LastUpdate; lall += FPSBase.Core.LagTiming.LastMs;
                     FrameTimingManager.CaptureFrameTimings();
@@ -659,7 +660,7 @@ namespace FPSBase.DebugTools
                 ft.Sort();
                 float secs = Time.realtimeSinceStartup - tStart;
                 double pf(double now, double was) => (now - was) / Mathf.Max(1, frames);
-                log.AppendLine($"INFO  dozer perf {d.displayName}: {frames / secs:0} fps, median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms, slowest {worst:0} ms, {slow} frames over 40 ms, up to {most} clods, heap up to {moved:0.0} m³, drove {Vector3.Distance(d.transform.position, st):0.0} m");
+                log.AppendLine($"INFO  dozer perf {d.displayName}: {frames / secs:0} fps, median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms, slowest {worst:0} ms, {slow} frames over 40 ms, up to {most} clods, heap up to {moved:0.0} m³, drove {Vector3.Distance(d.transform.position, st):0.0} m, tracks slipping up to {slipMax:0.00} m/s");
                 log.AppendLine($"INFO    per frame: clods {pf(DirtGrains.StepMs, g0):0.00} ms (pushers {pf(DirtGrains.PushersMs, gp0):0.00}, collide {pf(DirtGrains.CollideMs, gc0):0.00}), clod draw {pf(DirtGrains.DrawMs, gd0):0.00}, blade {pf(DigSite.PushMs, p0):0.00}, relax {pf(DigSite.RelaxMs, x0):0.00}, ground redraw {pf(DigSite.RebuildMs, r0):0.00}, upload {pf(DigSite.UploadMs, u0):0.00}, collider {pf(DigSite.ColliderMs, c0):0.00}, decor {pf(DigSite.DecorMs, dc0):0.00}");
                 // (a huge heap on fine ground used to take the slumping half a second a frame, and the clods bumping
                 // each other twice a frame once it was slow made it slower still)
@@ -808,6 +809,70 @@ namespace FPSBase.DebugTools
                 Destroy(d.gameObject);
             }
             Check(k >= 3, $"all the dozers were tried ({k})");
+        }
+
+        /// <summary>An empty 3/4-ton climbs a freshly dozed (loose, unpacked) 12-degree road in 4-high, and stuck
+        /// at the foot of a steep loose bank its wheels spin.</summary>
+        IEnumerator LooseHillTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject pkPrefab = null; foreach (var l in dealer.listings) if (l.name.Contains("GMT400")) pkPrefab = l.prefab;
+            // (the field here is a natural hill of about 11 degrees, rising toward -z)
+            Vector3 c = new Vector3(172f, 0f, -80f);
+            if (pkPrefab == null || !site.Contains(c + Vector3.forward * 22f) || !site.Contains(c - Vector3.forward * 22f)) { log.AppendLine("INFO  loose hill: no spot / no GMT400"); yield break; }
+            bool collapse = site.wallCollapse; site.wallCollapse = false;
+            float climbed = 0f, slopeDeg = 0f, spinStuck = 0f, groundStuck = 0f;
+            for (int run = 0; run < 2; run++)
+            {
+                float x = c.x + run * 14f;
+                float zLow = c.z + 18f, low = site.SurfaceY(new Vector3(x, 0f, zLow));
+                if (run == 1)
+                {
+                    // a steep bank: a flat pad dug at the foot of the hill, ending in a 32-degree face
+                    float tan = Mathf.Tan(32f * Mathf.Deg2Rad), zb = c.z + 8f;
+                    site.TestCut(new Vector3(x, low, c.z), 4f, 20f, (wx, wz) => low + tan * Mathf.Max(0f, zb - wz));
+                }
+                // a dozer's pass of fresh loose fill over it, 30 cm deep, not packed
+                for (float zz = c.z - 19.75f; zz < c.z + 20f; zz += 0.5f)
+                    for (float xx = x - 3.75f; xx < x + 4f; xx += 0.5f)
+                    {
+                        Vector3 at = new Vector3(xx, 0f, zz); at.y = site.SurfaceY(at);
+                        site.Deposit(at, MaterialLoad.Mix(0.075f, 0f, 0.1f, 0.1f, 0f), 0.5f);
+                    }
+                site.SettleNow();
+                for (int i = 0; i < 5; i++) yield return null;
+                if (run == 0) slopeDeg = Mathf.Atan2(site.SurfaceY(new Vector3(x, 0f, c.z - 15f)) - site.SurfaceY(new Vector3(x, 0f, c.z + 15f)), 30f) * Mathf.Rad2Deg;
+                Vector3 st = new Vector3(x, 0f, c.z + 17f); st.y = site.SurfaceY(st) + 1.0f;
+                var pk = Instantiate(pkPrefab, st, Quaternion.Euler(0f, 180f, 0f)).GetComponent<DumpPickup>();
+                var prb = pk.GetComponent<Rigidbody>();
+                yield return null;
+                pk.SetDrive(DumpPickup.DriveMode.FourHigh, false);
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                Vector3 p0 = pk.transform.position;
+                site.GripAt(new Vector3(x, 0f, c.z), false, out float mu, out float roll);
+                pk.TestDrive(1f);
+                float spinSum = 0f, groundSum = 0f, rise = 0f; int n = 0;
+                for (int i = 0; i < 50 * 10; i++)
+                {
+                    yield return new WaitForFixedUpdate();
+                    rise = Mathf.Max(rise, pk.transform.position.y - p0.y);
+                    if (i < 50 * 6) continue;
+                    float surf = 0f;
+                    foreach (var w in pk.wheels) surf += Mathf.Abs(w.rpm) * w.radius * 2f * Mathf.PI / 60f / pk.wheels.Length;
+                    spinSum += surf; groundSum += Mathf.Abs(Vector3.Dot(prb.linearVelocity, pk.transform.forward)); n++;
+                }
+                float spin = spinSum / Mathf.Max(1, n), ground = groundSum / Mathf.Max(1, n);
+                pk.TestDrive(0f);
+                log.AppendLine($"INFO  loose hill: {(run == 0 ? $"a {slopeDeg:0}° hill" : "a 32° bank")} under 30 cm of fresh loose fill, empty in 4-high: climbed {rise:0.0} m in 10 s; last 4 s tyres turning {spin:0.00} m/s, truck moving {ground:0.00} m/s; ground mu {mu:0.00} rolling {roll:0.00}");
+                if (run == 0) { climbed = rise; yield return ShotAt(pk.transform.position + Vector3.right * 9f + Vector3.up * 3f, pk.transform.position, "Screenshots/pickup_loose_hill.png"); }
+                else { spinStuck = spin; groundStuck = ground; }
+                Destroy(pk.gameObject);
+                yield return null;
+            }
+            Check(slopeDeg < 8f || climbed > 5f, $"an empty 3/4-ton drives up a {slopeDeg:0}° hill of freshly dozed loose fill in 4-high, no 4-low needed (up {climbed:0.0} m in 10 s)");
+            Check(groundStuck > 1.5f || spinStuck > groundStuck * 2f + 0.5f, $"stuck at a steep loose bank with the throttle down, its wheels spin (tyres {spinStuck:0.00} m/s, truck {groundStuck:0.00} m/s)");
+            site.wallCollapse = collapse;
         }
 
         /// <summary>The GMT400 pulls a full bowser up an 18-degree ramp in 4-low, and the drive modes and diff lock behave.</summary>

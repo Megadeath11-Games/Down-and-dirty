@@ -573,7 +573,12 @@ namespace FPSBase.Vehicles
                 // (an articulated hauler's front wheels ride on the front frame: they point the way it's swung right now)
                 if (i < 2) w.steerAngle = articulation != null && articulation.CarriesWheels ? articulation.Angle : steerAngle;
                 // (exactly zero motor torque makes a WheelCollider grab like a brake and lock up: a hair of torque lets it roll)
-                w.motorTorque = Mathf.Abs(axleOut[i]) < 1e-3f ? 1e-4f : axleOut[i];
+                float mt = axleOut[i];
+                // a tyre spinning on loose ground can't turn faster than the engine revs in the gear it's in: a few
+                // metres a second over the truck's own speed (less in low range)
+                float surf = Mathf.Abs(w.rpm) * w.radius * (Mathf.PI / 30f), lim = Mathf.Abs(speed) + (low ? 4f : 8f);
+                if (surf > lim) mt *= Mathf.Clamp01(1f - (surf - lim) / 2f);
+                w.motorTorque = Mathf.Abs(mt) < 1e-3f ? 1e-4f : mt;
                 float b = 0f;
                 if (braking) b = brakeTorque;
                 else if (Mathf.Abs(throttle) < 0.05f) b = kmh < 1.2f ? brakeTorque : 70f; // stopped: hold it on the brakes (no creeping down hills); rolling: a light engine drag, it coasts
@@ -628,7 +633,8 @@ namespace FPSBase.Vehicles
                 {
                     RealPull.Ground(hit.point, hit.collider, false, out float mu, out float rolling);
                     // (the tyres were set up for a road: grip there is 1. Never so slick it can't be driven out)
-                    grip = Mathf.Clamp(mu / 0.85f, 0.5f, 1.05f);
+                    // (loose fill is slick enough to spin the tyres in, floored at a crawl)
+                    grip = Mathf.Clamp(mu / 0.85f, 0.38f, 1.05f);
                     roll = rolling;
                     // the extra drag over a road's (the WheelCollider has none of its own), against the way it's rolling
                     Vector3 pv = rb.GetPointVelocity(hit.point);
@@ -681,10 +687,25 @@ namespace FPSBase.Vehicles
                 else axleOut[a] = axleOut[b] = half;
                 return;
             }
-            float k = 1f;
-            if (ga != gb) k = 0.12f; // one wheel hanging: it just spins
-            else if (ga) k = Mathf.Clamp(1f - Mathf.Max(0f, Mathf.Abs(ha.forwardSlip - hb.forwardSlip) - 0.2f) * 1.5f, 0.3f, 1f);
+            // an open diff gives both wheels the same torque: no more than the one with less grip can push against.
+            // A wheel off the ground has nothing to push against and just spins; but bouncing over loose fill a tyre
+            // leaves the ground for a moment again and again, and cutting the drive each time left a 4x4 crawling up a
+            // dozed road (its grip is how hard it's been pressed down lately, not this instant)
+            float ca = HeldGrip(a, ga, ha), cb = HeldGrip(b, gb, hb);
+            float k = Mathf.Clamp(Mathf.Min(ca, cb) * 1.15f / Mathf.Max(1f, Mathf.Abs(half)), 0.12f, 1f);
             axleOut[a] = axleOut[b] = half * k;
+        }
+
+        float[] heldLoad;
+        // (the torque a tyre's grip can take, from its load over the last fifth of a second or so)
+        float HeldGrip(int i, bool grounded, WheelHit h)
+        {
+            if (heldLoad == null || heldLoad.Length != wheels.Length) heldLoad = new float[wheels.Length];
+            float now = grounded ? Mathf.Max(0f, h.force) : 0f;
+            heldLoad[i] = Mathf.Lerp(heldLoad[i], now, 1f - Mathf.Exp(-Mathf.Min(Time.deltaTime, 0.1f) / 0.2f));
+            var w = wheels[i];
+            var f = w.forwardFriction;
+            return heldLoad[i] * f.stiffness * f.extremumValue * w.radius;
         }
 
         public Transform bedMound;           // heaped dirt on top of the flat layer

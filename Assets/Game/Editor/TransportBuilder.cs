@@ -521,7 +521,7 @@ namespace FPSBase.EditorTools
             pk.capacity = 1.5f; pk.topSpeedKmh = 105f;
             const float mass = 2680f;
             pk.motorTorque = mass * 0.45f; pk.brakeTorque = mass * 1.35f; // per wheel in 4-high (a 2WD truck sends 2x that to each rear wheel)
-            pk.transferCase = true; pk.lowRange = 2.6f; pk.lowRangeTopKmh = 38f; pk.driveMode = DumpPickup.DriveMode.FourHigh;
+            pk.transferCase = true; pk.lowRange = 2.6f; pk.lowRangeTopKmh = 38f; pk.driveMode = DumpPickup.DriveMode.FourHigh; pk.lowGearBoost = 1.8f; // (first gear and the torque converter at a crawl)
             pk.bedPivot = bedPivot; pk.bedContents = contents.transform; pk.bedMound = mound.transform; pk.bedVolume = vol;
             pk.bedInnerSize = inner;
             pk.tailgatePour = Marker(bedPivot, "PourPoint", new Vector3(0f, 0.25f, -0.25f));

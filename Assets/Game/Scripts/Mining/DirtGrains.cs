@@ -14,12 +14,12 @@ namespace FPSBase.Mining
     /// Simulated on the CPU against the dig-site heightfield (ground) plus physics raycasts (everything else);
     /// drawn with GPU instancing.
     /// </summary>
-    public class DirtGrains : MonoBehaviour
+    public partial class DirtGrains : MonoBehaviour
     {
-        public const int MaxGrains = 4000;
+        public const int MaxGrains = 7000;
         // the cut in front of a blade or bucket becomes clods up to this many about at once; past it, the cut drops
         // ahead the old way (each clod costs time every frame: 2000 of them took a third of a 60 fps frame)
-        const int BladeClodCap = 1500, SprayCap = 1700;
+        const int BladeClodCap = 3000, SprayCap = 3300; // (twice what it was: once the HUD stopped wasting time, 1500 clods cost under 3 ms a frame)
         const int MaxPerPour = 40;
         const float MaxStepDt = 1f / 30f;
 
@@ -465,7 +465,7 @@ namespace FPSBase.Mining
             }
         }
 
-        void OnDestroy() { if (inst == this) inst = null; }
+        void OnDestroy() { if (inst == this) inst = null; BumpFree(); }
 
         // ------------------------------------------------------------------ spawning
 
@@ -788,7 +788,7 @@ namespace FPSBase.Mining
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (pushers.Count > 0 || recent.Count > 0) ApplyPushers(dt);
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (bumpThisStep) CollideClods();
+            if (bumpThisStep) { if (BurstBump) CollideClodsBurst(); else CollideClods(); }
             for (int i = 0; i < count; i++)
                 if (g[i].v.y > MaxUp) { MaxUp = g[i].v.y; MaxUpWhat = Describe(g[i]); }
             if (count > MostLive) MostLive = count;

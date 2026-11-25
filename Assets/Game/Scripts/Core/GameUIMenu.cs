@@ -47,7 +47,7 @@ namespace FPSBase.Core
                 if (autoSaveOffState == 0)
                 {
                     var args = System.Environment.GetCommandLineArgs();
-                    autoSaveOffState = Application.isBatchMode || System.Array.IndexOf(args, "-menushot") >= 0 || System.Array.IndexOf(args, "-vehshot") >= 0 || System.Array.IndexOf(args, "-allocprobe") >= 0 ? 1 : 2;
+                    autoSaveOffState = Application.isBatchMode || System.Array.IndexOf(args, "-menushot") >= 0 || System.Array.IndexOf(args, "-vehshot") >= 0 || System.Array.IndexOf(args, "-allocprobe") >= 0 || System.Array.IndexOf(args, "-smoke") >= 0 ? 1 : 2;
                 }
                 return autoSaveOffState == 1;
             }
@@ -121,6 +121,21 @@ namespace FPSBase.Core
             // the memory clean-ups (the hitches), writes the list to the file, then quits
             int ap = System.Array.IndexOf(args, "-allocprobe");
             if (ap >= 0 && ap + 1 < args.Length) { menuOpen = false; StartCoroutine(AllocProbe(args[ap + 1])); }
+            // dev: "-smoke <report file>" runs the game's own checks (SMOKE_ONLY picks which) in the real game, with
+            // everything drawn (the editor's runs draw nothing), writes the report, then quits
+            int sm = System.Array.IndexOf(args, "-smoke");
+            if (sm >= 0 && sm + 1 < args.Length) { menuOpen = false; StartCoroutine(SmokeInGame(args[sm + 1])); }
+        }
+
+        System.Collections.IEnumerator SmokeInGame(string file)
+        {
+            for (int i = 0; i < 120; i++) yield return null;
+            var t = new GameObject("GoldLoopSmokeTest").AddComponent<FPSBase.DebugTools.GoldLoopSmokeTest>();
+            t.reportPath = file;
+            float until = Time.realtimeSinceStartup + 1500f;
+            while (t != null && !t.Done && Time.realtimeSinceStartup < until) yield return null;
+            if (t != null && !t.Done) System.IO.File.WriteAllText(file, "TIMED OUT\n" + t.Report);
+            Application.Quit();
         }
 
         /// <summary>Main-thread bytes made per frame and memory clean-ups, over `frames` frames.</summary>

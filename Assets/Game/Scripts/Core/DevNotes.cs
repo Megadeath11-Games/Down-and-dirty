@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 65  ·  Nov 24, 2026", title = "Twice the clods, quicker, and buckets that don't fill by themselves",
+                body =
+                "• Twice as many clods: a big push can have 3000 clods going instead of 1500, so a heap stays fine-grained for longer before the clods start getting bigger. Clods bumping into each other in a heap now runs as compiled native code (the same steps in the same order, so heaps behave the same), about three times quicker: a big dozer push with 3000 clods runs faster than one with 1500 did before." + "\n" +
+                "• Pressing a big excavator's bucket down into loose dirt with the machine's weight on it could fill the bucket in a moment without really digging: a nudge of the stick took everything above the whole bucket at once. Now only what the mouth actually slices through as it moves goes in; the rest heaps up in front of it. Pressing down on its own puts nothing in the bucket." },
             new Post { date = "Update 64  ·  Nov 24, 2026", title = "No more hitch every second",
                 body =
                 "• The little hitch about once a second, even just walking about, was the \"What to test\" list on the screen: every time the screen was drawn (a few times a frame) it looked up every test in the list again and measured every line, which made about a third of a megabyte of throwaway memory a frame, and the game stopped to clear it up more than once a second. It works it out once now, and again only when you tick one off. Ten times less throwaway memory, the clean-ups are rare, and the frame rate standing about went from about 60 to about 140 on the same computer." },
@@ -496,6 +500,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Press a big excavator's bucket flat into loose dirt with the boom until the machine lifts, then nudge the stick: the bucket only takes a little, it doesn't fill up by itself",
+            "Push a huge heap with the Mining Dozer: lots of small clods, and the game stays smooth",
             "Walk around for a minute with the test list showing: no little hitch every second (the lag log shows only a few memory clean-ups)",
             "Cut a road across a side hill with a dozer: the dirt off the low end of the blade stops just below it and builds the edge up, it doesn't run down the hill",
             "Push a really big heap with a dozer for a while: the dirt in front of the heap stays clods, the ground ahead doesn't rise up by itself",

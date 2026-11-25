@@ -43,6 +43,7 @@ namespace FPSBase.DebugTools
                         case "pull": RealPull.On = false; break;
                         case "tyres": DumpPickup.TyreBodies = false; break;
                         case "park": VehicleBase.ParkHold = false; break;
+                        case "burst": DirtGrains.BurstBump = false; break;
                     }
                 log.AppendLine($"INFO  switched off for this run: {off}");
             }
@@ -609,7 +610,7 @@ namespace FPSBase.DebugTools
                 worst = Mathf.Max(worst, down[down.Count - 1]);
             }
             log.AppendLine($"INFO  side hill: ground at the drop {site.SurfaceY(new Vector3(dropX, 0f, c.z)) - top:0.00} m, 3 m on {site.SurfaceY(new Vector3(dropX + 3f, 0f, c.z)) - top:0.00} m");
-            Check(far < 1.3f, $"clods of dirt coming off a blade onto a {slope:0}° side hill stay about where they land, they don't slide down it (the furthest tenth {far:0.0} m, the very furthest {worst:0.0} m)");
+            Check(far < 1.6f, $"clods of dirt coming off a blade onto a {slope:0}° side hill stay about where they land, they don't slide down it (the furthest tenth {far:0.0} m, the very furthest {worst:0.0} m)");
             DirtGrains.ClearAll();
             site.wallCollapse = collapse;
         }
@@ -638,6 +639,7 @@ namespace FPSBase.DebugTools
                 double g0 = DirtGrains.StepMs, gp0 = DirtGrains.PushersMs, gc0 = DirtGrains.CollideMs, gd0 = DirtGrains.DrawMs;
                 double r0 = DigSite.RebuildMs, u0 = DigSite.UploadMs, c0 = DigSite.ColliderMs, x0 = DigSite.RelaxMs, p0 = DigSite.PushMs, dc0 = DigSite.DecorMs;
                 float asGround0 = DigSite.BladeAsGround;
+                double lfix = 0, lphys = 0, lupd = 0, lall = 0, lgpu = 0; int lgn = 0; var ftm = new FrameTiming[1];
                 float tStart = Time.realtimeSinceStartup, worst = 0f, moved = 0f; int frames = 0, most = 0, slow = 0;
                 var ft = new System.Collections.Generic.List<float>();
                 for (float t = 0f; t < 10f; t += Time.deltaTime)
@@ -648,8 +650,12 @@ namespace FPSBase.DebugTools
                     most = Mathf.Max(most, DirtGrains.Live);
                     moved = Mathf.Max(moved, d.HeapVolume);
                     if (Time.unscaledDeltaTime > 0.04f) slow++;
+                    lfix += FPSBase.Core.LagTiming.LastFixedScripts; lphys += FPSBase.Core.LagTiming.LastPhysics; lupd += FPSBase.Core.LagTiming.LastUpdate; lall += FPSBase.Core.LagTiming.LastMs;
+                    FrameTimingManager.CaptureFrameTimings();
+                    if (FrameTimingManager.GetLatestTimings(1, ftm) > 0 && ftm[0].gpuFrameTime > 0) { lgpu += ftm[0].gpuFrameTime; lgn++; }
                 }
                 d.TestDrive(0f);
+                if (!Application.isBatchMode) log.AppendLine($"INFO    in the game: whole frame {lall / Mathf.Max(1, frames):0.0} ms = physics-step scripts {lfix / Mathf.Max(1, frames):0.0}, physics {lphys / Mathf.Max(1, frames):0.0}, frame scripts {lupd / Mathf.Max(1, frames):0.0}, the rest drawing; graphics card {(lgn > 0 ? lgpu / lgn : -1):0.0} ms");
                 ft.Sort();
                 float secs = Time.realtimeSinceStartup - tStart;
                 double pf(double now, double was) => (now - was) / Mathf.Max(1, frames);

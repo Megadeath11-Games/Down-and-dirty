@@ -164,6 +164,7 @@ namespace FPSBase.Vehicles
 
         // ---- the bucket's steel: points all over its shell, so it cuts the ground in its own shape
         Vector3[] shellLocal, shellW, shellPrev, shellVel;
+        float shellSpan = 1f; // (the bucket's longest side)
         Vector3[] sweepW, sweepV; float[] sweepL; bool[] sweepS; // (the shell plus the teeth's path since the last frame)
         float[] shellLim; bool[] shellScoop, shellTooth;
         bool shellHasPrev;
@@ -260,6 +261,7 @@ namespace FPSBase.Vehicles
             var all = new Bounds(shellLocal[0], Vector3.zero);
             foreach (var p in shellLocal) all.Encapsulate(p);
             shellMid = all.center;
+            shellSpan = Mathf.Max(all.size.x, all.size.y, all.size.z);
             float teethR = Mathf.Max(0.09f, all.size.magnitude * 0.16f);
             Bounds teeth = default; bool any = false;
             for (int i = 0; i < n; i++)
@@ -400,6 +402,10 @@ namespace FPSBase.Vehicles
                     cn++;
                 }
             }
+            // only what the mouth slices through as it moves goes in: a stroke about as long as the bucket fills it
+            // (pressed deep into loose dirt, a nudge of the stick used to put everything above the whole bucket in it at once)
+            float stroke = scooping ? Mathf.Max(0f, Vector3.Dot(vTip, mouthW)) * dt : 0f;
+            float scoopBudget = scooping ? bucketCapacity * (stroke / Mathf.Max(0.1f, shellSpan * 0.8f) + 0.01f) : float.MaxValue;
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut <= 0f) return;
@@ -408,7 +414,7 @@ namespace FPSBase.Vehicles
                 // (dragged through the dirt, the ground packs the load in: an open bucket fills to three quarters before
                 // what it cuts heaps up in front of it, not a fifth; right to the brim still takes curling it in)
                 float space = Mathf.Max(0f, bucketCapacity * (scooping ? Mathf.Max(HoldFraction, 0.75f) : HoldFraction) - bucketLoad.volume - (cc != null ? cc.HeldRockVolume : 0f));
-                var into = sc.Take(space);
+                var into = sc.Take(Mathf.Min(space, scoopBudget)); // (the rest heaps up in front of the mouth)
                 bucketLoad.Add(into);
                 LastScooped = into.volume;
                 scoopedAt = sAt;

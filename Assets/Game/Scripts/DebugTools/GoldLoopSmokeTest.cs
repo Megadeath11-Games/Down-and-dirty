@@ -63,6 +63,7 @@ namespace FPSBase.DebugTools
                         case "house": yield return HouseSiteTests(); break;
                         case "mixer": yield return MixerTests(); break;
                         case "bucket": yield return BucketTests(); break;
+                        case "press": yield return PressProbe(); break;
                         case "multi": yield return MultiControlTests(); break;
                         case "fleet2": yield return Fleet2Tests(); break;
                         case "net": yield return NetSyncTests(); yield return NetMirrorTests(); break;
@@ -3481,6 +3482,59 @@ namespace FPSBase.DebugTools
         /// The bucket cuts the ground in its own shape (no steel buried in drawn dirt), scoops only through its
         /// mouth, shoves dirt with its back; the ground pushes back on a bucket, arm or blade forced into it.
         /// </summary>
+        /// <summary>Every excavator pressed down flat with its weight, on unbroken and on loose dirt: the weight alone
+        /// doesn't fill the bucket (a big one pressed into loose dirt used to fill in a couple of frames).</summary>
+        IEnumerator PressProbe()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<ExcavatorLinkage>() == null) continue;
+                var e = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                if (e == null) continue;
+                var rb = e.GetComponent<Rigidbody>();
+                for (int loose = 0; loose < 2; loose++)
+                    foreach (var (bk, stickIn, tag) in new[] { (-100f, 0f, "boom only"), (-100f, -0.25f, "boom + some stick"), (-40f, 0f, "bucket curled a bit") })
+                    {
+                        Vector3 at = new Vector3(30f + k * 22f, 0f, -60f + loose * 30f + (bk > -90f ? 15f : 0f) + stickIn * 20f); at.y = site.SurfaceY(at);
+                        rb.isKinematic = true;
+                        e.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+                        e.SetPose(10f, -70f, bk, 0f);
+                        e.bucketLoad = default; e.fuel = e.fuelCapacity;
+                        Physics.SyncTransforms();
+                        yield return null;
+                        if (loose == 1)
+                        {
+                            Vector3 under = e.bucketTip.position; under.y = site.SurfaceY(under);
+                            MaterialTransfer.PourInstant(under + Vector3.up * 2f, MaterialLoad.Mix(1.5f * e.sizeScale * e.sizeScale, 0f, 0f, 0f, 0f), null);
+                            site.SettleNow();
+                        }
+                        rb.isKinematic = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                        for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+                        e.bucketLoad = default;
+                        int pr = 0, sc = 0, n2 = 0; float lift = 0f, scoopedL = 0f, spreadL = 0f;
+                        for (float t = 0f; t < 5f; t += Time.deltaTime)
+                        {
+                            e.TestControl(new MiniExcavator.Inputs { boom = -1f, stick = stickIn });
+                            yield return null;
+                            n2++; if (e.Pressing) pr++; if (e.LastScooping) sc++; lift = Mathf.Max(lift, e.Overload);
+                            scoopedL += e.LastScooped; spreadL += e.LastSpread;
+                        }
+                        e.TestControl(new MiniExcavator.Inputs());
+                        float full = e.bucketLoad.volume / e.bucketCapacity;
+                        string where = $"{e.displayName} pressed down flat on {(loose == 1 ? "loose" : "unbroken")} ground, {tag}";
+                        log.AppendLine($"INFO  {where}: bucket {full * 100f:0}% full ({scoopedL * 1000f:0} L scooped, {spreadL * 1000f:0} L shoved), pressing {pr}/{n2} frames, scooping {sc}/{n2}, lift {lift * 100f:0}%");
+                        // the weight alone never fills it; dragging it a little fills it a little, never the lot in a moment
+                        if (stickIn == 0f) Check(full < 0.03f, $"{where}: the weight alone puts nothing in the bucket ({full * 100f:0}% full)");
+                        else Check(sc == 0 || full / sc < 0.05f, $"{where}: it only fills as the mouth slices through ({full * 100f:0}% in {sc} frames of scooping)");
+                    }
+                Destroy(e.gameObject); k++;
+                yield return null;
+            }
+        }
+
         IEnumerator BucketTests()
         {
             var site = DigSite.Instance;

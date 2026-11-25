@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 67  ·  Nov 25, 2026", title = "Dirt you really scoop up, and no field of spikes",
+                body =
+                "• Digging with an excavator, the dirt you cut used to appear inside the bucket. Now the cutting edge shaves it off onto the lip as clods, and only the clods that ride in over the edge as the mouth comes on through end up in the bucket. Curl too early, lift away, or dig with the mouth facing down and they're left behind on the ground, and you can go back and scoop them up again." + "\n" +
+                "• Dirt the bucket shoves aside or heaps up beside it isn't counted as in the bucket any more: only clods that really get inside the bucket count. Pressing down on loose dirt still puts nothing in." + "\n" +
+                "• A big clod sinking into the ground used to put all its dirt into the one small square under it, which could stand the ground up in a field of thin spikes (by the 150 t's dump heap most of all) that only slumped back a minute later. It spreads over the clod's whole footprint now. There's also a lot more room for clods from the big buckets before they get bigger." },
             new Post { date = "Update 66  ·  Nov 24, 2026", title = "4x4 that climbs, wheels and tracks that spin, no dirt spikes",
                 body =
                 "• The 4x4 pickup lost almost all its drive on a freshly dozed road: every time a tyre bounced off the lumpy fill for a moment, the open diffs cut both axles to about an eighth of their pull, so it bogged down on a gentle hill. The diffs now go by how hard each tyre has been pressed down over the last moment, so a bounce doesn't cut the drive, and the 3/4-ton has the extra pull of first gear at a crawl. Empty, it drives up a dozed loose road in 4-high; 4-low is for towing and the really steep stuff." + "\n" +
@@ -506,6 +511,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with an excavator: the dirt comes off the teeth as clods and rolls in over the lip, it doesn't just appear in the bucket",
+            "Curl the bucket early or lift away mid-cut: some clods are left lying in front, scoop them up on the next pass",
+            "Press a bucket down flat into loose dirt and wiggle it: dirt it shoves aside beside the bucket doesn't end up in it",
+            "Dig and dump a lot with the 150 t: no field of thin dirt spikes by the heap, even for a moment",
             "Empty 3/4-ton in 4-high: drive up a freshly dozed loose road on a hill, no 4-low needed",
             "Floor a truck against a bank it can't climb: the tyres spin in the dirt instead of standing still",
             "Bog a dozer down pushing a huge heap: its tracks keep turning, slipping, even though it's stopped",

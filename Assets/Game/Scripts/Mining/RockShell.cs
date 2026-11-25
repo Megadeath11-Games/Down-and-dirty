@@ -48,16 +48,32 @@ namespace FPSBase.Mining
             if (!On || cc == null || frame == null) return null;
             var s = owner.AddComponent<RockShell>();
             s.cc = cc; s.frame = frame; s.solid = solid; s.body = owner.GetComponent<Rigidbody>();
-            // (the steel itself is slick: the grip is worked out here, from how the bucket moves, see Boulder.Carry)
+            // rock on steel
             slick ??= new PhysicsMaterial("Bucket steel")
             {
-                dynamicFriction = 0.05f, staticFriction = 0.05f, bounciness = 0f,
+                dynamicFriction = Grip * 0.85f, staticFriction = Grip, bounciness = 0f,
                 frictionCombine = PhysicsMaterialCombine.Minimum, bounceCombine = PhysicsMaterialCombine.Minimum,
             };
             Vector3 h = cc.Half;
-            float thick = Mathf.Clamp(Mathf.Min(h.x, Mathf.Min(h.y, h.z)) * 0.25f, 0.04f, 0.2f);
+            float thick = Mathf.Clamp(Mathf.Min(h.x, Mathf.Min(h.y, h.z)) * 0.25f, 0.06f, 0.25f);
             SetLayers();
-            foreach (var c in cc.BuildRockShell(thick, tip != null ? tip.position : (Vector3?)null)) { c.sharedMaterial = slick; c.gameObject.layer = ShellLayer; s.plates.Add(c); }
+            // the plates are a body of their own, moved by physics every step to where the bucket is (the arm is posed
+            // once a frame: plates that jumped there a frame at a time knocked a rock out instead of carrying it). Moved
+            // that way they have a real speed, so ordinary friction carries a rock along with them
+            // (still part of the machine's hierarchy, so whatever looks past the machine's own parts, like where its
+            // bucket would dump, looks past these too)
+            var go = new GameObject("Tool Bucket Shell (rocks)");
+            go.transform.SetParent(owner.transform, false);
+            go.transform.SetPositionAndRotation(frame.position, frame.rotation);
+            s.shell = go.AddComponent<Rigidbody>();
+            s.shell.isKinematic = true;
+            s.shell.interpolation = RigidbodyInterpolation.None;
+            s.shell.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            foreach (var c in cc.BuildRockShell(thick, tip != null ? tip.position : (Vector3?)null))
+            {
+                c.sharedMaterial = slick; c.gameObject.layer = ShellLayer; s.plates.Add(c);
+                if (c.transform.parent != null && c.transform.parent.parent == frame) c.transform.parent.SetParent(go.transform, true);
+            }
             cc.catchRocks = false; // (no picking rocks up by magic: they have to be scooped in)
             foreach (var b in Boulder.All) s.Ignore(b);
             return s;
@@ -71,8 +87,31 @@ namespace FPSBase.Mining
             return l.ToArray();
         }
 
-        void OnEnable() => all.Add(this);
-        void OnDisable() => all.Remove(this);
+        Rigidbody shell;
+        float lastT;
+        Vector3 rawV, rawW;
+        /// <summary>The plates' own (kinematic) body.</summary>
+        public Rigidbody Shell => shell;
+
+        void OnEnable() { all.Add(this); if (shell != null) shell.gameObject.SetActive(true); }
+        void OnDisable() { all.Remove(this); if (shell != null) shell.gameObject.SetActive(false); }
+        void OnDestroy() { if (shell != null) Destroy(shell.gameObject); }
+
+        // each physics step: to where the bucket is, or where it's going to be by now if it keeps moving as it was
+        void FixedUpdate()
+        {
+            if (shell == null || frame == null) return;
+            Vector3 p = frame.position; Quaternion q = frame.rotation;
+            if (has)
+            {
+                float ahead = Mathf.Clamp(Time.fixedTime - lastT, 0f, 0.1f);
+                p += rawV * ahead;
+                float w = rawW.magnitude;
+                if (w > 1e-4f) q = Quaternion.AngleAxis(w * ahead * Mathf.Rad2Deg, rawW / w) * q;
+            }
+            if ((shell.position - p).sqrMagnitude > 4f) { shell.position = p; shell.rotation = q; } // (a jump: put it there)
+            else { shell.MovePosition(p); shell.MoveRotation(q); }
+        }
 
         public IEnumerable<Collider> Plates => plates;
         public bool IsPlate(Collider c) => c != null && plates.Contains(c);
@@ -107,8 +146,9 @@ namespace FPSBase.Mining
                 float k = 1f - Mathf.Exp(-dt / 0.05f);
                 LinVel = Vector3.Lerp(LinVel, v, k);
                 AngVel = Vector3.Lerp(AngVel, Vector3.ClampMagnitude(w, 6f), k);
+                rawV = Vector3.ClampMagnitude(v, 15f); rawW = Vector3.ClampMagnitude(w, 6f);
             }
-            lastPos = p; lastRot = q; has = true;
+            lastPos = p; lastRot = q; has = true; lastT = Time.time;
 
             // the rocks lying in it take up room
             float vol = 0f;

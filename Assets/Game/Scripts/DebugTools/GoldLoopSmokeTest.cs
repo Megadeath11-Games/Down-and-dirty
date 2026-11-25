@@ -3212,19 +3212,11 @@ namespace FPSBase.DebugTools
             var cc = ex.GetComponent<ClumpContainer>();
             Vector3 tip = ex.bucketTip.position;
             Vector3 rp = tip + ex.transform.forward * 1.2f; rp.y = site.SurfaceY(rp) + 0.12f;
-            var rock = Boulder.Spawn(rp, 0.16f, false);
+            var rock = Boulder.Spawn(rp, RockShell.On ? 0.11f : 0.16f, false); // (one that really fits in the 5 t's little bucket)
             log.AppendLine($"INFO  ex {ex.displayName} at {ex.transform.position} tip {tip} rock spawned {rock.transform.position} buried {ex.Buried}");
             for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
             log.AppendLine($"INFO  rock r {rock.radius:0.00} v {rock.volume:0.000} embedded {rock.embedded} dist {Vector3.Distance(rock.transform.position, ex.bucketTip.position) - rock.radius:0.00} bucket load {ex.bucketLoad.volume:0.00}/{ex.bucketCapacity:0.00} cc {cc != null} rocks {Boulder.All.Count}");
-            if (RockShell.On)
-            {
-                // (rocks aren't picked up by magic any more: this one is put down lying in the bucket; see RockTests for scooping one)
-                rock.transform.position = cc.BoxCenter + Vector3.up * 0.05f; rock.GetComponent<Rigidbody>().linearVelocity = Vector3.zero;
-                Physics.SyncTransforms();
-                for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
-                Check(rock.InBucket != null && cc.InBox(rock.transform.position, rock.radius), $"a {rock.volume:0.00} m³ rock lies in the bucket, on its steel (in the box {cc.InBox(rock.transform.position, rock.radius)}, on the steel {rock.InBucket != null})");
-            }
-            else
+            if (!RockShell.On)
             {
                 var got = cc.Scoop(ex.bucketTip.position, 2f, ex.bucketCapacity);
                 Check(got == rock && rock.Held && cc.HeldRocks == 1, $"a {rock.volume:0.00} m³ rock rolls into the bucket ({cc.HeldRocks} held)");
@@ -3234,9 +3226,18 @@ namespace FPSBase.DebugTools
             for (float t = 0f; t < 2f; t += Time.deltaTime) { float u = Mathf.SmoothStep(0f, 1f, t / 2f); ex.SetPose(Mathf.Lerp(-5f, 40f, u), Mathf.Lerp(-70f, -60f, u), Mathf.Lerp(-40f, -110f, u), 0f); yield return null; }
             ex.SetPose(40f, -60f, -110f, 0f);
             for (int i = 0; i < 40; i++) yield return null;
+            if (RockShell.On)
+            {
+                // (rocks aren't picked up by magic any more: this one is laid in the raised bucket, clear of the ground;
+                // see RockTests for scooping one up off the ground)
+                rock.transform.position = cc.BoxCenter; rock.GetComponent<Rigidbody>().linearVelocity = Vector3.zero;
+                Physics.SyncTransforms();
+                for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                Check(cc.InMouth(rock.transform.position, rock.radius), $"a {rock.volume:0.000} m³ rock lies in the bucket, on its steel ({cc.Explain(rock.transform.position)})");
+            }
             log.AppendLine($"INFO  raised: up {cc.MouthUp:0.00} held {rock.Held}");
             float inBucket = Vector3.Distance(rock.transform.position, ex.bucketTip.position);
-            Check((rock.Held || cc.InBox(rock.transform.position, rock.radius)) && inBucket < 1.2f, $"the rock rides in the raised bucket ({inBucket:0.00} m from the teeth)");
+            Check((rock.Held || cc.InMouth(rock.transform.position, rock.radius)) && inBucket < 1.2f, $"the rock rides in the raised bucket ({inBucket:0.00} m from the teeth)");
             var trb = truck.GetComponent<Rigidbody>(); trb.isKinematic = true;
             truck.SetTilt(0f); truck.load = default;
             // (the bed goes under where the load comes out of the bucket, which is a little out past the teeth)

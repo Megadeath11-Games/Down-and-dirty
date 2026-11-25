@@ -196,32 +196,19 @@ namespace FPSBase.Mining
         }
 
         /// <summary>
-        /// Friction against the bucket it's lying in: the steel is posed each frame (not moved by physics), so this is
-        /// what drags the rock along with it. It holds as long as friction can (Grip times how hard it's pressed onto
-        /// the steel): tip the bucket past about 30 degrees, or swing it hard, and the rock slides.
+        /// Lying in a bucket: the bucket's plates are moved by physics, so ordinary friction carries the rock along with
+        /// them, as far as it holds (tip the bucket past about 30 degrees, or swing it hard, and the rock slides). Its
+        /// weight leans on the machine.
         /// </summary>
         void Carry()
         {
             var s = InBucket;
             if (s == null || shellW <= 0f || shellN.sqrMagnitude < 1e-8f) return;
             Vector3 n = shellN.normalized, p = shellP / shellW;
-            Vector3 vs = s.PointVelocity(p), vr = rb.GetPointVelocity(p);
-            Vector3 rel = vs - vr;
-            float vn = Vector3.Dot(rel, n);
-            Vector3 relT = rel - n * vn;
-            Vector3 g = Physics.gravity, gT = g - n * Vector3.Dot(g, n);
-            const float Tau = 0.08f;
-            // along the steel: move with it, and hold against gravity pulling it down the steel, as far as grip allows
-            Vector3 fT = rb.mass * (relT / Tau - gT);
-            float cap = RockShell.Grip * Mathf.Max(shellF, 0f);
-            if (fT.magnitude > cap) fT = fT.normalized * cap;
-            // into the steel: the bucket coming on into it shoves it (it doesn't just pass through it)
-            Vector3 fN = vn > 0f ? n * Mathf.Min(rb.mass * vn / Tau, rb.mass * 30f) : Vector3.zero;
-            Vector3 F = fT + fN;
+            Vector3 F = -n * Mathf.Min(shellF, rb.mass * 40f);
             if (!float.IsFinite(F.x) || !float.IsFinite(F.y) || !float.IsFinite(F.z)) return;
-            rb.AddForce(F);
             var body = s.Body;
-            if (body != null && !body.isKinematic) body.AddForceAtPosition(-F, p);
+            if (body != null && !body.isKinematic) body.AddForceAtPosition(F, p);
         }
 
         void FixedUpdate()

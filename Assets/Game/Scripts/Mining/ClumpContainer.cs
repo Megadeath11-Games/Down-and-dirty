@@ -282,6 +282,58 @@ namespace FPSBase.Mining
 
         /// <summary>The container whose box (and the space just over its rim) `p` is in, if any: a clod landing in it.</summary>
         /// <summary>Is a clod (radius `r`) at `p` in this bucket: inside its box or on the lip plate out to the cutting edge?</summary>
+        /// <summary>
+        /// Steel plates (box colliders) over every closed side of the box, just outside it: a real rock can lie in
+        /// the container and only get in or out through the open side. Named "Tool ..." like the other tool colliders.
+        /// </summary>
+        public List<BoxCollider> BuildRockShell(float thick, Vector3? tipWorld = null)
+        {
+            var list = new List<BoxCollider>();
+            if (frame == null) return list;
+            var holder = new GameObject("Tool Bucket Shell").transform;
+            holder.SetParent(frame, false);
+            holder.localPosition = center;
+            holder.localRotation = Quaternion.identity;
+            Vector3 ls = frame.lossyScale;
+            holder.localScale = new Vector3(1f / Mathf.Max(1e-4f, Mathf.Abs(ls.x)), 1f / Mathf.Max(1e-4f, Mathf.Abs(ls.y)), 1f / Mathf.Max(1e-4f, Mathf.Abs(ls.z)));
+            for (int k = 0; k < 3; k++)
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    if (s < 0 ? openLo[k] : openHi[k]) continue;
+                    var go = new GameObject("Tool Bucket Shell " + "xyz"[k] + (s < 0 ? "-" : "+"));
+                    go.transform.SetParent(holder, false);
+                    Vector3 c = Vector3.zero; c[k] = s * (half[k] + thick * 0.5f);
+                    go.transform.localPosition = c;
+                    Vector3 size = (half + Vector3.one * thick) * 2f; size[k] = thick;
+                    var bc = go.AddComponent<BoxCollider>();
+                    bc.size = size;
+                    list.Add(bc);
+                }
+            // the lip: a thin plate from the cutting edge back to the floor. Dragged in under a rock, its edge wedges
+            // under it and the rock rides up it into the bucket (the blunt tooth box only shoved rocks along)
+            if (tipWorld.HasValue)
+            {
+                Vector3 t = ToLocal(tipWorld.Value);
+                Vector3 e = new Vector3(Mathf.Clamp(t.x, -half.x, half.x), Mathf.Clamp(t.y, -half.y, half.y), Mathf.Clamp(t.z, -half.z, half.z));
+                Vector3 d = e - t; float len = d.magnitude;
+                if (len > thick)
+                {
+                    Vector3 dir = d / len, nrm = Vector3.Cross(dir, Vector3.right);
+                    if (nrm.sqrMagnitude < 1e-4f) nrm = Vector3.Cross(dir, Vector3.forward);
+                    nrm.Normalize();
+                    if (Vector3.Dot(nrm, -(t + e) * 0.5f) < 0f) nrm = -nrm; // (its top faces into the bucket)
+                    var go = new GameObject("Tool Bucket Shell lip");
+                    go.transform.SetParent(holder, false);
+                    go.transform.localPosition = (t + e) * 0.5f - nrm * (thick * 0.5f);
+                    go.transform.localRotation = Quaternion.LookRotation(dir, nrm);
+                    var bc = go.AddComponent<BoxCollider>();
+                    bc.size = new Vector3(half.x * 2f + thick * 2f, thick, len + thick);
+                    list.Add(bc);
+                }
+            }
+            return list;
+        }
+
         /// <summary>Is a clod of radius `r` at `p` really inside (most of it within the box)?</summary>
         public bool InBox(Vector3 p, float r)
         {
@@ -477,7 +529,10 @@ namespace FPSBase.Mining
         readonly Dictionary<Boulder, float> justDropped = new();
         Vector3 rockLastPos; bool rockHasLast;
         /// <summary>Boulders riding in this container (m^3): they take up room.</summary>
-        public float HeldRockVolume { get; private set; }
+        public float HeldRockVolume => heldVol + LooseRockVolume;
+        float heldVol;
+        /// <summary>Real physics rocks lying in it (a bucket with a RockShell), m^3.</summary>
+        public float LooseRockVolume { get; set; }
         public int HeldRocks => rocks.Count;
         /// <summary>Catch rocks that fall in (and hold them while the open side faces up at least this much).</summary>
         public bool catchRocks = true;
@@ -514,7 +569,7 @@ namespace FPSBase.Mining
         {
             b.Hold();
             rocks.Add(new HeldRock { b = b, p = ToLocal(b.transform.position), q = Quaternion.Inverse(Rot) * b.transform.rotation });
-            HeldRockVolume += b.volume;
+            heldVol += b.volume;
         }
 
         /// <summary>
@@ -569,7 +624,7 @@ namespace FPSBase.Mining
                         h.b.transform.SetPositionAndRotation(ToWorld(h.p), Rot * h.q);
                         h.b.Drop(vel + Rot * dir * 1.5f);
                         justDropped[h.b] = Time.time + 1.2f;
-                        HeldRockVolume -= h.b.volume;
+                        heldVol -= h.b.volume;
                         rocks.RemoveAt(i);
                         continue;
                     }
@@ -582,7 +637,7 @@ namespace FPSBase.Mining
                 }
                 h.b.transform.SetPositionAndRotation(ToWorld(h.p), Rot * h.q);
             }
-            if (rocks.Count == 0) HeldRockVolume = 0f;
+            if (rocks.Count == 0) heldVol = 0f;
         }
 
         void LateUpdate()

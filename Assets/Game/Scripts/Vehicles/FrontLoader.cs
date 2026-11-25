@@ -64,6 +64,8 @@ namespace FPSBase.Vehicles
                     Vector3 t = bucketTip.position;
                     return s != null && s.Contains(t) && s.SurfaceY(t) > t.y - 0.08f;
                 };
+                // real rocks lie in it (on steel plates over its closed sides) instead of snapping in
+                RockShell.Add(gameObject, cc, bucketLoadVisual.parent, bucketTip, RockShell.SolidOf(bucketPivot != null ? bucketPivot : transform));
             }
             BuildShell();
             SetPose(arm, tilt); // clamps the start pose into this machine's range (bucket on the ground)

@@ -27,6 +27,8 @@ namespace FPSBase.DebugTools
 
         IEnumerator Start()
         {
+            // (the rocks lying about the map would be in the way of the test spots)
+            Boulder.ScatterOnLoad = false; Boulder.ClearScattered();
             // SMOKE_OFF=swell,wet,band,handoff,smooth,slide,pull: run with those changes switched off (the old way)
             string off = System.Environment.GetEnvironmentVariable("SMOKE_OFF") ?? "";
             if (off.Length > 0)
@@ -67,6 +69,7 @@ namespace FPSBase.DebugTools
                         case "press": yield return PressProbe(); break;
                         case "spike": yield return SpikeTests(); break;
                         case "bigdig": yield return BigDigSpikeTests(); break;
+                        case "rocks": yield return RockTests(); break;
                         case "bigdigold": DirtGrains.SinkSpread = false; DirtGrains.OldBucketCap = true; MiniExcavator.PhysicalScoop = false; yield return BigDigSpikeTests(); DirtGrains.SinkSpread = true; DirtGrains.OldBucketCap = false; MiniExcavator.PhysicalScoop = true; break;
                         case "spikesink": DirtGrains.SinkSpread = false; yield return SpikeTests(); DirtGrains.SinkSpread = true; break;
                         case "dumpclods": yield return DumpClodTests(); break;
@@ -364,6 +367,7 @@ namespace FPSBase.DebugTools
             yield return LooseHillTests();
             yield return SpikeTests();
             yield return DumpClodTests();
+            yield return RockTests();
             Finish();
         }
 
@@ -3212,15 +3216,27 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  ex {ex.displayName} at {ex.transform.position} tip {tip} rock spawned {rock.transform.position} buried {ex.Buried}");
             for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
             log.AppendLine($"INFO  rock r {rock.radius:0.00} v {rock.volume:0.000} embedded {rock.embedded} dist {Vector3.Distance(rock.transform.position, ex.bucketTip.position) - rock.radius:0.00} bucket load {ex.bucketLoad.volume:0.00}/{ex.bucketCapacity:0.00} cc {cc != null} rocks {Boulder.All.Count}");
-            var got = cc.Scoop(ex.bucketTip.position, 2f, ex.bucketCapacity);
-            Check(got == rock && rock.Held && cc.HeldRocks == 1, $"a {rock.volume:0.00} m³ rock rolls into the bucket ({cc.HeldRocks} held)");
+            if (RockShell.On)
+            {
+                // (rocks aren't picked up by magic any more: this one is put down lying in the bucket; see RockTests for scooping one)
+                rock.transform.position = cc.BoxCenter + Vector3.up * 0.05f; rock.GetComponent<Rigidbody>().linearVelocity = Vector3.zero;
+                Physics.SyncTransforms();
+                for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                Check(rock.InBucket != null && cc.InBox(rock.transform.position, rock.radius), $"a {rock.volume:0.00} m³ rock lies in the bucket, on its steel (in the box {cc.InBox(rock.transform.position, rock.radius)}, on the steel {rock.InBucket != null})");
+            }
+            else
+            {
+                var got = cc.Scoop(ex.bucketTip.position, 2f, ex.bucketCapacity);
+                Check(got == rock && rock.Held && cc.HeldRocks == 1, $"a {rock.volume:0.00} m³ rock rolls into the bucket ({cc.HeldRocks} held)");
+            }
             // lift it up and swing over the truck: it rides along in the bucket
             log.AppendLine($"INFO  bucket mouth {cc.Mouth} half {cc.Half} up {cc.MouthUp:0.00} held {rock.Held}");
+            for (float t = 0f; t < 2f; t += Time.deltaTime) { float u = Mathf.SmoothStep(0f, 1f, t / 2f); ex.SetPose(Mathf.Lerp(-5f, 40f, u), Mathf.Lerp(-70f, -60f, u), Mathf.Lerp(-40f, -110f, u), 0f); yield return null; }
             ex.SetPose(40f, -60f, -110f, 0f);
             for (int i = 0; i < 40; i++) yield return null;
             log.AppendLine($"INFO  raised: up {cc.MouthUp:0.00} held {rock.Held}");
             float inBucket = Vector3.Distance(rock.transform.position, ex.bucketTip.position);
-            Check(rock.Held && inBucket < 1.2f, $"the rock rides in the raised bucket ({inBucket:0.00} m from the teeth)");
+            Check((rock.Held || cc.InBox(rock.transform.position, rock.radius)) && inBucket < 1.2f, $"the rock rides in the raised bucket ({inBucket:0.00} m from the teeth)");
             var trb = truck.GetComponent<Rigidbody>(); trb.isKinematic = true;
             truck.SetTilt(0f); truck.load = default;
             // (the bed goes under where the load comes out of the bucket, which is a little out past the teeth)
@@ -3640,6 +3656,129 @@ namespace FPSBase.DebugTools
 
         /// <summary>The 150 t shovel digs and dumps beside itself five times over: the ground round about never stands
         /// up in a field of thin spikes (they used to appear and slump away again over a minute).</summary>
+        /// <summary>Rocks lying about the map, and a bucket that really scoops one up: it rolls in over the lip, rides
+        /// along on a swing (friction holding it), and slides out when the bucket's opened. Nothing snaps in.</summary>
+        IEnumerator RockTests()
+        {
+            var site = DigSite.Instance;
+            // ---- rocks lying about
+            Boulder.ClearScattered();
+            for (int i = 0; i < 2; i++) yield return null;
+            int made = Boulder.Scatter();
+            int inField = 0; float big = 0f;
+            foreach (var b in Boulder.All) if (b != null && b.name == "Boulder" && !b.embedded) { if (site.Contains(b.transform.position)) inField++; big = Mathf.Max(big, b.radius); }
+            Check(made >= 50 && inField >= 20, $"rocks and boulders lie about the dig field and the land round it ({made} put down, {inField} in the field, biggest {big * 2f:0.0} m across)");
+            float sink = 0f, fast = 0f;
+            for (float t = 0f; t < 6f; t += Time.deltaTime) yield return null;
+            int lost = 0; string fastWhere = "";
+            foreach (var b in Boulder.All)
+            {
+                if (b == null || b.embedded) continue;
+                var rb0 = b.GetComponent<Rigidbody>();
+                if (rb0.linearVelocity.magnitude > fast) fastWhere = $"r {b.radius:0.00} at {b.transform.position} (in the field {site.Contains(b.transform.position)}), moved {Vector3.Distance(b.transform.position, b.Born):0.0} m";
+                fast = Mathf.Max(fast, rb0.linearVelocity.magnitude);
+                if (Physics.Raycast(b.transform.position + Vector3.up * 50f, Vector3.down, out var gh, 200f, ~0, QueryTriggerInteraction.Ignore) && gh.collider.GetComponent<Boulder>() == null)
+                    sink = Mathf.Max(sink, gh.point.y - b.transform.position.y);
+                if (b.transform.position.y < -55f) lost++;
+            }
+            log.AppendLine($"INFO  rocks: {Boulder.Scattered} lying about after 6 s, fastest still moving {fast:0.00} m/s, deepest below the ground {sink:0.00} m, {lost} fell out of the world; the fastest {fastWhere}");
+            Check(Boulder.Scattered >= made - 2 && fast < 0.5f && lost == 0, $"they lie still where they are, none falling through the ground (fastest {fast:0.00} m/s, {Boulder.Scattered} of {made} still there)");
+            Boulder.ClearScattered();
+            yield return null;
+
+            // ---- a 20 t scoops a rock up for real
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            MiniExcavator e = null;
+            foreach (var l in dealer.listings)
+                if (l.prefab != null && l.prefab.GetComponent<MiniExcavator>() != null && l.prefab.GetComponent<MiniExcavator>().displayName.Contains("20 t"))
+                { e = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>(); break; }
+            Check(e != null && e.GetComponent<RockShell>() != null, "the 20 t excavator's bucket is steel plates a rock can lie in");
+            if (e == null) yield break;
+            var rb = e.GetComponent<Rigidbody>();
+            var cc = e.GetComponent<ClumpContainer>();
+            float rr = 0.24f;
+            Vector3 pick = Vector3.zero; Boulder rock = null; bool inAfter = false;
+            for (int run = 0; run < 2; run++)
+            {
+                // (first a dry run where the teeth go, then the same stroke with a rock lying in their way)
+                Vector3 at = new Vector3(-25f + run * 16f, 0f, -122f);
+                at.y = site.SurfaceY(at);
+                DirtGrains.ClearAll();
+                rb.isKinematic = true;
+                e.transform.SetPositionAndRotation(at + Vector3.up * 0.2f, Quaternion.identity);
+                e.SetPose(10f, -70f, -60f, 0f);
+                e.bucketLoad = default; e.fuel = e.fuelCapacity;
+                Physics.SyncTransforms();
+                yield return null;
+                rb.isKinematic = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                if (run == 1)
+                {
+                    Vector3 rp = e.transform.TransformPoint(pick); rp.y = site.SurfaceY(rp) + rr * 0.6f;
+                    rock = Boulder.Spawn(rp, rr, false);
+                    for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                }
+                for (float t = 0f; t < 6f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.2f); t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { boom = -1f });
+                    yield return null;
+                }
+                var path = new System.Collections.Generic.List<Vector3>();
+                for (float t = 0f; t < 3f; t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { stick = -1f, boom = -0.1f });
+                    yield return null;
+                    path.Add(e.transform.InverseTransformPoint(e.bucketTip.position));
+                    if (run == 1 && rock != null && Time.frameCount % 20 == 0 && t < 1.5f)
+                        log.AppendLine($"INFO    t {t:0.00}: rock moved {Vector3.Distance(rock.transform.position, rock.Born):0.00}, {rock.transform.position.y - site.SurfaceY(rock.transform.position):0.00} over the ground, touching {rock.LastHit}, load {e.bucketLoad.volume:0.00}, tip {e.bucketTip.position - rock.transform.position} from it, bucket local {cc.Explain(rock.transform.position).Split(',')[0]}");
+                }
+                // curl it in and lift it out of the ground
+                for (float t = 0f; t < 1.6f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, stick = -0.3f }); yield return null; }
+                for (float t = 0f; t < 2f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = 1f, bucket = -0.3f }); yield return null; }
+                e.TestControl(null);
+                for (int i = 0; i < 30; i++) yield return null;
+                // (early in the stroke, while the bucket still has room: once it's full, the heap in front of it shoves
+                // a rock along the ground ahead of it like a blade would)
+                if (run == 0) { pick = path[Mathf.Clamp(path.Count / 6, 0, path.Count - 1)]; continue; }
+                if (rock != null) log.AppendLine($"INFO  rock scoop: rock {Vector3.Distance(rock.transform.position, rock.Born):0.00} m from where it lay, {rock.transform.position.y - site.SurfaceY(rock.transform.position):0.00} m over the ground, bucket {cc.Explain(rock.transform.position)}, mouth up {cc.MouthUp:0.00}, load {e.bucketLoad.volume:0.00}");
+                inAfter = rock != null && cc.InBox(rock.transform.position, rock.radius);
+                Check(inAfter, $"dragging the bucket in under a {rock.radius * 2f:0.00} m rock and curling scoops it up: it rolls in over the lip and lies in the bucket (in the box {inAfter}, on the steel {rock != null && rock.InBucket != null})");
+            }
+            if (rock != null && !inAfter)
+            {
+                // (put it in, so the rest still gets checked)
+                rock.transform.position = cc.BoxCenter; rock.GetComponent<Rigidbody>().linearVelocity = Vector3.zero;
+                Physics.SyncTransforms();
+                for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+            }
+            if (rock == null) { Destroy(e.gameObject); yield break; }
+            // ---- swing round with it: friction holds it in
+            float y0 = e.transform.eulerAngles.y;
+            Vector3 r0 = rock.transform.position;
+            for (float t = 0f; t < 3f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return null; }
+            e.TestControl(null);
+            for (int i = 0; i < 30; i++) yield return null;
+            bool stayed = cc.InBox(rock.transform.position, rock.radius);
+            Vector3 moved = rock.transform.position - r0; moved.y = 0f;
+            Check(stayed && moved.magnitude > 1f, $"swinging round with it, it rides along in the bucket (moved {moved.magnitude:0.0} m, still in {stayed})");
+            // ---- tip the bucket open: it slides out
+            float upAtOut = 1f; bool gone = false;
+            for (float t = 0f; t < 4f && !gone; t += Time.deltaTime)
+            {
+                e.TestControl(new MiniExcavator.Inputs { bucket = 1f });
+                yield return null;
+                if (!cc.InBox(rock.transform.position, rock.radius * 2f)) { gone = true; upAtOut = cc.MouthUp; }
+            }
+            e.TestControl(null);
+            log.AppendLine($"INFO  rock slid out with the mouth facing {Mathf.Acos(Mathf.Clamp(upAtOut, -1f, 1f)) * Mathf.Rad2Deg:0} deg from straight up");
+            Check(gone, $"opening the bucket tips the rock out (it slid out {gone})");
+            for (int i = 0; i < 90; i++) yield return new WaitForFixedUpdate();
+            Check(rock != null && rock.transform.position.y > site.SurfaceY(rock.transform.position) - rock.radius, "it falls to the ground and lies on it");
+            if (rock != null) Destroy(rock.gameObject);
+            Destroy(e.gameObject);
+            yield return null;
+        }
+
         IEnumerator BigDigSpikeTests()
         {
             var site = DigSite.Instance;

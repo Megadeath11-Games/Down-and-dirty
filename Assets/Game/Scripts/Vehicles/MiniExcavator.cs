@@ -84,7 +84,6 @@ namespace FPSBase.Vehicles
             rb.angularDamping = Mathf.Max(rb.angularDamping, 3f);
             suspension.Setup(rb, GetComponent<BoxCollider>(), false);
             BuildShell();
-            tools = ToolColliders.Find(transform);
             if (GetComponent<BucketChain>() == null) gameObject.AddComponent<BucketChain>();
             if (bucketLoadVisual != null)
             {
@@ -105,7 +104,10 @@ namespace FPSBase.Vehicles
                 // while the bucket is cutting into the ground the load is packed in: nothing falls out
                 // (the bucket cuts its own way now, so the teeth are never buried: cutting just now counts)
                 cc.packed = Packed;
+                // real rocks lie in it (on steel plates over its closed sides) instead of snapping in
+                RockShell.Add(gameObject, cc, bucketLoadVisual.parent, bucketTip, RockShell.SolidOf(bucketPivot));
             }
+            tools = ToolColliders.Find(transform);
             ApplyPose();
         }
 

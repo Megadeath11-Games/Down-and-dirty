@@ -736,7 +736,7 @@ namespace FPSBase.Core
             P("Clay — sticky band under the topsoil (thicker in places). Digs SLOW, little gold, and clay in the wash plant rolls gold away in clay balls. Upgrade the Clay scrubber, or sell clay at the sand & gravel yard.");
             P("Sand lenses — loose, digs FAST, some gold.");
             P("Pay gravel (inside the claim) / gravel — the gold-bearing layer. Bedrock stops you at the bottom.");
-            P("Boulders are buried in the gravel. Dig around one, rip it or shove it hard to break it loose. Small ones can be scooped into a bucket; the wash plant's grizzly throws rocks out.");
+            P("Boulders are buried in the gravel. Dig around one, rip it or shove it hard to break it loose. Loose rocks lie about the field and the land round it too. Drag the bucket in under one and curl it: it rolls in over the lip and rides there as long as you keep the bucket level; tip it too far or swing too hard and it slides out. Big ones can be balanced on top, or pushed with a dozer. The wash plant's grizzly throws rocks out.");
             P("The excavator HUD shows what the bucket tip is in. Truck and bucket HUDs show what the load is made of.");
             H("Selling dirt");
             P("The Sand & Gravel Yard pays for what a load is made of (gravel, sand, rock, clay, dirt) — handy for overburden, tailings and rocks. Gold in a load you sell there is lost!");

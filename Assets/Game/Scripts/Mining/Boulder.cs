@@ -16,9 +16,11 @@ namespace FPSBase.Mining
         static readonly List<Boulder> all = new();
         public static IReadOnlyList<Boulder> All => all;
         public const float Density = 2600f; // kg/m^3
-        const int MaxBoulders = 260;
+        const int MaxBoulders = 400;
 
         public float volume, radius;
+        /// <summary>(tests) where it was put down.</summary>
+        public Vector3 Born { get; private set; }
         public bool embedded;
         /// <summary>Riding in a bucket or truck bed (moved by the container, not by physics).</summary>
         public bool Held { get; private set; }
@@ -70,8 +72,15 @@ namespace FPSBase.Mining
 
         public static Boulder Spawn(Vector3 pos, float radius, bool embedded)
         {
-            if (all.Count >= MaxBoulders) Destroy(all[0].gameObject);
-            var go = new GameObject("Boulder");
+            if (all.Count >= MaxBoulders)
+            {
+                // (the oldest dug-out or dumped one goes, not one of the rocks lying about the map)
+                Boulder old = all[0];
+                foreach (var o in all) if (o != null && !scattered.Contains(o)) { old = o; break; }
+                Destroy(old.gameObject);
+            }
+            var go = new GameObject("Boulder") { layer = RockShell.RockLayer };
+            RockShell.SetLayers();
             go.transform.SetPositionAndRotation(pos, Random.rotation);
             var squash = new Vector3(Random.Range(0.85f, 1.15f), Random.Range(0.7f, 0.95f), Random.Range(0.85f, 1.2f));
             go.transform.localScale = squash * radius;
@@ -93,6 +102,8 @@ namespace FPSBase.Mining
             b.rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             b.embedded = embedded;
             b.rb.isKinematic = embedded;
+            foreach (var s in RockShell.All) if (s != null) s.Ignore(b);
+            b.Born = pos;
             return b;
         }
 
@@ -155,9 +166,68 @@ namespace FPSBase.Mining
 
         void Awake() { if (rb == null) rb = GetComponent<Rigidbody>(); }
 
+        // ------------------------------------------------------------------ lying in a bucket
+
+        RockShell onShell; Vector3 shellP, shellN; float shellF, shellW, shellT = -1f;
+        /// <summary>The bucket it's lying in or on right now (null if none).</summary>
+        public RockShell InBucket => onShell != null && Time.fixedTime - shellT <= Time.fixedDeltaTime * 1.5f ? onShell : null;
+        /// <summary>(tests) how hard it's pressed onto the bucket's steel (N).</summary>
+        public float ShellPress => InBucket != null ? shellF : 0f;
+
+        // a bucket's steel: the contacts this step (summed over the plates it touches)
+        void TouchShell(Collision c, RockShell s)
+        {
+            if (shellT != Time.fixedTime) { shellT = Time.fixedTime; onShell = s; shellP = Vector3.zero; shellN = Vector3.zero; shellF = 0f; shellW = 0f; }
+            int k = c.contactCount;
+            if (k == 0) return;
+            float f = c.impulse.magnitude / Mathf.Max(1e-4f, Time.fixedDeltaTime);
+            Vector3 p = Vector3.zero, n = Vector3.zero;
+            for (int i = 0; i < k; i++)
+            {
+                var cp = c.GetContact(i);
+                p += cp.point;
+                Vector3 cn = cp.normal;
+                if (Vector3.Dot(cn, transform.position - cp.point) < 0f) cn = -cn; // (pointing out of the steel, into the rock)
+                n += cn;
+            }
+            p /= k;
+            float w = Mathf.Max(f, 1f);
+            shellP += p * w; shellN += n.normalized * w; shellW += w; shellF += f;
+        }
+
+        /// <summary>
+        /// Friction against the bucket it's lying in: the steel is posed each frame (not moved by physics), so this is
+        /// what drags the rock along with it. It holds as long as friction can (Grip times how hard it's pressed onto
+        /// the steel): tip the bucket past about 30 degrees, or swing it hard, and the rock slides.
+        /// </summary>
+        void Carry()
+        {
+            var s = InBucket;
+            if (s == null || shellW <= 0f || shellN.sqrMagnitude < 1e-8f) return;
+            Vector3 n = shellN.normalized, p = shellP / shellW;
+            Vector3 vs = s.PointVelocity(p), vr = rb.GetPointVelocity(p);
+            Vector3 rel = vs - vr;
+            float vn = Vector3.Dot(rel, n);
+            Vector3 relT = rel - n * vn;
+            Vector3 g = Physics.gravity, gT = g - n * Vector3.Dot(g, n);
+            const float Tau = 0.08f;
+            // along the steel: move with it, and hold against gravity pulling it down the steel, as far as grip allows
+            Vector3 fT = rb.mass * (relT / Tau - gT);
+            float cap = RockShell.Grip * Mathf.Max(shellF, 0f);
+            if (fT.magnitude > cap) fT = fT.normalized * cap;
+            // into the steel: the bucket coming on into it shoves it (it doesn't just pass through it)
+            Vector3 fN = vn > 0f ? n * Mathf.Min(rb.mass * vn / Tau, rb.mass * 30f) : Vector3.zero;
+            Vector3 F = fT + fN;
+            if (!float.IsFinite(F.x) || !float.IsFinite(F.y) || !float.IsFinite(F.z)) return;
+            rb.AddForce(F);
+            var body = s.Body;
+            if (body != null && !body.isKinematic) body.AddForceAtPosition(-F, p);
+        }
+
         void FixedUpdate()
         {
             if (Held) return;
+            if (!embedded) Carry();
             var site = DigSite.At(transform.position);
             // a rock tipped into the sand & gravel yard's bay is sold there
             if (!embedded && (sellCheck -= Time.fixedDeltaTime) <= 0f)
@@ -186,8 +256,37 @@ namespace FPSBase.Mining
             }
         }
 
+        void OnCollisionEnter(Collision c)
+        {
+            if (bedded && c.rigidbody != null && c.rigidbody != rb) Unbed();
+            OnCollisionStay(c);
+        }
+
+        bool bedded;
+        static PhysicsMaterial bedMat;
+        void Bed()
+        {
+            bedded = true;
+            rb.angularDamping = 8f; rb.linearDamping = 2f;
+            bedMat ??= new PhysicsMaterial("Bedded rock") { staticFriction = 1.2f, dynamicFriction = 1f, frictionCombine = PhysicsMaterialCombine.Maximum };
+            foreach (var c in GetComponents<Collider>()) c.sharedMaterial = bedMat;
+        }
+        void Unbed()
+        {
+            bedded = false;
+            rb.angularDamping = 0.8f; rb.linearDamping = 0.1f;
+            foreach (var c in GetComponents<Collider>()) c.sharedMaterial = null;
+        }
+
+        /// <summary>(tests) what it last touched (not the ground).</summary>
+        public string LastHit = "";
+
         void OnCollisionStay(Collision c)
         {
+            if (c.collider != null && c.rigidbody != null) LastHit = c.collider.name;
+            if (!embedded && !Held && c.collider != null && c.collider.name.StartsWith("Tool Bucket Shell"))
+                foreach (var s in RockShell.All)
+                    if (s != null && s.IsPlate(c.collider)) { TouchShell(c, s); break; }
             if (!embedded || c.rigidbody == null || c.rigidbody.isKinematic) return;
             // a machine leaning on it: heavy enough and long enough, it pops out
             if (c.rigidbody.mass > rb.mass * 0.8f && c.impulse.magnitude > rb.mass * 0.02f)
@@ -199,6 +298,99 @@ namespace FPSBase.Mining
                     GameUI.Toast($"Broke a {volume:0.0} m³ boulder loose");
                 }
             }
+        }
+
+        // ------------------------------------------------------------------ rocks lying about
+
+        static readonly HashSet<Boulder> scattered = new();
+        /// <summary>(tests) false: no rocks are put round the map at load.</summary>
+        public static bool ScatterOnLoad = true;
+        public static int Scattered { get { int n = 0; foreach (var b in scattered) if (b != null) n++; return n; } }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void AtLoad()
+        {
+            if (!ScatterOnLoad || DigSite.Instance == null) return;
+            new GameObject("Rock Scatter").AddComponent<ScatterLater>();
+        }
+
+        // (a few frames in, once the dig field's ground is built)
+        class ScatterLater : MonoBehaviour
+        {
+            int frames;
+            void Update()
+            {
+                if (++frames < 20) return;
+                if (ScatterOnLoad && Scattered == 0) Scatter();
+                Destroy(gameObject);
+            }
+        }
+
+        /// <summary>The smoke tests: take away the rocks lying about (they'd be in the way of the test spots).</summary>
+        public static void ClearScattered()
+        {
+            foreach (var b in scattered) if (b != null) Destroy(b.gameObject);
+            scattered.Clear();
+        }
+
+        /// <summary>
+        /// Loose rocks and boulders lying about: through the dig field, from a big stone you can roll into a bucket to
+        /// a boulder only a dozer will move, and more over the land round it. They sit on the ground as real rocks
+        /// (the same every game). Returns how many were put down.
+        /// </summary>
+        public static int Scatter(int inField = 34, int round = 46)
+        {
+            var site = DigSite.Instance;
+            if (site == null) return 0;
+            var keep = Random.state;
+            Random.InitState(7741);
+            var ground = new HashSet<Collider>(site.GetComponentsInChildren<Collider>(true));
+            foreach (var t in Object.FindObjectsByType<TerrainCollider>(FindObjectsSortMode.None)) ground.Add(t);
+            var near = new Collider[16];
+            int made = 0;
+            bool Clear(Vector3 p, float r)
+            {
+                int n = Physics.OverlapSphereNonAlloc(p + Vector3.up * (r + 0.4f), r + 1.6f, near, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++) if (!ground.Contains(near[i])) return false;
+                foreach (var o in all) if (o != null && (o.transform.position - p).sqrMagnitude < (o.radius + r + 1.5f) * (o.radius + r + 1.5f)) return false;
+                return true;
+            }
+            Rect f = site.FieldRect;
+            for (int a = 0, n = 0; a < inField * 12 && n < inField; a++)
+            {
+                float r = Mathf.Lerp(0.3f, 1.1f, Mathf.Pow(Random.value, 1.6f));
+                var p = new Vector3(Random.Range(f.xMin + 8f, f.xMax - 8f), 0f, Random.Range(f.yMin + 8f, f.yMax - 8f));
+                p.y = site.SurfaceY(p);
+                if (!Clear(p, r)) continue;
+                Put(p, r); n++; made++;
+            }
+            Vector2 mid = f.center;
+            float span = Mathf.Max(f.width, f.height) * 0.5f;
+            for (int a = 0, n = 0; a < round * 15 && n < round; a++)
+            {
+                float r = Mathf.Lerp(0.4f, 1.5f, Mathf.Pow(Random.value, 1.4f));
+                Vector2 d = Random.insideUnitCircle.normalized * Random.Range(span + 15f, span + 320f);
+                var top = new Vector3(mid.x + d.x, 600f, mid.y + d.y);
+                if (!Physics.Raycast(top, Vector3.down, out var hit, 1200f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                if (!(hit.collider is TerrainCollider) || hit.normal.y < 0.95f) continue;
+                if (f.Contains(new Vector2(hit.point.x, hit.point.z))) continue;
+                if (Mathf.Abs(hit.point.x) > 280f || Mathf.Abs(hit.point.z) > 280f) continue; // (not at the edge of the world)
+                if (!Clear(hit.point, r)) continue;
+                Put(hit.point, r); n++; made++;
+            }
+            Random.state = keep;
+            return made;
+        }
+
+        static void Put(Vector3 ground, float r)
+        {
+            // (settled into the ground a little, like a rock that's lain there for years)
+            var b = Spawn(ground + Vector3.up * (r * 0.5f), r, false);
+            b.transform.rotation = Quaternion.Euler(Random.Range(-8f, 8f), Random.Range(0f, 360f), Random.Range(-8f, 8f));
+            scattered.Add(b);
+            // (a rock that's lain there for years is bedded in: it doesn't roll off down the hill by itself, until
+            // something knocks it)
+            b.Bed();
         }
 
         static Material Fallback()

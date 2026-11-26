@@ -100,6 +100,7 @@ namespace FPSBase.Core
                     w.Write(eco != null ? eco.Money : 0f);
                     w.Write(eco != null ? eco.GoldGrams : 0f);
                     WritePlayer(w);
+                    FPSBase.Grains.GrainSim.I?.SettleLoose(); // (grain dirt: loose grains are ground again first, or the save would miss them)
                     WriteGround(w);
                     WriteMachines(w);
                     WritePiles(w);
@@ -399,7 +400,9 @@ namespace FPSBase.Core
                 if (info == null) { done?.Invoke("Not a save from this game (or from a newer version)"); yield break; }
                 money = info.money; gold = r.ReadSingle();
                 havePlayer = r.ReadBoolean(); playerAt = RV3(r); yaw = r.ReadSingle();
+                FPSBase.Grains.GrainSim.I?.ClearAll(); // (grain dirt in play belongs to the world being left: the saved ground has its own)
                 ReadGround(r);
+                FPSBase.Grains.GrainSim.I?.ForceRefresh();
             }
             catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
 

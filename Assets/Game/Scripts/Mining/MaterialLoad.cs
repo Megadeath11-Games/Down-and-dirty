@@ -95,6 +95,12 @@ namespace FPSBase.Mining
         void Receive(MaterialLoad load);
     }
 
+    /// <summary>A receiver grain dirt (Grains/GrainSim.cs) can fall into: grains passing through this box (where AcceptsAt says so) become its load.</summary>
+    public interface IGrainCatch
+    {
+        BoxCollider GrainCatchVolume { get; }
+    }
+
     public static class MaterialTransfer
     {
         /// <summary>Find what is directly under a pour point (truck bed, hopper, pile, or nothing = ground).</summary>

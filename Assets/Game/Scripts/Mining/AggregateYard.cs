@@ -7,7 +7,7 @@ namespace FPSBase.Mining
     /// Sand &amp; gravel yard: dump any load into the bay and get paid for what it's made of. Turns the overburden,
     /// clay, tailings and boulders you have to move anyway into a bit of cash. Any gold in it is lost.
     /// </summary>
-    public class AggregateYard : Interactable, IMaterialReceiver
+    public class AggregateYard : Interactable, IMaterialReceiver, IGrainCatch
     {
         public BoxCollider bayVolume;
         [Header("Prices ($ per m³)")]
@@ -33,6 +33,7 @@ namespace FPSBase.Mining
                     site.Trample(c + bayVolume.transform.rotation * new Vector3(x, 0f, z), 0.4f);
         }
 
+        public BoxCollider GrainCatchVolume => bayVolume;
         public bool AcceptsAt(Vector3 worldPoint)
         {
             if (bayVolume == null) return false;

@@ -464,12 +464,20 @@ namespace FPSBase.Vehicles
             float scoopBudget = scooping ? bucketCapacity * (stroke / Mathf.Max(0.1f, shellSpan * 0.8f) + 0.01f) : float.MaxValue;
             // clods in the mouth or on the lip go in (the ones it cut last frame, and any lying where it scoops)
             float roomNow = Mathf.Max(0f, bucketCapacity * (scooping ? Mathf.Max(HoldFraction, 0.75f) : HoldFraction) - bucketLoad.volume - (cc != null ? cc.HeldRockVolume : 0f));
-            if (PhysicalScoop && cc != null && Vector3.Dot(mouthW, Vector3.up) > -0.7f) TakeClodsIn(cc, roomNow);
+            if (gMode) { } // (grain dirt: the grains ride in or not by themselves)
+            else if (PhysicalScoop && cc != null && Vector3.Dot(mouthW, Vector3.up) > -0.7f) TakeClodsIn(cc, roomNow);
             else if (PhysicalScoop && cc != null && scooping) StatMouthDown++;
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut > 0f) StatCut += cut;
             if (cut <= 0f) return;
+            if (gMode)
+            {
+                GrainCarve(site, sc, pu, sAt, pAt);
+                strainAmount = Mathf.Max(strainAmount, Mathf.Clamp01(cut / dt / Mathf.Max(0.01f, digRate * 2f)));
+                if (scooping && Random.value < 0.15f) PourFx.Dig(bucketTip.position);
+                return;
+            }
             if (!sc.IsEmpty)
             {
                 // (dragged through the dirt, the ground packs the load in: an open bucket fills to three quarters before
@@ -775,6 +783,7 @@ namespace FPSBase.Vehicles
         /// <summary>Dump: bucket opened past the dump angle pours its load out (driven or not).</summary>
         void DumpStep(float dt)
         {
+            if (gMode) return; // (grain dirt: the grains pour out of the tipped bucket by themselves)
             if (bucket > dumpAngle && !bucketLoad.IsEmpty && bucketTip != null && !Packed())
             {
                 float open = Mathf.InverseLerp(dumpAngle, bucketRange.y, bucket);
@@ -791,7 +800,7 @@ namespace FPSBase.Vehicles
 
         void UpdateBucketVisual()
         {
-            if (bucketLoadVisual == null) return;
+            if (bucketLoadVisual == null || gMode) return;
             float f = Mathf.Clamp01(bucketLoad.volume / bucketCapacity);
             bucketLoadVisual.gameObject.SetActive(f > 0.01f);
             // mound grows from a thin layer to a heaped bucket
@@ -805,6 +814,7 @@ namespace FPSBase.Vehicles
         {
             if (!Occupied && !testInputs.HasValue) { trackInput = turnInput = 0f; }
             ToolColliders.IgnorePiles(tools, toolPiles);
+            GrainFixed(Time.fixedDeltaTime);
             if (rb.isKinematic) { Overload = 0f; return; }
             suspension.Step();
             DigResistance();

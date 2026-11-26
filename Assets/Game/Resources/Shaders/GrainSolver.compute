@@ -1,0 +1,794 @@
+// Grain dirt solver (stages A-C of the grain dirt design): position based, XPBD flavoured, Jacobi (gather) contact solve over
+// a spatial hash with a counting sort, persistent contacts with warm start and static friction anchors, sleeping, tools
+// as oriented boxes with fixed point force accumulators, carried grains. Written from the method notes, our own code.
+#pragma kernel Clear
+#pragma kernel Predict
+#pragma kernel ScanBlocks
+#pragma kernel ScanSums
+#pragma kernel Scatter
+#pragma kernel WakeNear
+#pragma kernel Build
+#pragma kernel Reseed
+#pragma kernel AgeSleepers
+#pragma kernel Solve
+#pragma kernel Velocity
+#pragma kernel SpawnK
+#pragma kernel KillK
+#pragma kernel SettleScan
+#pragma kernel ToolClear
+#pragma kernel Shift
+#pragma kernel CopyPrev
+
+#define K 12
+#define NONE 0xFFFFFFFFu
+#define KEYS 524288u
+#define HALFK 262144u
+#define MAXT 8
+
+#define ST_ALIVE 1u
+#define ST_ASLEEP 2u
+#define MAT_SHIFT 3u
+#define REST_SHIFT 16u
+#define REST_MASK 0xFFFF0000u
+#define ACC_SCALE 4096.0
+#define WAKEP 32u
+#define ST_SUP 128u    // (exc5) "supported": touching steel, or resting on a supported grain; only supported grains are carried / held by a container (a grain falling through a container's air is not)
+#define ST_NOCOH 64u   // agent exc3: a grain near a "shed" tool but outside its cavity and heap has no cohesion (set in Predict, read in Solve)
+
+uint SupGate;   // (exc5) 1 = carry and hold only for supported grains (default); 0 = the old rule (-gnosupport)
+uint count, sleepSteps, sleepContacts, toolCount, subIdx, gridN, lastSub, settleSteps, settleCap, spawnN, killN;
+float dt, invDt, rad, grav, relaxK, compliance, warm, margin, maxCorr, wallCorr, maxSpeed, sleepMove, sleepWake;
+float toolRelMax, plateRule, steelWins, groundWins, restStop, restDamp, capCum, corrMaxSpeed, contactDamp, carryShare, carrySpeed, anchorMax, grainMass, restThresh, gridX0, gridZ0, gridCell; float speedGain;
+// fluid worker: rollV > 0 fades the rolling-resistance part of friction out with tangential speed (a torque-like resistance: holds a grain on a slope, does not brake a stream); sleepW = weight of a sleeping neighbour in a contact (0 = immovable)
+float rollV, sleepW;
+float RollFade(float vl) { return rollV > 0.0 ? saturate(1.0 - vl / rollV) : 1.0; }
+// reference friction set (GREF): gref = 1 turns it on; slipDiv = 1 + 2.5 (a slipping grain's sliding friction is divided by this, friction spins it up); rollK scales the rolling cap
+int gref; float slipDiv, rollK, settleReach;
+// perf2 (tick mode, -gtick 1): the grains are sorted and their contacts searched once per physics step (substep 0); the later substeps only predict, re-seed, solve and integrate.
+// tickMode = 1 turns it on, tickDt = the length of the whole physics step, tickV = the speed (m/s) a neighbour is allowed to approach at, which widens the search band by tickDt x (own speed + tickV)
+int tickMode, ageSteps; float tickDt, tickV;
+float4 mat0[4];   // muS, muD, rest, cohesion
+float4 mat1[4];   // invMass, muRoll
+
+struct ToolPose { float4 p0; float4 p1; float4 q0; float4 q1; };
+struct ToolInfo { float4 capMin; float4 capMax; float4 misc; float4 lid; };   // cavity box capMin..capMax (the carry assist works inside it); capMax.w = how far the load count reaches out of the mouth (the heap above the rim: the mouth is the -y side); misc: boxStart, boxCount, reach, carry flag
+struct BoxL { float4 c; float4 h; float4 q; };
+
+// ---------------------------------------------------------------- buffers (read-only twins are SRVs of the same memory)
+RWStructuredBuffer<float4> posOut, posOut2, velOut, velOut2, pred, loc, iterDst, extAnch, cAnch;
+StructuredBuffer<float4> posInR, velInR, iterSrc, iterFin, predR, locR, extAnchR, cAnchR, killData, spawnData;
+RWStructuredBuffer<uint> stateW, key, counts, fill, starts, blockSums, blockOff, sorted, cId, awakeBuf, stats, settleCnt;
+StructuredBuffer<uint> stateR, keyR, countsR, startsR, blockOffR, sortedR, cIdR, awakeR, spawnSlot;
+RWStructuredBuffer<float> cLam, extLam, tlam;
+StructuredBuffer<float> cLamR, extLamR, tlamR, ground, groundRise;
+RWStructuredBuffer<int> toolAcc;
+RWStructuredBuffer<float4> settleList;
+RWByteAddressBuffer argsBuf;
+StructuredBuffer<ToolPose> toolPoses;
+StructuredBuffer<ToolInfo> tools;
+// (exc5) curved container: flag 16 puts a roof on the cavity box, y <= lid.x + lid.y z + lid.z z z (+ margin m), so grains outside the steel under the belly are not carried, held, counted or kept cohesive
+bool NeedSup(ToolInfo ti) { return SupGate != 0u && ((((uint)(ti.misc.w + 0.5)) & 32u) == 0u); }   // (exc5) flag 32 = this tool opts out of the support rule
+bool LidOK(ToolInfo ti, float3 l, float m) { if ((((uint)(ti.misc.w + 0.5)) & 16u) == 0u) return true; return l.y <= ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z + m; }
+StructuredBuffer<BoxL> boxes;
+
+// ---------------------------------------------------------------- helpers
+float3 qrot(float4 q, float3 v) { float3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+float4 qinv(float4 q) { return float4(-q.xyz, q.w); }
+
+uint CellKey(int3 c) { return (uint(c.x) & 127u) | ((uint(c.z) & 127u) << 7) | ((uint(c.y) & 15u) << 14); }
+int3 CellOf(float3 p) { return int3(floor(p / (2.0 * rad))); }
+
+float GH(int ix, int iz) { ix = clamp(ix, 0, (int)gridN - 1); iz = clamp(iz, 0, (int)gridN - 1); return ground[iz * gridN + ix]; }
+float Height(float2 xz) {
+  float fx = clamp((xz.x - gridX0) / gridCell, 0.0, (float)gridN - 1.001);
+  float fz = clamp((xz.y - gridZ0) / gridCell, 0.0, (float)gridN - 1.001);
+  int ix = (int)fx, iz = (int)fz; float tx = fx - ix, tz = fz - iz;
+  float a = GH(ix, iz), b = GH(ix + 1, iz), c = GH(ix, iz + 1), d = GH(ix + 1, iz + 1);
+  return lerp(lerp(a, b, tx), lerp(c, d, tx), tz);
+}
+// how much the ground rose this step at xz (settled dirt, slump, cave-in): grains lying on it are carried up by this much, with no speed
+float Rise(float2 xz) {
+  float fx = clamp((xz.x - gridX0) / gridCell, 0.0, (float)gridN - 1.001);
+  float fz = clamp((xz.y - gridZ0) / gridCell, 0.0, (float)gridN - 1.001);
+  int ix = (int)fx, iz = (int)fz; float tx = fx - ix, tz = fz - iz;
+  int x1 = min(ix + 1, (int)gridN - 1), z1 = min(iz + 1, (int)gridN - 1);
+  float a = groundRise[iz * gridN + ix], b = groundRise[iz * gridN + x1], c = groundRise[z1 * gridN + ix], d = groundRise[z1 * gridN + x1];
+  return lerp(lerp(a, b, tx), lerp(c, d, tx), tz);
+}
+float3 GNormal(float2 xz) {
+  float e = max(rad, 0.5 * gridCell);
+  float hx = Height(xz + float2(e, 0)) - Height(xz - float2(e, 0));
+  float hz = Height(xz + float2(0, e)) - Height(xz - float2(0, e));
+  return normalize(float3(-hx / (2.0 * e), 1.0, -hz / (2.0 * e)));
+}
+
+float BoxSD(float3 x, float3 p, float4 q, BoxL b, out float3 n) {
+  float3 xl = qrot(qinv(q), x - p);
+  float3 bl = qrot(qinv(b.q), xl - b.c.xyz);
+  float3 h = b.h.xyz;
+  float3 d = abs(bl) - h;
+  float3 dp = max(d, 0.0);
+  float outside = length(dp);
+  float3 sg = float3(bl.x >= 0 ? 1.0 : -1.0, bl.y >= 0 ? 1.0 : -1.0, bl.z >= 0 ? 1.0 : -1.0);
+  float3 nl;
+  if (outside > 1e-6) nl = sg * dp / outside;
+  else if (d.x >= d.y && d.x >= d.z) nl = float3(sg.x, 0, 0);
+  else if (d.y >= d.z) nl = float3(0, sg.y, 0);
+  else nl = float3(0, 0, sg.z);
+  n = qrot(q, qrot(b.q, nl));
+  return outside + min(max(d.x, max(d.y, d.z)), 0.0);
+}
+
+void AccTool(uint t, float3 J, float3 r, uint off) {
+  float3 T = cross(r, J);
+  float3 a = clamp(J * ACC_SCALE, -1.0e6, 1.0e6), b = clamp(T * ACC_SCALE, -2.0e6, 2.0e6);
+  InterlockedAdd(toolAcc[t * 32 + off + 0], (int)round(a.x)); InterlockedAdd(toolAcc[t * 32 + off + 1], (int)round(a.y)); InterlockedAdd(toolAcc[t * 32 + off + 2], (int)round(a.z));
+  InterlockedAdd(toolAcc[t * 32 + off + 3], (int)round(b.x)); InterlockedAdd(toolAcc[t * 32 + off + 4], (int)round(b.y)); InterlockedAdd(toolAcc[t * 32 + off + 5], (int)round(b.z));
+}
+
+// ---------------------------------------------------------------- rebase: the simulation origin moved, every stored world-frame position shifts by shiftDelta (w is not a position)
+RWStructuredBuffer<float4> shiftBuf;
+float3 shiftDelta;
+// the positions at the start of a step, kept for drawing: the grains are drawn blended between the last two steps (as the reference does and as
+// Unity draws the machines), so they move smoothly at any frame rate and stay in step with the drawn bucket
+RWStructuredBuffer<float4> copyDst; StructuredBuffer<float4> copySrc;
+[numthreads(256, 1, 1)] void CopyPrev(uint3 id : SV_DispatchThreadID) { if (id.x >= count) return; copyDst[id.x] = copySrc[id.x]; }
+[numthreads(256, 1, 1)] void Shift(uint3 id : SV_DispatchThreadID) { if (id.x >= count) return; float4 v = shiftBuf[id.x]; shiftBuf[id.x] = float4(v.xyz + shiftDelta, v.w); }
+
+// ---------------------------------------------------------------- housekeeping
+[numthreads(256, 1, 1)] void Clear(uint3 id : SV_DispatchThreadID) { counts[id.x] = 0; fill[id.x] = 0; }
+[numthreads(256, 1, 1)] void ToolClear(uint3 id : SV_DispatchThreadID) { toolAcc[id.x] = 0; }
+
+// ---------------------------------------------------------------- predict
+[numthreads(256, 1, 1)]
+void Predict(uint3 id : SV_DispatchThreadID) {
+  uint i = id.x; if (i >= count) return;
+  uint st = stateW[i];
+  if ((st & ST_ALIVE) == 0u) { key[i] = NONE; return; }
+  float3 p = posInR[i].xyz;
+  float3 v = velInR[i].xyz;
+  // ground that rose under a grain this step carries it up (once per step, first substep). The lift is kept in pred.w so the velocity
+  // pass does not turn it into speed: rising ground lifts dirt, it does not throw it.
+  float lift = 0.0;
+  if (subIdx == 0u) {
+    float r = Rise(p.xz);
+    if (r > 0.0 && p.y - rad - (Height(p.xz) - r) < 0.5 * rad) { p.y += r; lift = r; }
+  }
+  bool tm = tickMode != 0 && subIdx > 0u;      // a later substep of a tick-mode step: no wake tests, no sorting (the list built at substep 0 stands)
+  if (st & ST_ASLEEP) {
+    bool wake = false, held = false;
+    if (!tm && (st & WAKEP) != 0u) { wake = true; }
+    for (uint tw = 0; tw < toolCount; tw++) {
+      ToolPose tpw = toolPoses[subIdx * MAXT + tw]; ToolInfo tiw = tools[tw];
+      if (tiw.misc.y < 0.5) continue;
+      uint flw = (uint)(tiw.misc.w + 0.5);
+      // HOLD (flag 4, with carry 1): a rested load inside the cavity of a container that holds it rides rigidly with the container, asleep, at no cost,
+      // until the container lets go (carry off), something touches it, or the owner clears the flag (the reference's "held" grains). Runs every substep, also in tick mode.
+      if ((flw & 5u) == 5u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u)) {
+        float3 lw = qrot(qinv(tpw.q0), p - tpw.p0.xyz);
+        if (all(lw >= tiw.capMin.xyz) && all(lw <= tiw.capMax.xyz) && LidOK(tiw, lw, 0.0)) {
+          if (lastSub != 0u) InterlockedAdd(toolAcc[tw * 32 + 7], 1);      // the load count the readback reports (asleep grains are not in the Velocity pass). (bank2) counted in the LAST substep with the Velocity count: at substep 0 a held grain that a neighbour woke later in the step was counted twice
+          p = tpw.p1.xyz + qrot(tpw.q1, lw); held = true; continue;
+        }
+      }
+      if (tm) continue;
+      float3 dw = p - tpw.p1.xyz; float rr = tiw.misc.z + 0.5;
+      if (dot(dw, dw) < rr * rr) wake = true;
+    }
+    if (!tm && !wake && !held && extLamR[i] > 0.0) {
+      float gap = p.y - rad - Height(p.xz);
+      if (gap > 0.05) wake = true;              // the floor went away
+      else if (gap < -0.004) p.y -= gap;        // the floor came up (dirt settled below): ride up with it, stay asleep, no speed
+    }
+    if (!wake) {
+      uint rc = st >> REST_SHIFT; if (rc < 65535u) { st += (1u << REST_SHIFT); stateW[i] = st; }
+      posOut[i] = float4(p, 0); velOut[i] = float4(0, 0, 0, 0); pred[i] = float4(p, lift);
+      if (!tm) { uint ks = CellKey(CellOf(p)) + HALFK; key[i] = ks; InterlockedAdd(counts[ks], 1u); }
+      return;
+    }
+    st &= ~(ST_ASLEEP | REST_MASK | WAKEP); stateW[i] = st; v = float3(0, 0, 0);
+  }
+  float3 vfree = v + float3(0, -grav, 0) * dt;
+  float3 pr = p + vfree * dt;
+  float3 vn = vfree;
+  // carry assist (the only place a tool moves a grain other than by contact): a grain inside a container's cavity box, moving slowly relative to
+  // the tool point under it, is blended toward moving with the tool. Collisions stay on for every grain. The blend's impulse goes to the tool.
+  for (uint ta = 0; ta < toolCount; ta++) {
+    ToolPose tp = toolPoses[subIdx * MAXT + ta]; ToolInfo ti = tools[ta];
+    if (ti.misc.y < 0.5 || ((uint)(ti.misc.w + 0.5) & 1u) == 0u || ((st & ST_SUP) == 0u && NeedSup(ti))) continue;
+    float3 l = qrot(qinv(tp.q0), p - tp.p0.xyz);
+    if (!(all(l >= ti.capMin.xyz) && all(l <= ti.capMax.xyz)) || !LidOK(ti, l, 0.0)) continue;
+    float3 t1 = tp.p1.xyz + qrot(tp.q1, l);
+    float3 vt = (t1 - p) * invDt;
+    float rel = length(v - vt);
+    float share = saturate((carrySpeed - rel) / (carrySpeed * 0.5)) * carryShare;
+    if (share > 0.0) {
+      pr = lerp(pr, t1, share); vn = lerp(vfree, vt, share);
+      AccTool(ta, -grainMass * (vn - vfree), pr - tp.p1.xyz, 0u);
+    }
+    break;
+  }
+  {
+    // SHED (tool flag 8): dirt next to the tool but outside its cavity box and the heap above the rim does not stick to anything (cohesion off), so what hangs on the outside of a lifted bucket falls
+    bool nc = false;
+    for (uint tn = 0; tn < toolCount; tn++) {
+      ToolInfo tin = tools[tn]; if (tin.misc.y < 0.5 || (((uint)(tin.misc.w + 0.5)) & 8u) == 0u) continue;
+      ToolPose tpn = toolPoses[subIdx * MAXT + tn];
+      float3 dn = p - tpn.p0.xyz; if (dot(dn, dn) > tin.misc.z * tin.misc.z) continue;
+      float3 ln = qrot(qinv(tpn.q0), dn); float m = 2.0 * rad;
+      bool inz = ln.x >= tin.capMin.x - m && ln.x <= tin.capMax.x + m && ln.y >= tin.capMin.y - tin.capMax.w - m && ln.y <= tin.capMax.y + m && ln.z >= tin.capMin.z - m && ln.z <= tin.capMax.z + m && LidOK(tin, ln, m);
+      if (!inz) nc = true;
+    }
+    if (((st & ST_NOCOH) != 0u) != nc) { st = nc ? (st | ST_NOCOH) : (st & ~ST_NOCOH); stateW[i] = st; }
+  }
+  pred[i] = float4(pr, lift);
+  velOut[i] = float4(vn, 0);
+  if (!tm) { uint k = CellKey(CellOf(pr)); key[i] = k; InterlockedAdd(counts[k], 1u); }
+}
+
+// ---------------------------------------------------------------- counting sort: block scan, block sums, scatter
+groupshared uint gs[256];
+[numthreads(256, 1, 1)]
+void ScanBlocks(uint3 gid : SV_GroupID, uint3 tid : SV_GroupThreadID) {
+  uint base = gid.x * 1024u + tid.x * 4u;
+  uint c0 = counts[base], c1 = counts[base + 1], c2 = counts[base + 2], c3 = counts[base + 3];
+  uint s = c0 + c1 + c2 + c3;
+  gs[tid.x] = s; GroupMemoryBarrierWithGroupSync();
+  for (uint o = 1; o < 256u; o <<= 1) {
+    uint add = tid.x >= o ? gs[tid.x - o] : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    gs[tid.x] += add;
+    GroupMemoryBarrierWithGroupSync();
+  }
+  uint ex = gs[tid.x] - s;
+  starts[base] = ex; starts[base + 1] = ex + c0; starts[base + 2] = ex + c0 + c1; starts[base + 3] = ex + c0 + c1 + c2;
+  if (tid.x == 255u) blockSums[gid.x] = gs[255];
+}
+
+groupshared uint gs2[512];
+[numthreads(512, 1, 1)]
+void ScanSums(uint3 tid : SV_GroupThreadID) {
+  uint v = blockSums[tid.x];
+  gs2[tid.x] = v; GroupMemoryBarrierWithGroupSync();
+  for (uint o = 1; o < 512u; o <<= 1) {
+    uint add = tid.x >= o ? gs2[tid.x - o] : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    gs2[tid.x] += add;
+    GroupMemoryBarrierWithGroupSync();
+  }
+  blockOff[tid.x] = gs2[tid.x] - v;
+  if (tid.x == 256u) {
+    uint awake = gs2[tid.x] - v;
+    awakeBuf[0] = awake; stats[3] = awake;
+    argsBuf.Store3(0, uint3((awake + 255u) / 256u, 1u, 1u));
+  }
+  if (tid.x == 511u) stats[4] = gs2[511];
+}
+
+[numthreads(256, 1, 1)]
+void Scatter(uint3 id : SV_DispatchThreadID) {
+  uint i = id.x; if (i >= count) return;
+  uint k = keyR[i]; if (k == NONE) return;
+  uint local; InterlockedAdd(fill[k], 1u, local);
+  sorted[blockOffR[k >> 10] + startsR[k] + local] = i;
+}
+
+// grains next to a grain that just left (settled into the ground) wake up
+[numthreads(64, 1, 1)]
+void WakeNear(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= killN) return;
+  float3 p = killData[id.x].xyz;
+  int3 c = CellOf(p);
+  // only the grains resting on the one that left (above it, within one cell): waking everything two cells round made a settling pile
+  // hop and start over again and again
+  for (int dz = -1; dz <= 1; dz++) for (int dy = 0; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+    uint k = CellKey(c + int3(dx, dy, dz)) + HALFK;
+    uint n = countsR[k]; if (n == 0u) continue;
+    uint s0 = blockOffR[k >> 10] + startsR[k];
+    for (uint q = 0; q < n; q++) {
+      uint j = sortedR[s0 + q];
+      float3 d = predR[j].xyz - p;
+      if (d.y > 0.2 * rad && dot(d.xz, d.xz) < 4.0 * rad * rad) { if (tickMode != 0) InterlockedOr(stateW[j], WAKEP); else InterlockedAnd(stateW[j], ~(ST_ASLEEP | REST_MASK)); }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- contact build (persistent lists, warm start)
+[numthreads(256, 1, 1)]
+void Build(uint3 id : SV_DispatchThreadID) {
+  uint t = id.x; if (t >= awakeR[0]) return;
+  uint i = sortedR[t];
+  float3 p = predR[i].xyz;
+  uint st = stateR[i];
+  uint mat = (st >> MAT_SHIFT) & 3u;
+  float R = mat0[mat].w > 0.0 ? 2.0 * rad * 1.2 : 2.0 * rad * (1.0 + margin);
+  // tick mode: the list is searched once per step, so a grain may move between the search and the last substep: the band is widened by what it and a neighbour can close in one step
+  float tickExtra = 0.0;
+  if (tickMode != 0) tickExtra = min(tickDt * (length(velInR[i].xyz) + tickV), 4.0 * rad);
+  R += tickExtra;
+  float R2 = R * R;
+  uint oid[K]; float olam[K]; float4 oan[K];
+  [unroll] for (uint s = 0; s < K; s++) { oid[s] = cId[i * K + s]; olam[s] = cLam[i * K + s]; oan[s] = cAnch[i * K + s]; }
+  uint nid[K]; float nd2[K]; int nn = 0; bool ovf = false;
+  [unroll] for (uint z = 0; z < K; z++) { nid[z] = NONE; nd2[z] = 1e9; }
+  int3 c = CellOf(p);
+  int3 lo3 = int3(-1, -1, -1), hi3 = int3(1, 1, 1);
+  if (tickMode != 0) { lo3 = CellOf(p - R) - c; hi3 = CellOf(p + R) - c; }      // the exact cells the (widened) band reaches
+  for (int dz = lo3.z; dz <= hi3.z; dz++) for (int dy = lo3.y; dy <= hi3.y; dy++) for (int dx = lo3.x; dx <= hi3.x; dx++) {
+    uint key0 = CellKey(c + int3(dx, dy, dz));
+    for (uint hh = 0; hh < 2u; hh++) {
+      uint k = key0 + hh * HALFK;
+      uint n = countsR[k]; if (n == 0u) continue;
+      uint s0 = blockOffR[k >> 10] + startsR[k];
+      for (uint q = 0; q < n; q++) {
+        uint j = sortedR[s0 + q]; if (j == i) continue;
+        float3 d = p - predR[j].xyz; float d2 = dot(d, d);
+        if (d2 >= R2) continue;
+        if (nn < K) { nid[nn] = j; nd2[nn] = d2; nn++; }
+        else {
+          int mx = 0; float md = nd2[0];
+          [unroll] for (int a = 1; a < K; a++) if (nd2[a] > md) { md = nd2[a]; mx = a; }
+          if (d2 < md) { nid[mx] = j; nd2[mx] = d2; }
+          ovf = true;
+        }
+      }
+    }
+  }
+  float wiB = mat1[mat].x;
+  float3 xw = p;
+  for (int s2 = 0; s2 < K; s2++) {
+    uint o = i * K + s2;
+    if (s2 < nn) {
+      uint j = nid[s2]; float lam = 0.0; float4 an = float4(0, 0, 0, 0);
+      [unroll] for (uint m = 0; m < K; m++) if (oid[m] == j) { lam = olam[m] * warm; an = oan[m]; }
+      cId[o] = j; cLam[o] = lam; cAnch[o] = an;
+      // warm start: the push this contact gave last substep is applied at once (lam is a displacement per unit inverse mass), so a
+      // resting heap starts each substep already held up and the iterations only correct the remainder
+      if (lam != 0.0 && wiB > 0.0) { float3 dj = p - predR[j].xyz; float dlen = length(dj); if (dlen > 1e-6) xw += (dj / dlen) * (lam * wiB); }
+    } else { cId[o] = NONE; cLam[o] = 0.0; cAnch[o] = float4(0, 0, 0, 0); }
+  }
+  InterlockedAdd(stats[17], 1u); if (ovf) InterlockedAdd(stats[16], 1u);
+  float gl = extLam[i] * warm; extLam[i] = gl; tlam[i] = 0.0;
+  if (gl > 0.0 && wiB > 0.0) xw += GNormal(p.xz) * (gl * wiB);
+  iterDst[i] = float4(xw, (float)nn);
+}
+
+// tick mode, substeps after the first: the contact list stands; only what Build does besides searching is redone (the warm start fades, the first iterate is the prediction pushed out by the last substep's pushes)
+[numthreads(256, 1, 1)]
+void Reseed(uint3 id : SV_DispatchThreadID) {
+  uint t = id.x; if (t >= awakeR[0]) return;
+  uint i = sortedR[t];
+  uint st = stateR[i]; if (st & ST_ASLEEP) return;      // fell asleep earlier in this step
+  float3 p = predR[i].xyz;
+  uint mat = (st >> MAT_SHIFT) & 3u;
+  float wiB = mat1[mat].x;
+  float3 xw = p; int nn = 0;
+  for (uint s = 0; s < K; s++) {
+    uint o = i * K + s; uint j = cId[o]; if (j == NONE) continue;
+    nn++;
+    float lam = cLam[o] * warm; cLam[o] = lam;
+    if (lam != 0.0 && wiB > 0.0) { float3 dj = p - predR[j].xyz; float dlen = length(dj); if (dlen > 1e-6) xw += (dj / dlen) * (lam * wiB); }
+  }
+  float gl = extLam[i] * warm; extLam[i] = gl; tlam[i] = 0.0;
+  if (gl > 0.0 && wiB > 0.0) xw += GNormal(p.xz) * (gl * wiB);
+  iterDst[i] = float4(xw, (float)nn);
+}
+
+// idle step (nothing awake, nothing moving): the sleeping grains only need their rest count to advance, as Predict would have advanced it
+[numthreads(256, 1, 1)]
+void AgeSleepers(uint3 id : SV_DispatchThreadID) {
+  uint i = id.x; if (i >= count) return;
+  uint st = stateW[i]; if ((st & (ST_ALIVE | ST_ASLEEP)) != (ST_ALIVE | ST_ASLEEP)) return;
+  uint rc = st >> REST_SHIFT; if (rc < 65535u) { rc = min(rc + (uint)ageSteps, 65535u); stateW[i] = (st & ~REST_MASK) | (rc << REST_SHIFT); }
+}
+
+// ---------------------------------------------------------------- one Jacobi solve iteration (gather: each grain moves only itself)
+[numthreads(256, 1, 1)]
+void Solve(uint3 id : SV_DispatchThreadID) {
+  uint t = id.x; if (t >= awakeR[0]) return;
+  uint i = sortedR[t];
+  uint st = stateR[i];
+  if (tickMode != 0 && (st & ST_ASLEEP) != 0u) return;      // fell asleep earlier in this step
+  float4 si = iterSrc[i];
+  float3 x = si.xyz; float nci = si.w;
+  uint mat = (st >> MAT_SHIFT) & 3u;
+  float3 p0 = posInR[i].xyz + float3(0, predR[i].w, 0), pr = predR[i].xyz;
+  float wi = mat1[mat].x;
+  float alpha = compliance / (dt * dt);
+
+  for (uint s = 0; s < K; s++) {
+    uint j = cIdR[i * K + s]; if (j == NONE) continue;
+    uint sj = stateR[j]; if ((sj & ST_ALIVE) == 0u) continue;
+    bool jslp = (sj & ST_ASLEEP) != 0u;
+    uint matj = (sj >> MAT_SHIFT) & 3u;
+    float3 xj, p0j; float ncj;
+    if (jslp) { xj = predR[j].xyz; p0j = xj; ncj = 4.0; }
+    else { float4 sj4 = iterSrc[j]; xj = sj4.xyz; ncj = sj4.w; p0j = posInR[j].xyz; }
+    float wj = jslp ? sleepW * mat1[matj].x : mat1[matj].x;
+    float w = wi + wj; if (w <= 0.0) continue;
+    float3 d = x - xj; float dist = length(d);
+    float3 n = dist > 1e-6 ? d / dist : float3(0, 1, 0);
+    float C = dist - 2.0 * rad;
+    float lamOld = cLam[i * K + s];
+    float coh = min(mat0[mat].w, mat0[matj].w);
+    if (((st | sj) & ST_NOCOH) != 0u) coh = 0.0;   // (shed: no cohesion outside a shedding tool's load)
+    if (C > 0.0 && coh <= 0.0 && lamOld <= 0.0) { cLam[i * K + s] = 0.0; continue; }   // open and carrying nothing; an open contact that still holds a (warm-started) push gives it back below
+    float cap = capCum > 0.5 ? max(0.0, maxCorr * rad - dot(x - pr, n)) : maxCorr * rad;
+    float allow = min(-C, cap);
+    float rs = min(1.0, relaxK / max(1.0, max(nci, ncj)));
+    // an open contact gives its own (warm-started) push back in full, not under-relaxed: what is left over would become speed and be
+    // warm-started again next substep (a resting heap then boils)
+    float rsl = allow < 0.0 ? 1.0 : rs;
+    float lamNew = max(-dt * dt * coh, rsl * (allow - lamOld * alpha) / (w + alpha) + lamOld);
+    float dl = lamNew - lamOld;
+    cLam[i * K + s] = lamNew;
+    x += dl * wi * n;
+    // static friction: hold the contact against sliding up to mu x the normal push, with the anchor remembered from earlier substeps
+    float3 rel = (x - p0) - (xj - p0j);
+    float3 relT = rel - dot(rel, n) * n;
+    float3 slip = relT + cAnchR[i * K + s].xyz;
+    float sl = length(slip);
+    if (sl > 1e-7 && lamNew > 0.0) {
+      float mus = 0.5 * (mat0[mat].x + mat0[matj].x);
+      float capF = mus * lamNew * w;
+      // GREF: a contact that slips (slip beyond what static friction holds) has its correction divided by 1 + 2.5 x (1 - stick), as the reference does
+      if (gref != 0 && sl > capF) capF /= 1.0 + (slipDiv - 1.0) * (1.0 - capF / sl);
+      float corr = min(sl, capF);
+      x -= (slip / sl) * (corr * wi / w) * rs;
+    }
+  }
+
+  {
+    // ground: bilinear height with a normal from central differences
+    float h = Height(x.xz);
+    float3 gn = GNormal(x.xz);
+    float Cg = (x.y - h) * gn.y - rad;
+    float lo = extLam[i];
+    if ((Cg < 0.0 || lo > 0.0) && Cg > -1.5 * rad) {     // buried deeper (centre half a radius under the surface): it is ground now, the settle scan takes it
+      float cap = capCum > 0.5 ? max(0.0, wallCorr * rad - dot(x - pr, gn)) : wallCorr * rad;
+      float allow = min(-Cg, cap);                      // negative when the warm start lifted it clear: that much is taken back
+      if (groundWins > 0.5) allow = max(allow, -Cg - 0.5 * rad);
+      float dl = max(-lo, allow / (wi + alpha));        // the floor's total push this substep never goes below zero
+      lo += dl; extLam[i] = lo;
+      x += gn * (dl * wi);
+      float3 rel = x - p0; float3 relT = rel - dot(rel, gn) * gn;
+      float3 slip = relT + extAnchR[i].xyz;
+      float sl = length(slip);
+      if (sl > 1e-7 && lo > 0.0) {
+        float capG = mat0[mat].x * lo * wi;
+        // GREF: slipping on the ground: the same division as between grains
+        if (gref != 0 && sl > capG) capG /= 1.0 + (slipDiv - 1.0) * (1.0 - capG / sl);
+        float corr = min(sl, capG); x -= (slip / sl) * corr;
+      }
+    }
+
+    // tools: oriented boxes
+    float lt = tlam[i];
+    for (uint tt = 0; tt < toolCount; tt++) {
+      ToolPose tp = toolPoses[subIdx * MAXT + tt]; ToolInfo ti = tools[tt];
+      if (ti.misc.y < 0.5) continue;
+      float3 rr = x - tp.p1.xyz; float reach = ti.misc.z + 2.0 * rad;
+      if (dot(rr, rr) > reach * reach) continue;
+      uint b0 = (uint)ti.misc.x, bn = (uint)ti.misc.y;
+      for (uint b = b0; b < b0 + bn; b++) {
+        // plates are one-sided by memory: the grain's start-of-substep place in the tool's previous pose against its place now in the current pose. If they lie
+        // on opposite sides of the plate's mid-plane and the crossing is within the plate (plus a radius), it went through steel this substep: put it back on
+        // the side it came from, touching the plate. Holds at any tool speed and any depth.
+        {
+          BoxL bx = boxes[b];
+          float3 hh = bx.h.xyz;
+          int ax = (hh.x <= hh.y && hh.x <= hh.z) ? 0 : (hh.y <= hh.z ? 1 : 2);
+          float3 b0 = qrot(qinv(bx.q), qrot(qinv(tp.q0), p0 - tp.p0.xyz) - bx.c.xyz);
+          float3 b1 = qrot(qinv(bx.q), qrot(qinv(tp.q1), x - tp.p1.xyz) - bx.c.xyz);
+          float s0 = ax == 0 ? b0.x : (ax == 1 ? b0.y : b0.z), s1 = ax == 0 ? b1.x : (ax == 1 ? b1.y : b1.z);
+          if (plateRule > 0.5 && s0 * s1 < 0.0) {
+            float tc = s0 / (s0 - s1);
+            float3 bc = lerp(b0, b1, tc);
+            bool within = (ax == 0 || abs(bc.x) <= hh.x + rad) && (ax == 1 || abs(bc.y) <= hh.y + rad) && (ax == 2 || abs(bc.z) <= hh.z + rad);
+            if (within) {
+              float sg = s0 >= 0.0 ? 1.0 : -1.0;
+              float ha = ax == 0 ? hh.x : (ax == 1 ? hh.y : hh.z);
+              float3 bn = b1;
+              if (ax == 0) bn.x = sg * (ha + rad); else if (ax == 1) bn.y = sg * (ha + rad); else bn.z = sg * (ha + rad);
+              float3 xn = tp.p1.xyz + qrot(tp.q1, bx.c.xyz + qrot(bx.q, bn));
+              float3 dxx = xn - x;
+              x = xn; lt += length(dxx);
+              AccTool(tt, -dxx * (grainMass * invDt), x - tp.p1.xyz, 8u);
+              InterlockedAdd(stats[18], 1u);
+            }
+          }
+        }
+        float3 nb;
+        float sd = BoxSD(x, tp.p1.xyz, tp.q1, boxes[b], nb);
+        float Ct = sd - rad;
+        if (Ct >= 0.0) continue;
+        float pen = -Ct;
+        // the wall's own motion at the grain's place this substep: a wall moving into the grain carries it, only what is left over is capped
+        float3 l = qrot(qinv(tp.q1), x - tp.p1.xyz);
+        float3 dtool = (tp.p1.xyz + qrot(tp.q1, l)) - (tp.p0.xyz + qrot(tp.q0, l));
+        float capT = capCum > 0.5 ? max(0.0, wallCorr * rad - dot(x - pr, nb)) : wallCorr * rad;
+        float push = min(pen, capT + max(0.0, dot(dtool, nb)));
+        if (steelWins > 0.5) push = max(push, pen - 0.5 * rad);
+        x += nb * push; lt += push;
+        float3 rel = (x - p0) - dtool; float3 relT = rel - dot(rel, nb) * nb;
+        float sl = length(relT);
+        float fcorr = 0.0;
+        float3 fdir = float3(0, 0, 0);
+        float muS = ti.capMin.w >= 0.0 ? ti.capMin.w : 0.6;   // this steel's own friction if the tool has one (smooth box steel), else the old 0.6
+        if (sl > 1e-7) { fcorr = min(sl, muS * lt); fdir = relT / sl; x -= fdir * fcorr; }
+        float3 dxx = nb * push - fdir * fcorr;
+        AccTool(tt, -dxx * (grainMass * invDt), x - tp.p1.xyz, 8u);
+      }
+    }
+    tlam[i] = lt;
+  }
+  iterDst[i] = float4(x, nci);
+}
+
+// ---------------------------------------------------------------- velocity: v = dx/dt, friction, restitution, ground, sleep, capture
+[numthreads(256, 1, 1)]
+void Velocity(uint3 id : SV_DispatchThreadID) {
+  uint t = id.x; if (t >= awakeR[0]) return;
+  uint i = sortedR[t];
+  uint st = stateW[i];
+  if (tickMode != 0 && (st & ST_ASLEEP) != 0u) return;      // fell asleep earlier in this step (Predict keeps it where it is)
+  uint mat = (st >> MAT_SHIFT) & 3u;
+  float4 fi = iterFin[i];
+  float3 x = fi.xyz; float nci = fi.w;
+  float3 p0 = posInR[i].xyz + float3(0, predR[i].w, 0);   // a ground-rise lift is not speed
+  float3 vpre = velInR[i].xyz + float3(0, -grav, 0) * dt;
+  {
+    // what the contacts did this substep may not fire a grain faster than corrMaxSpeed (a deep overlap creeps out instead of being shot out)
+    float3 dc = x - predR[i].xyz; float lim = corrMaxSpeed * dt; float dl = length(dc);
+    if (dl > lim) x = predR[i].xyz + dc * (lim / dl);
+  }
+  float3 v = (x - p0) * invDt;
+  if (dot(v, v) > maxSpeed * maxSpeed) { v = normalize(v) * maxSpeed; x = p0 + v * dt; }
+  {
+    // pushing overlapping grains apart moves them but must not fire them: the position stays corrected, but the speed this substep may grow by
+    // at most speedGain over what gravity and the carry gave it (a grain born inside a pile, or squeezed out, creeps out instead of popping off
+    // at 4 to 12 m/s). Slowing down (landing, friction) is never limited.
+    float3 vp = (predR[i].xyz - p0) * invDt;
+    float sv = length(v), lim = length(vp) + speedGain;
+    if (sv > lim) v *= lim / sv;
+  }
+  float3 emaIn = float3(velInR[i].w, posInR[i].w, loc[i].w);
+  float spd0 = length(lerp(emaIn, v, 0.05));
+  float3 emaOut = float3(velInR[i].w, posInR[i].w, 0);
+
+  bool touching = false; bool supN = tlamR[i] > 0.0;
+  float3 nsum = float3(0, 0, 0);
+  {
+    for (uint s = 0; s < K; s++) {
+      uint j = cIdR[i * K + s]; if (j == NONE) continue;
+      uint sj = stateW[j]; if ((sj & ST_ALIVE) == 0u) continue;
+      uint matj = (sj >> MAT_SHIFT) & 3u;
+      float3 xj, p0j, vj, vprej;
+      if (sj & ST_ASLEEP) { xj = predR[j].xyz; p0j = xj; vj = float3(0, 0, 0); vprej = float3(0, 0, 0); }
+      else { xj = iterFin[j].xyz; p0j = posInR[j].xyz; vj = (xj - p0j) * invDt; vprej = velInR[j].xyz + float3(0, -grav, 0) * dt; }
+      float3 d = x - xj; float dist = length(d); if (dist < 1e-6) continue;
+      float3 n = d / dist;
+      if ((sj & ST_SUP) != 0u && n.y > 0.25 && dist < 2.2 * rad) supN = true;
+      float lam = cLamR[i * K + s];
+      float wi = mat1[mat].x;
+      // anchor: the tangential slip left over at the end of the substep
+      float3 rel = (x - p0) - (xj - p0j);
+      float3 relT = rel - dot(rel, n) * n;
+      float3 an = cAnch[i * K + s].xyz + relT;
+      an -= dot(an, n) * n;
+      float al = length(an); float am = anchorMax * rad;
+      if (al > am) an *= am / al;
+      if (lam <= 0.0) an = float3(0, 0, 0);
+      cAnch[i * K + s] = float4(an, 0);
+      if (lam > 0.0) {
+        touching = true;
+        nsum += n;
+        float3 vr = v - vj; float vn = dot(vr, n); float3 vtn = vr - vn * n;
+        float vnc = lam * wi * invDt;
+        float mud = 0.5 * (mat0[mat].y + mat0[matj].y) + 0.5 * (mat1[mat].y + mat1[matj].y);
+        // GREF: sliding friction divided by slipDiv (spin-up), rolling resistance a separate cap by load added to it
+        float vl = length(vtn);
+        if (gref != 0) mud = 0.5 * (mat0[mat].y + mat0[matj].y) / slipDiv + rollK * RollFade(vl) * 0.5 * (mat1[mat].y + mat1[matj].y);
+        float impactN = 0.5 * max(0.0, -dot(vpre - vprej, n));      // the approach speed is the normal impulse the capped push-out did not show: friction counts it too
+        if (vl > 1e-6) { float dvm = min(0.5 * vl, mud * (vnc + impactN)); v -= (vtn / vl) * dvm; }
+        float vnPre = dot(vpre - vprej, n);
+        float rest = 0.5 * (mat0[mat].z + mat0[matj].z);
+        if (vnPre < -restThresh && rest > 0.0) { float tgt = -rest * vnPre; if (vn < tgt) v += n * (0.5 * (tgt - vn)); }
+        // dirt does not bounce: the speed at which the solver pushed two overlapping grains apart is not kept. Whatever separating speed
+        // is left above the restitution target is removed (all of it against a sleeping grain, half each between two awake ones).
+        // (only this grain's own outward speed is taken away; a neighbour moving away must never pull it along: that made one grain the
+        // steel shoved drag its neighbours after it at half its speed, and theirs after them: a chain of launches, the spray)
+        { float tgtN = vnPre < -restThresh ? -rest * vnPre : 0.0; float vn2 = dot(v - vj, n);
+          if (vn2 > tgtN) { float own = max(0.0, dot(v, n)); float rm = min(vn2 - tgtN, own); v -= n * rm; } }
+        // a quick grain wakes sleepers it touches
+        if ((sj & ST_ASLEEP) != 0u && spd0 > sleepWake) { if (tickMode != 0) InterlockedOr(stateW[j], WAKEP); else InterlockedAnd(stateW[j], ~(ST_ASLEEP | REST_MASK)); InterlockedAdd(stats[7], 1u); }
+      }
+    }
+    // the pile's surface normal at this grain, for drawing: away from its touching neighbours, leaning up (the reference lights a pile as one surface from the
+    // neighbours' positions). Packed into the spare float of the ground anchor: 14 bits x, 14 bits z, the sign of y, and a valid bit (never a NaN pattern).
+    float pnPack;
+    {
+      float3 pn = normalize(nsum + float3(0, 0.7, 0) + float3(0, 1e-4, 0));
+      uint px = (uint)round(saturate(pn.x * 0.5 + 0.5) * 16383.0), pz = (uint)round(saturate(pn.z * 0.5 + 0.5) * 16383.0);
+      pnPack = asfloat(px | (pz << 14) | ((pn.y < 0.0 ? 1u : 0u) << 28) | (1u << 29));
+    }
+    // ground
+    float h = Height(x.xz);
+    float3 gn = GNormal(x.xz);
+    float gap = (x.y - h) * gn.y - rad;
+    float lo = extLamR[i];
+    // only a grain the floor actually pushed this substep is "on the floor". (A 2 cm band was used before: a fast grain skimming inside
+    // the band had its fall speed removed every substep, never landed, felt no friction and glided away for ever.)
+    if (lo > 0.0 || gap < 0.0) {
+      float vn = dot(v, gn);
+      float vnPre = dot(vpre, gn);
+      v -= vn * gn;      // on the floor: neither into it nor up off it (the speed the floor pushed it out with is not a bounce; the bounce is added below)
+      float rg = mat0[mat].z;
+      if (vnPre < -restThresh && rg > 0.0) v += gn * (-rg * vnPre * 0.5);
+      float3 vt = v - dot(v, gn) * gn; float vl = length(vt);
+      float mug = mat0[mat].y + mat1[mat].y;
+      // GREF: the same split on the ground
+      if (gref != 0) mug = mat0[mat].y / slipDiv + rollK * RollFade(vl) * mat1[mat].y;
+      if (vl > 1e-6) { float dvm = min(vl, mug * (lo * mat1[mat].x * invDt + max(0.0, -vnPre))); v -= (vt / vl) * dvm; }
+      float3 rel = x - p0; float3 relT = rel - dot(rel, gn) * gn;
+      float3 an = extAnch[i].xyz + relT; an -= dot(an, gn) * gn;
+      float al = length(an); float am = anchorMax * rad; if (al > am) an *= am / al;
+      if (lo <= 0.0) an = float3(0, 0, 0);
+      extAnch[i] = float4(an, pnPack);
+    } else extAnch[i] = float4(0, 0, 0, pnPack);
+    // angular chips do not roll for ever: a grain that is resting on something and already slow is brought to a stop (rolling resistance),
+    // so a heap comes to rest and can sleep instead of creeping
+    // tools: the same rules as the floor and the grains. "Touching a tool" means the tool pushed it this substep (tlam); a grain leaves a wall at the
+    // wall's own speed, not faster; friction counts the wall's push plus the speed the grain came in with.
+    float3 vref = float3(0, 0, 0);
+    if (tlamR[i] > 0.0) {
+      float ltp = tlamR[i];
+      for (uint tc = 0; tc < toolCount; tc++) {
+        ToolPose tp = toolPoses[subIdx * MAXT + tc]; ToolInfo ti = tools[tc];
+        if (ti.misc.y < 0.5) continue;
+        float3 rr = x - tp.p1.xyz; float reach = ti.misc.z + 2.0 * rad;
+        if (dot(rr, rr) > reach * reach) continue;
+        for (uint b = (uint)ti.misc.x; b < (uint)ti.misc.x + (uint)ti.misc.y; b++) {
+          float3 nb;
+          float sd = BoxSD(x, tp.p1.xyz, tp.q1, boxes[b], nb);
+          if (sd - rad > 0.004) continue;
+          float3 l = qrot(qinv(tp.q1), x - tp.p1.xyz);
+          float3 vtc = ((tp.p1.xyz + qrot(tp.q1, l)) - (tp.p0.xyz + qrot(tp.q0, l))) * invDt;
+          float3 vr = v - vtc; float vn = dot(vr, nb);
+          float apprN = max(0.0, -dot(vpre - vtc, nb));
+          if (vn > 0.0) v -= nb * vn;
+          float rest = mat0[mat].z;
+          if (apprN > restThresh && rest > 0.0) v += nb * (rest * apprN);
+          float3 vt = (v - vtc) - dot(v - vtc, nb) * nb; float vl = length(vt);
+          float muSoil = gref != 0 ? mat0[mat].y / slipDiv + rollK * RollFade(vl) * mat1[mat].y : mat0[mat].y + mat1[mat].y;
+          float muT = ti.capMin.w >= 0.0 ? ti.capMin.w : muSoil;   // the steel's friction if set, else the soil's
+          if (vl > 1e-6) { float dvm = min(vl, muT * (ltp * mat1[mat].x * invDt + apprN)); v -= (vt / vl) * dvm; }
+          vref = vtc; touching = true;
+        }
+      }
+    }
+    if (lo > 0.0) touching = true;
+    if (touching) { float3 vrel = v - vref; float sp = length(vrel); if (sp < restStop) v = vref + vrel * saturate(1.0 - restDamp * dt * (1.0 - sp / restStop)); }
+    // a grain of a cohesionless soil that touches something loses its speed to what it lands on at mat1.z per second (it stops where it lands; the splash flattened the pile)
+    if (touching && mat1[mat].z > 0.0) { float3 vrel2 = v - vref; v = vref + vrel2 * saturate(1.0 - mat1[mat].z * dt); }
+    // pressed under the surface (squeezed by steel, or the ground rose too fast): counted, then put back on top at rest
+    if (x.y < h - 0.5 * rad) { stats[8] = asuint(x.y); stats[9] = asuint(h); stats[10] = asuint(x.x); stats[11] = asuint(x.z); stats[12] = asuint(p0.y); stats[13] = st; stats[14] = asuint(length(velInR[i].xyz)); stats[15] = asuint(nci); InterlockedAdd(stats[0], 1u); x.y = h + rad; v = float3(0, 0, 0); }   // below the ground: a counter that must stay at zero (no teleport)
+    // sleep / capture
+    float3 ema = float3(velInR[i].w, posInR[i].w, loc[i].w);
+    float3 vHold = float3(0, 0, 0);      // a load held by a container is "still" when it moves with the container
+    for (uint th = 0; th < toolCount; th++) {
+      ToolPose tph = toolPoses[subIdx * MAXT + th]; ToolInfo tih = tools[th];
+      if (tih.misc.y < 0.5 || (((uint)(tih.misc.w + 0.5)) & 5u) != 5u || (NeedSup(tih) && (st & ST_SUP) == 0u)) continue;
+      float3 lh = qrot(qinv(tph.q1), x - tph.p1.xyz);
+      if (all(lh >= tih.capMin.xyz) && all(lh <= tih.capMax.xyz) && LidOK(tih, lh, 0.0)) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; break; }
+    }
+    ema = lerp(ema, v - vHold, 0.05); emaOut = ema;
+    loc[i] = float4(loc[i].xyz, ema.z);
+    float spd = max(length(ema), 0.0);
+    uint rc = st >> REST_SHIFT;
+    bool grounded = lo > 0.0;
+    bool still = spd < sleepMove && (nci >= (float)sleepContacts || grounded);
+    rc = still ? min(rc + 1u, 65535u) : 0u;
+    if (!still) { if (spd >= sleepMove) InterlockedAdd(stats[5], 1u); else InterlockedAdd(stats[6], 1u); }
+    st = (st & ~REST_MASK) | (rc << REST_SHIFT);
+    for (uint tt = 0; tt < toolCount; tt++) {
+      ToolPose tp = toolPoses[subIdx * MAXT + tt]; ToolInfo ti = tools[tt];
+      if (ti.misc.y < 0.5) continue;
+      float3 l = qrot(qinv(tp.q1), x - tp.p1.xyz);
+      // buried in the steel (a tunnelling check for the tests)
+      if (dot(l, l) < (ti.misc.z + 0.5) * (ti.misc.z + 0.5))
+        for (uint b = (uint)ti.misc.x; b < (uint)ti.misc.x + (uint)ti.misc.y; b++) { float3 nn; float sdb = BoxSD(x, tp.p1.xyz, tp.q1, boxes[b], nn); if (sdb < -0.04) InterlockedAdd(stats[1], 1u); if (sdb - rad < 0.02 * rad + 0.004) supN = true; }   // (exc5: within a skin of the steel = supported, whether or not the steel pushed it this very substep)
+      // the load: grains inside the cavity box (grown upward by the heap allowance)
+      if (lastSub != 0u && l.x >= ti.capMin.x && l.y >= ti.capMin.y - ti.capMax.w && l.z >= ti.capMin.z && l.x <= ti.capMax.x && l.y <= ti.capMax.y && l.z <= ti.capMax.z && LidOK(ti, l, 0.0)) InterlockedAdd(toolAcc[tt * 32 + 7], 1);
+    }
+    st = supN ? (st | ST_SUP) : (st & ~ST_SUP);
+    if (rc >= sleepSteps) { st |= ST_ASLEEP; v = float3(0, 0, 0); }
+    stateW[i] = st;
+  }
+  // dirt pushed by steel moves with the steel: a grain touching a tool box leaves it no faster than toolRelMax relative to the steel at
+  // that point (position corrections at the steel, such as putting a grain back on its side of a plate, are not a throw)
+  for (uint tv = 0; tv < toolCount; tv++) {
+    ToolPose tpv = toolPoses[subIdx * MAXT + tv]; ToolInfo tiv = tools[tv];
+    if (tiv.misc.y < 0.5) continue;
+    float3 rv = x - tpv.p1.xyz; float reachv = tiv.misc.z + 2.0 * rad;
+    if (dot(rv, rv) > reachv * reachv) continue;
+    bool touch = false;
+    for (uint bv = (uint)tiv.misc.x; bv < (uint)tiv.misc.x + (uint)tiv.misc.y; bv++) { float3 nnv; if (BoxSD(x, tpv.p1.xyz, tpv.q1, boxes[bv], nnv) < rad * 1.3) { touch = true; break; } }
+    if (!touch) continue;
+    float3 lv = qrot(qinv(tpv.q1), x - tpv.p1.xyz);
+    float3 vtv = ((tpv.p1.xyz + qrot(tpv.q1, lv)) - (tpv.p0.xyz + qrot(tpv.q0, lv))) * invDt;
+    float3 relv = v - vtv; float rl = length(relv);
+    if (rl > toolRelMax) v = vtv + relv * (toolRelMax / rl);
+    break;
+  }
+  if (dot(v, v) > maxSpeed * maxSpeed) v = normalize(v) * maxSpeed;      // nothing the contact rules added may leave a grain faster than the limit
+  // launch recorder (diagnostic): the first grain this step that goes from under 1.5 m/s to over 4 m/s in one substep writes its state into
+  // stats[24..47] (stats[23] is the claim flag, cleared by the CPU after reading)
+  {
+    float vin = length(velInR[i].xyz), vout = length(v);   // (after every velocity rule: what really leaves)
+    if (vout > 4.0 && vin < 1.5) {
+      uint was; InterlockedCompareExchange(stats[23], 0u, 1u, was);
+      if (was == 0u) {
+        float3 pc = predR[i].xyz;
+        stats[24] = asuint(x.x); stats[25] = asuint(x.y); stats[26] = asuint(x.z);
+        stats[27] = asuint(p0.x); stats[28] = asuint(p0.y); stats[29] = asuint(p0.z);
+        stats[30] = asuint(pc.x); stats[31] = asuint(pc.y); stats[32] = asuint(pc.z);
+        stats[33] = asuint(v.x); stats[34] = asuint(v.y); stats[35] = asuint(v.z);
+        stats[36] = asuint(vin); stats[37] = asuint(nci); stats[38] = asuint(tlamR[i]); stats[39] = asuint(extLamR[i]);
+        stats[40] = asuint(Height(x.xz)); stats[41] = st; stats[42] = subIdx; stats[43] = asuint(predR[i].w);
+      }
+    }
+  }
+  posOut[i] = float4(x, emaOut.y);
+  velOut[i] = float4(v, emaOut.x);
+}
+
+// ---------------------------------------------------------------- new and removed grains
+[numthreads(64, 1, 1)]
+void SpawnK(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= spawnN) return;
+  uint slot = spawnSlot[id.x];
+  float4 a = spawnData[id.x * 2], b = spawnData[id.x * 2 + 1];
+  posOut[slot] = float4(a.xyz, 0); posOut2[slot] = float4(a.xyz, 0);
+  velOut[slot] = float4(b.xyz, 0); velOut2[slot] = float4(b.xyz, 0);
+  loc[slot] = float4(0, 0, 0, 0);
+  stateW[slot] = ST_ALIVE | (((uint)a.w & 3u) << MAT_SHIFT) | ((((uint)a.w & 4u) != 0u) ? (ST_ASLEEP | ST_SUP | (1u << REST_SHIFT)) : 0u);   // (bank2) bit 4 = a restored load: born asleep, held, supported
+}
+[numthreads(64, 1, 1)]
+void KillK(uint3 id : SV_DispatchThreadID) {
+  if (id.x >= killN) return;
+  stateW[asuint(killData[id.x].w)] = 0u;
+}
+
+// grains that have lain still on the ground long enough and are clear of the tools: candidates to turn back into ground
+[numthreads(256, 1, 1)]
+void SettleScan(uint3 id : SV_DispatchThreadID) {
+  uint i = id.x; if (i >= count) return;
+  uint st = stateR[i];
+  if ((st & ST_ALIVE) == 0u) return;
+  float3 p = posInR[i].xyz;
+  // dirt pressed into the ground (its centre under the surface, e.g. squeezed down by the bucket) simply is ground: it settles at once,
+  // awake or not, tool nearby or not, instead of being pushed back up and fired out
+  bool buried = p.y < Height(p.xz) - 0.5 * rad;
+  if (buried) for (uint tb = 0; tb < toolCount; tb++) {     // under the bucket: it is put back on top (Velocity) and dug again, not turned into ground under the steel
+    ToolPose tpb = toolPoses[tb]; ToolInfo tib = tools[tb];
+    if (tib.misc.y < 0.5) continue;
+    float3 db = p - tpb.p1.xyz; float rb = tib.misc.z + 0.8;
+    if (dot(db, db) < rb * rb) return;
+  }
+  if (!buried) {
+    // GREF: a grain that has been still for settleSteps (4 ticks) hands over whether or not it has formally gone to sleep (the reference's rest is a per-frame flag)
+    if ((st & ST_ASLEEP) == 0u && gref == 0) return;
+    if ((st >> REST_SHIFT) < settleSteps) return;
+    // GREF: any resting grain within settleReach radii of the ground may hand over (lowest first on the CPU), not only the bottom layer
+    if (p.y - rad - Height(p.xz) > (gref != 0 ? settleReach : 0.6) * rad) return;
+  }
+  if (!buried) for (uint t = 0; t < toolCount; t++) {
+    ToolPose tp = toolPoses[t]; ToolInfo ti = tools[t];
+    if (ti.misc.y < 0.5) continue;
+    float3 d = p - tp.p1.xyz; float rr = ti.misc.z + 0.5;
+    if (dot(d, d) < rr * rr) return;
+  }
+  uint k; InterlockedAdd(settleCnt[0], 1u, k);
+  if (k < settleCap) settleList[k] = float4(p, asfloat(buried ? (i | (1u << 30)) : i));   // bit 30: taken because it was pressed under the surface
+}

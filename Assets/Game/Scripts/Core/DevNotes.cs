@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 71  ·  Nov 26, 2026", title = "Grain dirt (test): Nakusp Logging's dirt for the excavators",
+                body =
+                "• New, to try out: grain dirt. Turn it on in Settings, Game (\"Grain dirt for the excavators\"). Every lump of dirt an excavator digs is then its own grain, about the size of a fist, and the graphics card works them all out together the way Nakusp Logging's dirt does: they pile, slide, roll down the heap and hold their slope, and they push on each other and on the steel." + "\n" +
+                "• The bucket is real steel to them, built from the plates it's drawn with: the floor, the curve round the heel, the back, the side plates, the cutting edge and the teeth. What the teeth cut turns into grains right where it was. Curl the bucket in to keep them, and lift: lifted with the mouth still facing down, the load drops out. Tip it out and it pours, down to the last few." + "\n" +
+                "• Poured on the ground the heap settles and turns back into ground (with its gold), holding the shape it fell in. Poured over a truck's bed or the wash plant's hopper it goes in as their load, gold and all." + "\n" +
+                "• The other machines' steel pushes the grains too: a dozer's blade, a loader's bucket and an excavator's arm and stick shove fresh grains along instead of passing through them (they still cut and push the ground the usual way). Saving turns the grains lying about back into ground first, and a bucket keeps its load in the save." + "\n" +
+                "• Single player only for now (in a game with friends the excavators dig the usual way). Off, everything is as it was.",
+            },
             new Post { date = "Update 70  ·  Nov 25, 2026", title = "Dug dirt rides into the bucket instead of jumping in",
                 body =
                 "• Fixed: dirt the bucket digs doesn't jump into it any more. The teeth used to cut the dirt into clods that started out already inside the mouth, so they were in the bucket the very next moment. Now the cut dirt starts at the cutting edge, about as still as the ground held it, and the bucket slides on in under it: the clods ride up over the lip plate (they can't drop through it or roll off past the side plates) and are only in the bucket once they're really inside, the way a rock goes in." + "\n" +
@@ -534,6 +542,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Grain dirt (Settings, Game): dig with an excavator and the dirt is grains that pile and slide; curl the bucket in, lift, and it keeps its load",
+            "Grain dirt: swing round and tip the bucket out: it pours out and the heap turns back into ground where it lands",
+            "Grain dirt: dump a bucket of grains into a truck's bed, then into the wash plant's hopper: it goes in as their load",
+            "Grain dirt: turn it off again in Settings and the excavators dig the usual way",
+            "Grain dirt: drive a dozer into a heap the excavator just dumped: the blade shoves the grains along, they don't pass through it",
+            "Grain dirt: save with a full bucket, load the save: the bucket still has its load",
             "Dig with an excavator and watch the bucket's mouth: the dirt it cuts rides in over the lip as the bucket comes on under it, it doesn't pop up inside the bucket",
             "Dig a full bucket and lift out without curling: some of what was still on the lip falls off; curl first and it goes in",
             "Excavator thumb (20 t to 90 t): Q and E fold it up and bring it down; curl the bucket onto it and they meet without passing through",

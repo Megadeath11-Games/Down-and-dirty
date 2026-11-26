@@ -9,7 +9,7 @@ namespace FPSBase.Mining
     /// Gold wash plant: dump pay dirt in the hopper, it feeds through the sluice, gold collects in the sluice box,
     /// waste goes out to the tailings pile. Press E for the panel: clean up the gold, refuel the generator, buy upgrades.
     /// </summary>
-    public class WashPlant : Interactable, IMaterialReceiver
+    public class WashPlant : Interactable, IMaterialReceiver, IGrainCatch
     {
         [System.Serializable]
         public class UpgradeTrack
@@ -116,6 +116,7 @@ namespace FPSBase.Mining
 
         public float FreeSpace => Mathf.Max(0f, hopperSize.Value - hopper.volume);
 
+        public BoxCollider GrainCatchVolume => hopperVolume;
         public bool AcceptsAt(Vector3 worldPoint)
         {
             if (hopperVolume == null) return false;

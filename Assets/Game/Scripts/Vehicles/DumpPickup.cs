@@ -10,7 +10,7 @@ namespace FPSBase.Vehicles
     /// raise the box to tip the load into the hopper.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class DumpPickup : VehicleBase, IMaterialReceiver
+    public class DumpPickup : VehicleBase, IMaterialReceiver, IGrainCatch
     {
         [Header("Wheels (FL, FR, RL, RR)")]
         public WheelCollider[] wheels = new WheelCollider[4];
@@ -73,6 +73,7 @@ namespace FPSBase.Vehicles
 
         public float FreeSpace => Mathf.Max(0f, capacity - load.volume);
 
+        public BoxCollider GrainCatchVolume => bedVolume;
         public bool AcceptsAt(Vector3 worldPoint)
         {
             if (tilt > 8f || bedVolume == null || GooseneckFitted) return false;

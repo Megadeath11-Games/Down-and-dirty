@@ -1,0 +1,277 @@
+using FPSBase.Grains;
+using FPSBase.Mining;
+using UnityEngine;
+
+namespace FPSBase.Vehicles
+{
+    /// <summary>
+    /// The excavator on grain dirt (`-graindirt`: Nakusp Logging's grains, see Grains/GrainSim.cs). The bucket's steel is a
+    /// set of boxes the grains collide with; everything the bucket cuts becomes grains of the same volume and gold in the
+    /// slab it came from (Nakusp's "reference dig": whatever part of the bucket cut it, whichever way it moved); the bucket
+    /// carries the grains that rest in it, and they pour out when it's tipped. The load number follows the grains in it.
+    /// Off (the default), nothing here runs and the bucket works with clods as before.
+    /// </summary>
+    public partial class MiniExcavator
+    {
+        GrainTool gTool; bool gMode; float gGrade; Quaternion gFrame = Quaternion.identity; Vector3 gScale = Vector3.one;
+        /// <summary>The bucket is on grain dirt now.</summary>
+        public bool GrainMode => gMode;
+        public GrainTool GrainToolNow => gTool;
+        /// <summary>(tests) dirt the bucket has turned into grains, m3.</summary>
+        public float GrainCut { get; private set; }
+        /// <summary>(tests) false: the linkage ears inside the bucket count as steel for the grains too.</summary>
+        public static bool GrainEarsOff = true;
+        /// <summary>(tests) bucket sample points left out as the ears.</summary>
+        public int GrainEarPoints { get; private set; }
+        bool GrainsWanted => GrainDig.Wanted && bucketPivot != null && shellLocal != null && bucketTip != null;
+
+        /// <summary>Every physics step, before the grains step: the bucket's steel where it is now.</summary>
+        void GrainFixed(float dt)
+        {
+            bool want = GrainsWanted && (Occupied || testInputs.HasValue || gMode);
+            if (want && !gMode) GrainsOn();
+            else if (!want && gMode) GrainsOff();
+            if (!gMode) return;
+            var sim = GrainSim.I;
+            if (sim == null) { GrainsOff(); return; }
+            GrainPose(out var p, out var q);
+            // only the machine being worked moves the grain window (two pulling it about would throw each other's dirt away)
+            if ((Occupied || testInputs.HasValue) && !sim.Covers(p, 10f)) { GrainGround.Site = DigSite.At(p); sim.Center(p); }
+            if (!sim.Covers(p, 0f)) { GrainsOff(); return; }
+            gTool.Set(p, q);
+            if (gTool.BankedTotal > 0) sim.QueueRestore(gTool, gTool.Banked);
+            // held in an upright bucket; tipped (the mouth turned down) or opened past the dump angle, it's free to pour out.
+            // Bucket steel is smooth: dirt slides off it
+            Vector3 mouthW = bucketPivot.rotation * (gFrame * Vector3.down);
+            gTool.carry = Vector3.Dot(mouthW, Vector3.up) > 0.3f && bucket <= dumpAngle;
+            gTool.friction = 0.3f; gTool.shed = true; gTool.hold = true;
+            // the load: the grains resting in the bucket (and their weight on the machine)
+            float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
+            bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
+            bucketLoad.goldGrams = bucketLoad.volume * gGrade;
+            if (!rb.isKinematic) rb.AddForceAtPosition(Vector3.down * (vol * 1600f * Physics.gravity.magnitude), p, ForceMode.Force);
+        }
+
+        /// <summary>The tool's frame: on the bucket, its -y out of the mouth and +z along the teeth (the way Nakusp's grains expect a container).</summary>
+        void GrainPose(out Vector3 pos, out Quaternion rot) { pos = bucketPivot.position; rot = bucketPivot.rotation * gFrame; }
+
+        void GrainsOn()
+        {
+            var site = DigSite.At(bucketTip.position);
+            if (site == null) return;
+            GrainGround.Site = site;
+            var sim = GrainSim.Ensure(); if (sim == null) return;
+            GrainBoxes();
+            GrainPose(out var p, out var q);
+            if (!sim.WindowValid || !sim.Covers(p, 10f)) sim.Center(p);
+            if (!sim.Covers(p, 0f)) return;
+            gTool = sim.AddTool(); if (gTool == null) return;
+            gTool.owner = this; gTool.hasOwner = true;
+            GrainBoxes(); gTool.Set(p, q);
+            gMode = true;
+            // the clumps in the bucket are grains now: a load it already holds is poured into it as grains
+            if (rockBox != null) rockBox.enabled = false;
+            if (bucketLoadVisual != null) bucketLoadVisual.gameObject.SetActive(false);
+            if (bucketLoad.volume > 0.002f)
+            {
+                gGrade = bucketLoad.Grade;
+                Vector3 at = p + q * (0.5f * (gTool.capMin + gTool.capMax));
+                sim.Emit(at, 0.3f * BucketHalfWidth(), at.y + 0.2f * BucketHalfWidth(), bucketLoad);
+                bucketLoad = new MaterialLoad();
+            }
+        }
+
+        void GrainsOff()
+        {
+            var sim = GrainSim.I;
+            if (gTool != null && sim != null) sim.RemoveTool(gTool);
+            // grains the window took out of the bucket as it left: back to a load number
+            if (gTool != null && gTool.BankedTotal > 0)
+            {
+                bucketLoad = new MaterialLoad(gTool.BankedTotal * GrainSim.Vg, gTool.BankedGold);
+                System.Array.Clear(gTool.Banked, 0, 4); gTool.BankedGold = 0f;
+            }
+            else bucketLoad = new MaterialLoad();
+            gTool = null; gMode = false;
+            if (rockBox != null) rockBox.enabled = true;
+        }
+
+        /// <summary>The bucket's steel (the points it digs with) as boxes in the tool's frame, and the cavity it carries dirt in.</summary>
+        void GrainBoxes()
+        {
+            // which way the mouth faces and the teeth point, in the bucket's frame
+            var cc = rockBox;
+            Vector3 mouthW = cc != null && bucketLoadVisual != null ? (bucketLoadVisual.parent.rotation * cc.mouth).normalized : bucketPivot.up;
+            Vector3 mouthL = (Quaternion.Inverse(bucketPivot.rotation) * mouthW).normalized;
+            gScale = bucketPivot.lossyScale;
+            Vector3 tipL = Vector3.Scale(gScale, bucketPivot.InverseTransformPoint(bucketTip.position)), midL = Vector3.Scale(gScale, shellMid);
+            Vector3 teeth = Vector3.ProjectOnPlane(tipL - midL, mouthL);
+            if (teeth.sqrMagnitude < 1e-6f) teeth = Vector3.ProjectOnPlane(Vector3.forward, mouthL);
+            gFrame = Quaternion.LookRotation(teeth.normalized, -mouthL);
+            var inv = Quaternion.Inverse(gFrame);
+            if (GrainPlates && GrainShapeBoxes(inv, out var plates, out var pMin, out var pMax))
+            {
+                GrainBoxCount = plates.Count;
+                if (GrainPlateCheck != null)
+                {
+                    // (tests) the plates against the bucket's meshes: mesh points no plate is near, plates no mesh is near
+                    var mp = new System.Collections.Generic.List<Vector3>(); var tl = bucketPivot.worldToLocalMatrix;
+                    SampleMeshes(bucketPivot, t => t.name.Contains("Load") || t.name.Contains("dirt"), 0.05f, 20000, (w, t) => mp.Add(inv * Vector3.Scale(gScale, tl.MultiplyPoint3x4(w))));
+                    float SD(GrainTool.Box bx, Vector3 pt) { Vector3 l = Quaternion.Inverse(bx.q) * (pt - bx.c); Vector3 d = new Vector3(Mathf.Abs(l.x), Mathf.Abs(l.y), Mathf.Abs(l.z)) - bx.h; return Vector3.Max(d, Vector3.zero).magnitude + Mathf.Min(Mathf.Max(d.x, Mathf.Max(d.y, d.z)), 0f); }
+                    var sb = new System.Text.StringBuilder(); int miss = 0; var missB = new Bounds(); bool mb = false;
+                    foreach (var pt in mp) { float m = 9f; foreach (var bx in plates) m = Mathf.Min(m, SD(bx, pt)); if (m > 0.08f) { miss++; if (!mb) { missB = new Bounds(pt, Vector3.zero); mb = true; } else missB.Encapsulate(pt); } }
+                    sb.Append($"{mp.Count} mesh points, {miss} more than 8 cm off any plate (in {missB.min:0.00} .. {missB.max:0.00}); plates far from the mesh:");
+                    for (int i = 0; i < plates.Count; i++) { float m = 9f; foreach (var pt in mp) m = Mathf.Min(m, SD(plates[i], pt)); if (m > 0.05f) sb.Append($" #{i} at {plates[i].c:0.00} ({m:0.00} m)"); }
+                    GrainPlateCheck(sb.ToString());
+                }
+                if (gTool == null) return;
+                gTool.SetBoxes(plates);
+                // the carry reaches out over the heap above the rim (the old boxes' cavity did, down to the teeth), the count a bit beyond
+                float h = pMax.y - pMin.y;
+                gTool.capMin = pMin - new Vector3(0f, GrainCarryBeyond * h, 0f); gTool.capMax = pMax;
+                gTool.heapAbove = 0.3f * h;
+                gTool.carry = true;
+                return;
+            }
+            // the bucket's own plates, teeth and pin, not the linkage ears: on these models they hang down inside the bucket from its
+            // top plate to the pin (a real bucket has them on its back), and the grains caught on them like shelves and never poured out
+            Transform ear = null;
+            foreach (var t in bucketPivot.GetComponentsInChildren<Transform>(true)) if (t.name == "BucketEar") { ear = t; break; }
+            var toLocal = bucketPivot.worldToLocalMatrix;
+            var list = new System.Collections.Generic.List<Vector3>(); int earPts = 0;
+            float step = Mathf.Clamp(0.045f * Mathf.Max(1f, sizeScale), 0.04f, 0.09f);
+            bool Skip(Transform t) => (bucketLoadVisual != null && t.IsChildOf(bucketLoadVisual)) || t.name.Contains("Load") || t.name.Contains("dirt");
+            SampleMeshes(bucketPivot, Skip, step, 20000, (w, t) =>
+            {
+                Vector3 l = inv * Vector3.Scale(gScale, toLocal.MultiplyPoint3x4(w));
+                if (ear != null && !(t.parent == bucketPivot && t.name == "Mesh") && GrainEarsOff)
+                {
+                    // the ears: near the line from the pin to the ear marker, and near the middle of the bucket's width
+                    Vector3 a = bucketPivot.position, d = ear.position - a; float L = d.magnitude;
+                    float u = Mathf.Clamp01(Vector3.Dot(w - a, d) / Mathf.Max(1e-6f, d.sqrMagnitude));
+                    Vector3 off = w - (a + d * u);
+                    float across = Mathf.Abs(Vector3.Dot(off, bucketPivot.right));
+                    if (across < 0.55f * L && (off - bucketPivot.right * Vector3.Dot(off, bucketPivot.right)).magnitude < 0.6f * L) { earPts++; return; }
+                }
+                list.Add(l);
+            });
+            if (list.Count < 20) for (int i = 0; i < shellLocal.Length; i++) list.Add(inv * Vector3.Scale(gScale, shellLocal[i]));
+            var pts = list.ToArray();
+            var b = new Bounds(pts[0], Vector3.zero); foreach (var pt in pts) b.Encapsulate(pt);
+            float cell = Mathf.Max(0.04f, Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) / 14f);
+            var boxes = GrainDig.BoxesFromPoints(pts, cell, 0.01f, 40);
+            GrainEarPoints = earPts;
+            if (gTool == null) return;
+            gTool.SetBoxes(boxes);
+            // the cavity: inside the plates, from the back (+y) out to the mouth (-y); the heap above the rim counts too
+            gTool.capMin = new Vector3(b.min.x + cell, b.min.y, b.min.z + cell);
+            gTool.capMax = new Vector3(b.max.x - cell, b.max.y - cell, b.max.z - cell);
+            gTool.heapAbove = 0.45f * b.size.y;
+            gTool.carry = true;
+        }
+
+        /// <summary>In grain mode, what the bucket cut: it all becomes grains where it was (a full bucket's extra heaps up in front of it by itself).</summary>
+        void GrainCarve(DigSite site, MaterialLoad scooped, MaterialLoad pushed, Vector3 sAt, Vector3 pAt)
+        {
+            var sim = GrainSim.I; if (sim == null) return;
+            float hw = BucketHalfWidth();
+            if (!scooped.IsEmpty)
+            {
+                gGrade = Mathf.Lerp(gGrade, scooped.Grade, Mathf.Clamp01(scooped.volume / Mathf.Max(0.01f, bucketCapacity)));
+                sim.Emit(sAt, Mathf.Max(site.Cell, hw * 0.8f), sAt.y + Mathf.Max(0.1f, hw * 0.3f), scooped);
+                GrainCut += scooped.volume;
+            }
+            if (!pushed.IsEmpty) { sim.Emit(pAt, Mathf.Max(site.Cell, hw * 0.6f), pAt.y + Mathf.Max(0.1f, hw * 0.3f), pushed); GrainCut += pushed.volume; }
+        }
+
+        /// <summary>(tests) the bucket's steel built from its plates (off: from boxes gathered off its meshes).</summary>
+        public static bool GrainPlates = true;
+        /// <summary>(tests) set to hear how the plates match the bucket's meshes.</summary>
+        public static System.Action<string> GrainPlateCheck;
+        /// <summary>(tests) how far past the rim the carry reaches, a share of the bucket's depth.</summary>
+        public static float GrainCarryBeyond = 0.45f;
+        public int GrainBoxCount { get; private set; }
+
+        /// <summary>
+        /// The bucket's steel as the plates it's built of (Editor/FleetBuilder.cs draws the same shape): the shell's inner face
+        /// in thin plates along its curve, the side plates, the cutting edge and teeth, the cross bar on its back. Not the pin
+        /// or the linkage ears, which on these models hang down inside the mouth and held a shelf of dirt in a tipped bucket.
+        /// Smooth plates, not boxes on a grid: steps in the steel caught grains. False if this bucket isn't built that way.
+        /// </summary>
+        bool GrainShapeBoxes(Quaternion inv, out System.Collections.Generic.List<GrainTool.Box> boxes, out Vector3 capMin, out Vector3 capMax)
+        {
+            boxes = null; capMin = capMax = Vector3.zero;
+            Transform shape = null, tip = null; BoxCollider tool = null;
+            foreach (Transform c in bucketPivot) if (c.name == "Bucket") { shape = c; break; }
+            if (shape == null) return false;
+            foreach (Transform c in shape) { if (c.name == "BucketTip") tip = c; else if (c.name == "Tool Bucket") tool = c.GetComponent<BoxCollider>(); }
+            if (tip == null || tool == null) return false;
+            float bR = -tip.localPosition.z / 1.12f, bW = tool.size.x / 0.95f;
+            if (bR <= 0.05f || bW <= 0.1f) return false;
+            float st = Mathf.Max(0.028f, bR * 0.082f), T = Mathf.Max(0.12f, bR * 0.16f), W = Mathf.Max(0.1f, st * 1.15f);   // thicker than the steel, outwards: thin plates let grains through
+            Vector2 V(float x, float y) => new Vector2(x * bR, y * bR);
+            void Quad(System.Collections.Generic.List<Vector2> l, Vector2 ctrl, Vector2 end, int steps)
+            { Vector2 a = l[l.Count - 1]; for (int i = 1; i <= steps; i++) { float u = i / (float)steps; l.Add((1 - u) * (1 - u) * a + 2 * (1 - u) * u * ctrl + u * u * end); } }
+            // the shell's inner face, from the lip along the floor, round the heel and up the back to the top plate
+            var inner = new System.Collections.Generic.List<Vector2> { V(-0.48f, -1.02f), V(0.38f, -1.05f) };
+            Quad(inner, V(1.04f, -0.96f), V(1.10f, -0.44f), 4);
+            Quad(inner, V(1.06f, 0.16f), V(0.42f, 0.28f), 4);
+            inner.Add(V(0.10f, 0.34f));
+            Vector2 mid = V(0.40f, -0.40f);
+            var list = new System.Collections.Generic.List<GrainTool.Box>();
+            var sScale = Vector3.Scale(gScale, shape.localScale);
+            float lin = (Mathf.Abs(sScale.x) + Mathf.Abs(sScale.y) + Mathf.Abs(sScale.z)) / 3f;
+            // a box in the shape's frame (x across the bucket, y up, z = FleetBuilder's x) into the tool's
+            Vector3 ToTool(Vector3 c) => inv * Vector3.Scale(gScale, shape.localPosition + shape.localRotation * c);
+            void Add(Vector3 c, Vector3 size, Quaternion q)
+            {
+                list.Add(new GrainTool.Box { c = ToTool(c), h = size * 0.5f * lin + Vector3.one * 0.02f, q = inv * shape.localRotation * q });
+            }
+            Vector3 S(Vector2 p) => new Vector3(0f, p.y, p.x);
+            for (int i = 0; i + 1 < inner.Count; i++)
+            {
+                Vector2 a = inner[i], b = inner[i + 1], d = b - a; float len = d.magnitude; if (len < 1e-4f) continue;
+                Vector2 n = new Vector2(-d.y, d.x) / len; if (Vector2.Dot(n, (a + b) * 0.5f - mid) < 0f) n = -n;   // out of the cavity
+                Vector2 c = (a + b) * 0.5f + n * (T * 0.5f);
+                Add(S(c), new Vector3(bW, T, len + T * 0.6f), Quaternion.LookRotation(S(d).normalized, S(n)));
+            }
+            // the side plates, in slices: each from the front edge of the plate to the back of the shell at that height
+            var cheek = new System.Collections.Generic.List<Vector2> { V(-0.16f, 0.12f), V(0.10f, 0.42f), V(0.46f, 0.36f) };
+            Quad(cheek, V(1.18f, 0.24f), V(1.22f, -0.44f), 8);
+            Quad(cheek, V(1.16f, -1.04f), V(0.42f, -1.14f), 8);
+            cheek.Add(V(-0.48f, -1.10f)); cheek.Add(V(-0.08f, -0.46f));
+            const int bands = 7; float y0 = -1.14f * bR, y1 = 0.42f * bR, bh = (y1 - y0) / bands;
+            for (int k = 0; k < bands; k++)
+            {
+                float lo = y0 + k * bh, hi = lo + bh, xmin = 9f, xmax = -9f;
+                for (int i = 0; i < cheek.Count; i++)
+                {
+                    Vector2 a = cheek[i], b = cheek[(i + 1) % cheek.Count];
+                    for (int j = 0; j <= 8; j++)
+                    {
+                        Vector2 q = Vector2.Lerp(a, b, j / 8f);
+                        if (q.y < lo - 1e-4f || q.y > hi + 1e-4f) continue;
+                        xmin = Mathf.Min(xmin, q.x); xmax = Mathf.Max(xmax, q.x);
+                    }
+                }
+                if (xmax <= xmin) continue;
+                foreach (float zs in new[] { -1f, 1f })
+                    Add(new Vector3(zs * (bW * 0.5f - st * 1.15f + W * 0.5f), (lo + hi) * 0.5f, (xmin + xmax) * 0.5f), new Vector3(W, bh + 0.02f, xmax - xmin), Quaternion.identity);
+            }
+            // the cutting edge and the teeth on it, and the cross bar along the back of the top
+            Add(new Vector3(0f, -1.06f * bR, -0.42f * bR), new Vector3(bW * 1.04f, st * 1.9f, 0.38f * bR), Quaternion.identity);
+            Add(new Vector3(0f, -1.06f * bR, -0.70f * bR), new Vector3(bW * 0.9f, st * 2.25f, 0.30f * bR), Quaternion.identity);
+            Add(new Vector3(0f, 0.34f * bR, 0.24f * bR), new Vector3(bW * 1.02f, 0.2f * bR, 0.46f * bR), Quaternion.identity);
+            boxes = list;
+            // the cavity: within the inner face and the side plates, from the back (+y in the tool's frame) out to the mouth
+            var bb = new Bounds(ToTool(S(inner[0])), Vector3.zero);
+            for (int i = 0; i < inner.Count; i++)
+                foreach (float zs in new[] { -1f, 1f })
+                    bb.Encapsulate(ToTool(new Vector3(zs * (bW * 0.5f - st * 1.15f), inner[i].y, inner[i].x)));
+            capMin = bb.min; capMax = bb.max;
+            return true;
+        }
+
+        void OnDestroy() { if (gMode) GrainsOff(); }
+    }
+}

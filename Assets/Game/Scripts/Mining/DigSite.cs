@@ -827,6 +827,7 @@ namespace FPSBase.Mining
             if (x < dx0) dx0 = x; if (x > dx1) dx1 = x;
             if (z < dz0) dz0 = z; if (z > dz1) dz1 = z;
             MarkChunks(x, z);
+            FPSBase.Grains.GrainGround.CellChanged(this, origin.x + x * cell, origin.z + z * cell); // (grain dirt: the grains re-read the ground here)
         }
 
         void MarkChunks(int x, int z)

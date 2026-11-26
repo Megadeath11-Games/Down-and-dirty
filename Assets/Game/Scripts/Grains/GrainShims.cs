@@ -1,0 +1,119 @@
+using System;
+using System.Diagnostics;
+using FPSBase.Mining;
+using UnityEngine;
+
+namespace FPSBase.Grains
+{
+    // The grain dirt (GrainSim.cs and Resources/Shaders/GrainSolver.compute) is Nakusp Logging's (github.com/dosocob/nakusp-logging,
+    // docs/DIRT_NOTES.md), used with the owner's permission. It was written against Nakusp's own World / Soil / Boot / PerfStats;
+    // these are those calls, answered by this game's DigSite.
+
+    /// <summary>Launch switches for the grain dirt (Nakusp's Boot.Flag / Boot.Arg).</summary>
+    public static class GrainArgs
+    {
+        static string[] args;
+        static string[] Args => args ??= Environment.GetCommandLineArgs();
+        public static bool Flag(string name) => Array.IndexOf(Args, name) >= 0;
+        public static string Arg(string name) { int i = Array.IndexOf(Args, name); return i >= 0 && i + 1 < Args.Length ? Args[i + 1] : null; }
+
+        static bool? on;
+        /// <summary>Grain dirt on: the setting (Settings, Game), `-graindirt` on the command line, the GRAINDIRT=1 environment variable, or set by a test (for this run only).</summary>
+        public static bool GrainDirt
+        {
+            get => on ?? (Saved || Flag("-graindirt") || Environment.GetEnvironmentVariable("GRAINDIRT") == "1");
+            set => on = value;
+        }
+        /// <summary>The player's setting (kept between runs).</summary>
+        public static bool Saved
+        {
+            get => UnityEngine.PlayerPrefs.GetInt("set.grainDirt", 0) == 1;
+            set { UnityEngine.PlayerPrefs.SetInt("set.grainDirt", value ? 1 : 0); UnityEngine.PlayerPrefs.Save(); on = value ? (bool?)null : false; }
+        }
+    }
+
+    /// <summary>The soil kinds a grain can be: Nakusp's four (topsoil, clay, sand, gravel), from this game's dirt mix.</summary>
+    public static class GrainSoil
+    {
+        public const int Topsoil = 0, Clay = 1, Sand = 2, Gravel = 3;
+        public static readonly string[] Names = { "dirt", "clay", "sand", "gravel" };
+        /// <summary>How a lump of each looks in the light (the grains' colour).</summary>
+        public static readonly Color[] Tint = { new Color(0.36f, 0.25f, 0.16f), new Color(0.42f, 0.24f, 0.14f), new Color(0.62f, 0.52f, 0.33f), new Color(0.45f, 0.43f, 0.40f) };
+        /// <summary>Nakusp stands the ground's loose dirt at the grain piles' own slopes, so a pile keeps its shape when its grains turn back into ground.</summary>
+        public static void UseReferenceRepose() => GrainGround.ReferenceRepose();
+        /// <summary>The soil a load of dirt mostly is.</summary>
+        public static int KindOf(in MaterialLoad l)
+        {
+            float v = Mathf.Max(1e-6f, l.volume - l.rock), s = l.sand / v, g = l.gravel / v, c = l.clay / v;
+            if (c >= 0.4f && c >= s && c >= g) return Clay;
+            if (s >= 0.5f && s >= g) return Sand;
+            if (g >= 0.5f) return Gravel;
+            return Topsoil;
+        }
+        /// <summary>A grain's worth of dirt of this kind (m3), with this much gold.</summary>
+        public static MaterialLoad Load(int kind, float vol, float gold)
+        {
+            switch (kind)
+            {
+                case Clay: return MaterialLoad.Mix(vol, gold, 0f, 0f, 1f);
+                case Sand: return MaterialLoad.Mix(vol, gold, 1f, 0f, 0f);
+                case Gravel: return MaterialLoad.Mix(vol, gold, 0f, 1f, 0f);
+                default: return MaterialLoad.Mix(vol, gold, 0f, 0f, 0f);
+            }
+        }
+    }
+
+    /// <summary>The ground the grains lie on: the dig site the grain window is over (Nakusp's World).</summary>
+    public static class GrainGround
+    {
+        static DigSite site;
+        /// <summary>The dig site under the grains (the main one until a machine moves the window).</summary>
+        public static DigSite Site { get => site != null ? site : DigSite.Instance; set => site = value; }
+        public static float FC => Site != null ? Site.Cell : 0.125f;
+        public static float MinX => Site != null ? Site.Origin.x : 0f;
+        public static float MinZ => Site != null ? Site.Origin.z : 0f;
+        public static float Height(float x, float z) => Site != null ? Site.SurfaceY(new Vector3(x, 0f, z)) : 0f;
+        /// <summary>A ground point changed (world x, z): the grains re-read the ground there.</summary>
+        public static event Action<float, float> OnFineCell;
+        public static int HookEpoch;
+        public static int DropWalk = 0;
+        internal static void CellChanged(DigSite s, float x, float z) { if (s == Site) OnFineCell?.Invoke(x, z); }
+
+        /// <summary>Dirt handed back to the ground by grains (m3), and what fell outside it.</summary>
+        public static float LooseFlushed, LooseLost;
+        /// <summary>A grain at rest turns back into ground: its dirt (and gold) goes into the loose layer at `bottom`, split over the four ground points round it.</summary>
+        public static void Land(Vector3 bottom, float vol, int kind, float gold)
+        {
+            var s = Site;
+            if (s == null || !s.Contains(bottom)) { LooseLost += vol; return; }
+            LooseFlushed += vol;
+            s.GrainLand(bottom, GrainSoil.Load(kind, vol, gold));
+        }
+        public static void DropLoose(Vector3 p, float vol, float radius, int kind) => Land(p, vol, kind, 0f);
+        public static void DropLooseLowest(Vector3 p, float vol, int kind) => Land(p, vol, kind, 0f);
+
+        static float reposeWas = -1f;
+        /// <summary>Loose dirt stands at about 45 degrees (Nakusp's topsoil: the grain piles' own slope), so a heap of grains keeps its shape as it becomes ground.</summary>
+        public static void ReferenceRepose()
+        {
+            foreach (var s in DigSite.All)
+            {
+                if (reposeWas < 0f) reposeWas = s.reposeAngle;
+                s.reposeAngle = Mathf.Max(s.reposeAngle, 45f);
+            }
+        }
+        /// <summary>Back to this game's own slopes (grain dirt switched off).</summary>
+        public static void OwnRepose() { if (reposeWas < 0f) return; foreach (var s in DigSite.All) s.reposeAngle = reposeWas; }
+    }
+
+    /// <summary>Nakusp's timing counters: switched off here (the calls stay so the solver's code is as it was).</summary>
+    public static class GrainPerf
+    {
+        public const int Step = 0, Ground = 1, Tools = 2, Subs = 3, Readback = 4, SettleRb = 5, DropLoose = 6, Draw = 14, ToolAcc = 15, Spawn = 16, Emit = 20, PushOut = 21, RefRows = 22, RefDirty = 23, UpLoop = 24, UpSet = 25;
+        public static int PhysSteps, IdleSteps, RepeatUnit, RepeatN, SkipMask; public static long StepsTotal;
+        public static bool SkipDraw, SkipSolve, NoChipShadow;
+        public static void Ensure() { }
+        public static long T() => 0;
+        public static void Add(int slot, long t0) { }
+    }
+}

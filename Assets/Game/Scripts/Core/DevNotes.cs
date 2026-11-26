@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 70  ·  Nov 25, 2026", title = "Dug dirt rides into the bucket instead of jumping in",
+                body =
+                "• Fixed: dirt the bucket digs doesn't jump into it any more. The teeth used to cut the dirt into clods that started out already inside the mouth, so they were in the bucket the very next moment. Now the cut dirt starts at the cutting edge, about as still as the ground held it, and the bucket slides on in under it: the clods ride up over the lip plate (they can't drop through it or roll off past the side plates) and are only in the bucket once they're really inside, the way a rock goes in." + "\n" +
+                "• While you're pushing into the dirt, the ground ahead holds what's on the lip from sliding back off. Lift out without curling and what's still on the lip can fall off." + "\n" +
+                "• The bucket's shove (the heap it pushes along in front when it's full) leaves the clods riding in on its lip alone, so they go in instead of being pushed away in front of it.",
+            },
             new Post { date = "Update 69  ·  Nov 25, 2026", title = "Trees you can knock down, a thumb for the excavators, rocks and trees in multiplayer, and Alt+F4 keeps your world",
                 body =
                 "• The trees through the dig field and on the hills round it can be knocked down now. Their roots hold them: push on one with a blade, a bucket or the arm and it bends and springs back; push harder and the roots start to tear, it leans over and stays leaning, and past about 9 degrees it goes over, pivoting on its foot as the root plate rips up the ground. Push high up the trunk and it goes over easier. Small machines can shift small trees; the big ones need a big machine." + "\n" +
@@ -528,6 +534,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with an excavator and watch the bucket's mouth: the dirt it cuts rides in over the lip as the bucket comes on under it, it doesn't pop up inside the bucket",
+            "Dig a full bucket and lift out without curling: some of what was still on the lip falls off; curl first and it goes in",
             "Excavator thumb (20 t to 90 t): Q and E fold it up and bring it down; curl the bucket onto it and they meet without passing through",
             "Thumb: bring it down past a rock, curl the bucket round it, and the rock is gripped; lift and swing and it stays in the jaws; open the thumb and it drops",
             "Thumb: grab a fallen tree the same way and carry it about",

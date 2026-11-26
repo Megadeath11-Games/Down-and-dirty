@@ -60,6 +60,7 @@ namespace FPSBase.DebugTools
                     {
                         case "dig": yield return DigCycleTests(); break;
                         case "menudig": yield return MenuDigTests(); break;
+                        case "menudigold": MiniExcavator.LipRides = false; yield return MenuDigTests(); MiniExcavator.LipRides = true; break;
                         case "loader": yield return LoaderDigTests(); break;
                         case "newfleet": yield return NewFleetTests(); break;
                         case "sway": yield return TrailerSwayTests(); break;
@@ -6937,6 +6938,7 @@ namespace FPSBase.DebugTools
             rb.isKinematic = true;
             e.transform.SetPositionAndRotation(at, Quaternion.identity);
             e.SetPose(10f, -70f, 0f, 0f);
+            DirtGrains.RodeIn = 0; DirtGrains.RodeFor = 0f; float minGot = 99f;
             e.bucketLoad = default;
             Physics.SyncTransforms();
             for (int i = 0; i < 5; i++) yield return null;
@@ -7027,9 +7029,13 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO    tallest spike at any moment of the cycle: {watchSpike:0.00} m ({watchWhen}; loose dirt there {watchLoose:0.00} m deep)");
                 if (watchSpike > worstLive) { worstLive = watchSpike; worstLiveAt = watchWhen; }
                 log.AppendLine($"INFO    mound {mound:0.00} m above the ground ({heapVol:0.00} m³ above it in all) at {Vector3.Dot(mAt - at, e.transform.forward):0.0} out, {Vector3.Dot(mAt - at, e.transform.right):0.0} across");
+                minGot = Mathf.Min(minGot, got);
                 log.AppendLine($"INFO  menu dig cycle {cyc + 1}: scooped {got:0.00} of {cap:0.00} m³; tallest spike {spike:0.00} m at {Vector3.Dot(lp, e.transform.right):0.0} across, {Vector3.Dot(lp, e.transform.forward):0.0} out (loose {site.SurfaceY(sp) - site.NativeY(sp):0.00} m, packed {site.PackedAt(sp):0.00}); steepest loose dirt {steep:0} deg at {Vector3.Dot(stAt - at, e.transform.forward):0.0} out (packed {site.PackedAt(stAt):0.00}), {DirtGrains.Live} clods about");
             }
             watching = false;
+            float rode = DirtGrains.RodeIn > 0 ? DirtGrains.RodeFor / DirtGrains.RodeIn : 0f;
+            log.AppendLine($"INFO  menu dig: {DirtGrains.RodeIn} clods rode in over the lip, {rode:0.00} s each on average");
+            if (MiniExcavator.LipRides) Check(rode > 0.08f && minGot > 0.9f, $"the dirt the teeth cut rides in over the lip as the bucket comes on under it, it doesn't jump in ({rode:0.00} s on the lip on average, every bucket filled to {minGot:0.00} m³ or more)");
             Check(worst < 0.2f, $"the menu's 20 t digging the same spot again and again leaves no spikes of dirt ({worst * 100f:0} cm tallest)");
             Check(worstLive < 0.3f, $"and no spike of dirt stands up round its bucket at any moment while it digs ({worstLive * 100f:0} cm tallest, {worstLiveAt})");
             // (it used to heap what it cut and couldn't hold in front of its mouth, cut it again and heap it again, into

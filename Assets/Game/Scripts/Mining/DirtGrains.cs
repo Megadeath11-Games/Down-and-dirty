@@ -36,6 +36,7 @@ namespace FPSBase.Mining
             public bool pushed;   // cut by a blade: part of the heap rolling in front of it
             public bool lip;      // shaved off onto a bucket's lip by its cutting edge (it rides in over the edge)
             public float shoved;  // seconds since a blade last shoved it
+            public float rideT;   // when a bucket's lip last held it up (riding in over the edge: not lying on the ground)
             public bool onClod;   // sitting on other clods (last step)
             public float groundT; // seconds it has been on the dirt (rolling or not)
             public Vector3 born;  // where it started (for the tests)
@@ -124,7 +125,7 @@ namespace FPSBase.Mining
                     v = v0 * Random.Range(0.85f, 1.05f),
                     rot = Random.rotation, spinAxis = Random.onUnitSphere, spin = 0f,
                     r = r * Random.Range(0.85f, 1.15f), mu = mu, bounce = bounce * 0.5f, settleTime = 0.45f,
-                    load = visual ? default : each, ignore = ignore, cat = PickCategory(load), clod = false, visual = visual, pushed = true, lip = lip,
+                    load = visual ? default : each, ignore = ignore, cat = PickCategory(load), clod = false, visual = visual, pushed = true, lip = lip, rideT = lip ? Time.time : -9f,
                 };
             }
             return true;
@@ -176,7 +177,19 @@ namespace FPSBase.Mining
 
         /// <summary>The clods a bucket catches: ones its edge shaved onto its lip, in `onLip` (the mouth and just past
         /// its edge); any other only once it's really inside (`inside`): dirt it shoved aside beside it isn't in it.</summary>
-        public static float TakeIn(Vector3 center, float radius, System.Func<Vector3, float, bool> onLip, System.Func<Vector3, float, bool> inside, Transform owner, float room, List<Caught> into)
+        /// <summary>0: it's come off the lip; 1: riding on the lip; 2: in through the opening, in the bucket.</summary>
+        public delegate int LipRide(ref Vector3 p, ref Vector3 v, float r);
+        /// <summary>The dirt riding in on `owner`'s lip right now (m^3).</summary>
+        public static float OnLip(Transform owner)
+        {
+            var me = inst; float v = 0f;
+            if (me == null || owner == null) return 0f;
+            for (int i = 0; i < me.count; i++) { ref Grain q = ref me.g[i]; if (q.lip && q.ignore == owner && Time.time - q.rideT < 0.15f) v += q.load.volume; }
+            return v;
+        }
+        /// <summary>(tests) clods caught off the lip this way: how many, and how long they'd been riding it in all (s).</summary>
+        public static int RodeIn; public static float RodeFor;
+        public static float TakeIn(Vector3 center, float radius, System.Func<Vector3, float, bool> onLip, System.Func<Vector3, float, bool> inside, Transform owner, float room, List<Caught> into, LipRide ride = null)
         {
             into.Clear();
             var me = inst;
@@ -188,7 +201,19 @@ namespace FPSBase.Mining
                 if (q.visual || q.sinkT > 0f || q.load.IsEmpty) continue;
                 if (owner != null && q.ignore == owner && !q.pushed && q.age < 1.5f) continue; // (just tipped out of it)
                 if ((q.p - center).sqrMagnitude > r2) continue;
-                if (!(q.lip && q.ignore == owner ? onLip(q.p, q.r) : inside(q.p, q.r))) continue;
+                if (q.lip && q.ignore == owner)
+                {
+                    // (on the lip it rides in over the edge as the bucket comes on under it: in once it's in the box)
+                    if (ride != null)
+                    {
+                        int st = ride(ref q.p, ref q.v, q.r);
+                        if (st == 1) q.rideT = Time.time;
+                        if (st != 2) continue;
+                        RodeIn++; RodeFor += q.age;
+                    }
+                    else if (!onLip(q.p, q.r)) continue;
+                }
+                else if (!inside(q.p, q.r)) continue;
                 float want = room - got;
                 if (q.load.volume <= want + 1e-5f)
                 {
@@ -295,6 +320,7 @@ namespace FPSBase.Mining
                 for (int i = 0; i < count; i++)
                 {
                     ref Grain q = ref g[i];
+                    if (q.lip && Time.time - q.rideT < 0.15f) continue; // (riding in on a bucket's lip: it's going in, not being shoved)
                     Vector3 rel = q.p - b.edge;
                     float up = rel.y;
                     if (up < -0.3f || up > b.height + 1.6f) continue; // (higher than the blade: still kept off the machine)
@@ -788,7 +814,7 @@ namespace FPSBase.Mining
                 {
                     q.p = np;
                     // ---- the dirt field
-                    if (site != null && site.Contains(q.p))
+                    if (site != null && site.Contains(q.p) && !(q.lip && Time.time - q.rideT < 0.15f)) // (on a lip: the steel holds it)
                     {
                         float s = site.SurfaceY(q.p);
                         float sink = q.r * 0.55f; // clods settle into the dirt a little

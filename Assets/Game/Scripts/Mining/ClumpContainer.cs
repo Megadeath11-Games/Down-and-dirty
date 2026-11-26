@@ -362,6 +362,37 @@ namespace FPSBase.Mining
             return Vector3.Dot(l, mouth) < Support + TipPastBox + r;
         }
         /// <summary>(tests) the box as it sees `p`.</summary>
+        /// <summary>
+        /// A clod the cutting edge has just shaved off, on the lip: it rides the lip plate (it can't fall through it or
+        /// out past the side plates) while the bucket slides on under it, and while the bucket is pushing into the dirt
+        /// the uncut ground in front holds it from sliding back off. True once it's in through the opening, in the box
+        /// proper: only then is it in the bucket. `tipWorld` is the cutting edge.
+        /// </summary>
+        /// <summary>(tests) how far out along the lip plate, from the opening, a clod riding in counts as in the bucket (fraction of the lip).</summary>
+        public static float LipInner = 0.5f;
+        public int RideLip(ref Vector3 p, ref Vector3 v, float r, Vector3 tipWorld, bool pushingIn)
+        {
+            if (frame == null) return 0;
+            Vector3 l = ToLocal(p);
+            float past = Vector3.Dot(l, mouth) - Support;
+            if (past <= 0f) return InBox(p, r) ? 2 : 0;
+            Vector3 tl = ToLocal(tipWorld);
+            float tipPast = Mathf.Max(0.05f, Vector3.Dot(tl, mouth) - Support);
+            // (the inner part of the lip plate is the bucket's floor running on out: up there it's in)
+            if (past < tipPast * LipInner && Mathf.Abs(l.x) < half.x && l.y < half.y && l.y > -half.y - 0.25f) return 2;
+            // (the plate runs from the box's floor at the opening out to the cutting edge)
+            float floor = Mathf.Lerp(-half.y, Mathf.Min(tl.y, half.y), Mathf.Clamp01(past / tipPast)) + r * 0.6f;
+            // (off the end of it, out past the sides, fallen well under it or tossed up over the bucket: it's come off)
+            if (past > tipPast + r * 2f || Mathf.Abs(l.x) > half.x + r * 2f || l.y < floor - 0.25f - r || l.y > half.y + r * 4f) return 0;
+            Vector3 lv = Quaternion.Inverse(Rot) * (v - FrameVel);
+            if (l.y < floor) { l.y = floor; if (lv.y < 0f) lv.y = 0f; }
+            float side = Mathf.Max(0f, half.x - r);
+            if (Mathf.Abs(l.x) > side) { l.x = Mathf.Sign(l.x) * side; lv.x = 0f; }
+            if (pushingIn) { float o = Vector3.Dot(lv, mouth); if (o > 0f) lv -= mouth * o; }
+            p = ToWorld(l); v = Rot * lv + FrameVel;
+            return 1;
+        }
+
         public string Explain(Vector3 p) => $"local {ToLocal(p)}, half {half}, mouth {mouth}, support {Support:0.00}, lip {TipPastBox:0.00}, frame scale {frame.lossyScale}";
         /// <summary>The middle of the box in the world, and how far its corners and lip reach from it.</summary>
         public Vector3 BoxCenter => Origin;

@@ -477,7 +477,7 @@ namespace FPSBase.Vehicles
                 float space = Mathf.Max(0f, bucketCapacity * (scooping ? Mathf.Max(HoldFraction, 0.75f) : HoldFraction) - bucketLoad.volume - (cc != null ? cc.HeldRockVolume : 0f));
                 // (clods already shaved off onto the lip and not in yet count too: else every frame sliced off a whole
                 // bucket's room again and the extra was left heaped in front)
-                if (PhysicalScoop) space = Mathf.Max(0f, space - onLip);
+                if (PhysicalScoop) space = Mathf.Max(0f, space - (LipRides ? DirtGrains.OnLip(transform) * LipCounts : onLip));
                 var into = sc.Take(Mathf.Min(space, scoopBudget)); // (the rest heaps up in front of the mouth)
                 // the cutting edge slices it off into clods right there, on the lip: they ride in over it (next frame,
                 // as the mouth comes on over them), not appearing inside the bucket
@@ -488,7 +488,10 @@ namespace FPSBase.Vehicles
                     // over it into the mouth. Put down where the cut was, under the bucket's floor on a deep bite, the
                     // mouth never came over it and it was left behind in a heap)
                     float hw0 = BucketHalfWidth();
-                    Vector3 lip = Vector3.Lerp(bucketTip.position, cc.BoxCenter, 0.25f), across = bucketPivot.right;
+                    // (at the edge itself, held by the ground about as still as it lay: the bucket slides on under it and
+                    // it rides in over the lip. Put down a quarter of the way in, moving with the bucket, it was in the
+                    // bucket the next frame: the dirt jumped in)
+                    Vector3 lip = Vector3.Lerp(bucketTip.position, cc.BoxCenter, LipRides ? 0.04f : 0.25f), across = bucketPivot.right;
                     float lump = Mathf.Clamp(hw0 * 0.15f, 0.04f, 0.3f);
                     var part = into.Scaled(1f / 3f);
                     asClods = true;
@@ -496,7 +499,7 @@ namespace FPSBase.Vehicles
                     {
                         Vector3 p = lip + across * (k * hw0 * 0.55f);
                         if (cc.InMouth(p, 0.05f)) StatLipIn++; else StatLipOut++;
-                        asClods = DirtGrains.Cut(p, Mathf.Max(site.Cell, hw0 * 0.4f), p.y - lump, p.y + lump, part, transform, false, Mathf.Clamp(hw0 * 0.01f, 0.006f, 0.022f), DirtGrains.BucketClodCap, true, Vector3.ClampMagnitude(vTip, 3f));
+                        asClods = DirtGrains.Cut(p, Mathf.Max(site.Cell, hw0 * 0.4f), p.y - lump, p.y + lump, part, transform, false, Mathf.Clamp(hw0 * 0.01f, 0.006f, 0.022f), DirtGrains.BucketClodCap, true, Vector3.ClampMagnitude(vTip, 3f) * (LipRides ? 0.2f : 1f));
                         if (asClods) { into.Take(part.volume); onLip += part.volume; StatLip += part.volume; } // (what's left, if a cut finds no room, goes straight in)
                     }
                 }
@@ -545,6 +548,10 @@ namespace FPSBase.Vehicles
             if (scooping && Random.value < 0.15f) PourFx.Dig(bucketTip.position);
         }
 
+        /// <summary>(tests) false: clods the edge cuts are in the bucket as soon as they're on the lip (the old way: the dirt jumped in).</summary>
+        public static bool LipRides = true;
+        /// <summary>(tests) how much of the dirt riding in on the lip counts as in already, when the bucket decides how much more to cut.</summary>
+        public static float LipCounts = 0.5f;
         /// <summary>(tests) false: what the bucket cuts goes straight into it, the old way (clumps appearing at the lip).</summary>
         public static bool PhysicalScoop = true;
         float onLip; // m^3 shaved off onto the lip, not in the bucket yet
@@ -556,7 +563,9 @@ namespace FPSBase.Vehicles
         // makes starts where it was, moving as it was
         void TakeClodsIn(ClumpContainer cc, float room)
         {
-            float got = DirtGrains.TakeIn(cc.BoxCenter, cc.BoxReach + 0.5f, cc.InMouth, cc.InBox, transform, room, caught);
+            Vector3 tip = bucketTip.position; bool pushing = lastCutAt > Time.time - 0.25f;
+            float got = DirtGrains.TakeIn(cc.BoxCenter, cc.BoxReach + 0.5f, cc.InMouth, cc.InBox, transform, room, caught,
+                LipRides ? (ref Vector3 p, ref Vector3 v, float r) => cc.RideLip(ref p, ref v, r, tip, pushing) : null);
             onLip = Mathf.Max(0f, onLip - got); StatCaught += got;
             if (got <= 0f) return;
             foreach (var c in caught) { cc.Arrive(c.p, c.v, c.r, c.cat); bucketLoad.Add(c.load); }

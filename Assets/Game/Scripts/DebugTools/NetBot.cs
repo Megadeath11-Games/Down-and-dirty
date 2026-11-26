@@ -501,7 +501,7 @@ namespace FPSBase.DebugTools
                 yield return Sync("dug");
                 if (!host)
                 {
-                    var parts = File.ReadAllText(Path.Combine(dir, "host.val.dug")).Split(';'); int did = int.Parse(parts[0]); Vector3 dp = PV(parts[1]); float dr = P(parts[2]);
+                    yield return Get("dug"); var parts = (got ?? "0;0,0,0;0").Split(';'); int did = int.Parse(parts[0]); Vector3 dp = PV(parts[1]); float dr = P(parts[2]);
                     int Near() { int k = 0; foreach (var b in Boulder.All) if (b != null && Vector3.Distance(b.transform.position, dp) < dr + 1.5f) k++; return k; }
                     yield return Expect(() => { foreach (var b in Boulder.All) if (b != null && b.NetId == did) return true; return false; }, 5f, "a rock the host dug out is on your game, where they dug");
                     int k0 = Near();

@@ -7,7 +7,23 @@ namespace FPSBase.Grains
     public static class GrainDig
     {
         /// <summary>The grain dirt can run here (switched on, the graphics card can compute, and not in a game with friends: each game's grains are its own, so the dirt would come out different on each).</summary>
-        public static bool Wanted => GrainSim.Wanted && !FPSBase.Net.NetSession.InSession;
+        public static bool Wanted => GrainSim.Wanted && !WithFriends;
+        static float friendsAt = -9f; static bool friends;
+        /// <summary>A friend is in the game with you (a multiplayer world on your own counts as single player here). Looked up once a second.</summary>
+        public static bool WithFriends
+        {
+            get
+            {
+                if (!FPSBase.Net.NetSession.InSession) return false;
+                if (UnityEngine.Time.unscaledTime - friendsAt > 1f || friendsAt < 0f)
+                {
+                    friendsAt = UnityEngine.Time.unscaledTime;
+                    var ns = FPSBase.Net.NetSession.Instance;
+                    friends = ns == null || ns.CrewSize > 1;
+                }
+                return friends;
+            }
+        }
 
         /// <summary>
         /// Dirt `load` was just cut out of the ground over a square of half-width `half` round `at` (at.y = the new

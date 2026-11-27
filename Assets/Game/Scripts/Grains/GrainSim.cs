@@ -394,7 +394,7 @@ namespace FPSBase.Grains {
       B(kVelocity, "toolPoses", bPoses); B(kVelocity, "tools", bTools); B(kVelocity, "boxes", bBoxes); B(kVelocity, "ground", bGround);
       B(kSpawn, "spawnData", bSpawnData); B(kSpawn, "spawnSlot", bSpawnSlot); B(kSpawn, "stateW", bState); B(kSpawn, "loc", bLoc);
       B(kKill, "killData", bKillData); B(kKill, "stateW", bState);
-      B(kSettle, "stateR", bState); B(kSettle, "tools", bTools); B(kSettle, "toolPoses", bPoses); B(kSettle, "ground", bGround); B(kSettle, "settleList", bSettleList); B(kSettle, "settleCnt", bSettleCnt);
+      B(kSettle, "stateR", bState); B(kSettle, "tools", bTools); B(kSettle, "toolPoses", bPoses); B(kSettle, "boxes", bBoxes); B(kSettle, "ground", bGround); B(kSettle, "settleList", bSettleList); B(kSettle, "settleCnt", bSettleCnt);
       B(kToolClear, "toolAcc", bToolAcc);
     }
 

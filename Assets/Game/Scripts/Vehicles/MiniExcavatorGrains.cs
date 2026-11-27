@@ -44,7 +44,9 @@ namespace FPSBase.Vehicles
             // Bucket steel is smooth: dirt slides off it
             Vector3 mouthW = bucketPivot.rotation * (gFrame * Vector3.down);
             gTool.carry = Vector3.Dot(mouthW, Vector3.up) > 0.3f && bucket <= dumpAngle;
-            gTool.friction = 0.3f; gTool.shed = true; gTool.hold = true;
+            // (tipped to dump, the steel is slicker still and the dirt in it no longer sticks together: a clump wedged between the
+            // side plates hung in the bucket)
+            gTool.friction = gTool.carry ? 0.3f : 0.08f; gTool.shed = true; gTool.hold = true;
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);

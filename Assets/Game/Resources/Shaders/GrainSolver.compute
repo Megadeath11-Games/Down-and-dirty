@@ -119,6 +119,21 @@ float BoxSD(float3 x, float3 p, float4 q, BoxL b, out float3 n) {
   return outside + min(max(d.x, max(d.y, d.z)), 0.0);
 }
 
+// within m of the tool's steel (any of its boxes)
+bool NearSteel(float3 x, ToolPose tp, ToolInfo ti, bool now, float m) {
+  float3 tpp = now ? tp.p1.xyz : tp.p0.xyz; float4 tq = now ? tp.q1 : tp.q0;
+  float3 d = x - tpp; float r = ti.misc.z + m; if (dot(d, d) > r * r) return false;
+  for (uint b = (uint)ti.misc.x; b < (uint)ti.misc.x + (uint)ti.misc.y; b++) { float3 nn; if (BoxSD(x, tpp, tq, boxes[b], nn) < m) return true; }
+  return false;
+}
+// inside the tool's cavity (a container's: the heap above the rim too), grown by m
+bool InCavity(float3 x, ToolPose tp, ToolInfo ti, float m) {
+  if (any(ti.capMax.xyz <= ti.capMin.xyz)) return false;
+  float3 l = qrot(qinv(tp.q1), x - tp.p1.xyz);
+  return l.x >= ti.capMin.x - m && l.y >= ti.capMin.y - ti.capMax.w - m && l.z >= ti.capMin.z - m && l.x <= ti.capMax.x + m && l.y <= ti.capMax.y + m && l.z <= ti.capMax.z + m;
+}
+// how far the tool's steel can have moved this substep, about (its pin and the swing of its far end)
+float ToolMove(ToolPose tp, ToolInfo ti) { float dq = min(length(tp.q1 - tp.q0), length(tp.q1 + tp.q0)); return length(tp.p1.xyz - tp.p0.xyz) + 2.0 * dq * ti.misc.z; }
 void AccTool(uint t, float3 J, float3 r, uint off) {
   float3 T = cross(r, J);
   float3 a = clamp(J * ACC_SCALE, -1.0e6, 1.0e6), b = clamp(T * ACC_SCALE, -2.0e6, 2.0e6);
@@ -173,7 +188,10 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       }
       if (tm) continue;
       float3 dw = p - tpw.p1.xyz; float rr = tiw.misc.z + 0.5;
-      if (dot(dw, dw) < rr * rr) wake = true;
+      if (dot(dw, dw) < rr * rr) {
+        float mv = ToolMove(tpw, tiw);
+        if (mv > 1e-5 && (NearSteel(p, tpw, tiw, true, 3.0 * rad + 2.0 * mv) || InCavity(p, tpw, tiw, 2.0 * rad))) wake = true;
+      }
     }
     if (!tm && !wake && !held && extLamR[i] > 0.0) {
       float gap = p.y - rad - Height(p.xz);
@@ -181,6 +199,14 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       else if (gap < -0.004) p.y -= gap;        // the floor came up (dirt settled below): ride up with it, stay asleep, no speed
     }
     if (!wake) {
+      // a sleeper in a container's load (the heap over the rim, or not held) still counts as its load: the count is the awake grains in the
+      // cavity (the Velocity pass) and the held ones (above), and a sleeping heap on a still bucket was missing from it
+      if (!held && lastSub != 0u) for (uint tl = 0; tl < toolCount; tl++) {
+        ToolPose tpl = toolPoses[subIdx * MAXT + tl]; ToolInfo til = tools[tl];
+        if (til.misc.y < 0.5 || any(til.capMax.xyz <= til.capMin.xyz)) continue;
+        float3 ll = qrot(qinv(tpl.q1), p - tpl.p1.xyz);
+        if (ll.x >= til.capMin.x && ll.y >= til.capMin.y - til.capMax.w && ll.z >= til.capMin.z && ll.x <= til.capMax.x && ll.y <= til.capMax.y && ll.z <= til.capMax.z && LidOK(til, ll, 0.0)) InterlockedAdd(toolAcc[tl * 32 + 7], 1);
+      }
       uint rc = st >> REST_SHIFT; if (rc < 65535u) { st += (1u << REST_SHIFT); stateW[i] = st; }
       posOut[i] = float4(p, 0); velOut[i] = float4(0, 0, 0, 0); pred[i] = float4(p, lift);
       if (!tm) { uint ks = CellKey(CellOf(p)) + HALFK; key[i] = ks; InterlockedAdd(counts[ks], 1u); }
@@ -217,7 +243,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       float3 dn = p - tpn.p0.xyz; if (dot(dn, dn) > tin.misc.z * tin.misc.z) continue;
       float3 ln = qrot(qinv(tpn.q0), dn); float m = 2.0 * rad;
       bool inz = ln.x >= tin.capMin.x - m && ln.x <= tin.capMax.x + m && ln.y >= tin.capMin.y - tin.capMax.w - m && ln.y <= tin.capMax.y + m && ln.z >= tin.capMin.z - m && ln.z <= tin.capMax.z + m && LidOK(tin, ln, m);
-      if (!inz) nc = true;
+      if (!inz || (((uint)(tin.misc.w + 0.5)) & 1u) == 0u) nc = true;
     }
     if (((st & ST_NOCOH) != 0u) != nc) { st = nc ? (st | ST_NOCOH) : (st & ~ST_NOCOH); stateW[i] = st; }
   }
@@ -786,8 +812,7 @@ void SettleScan(uint3 id : SV_DispatchThreadID) {
   if (!buried) for (uint t = 0; t < toolCount; t++) {
     ToolPose tp = toolPoses[t]; ToolInfo ti = tools[t];
     if (ti.misc.y < 0.5) continue;
-    float3 d = p - tp.p1.xyz; float rr = ti.misc.z + 0.5;
-    if (dot(d, d) < rr * rr) return;
+    if (NearSteel(p, tp, ti, true, 3.0 * rad) || InCavity(p, tp, ti, rad)) return;
   }
   uint k; InterlockedAdd(settleCnt[0], 1u, k);
   if (k < settleCap) settleList[k] = float4(p, asfloat(buried ? (i | (1u << 30)) : i));   // bit 30: taken because it was pressed under the surface

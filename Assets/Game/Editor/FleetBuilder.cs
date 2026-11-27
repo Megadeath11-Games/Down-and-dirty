@@ -98,7 +98,7 @@ namespace FPSBase.EditorTools
 
         class FleetMats
         {
-            public Material under, dark, shoe, wear, pin, chrome, glass, amber, rail, dirt;
+            public Material under, dark, shoe, wear, pin, chrome, glass, amber, rail, dirt, red;
             readonly Dictionary<Color, Material> paints = new();
             public Material Paint(Color c)
             {
@@ -119,6 +119,7 @@ namespace FPSBase.EditorTools
             glass = CabGlass("Fleet_CabGlass", new Color(0.74f, 0.83f, 0.86f), 0.2f),
             amber = Flat("Fleet_Amber", new Color(1f, 0.55f, 0.1f), 0.4f),
             rail = Flat("Fleet_Handrail", new Color(0.98f, 0.82f, 0.12f), 0.3f),
+            red = Flat("Fleet_RedLens", new Color(0.72f, 0.05f, 0.04f), 0.7f),
             dirt = dirt,
         };
 
@@ -394,6 +395,9 @@ namespace FPSBase.EditorTools
                     float rx = -span * 0.4f + r / (float)(rollers - 1) * span * 0.8f;
                     gU.Cyl(fm.dark, F(rx, wheelR * 0.32f, zs), AxisLat, wheelR * 0.24f, wheelR * 0.24f, SW * 0.72f, 8);
                 }
+                // (Groundbreak's) carrier rollers holding up the belt's top run
+                foreach (float cx in new[] { -0.22f, 0.22f })
+                    gU.Cyl(fm.dark, F(cx * span, wheelR * 2f + 0.04f - Mathf.Max(0.03f, TH * 0.065f) - wheelR * 0.2f, zs), AxisLat, wheelR * 0.19f, wheelR * 0.19f, SW * 0.34f, 8);
                 float perim = 2f * span + 2f * Mathf.PI * wheelR, pitch = perim / shoeCount;
                 float shoeT = Mathf.Max(0.03f, TH * 0.065f);
                 // the shoes are live: they run round the belt as the machine moves (TrackAnimator)
@@ -459,6 +463,10 @@ namespace FPSBase.EditorTools
             foreach (var (px, pz) in new[] { (-0.46f, -0.45f), (0.46f, -0.45f), (-0.46f, 0.45f), (0.46f, 0.45f) })
                 gH.Cyl(accent, cab + F(CL * px, CH * 0.58f, CW * pz), Quaternion.identity, pr, pr, CH * 0.72f, 6);
             gH.Cyl(fm.amber, cab + F(-CL * 0.32f, CH * 1.05f, 0f), Quaternion.identity, 0.06f, 0.05f, 0.11f, 8);
+            // (Groundbreak's) falling-object guard bars on the roof, and the wiper on the front glass
+            for (int i = 0; i < 4; i++)
+                gH.Box(fm.dark, cab + F(CL * 0.06f, CH * 1.0f + 0.025f, CW * (-0.3f + i * 0.2f)), FS(CL * 0.7f, 0.04f, 0.04f));
+            gH.Box(fm.dark, cab + F(CL * 0.475f, CH * 0.6f, CW * 0.12f), FS(0.016f, CH * 0.42f, 0.016f), Quaternion.Euler(0f, 0f, 24f));
             var seat = Node(upper, "CabView", cab + F(-CL * 0.06f, Mathf.Min(CH * 0.7f, 1.3f), 0f));
             CabInterior(seat, CabStyle.Excavator, CabMatsFrom(fm, accent), id);
 
@@ -475,6 +483,39 @@ namespace FPSBase.EditorTools
             // dark engine hood panel and side louvres on the engine bay
             gH.Box(accent, F(-HL * 0.08f, dT + hoodH + HH * 0.03f, HW * 0.5f - hoodW * 0.5f), FS(hoodLen * 0.86f, HH * 0.06f, hoodW * 0.84f));
             gH.Box(accent, F(-HL * 0.1f, dT + hoodH * 0.55f, HW * 0.5f + 0.005f), FS(hoodLen * 0.6f, hoodH * 0.5f, 0.02f));
+
+            // --- Groundbreak's details on the house
+            // the exhaust stack's lip (the smoke comes out of its top) and the air pre-cleaner bowl behind it
+            float stackTop = dT + hoodH + HH * 0.31f, hoodTop = dT + hoodH + HH * 0.06f;
+            gH.Cyl(fm.dark, F(-HL * 0.14f, stackTop - HH * 0.015f, HW * 0.22f), Quaternion.identity, HW * 0.036f, HW * 0.036f, HH * 0.03f, 10);
+            var exhaustTop = Node(upper, "Exhaust", F(-HL * 0.14f, stackTop + 0.01f, HW * 0.22f));
+            float pcR = HW * 0.042f;
+            gH.Cyl(fm.dark, F(-HL * 0.27f, hoodTop + HH * 0.1f, HW * 0.38f), Quaternion.identity, pcR, pcR, HH * 0.2f, 14);
+            gH.Cyl(fm.dark, F(-HL * 0.27f, hoodTop + HH * 0.225f, HW * 0.38f), Quaternion.identity, pcR * 1.2f, pcR * 1.2f, HH * 0.05f, 14);
+            // louvres on the hood top and the engine bay's side grille
+            for (int i = 0; i < 6; i++)
+                gH.Box(fm.dark, F(-HL * 0.02f + i * HL * 0.028f, hoodTop + HH * 0.006f, HW * 0.16f), FS(HL * 0.012f, HH * 0.012f, HW * 0.3f));
+            for (int i = 0; i < 7; i++)
+                gH.Box(fm.dark, F(-HL * 0.25f + i * HL * 0.045f, dT + hoodH * 0.55f, HW * 0.5f + 0.02f), FS(HL * 0.012f, hoodH * 0.44f, 0.016f));
+            // red reflectors on the counterweight's back
+            foreach (int s in new[] { -1, 1 })
+                gH.Box(fm.red, F(cwBack - 0.012f, dT + cwH * 0.78f, s * cwHalf * 0.45f), FS(0.02f, HH * 0.06f, HW * 0.11f));
+            // the fuel tank / toolbox on the right front, its handrail and the mirror on it
+            float tkX = HL * 0.33f, tkZ = HW * 0.39f, tkL = HL * 0.2f, tkW = HW * 0.2f, tkH = HH * 0.55f;
+            gH.Box(paint, F(tkX, dT + tkH * 0.5f, tkZ), FS(tkL, tkH, tkW));
+            gH.Box(fm.dark, F(tkX - tkL * 0.15f, dT + tkH + 0.01f, tkZ), FS(tkL * 0.3f, 0.03f, tkW * 0.4f));
+            gH.Cyl(fm.dark, F(tkX + tkL * 0.25f, dT + tkH + 0.02f, tkZ - tkW * 0.2f), Quaternion.identity, tkW * 0.08f, tkW * 0.08f, 0.04f, 10);
+            if (!c.catwalks)
+            {
+                float railH = Mathf.Clamp(HH * 0.42f, 0.35f, 1.05f), railZ = HW * 0.5f - 0.03f;
+                float r0 = tkX - tkL * 0.5f, r1 = tkX + tkL * 0.5f - 0.04f;
+                gH.Box(fm.rail, F((r0 + r1) * 0.5f, dT + tkH + railH, railZ), FS(r1 - r0, 0.035f, 0.035f));
+                foreach (float rx in new[] { r0, (r0 + r1) * 0.5f, r1 })
+                    gH.Cyl(fm.rail, F(rx, dT + tkH + railH * 0.5f, railZ), Quaternion.identity, 0.018f, 0.018f, railH, 6);
+                float mH = Mathf.Clamp(HH * 0.5f, 0.35f, 1.1f);
+                gH.Cyl(fm.dark, F(r1, dT + tkH + railH + mH * 0.5f, railZ), Quaternion.identity, 0.012f, 0.012f, mH, 6);
+                gH.Box(fm.chrome, F(r1, dT + tkH + railH + mH, railZ + 0.02f), FS(0.02f, mH * 0.5f, mH * 0.36f), Quaternion.Euler(0f, 35f, 0f));
+            }
 
             // boom foot towers and boom-ram trunnions
             float BL = c.boomLength, BD = c.boomDepth, SL = c.stickLength, SD = c.stickDepth;
@@ -677,6 +718,7 @@ namespace FPSBase.EditorTools
             ex.bucketSpeed = Mathf.Lerp(65f, 40f, heavy); ex.swingSpeed = Mathf.Lerp(40f, 20f, heavy);
             ex.upper = upper; ex.boomPivot = boomPivot; ex.stickPivot = stickPivot; ex.bucketPivot = bucketPivot;
             ex.bucketTip = tip; ex.bucketLoadVisual = mound.transform;
+            ex.exhaust = exhaustTop;
             // the bucket opens toward the lip (source -x), a little up: the back is +x, the bottom -y
             ex.bucketMouth = F(-0.95f, 0.3f, 0f).normalized;
             if (bladePivot != null) { ex.blade = bladePivot; ex.bladeEdge = bladeEdge; ex.bladeWidth = TG + SW; }

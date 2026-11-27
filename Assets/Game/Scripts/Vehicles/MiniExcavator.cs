@@ -111,7 +111,59 @@ namespace FPSBase.Vehicles
             ApplyPose();
         }
 
-        void Start() => ToolColliders.IgnoreGround(tools);
+        void Start()
+        {
+            ToolColliders.IgnoreGround(tools);
+            // Groundbreak's diesel smoke out of the stack (the builder marks its top; the mini's is a visible pipe)
+            ExhaustSmoke.Attach(this, ExhaustPoint(), Mathf.Pow(Mathf.Max(500f, rb.mass) / 20000f, 1f / 3f));
+        }
+
+        [Header("Exhaust")]
+        [Tooltip("The top of the exhaust stack: the smoke comes out here.")]
+        public Transform exhaust;
+        Transform ExhaustPoint()
+        {
+            if (exhaust != null) return exhaust;
+            foreach (var t in GetComponentsInChildren<Transform>(true)) if (t.name == "Exhaust") return exhaust = t;
+            return null;
+        }
+
+        // ------------------------------------------------------------------ the hydraulics' power (Groundbreak)
+        /// <summary>(tests) false: the arm digs as fast whatever it's cutting (the old way: no power limit).</summary>
+        public static bool PowerLimit = true;
+        /// <summary>The cutting the hydraulics have the power for: this many times the dig rate (m³/s of unbroken ground).</summary>
+        public static float PowerRate = 3.2f;
+        /// <summary>
+        /// How much of the hydraulics' power the dig is asking for at the arm's speed (1 = all of it). Cutting costs power
+        /// (clay more than sand, a deep bite more than a skim): past full power the rams slow to what the power can push
+        /// (DigSlow), the pressure is at the relief setting and the engine lugs.
+        /// </summary>
+        public float DigPower { get; private set; }
+        /// <summary>1: the rams at full speed; less: held back by the dig (the hydraulics at full power).</summary>
+        public float DigSlow { get; private set; } = 1f;
+        /// <summary>0..1: the hydraulic pressure (1 = at the relief setting).</summary>
+        public float HydPressure { get; private set; }
+        /// <summary>The relief valve is blowing: a ram held against something it can't move.</summary>
+        public bool ReliefBlowing { get; private set; }
+        float digPowerNow;
+        bool stalledNow, endStopNow;
+
+        // after the frame's dig: how hard it was, and so how fast the rams can go on the next
+        void PowerStep(float dt)
+        {
+            DigPower = digPowerNow;
+            // (what the dig would ask for at full speed: the arm was already slowed this frame)
+            float ask = digPowerNow / Mathf.Max(0.25f, DigSlow);
+            float want = PowerLimit && ask > 1f ? Mathf.Max(0.25f, 1f / ask) : 1f;
+            DigSlow = Mathf.MoveTowards(DigSlow, want, dt * (want < DigSlow ? 4f : 1.5f));
+            float p = Mathf.Clamp01(ask);
+            if (HeapDrag > 0.05f) p = Mathf.Max(p, 0.5f + 0.5f * HeapDrag);
+            if (SwingHeld > 0.2f) p = Mathf.Max(p, 0.7f + 0.3f * SwingHeld);
+            if (stalledNow || endStopNow) p = 1f;
+            HydPressure = p;
+            ReliefBlowing = stalledNow || endStopNow || SwingHeld > 0.5f || (PowerLimit && ask > 1.25f);
+            pressureAmount = p; reliefAmount = ReliefBlowing ? 1f : 0f;
+        }
 
         protected override void OnEnterVehicle() => rb.isKinematic = false;
 
@@ -377,7 +429,7 @@ namespace FPSBase.Vehicles
 
         void Carve(bool room, float digInput, float dt)
         {
-            LastSpread = 0f; LastScooped = 0f; LastHeaped = 0f; scoopedAt = null; Pressing = false;
+            LastSpread = 0f; LastScooped = 0f; LastHeaped = 0f; scoopedAt = null; Pressing = false; digPowerNow = 0f;
             onLip *= Mathf.Exp(-dt / 0.6f); // (what didn't go in falls off the lip and is gone after a moment)
             HeapDrag = Mathf.MoveTowards(HeapDrag, 0f, dt * 2.5f);
             if (shellLocal == null || bucketTip == null || bucketPivot == null) return;
@@ -468,6 +520,8 @@ namespace FPSBase.Vehicles
             else if (PhysicalScoop && cc != null && Vector3.Dot(mouthW, Vector3.up) > -0.7f) TakeClodsIn(cc, roomNow);
             else if (PhysicalScoop && cc != null && scooping) StatMouthDown++;
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
+            // (the power it took: cutting ground costs the hydraulics, harder ground more)
+            digPowerNow = cut / Mathf.Max(1e-6f, digRate * PowerRate * ease * dt);
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut > 0f) StatCut += cut;
             if (cut <= 0f) return;
@@ -626,6 +680,14 @@ namespace FPSBase.Vehicles
             // a full bucket shoving a heap along: the arm works hard and slows (the stick most, it does the dragging)
             float heapSlow = 1f - 0.6f * HeapDrag, heapSlowBoom = 1f - 0.35f * HeapDrag;
             stickIn *= heapSlow; swingIn *= heapSlowBoom; boomIn *= heapSlowBoom;
+            // cutting more than the hydraulics have the power for: the rams that drag the bucket through slow to what
+            // the power can push (the stick and the curl most; the boom and the swing share the pump)
+            if (PowerLimit && DigSlow < 1f)
+            {
+                stickIn *= DigSlow; bucketIn *= DigSlow;
+                float shared = Mathf.Lerp(1f, DigSlow, 0.5f);
+                boomIn *= shared; swingIn *= shared;
+            }
             // a bucket down in the dirt swung sideways has to shove all the dirt beside it out of the way, flat side
             // on: the swing motor hasn't the power for a buried bucket (it creeps, the relief valve groans). Lift it
             // out, or dig it out, to swing
@@ -651,9 +713,10 @@ namespace FPSBase.Vehicles
             workAmount = Mathf.Clamp01(Mathf.Abs(boomIn) + Mathf.Abs(stickIn) * 0.5f + Mathf.Abs(bucketIn) * 0.5f + Mathf.Abs(trackInput) + Mathf.Abs(swingIn) * 0.3f);
             hydraulicAmount = Mathf.Clamp01(Mathf.Abs(boomIn) + Mathf.Abs(stickIn) * 0.8f + Mathf.Abs(bucketIn) * 0.7f + Mathf.Abs(swingIn) * 0.6f + Mathf.Abs(bladeIn) * 0.5f);
             // a ram held against the end of its travel: the relief valve groans
+            endStopNow = false; stalledNow = false;
             if ((boomIn > 0.1f && boom >= boomRange.y - 0.01f) || (boomIn < -0.1f && boom <= boomRange.x + 0.01f) ||
                 (stickIn > 0.1f && stick >= stickRange.y - 0.01f) || (stickIn < -0.1f && stick <= stickRange.x + 0.01f) ||
-                (bucketIn > 0.1f && bucket >= bucketRange.y - 0.01f) || (bucketIn < -0.1f && bucket <= bucketRange.x + 0.01f)) strainAmount = 0.6f;
+                (bucketIn > 0.1f && bucket >= bucketRange.y - 0.01f) || (bucketIn < -0.1f && bucket <= bucketRange.x + 0.01f)) { strainAmount = 0.6f; endStopNow = true; }
             scrapeAmount = Mathf.Clamp01(LastBladeMoved * 40f);
 
             // Dig: bucket tip in the ground while curling or pulling in (an opened-out bucket drags instead)
@@ -690,7 +753,7 @@ namespace FPSBase.Vehicles
                 }
                 SetJoints(-1, was, now, held);
                 pen = Penetration(out _);
-                strainAmount = 0.8f; Stalls++;
+                strainAmount = 0.8f; Stalls++; stalledNow = true;
                 if (shellLocal != null && shellHasPrev)
                 {
                     var bm = bucketPivot.localToWorldMatrix;
@@ -698,6 +761,7 @@ namespace FPSBase.Vehicles
                 }
             }
             lastPen = pen;
+            PowerStep(dt);
             if (digging)
             {
                 var site = DigSite.At(transform.position);

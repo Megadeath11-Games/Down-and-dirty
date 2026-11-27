@@ -1,0 +1,54 @@
+// Soft exhaust smoke puffs for the particle systems (HDRP, unlit, alpha blended): the puff texture's alpha times the
+// particle's colour (its darkness and fade come from the particle system), lit by _Light (the daylight, set from script).
+Shader "DownAndDirty/ExhaustSmoke"
+{
+    Properties
+    {
+        _MainTex ("Puff", 2D) = "white" {}
+        _Light ("Daylight", Float) = 1
+    }
+    SubShader
+    {
+        Tags { "RenderPipeline" = "HDRenderPipeline" "RenderType" = "Transparent" "Queue" = "Transparent" "IgnoreProjector" = "True" }
+        Pass
+        {
+            Name "ForwardOnly"
+            Tags { "LightMode" = "ForwardOnly" }
+            Blend SrcAlpha OneMinusSrcAlpha
+            ZWrite Off
+            ZTest LEqual
+            Cull Off
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+            #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
+
+            TEXTURE2D(_MainTex);
+            SAMPLER(sampler_MainTex);
+            float _Light;
+
+            struct Attributes { float3 positionOS : POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; };
+
+            Varyings Vert(Attributes i)
+            {
+                Varyings o;
+                float3 pw = TransformObjectToWorld(i.positionOS);
+                o.positionCS = TransformWorldToHClip(pw);
+                o.color = i.color;
+                o.uv = i.uv;
+                return o;
+            }
+
+            float4 Frag(Varyings i) : SV_Target
+            {
+                float a = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).a;
+                return float4(i.color.rgb * _Light, saturate(a * i.color.a));
+            }
+            ENDHLSL
+        }
+    }
+}

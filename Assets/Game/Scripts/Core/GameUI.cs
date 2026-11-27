@@ -1020,8 +1020,6 @@ namespace FPSBase.Core
             if (showTests != GameSettings.ShowTestList) GameSettings.ShowTestList = showTests;
             bool showFps = Toggle("Show FPS counter", GameSettings.ShowFps);
             if (showFps != GameSettings.ShowFps) GameSettings.ShowFps = showFps;
-            bool grains = Toggle("Grain dirt for the excavators (test: every lump of dirt simulated on the graphics card; single player)", FPSBase.Grains.GrainArgs.GrainDirt);
-            if (grains != FPSBase.Grains.GrainArgs.GrainDirt) FPSBase.Grains.GrainArgs.Saved = grains;
 
             GUILayout.Space(8);
             GUILayout.Label("Quality", hudBig);

@@ -18,17 +18,14 @@ namespace FPSBase.Grains
         public static string Arg(string name) { int i = Array.IndexOf(Args, name); return i >= 0 && i + 1 < Args.Length ? Args[i + 1] : null; }
 
         static bool? on;
-        /// <summary>Grain dirt on: the setting (Settings, Game), `-graindirt` on the command line, the GRAINDIRT=1 environment variable, or set by a test (for this run only).</summary>
+        /// <summary>
+        /// Grain dirt on: always in the game (it's the dirt now, there's no setting). The test runner (batch mode) keeps the clod
+        /// dirt unless a test sets this, or `-graindirt` / GRAINDIRT=1 is given; `-nograindirt` turns it off anywhere.
+        /// </summary>
         public static bool GrainDirt
         {
-            get => on ?? (Saved || Flag("-graindirt") || Environment.GetEnvironmentVariable("GRAINDIRT") == "1");
+            get => on ?? (!Flag("-nograindirt") && (!UnityEngine.Application.isBatchMode || Flag("-graindirt") || Environment.GetEnvironmentVariable("GRAINDIRT") == "1"));
             set => on = value;
-        }
-        /// <summary>The player's setting (kept between runs).</summary>
-        public static bool Saved
-        {
-            get => UnityEngine.PlayerPrefs.GetInt("set.grainDirt", 0) == 1;
-            set { UnityEngine.PlayerPrefs.SetInt("set.grainDirt", value ? 1 : 0); UnityEngine.PlayerPrefs.Save(); on = value ? (bool?)null : false; }
         }
     }
 

@@ -13,6 +13,16 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 72  ·  Nov 26, 2026", title = "Grain dirt is the dirt now, and the excavator sounds, smokes and works like Groundbreak's",
+                body =
+                "• Grain dirt is no longer a test you turn on: it's how the excavators dig now, and the setting is gone. (In a game with a friend in it the excavators still dig the old way for now; a multiplayer world you're alone in gets the grains.)" + "\n" +
+                "• Fixed: grains getting stuck in the bucket. A clump wedged between the side plates could hang in a tipped bucket; tipped to dump, the steel is slicker and the dirt in it lets go of itself, so it all pours out." + "\n" +
+                "• Fixed: grains near the machine never turning back into ground. Anything within the excavator's reach was kept awake and couldn't settle, so a heap you poured beside you stayed loose grains for as long as you sat there. Now only grains in the bucket or right against moving steel stay loose; the rest of the heap settles as it lands." + "\n" +
+                "• The excavators sound like Groundbreak's now: the diesel note is made as it runs (the firing of its cylinders, the rumble, the turbo's whistle), the revs drop and the note grows when you load it, the hydraulics whine higher the harder they push, and the relief valve squeals when a ram is stalled against the ground or at the end of its travel." + "\n" +
+                "• Exhaust smoke: a thin grey haze from the stack at idle, puffing faster, bigger and black under a hard dig, rising and drifting off on the breeze." + "\n" +
+                "• Digging pushes back: the rams only have so much power, so a deep bite into hard ground slows the stick and the bucket right down (and the boom and swing a little) while the engine lugs and the relief valve blows. Take a thinner bite and it goes faster." + "\n" +
+                "• The excavators got Groundbreak's details too: carrier rollers on the tracks, a stack with a lip, an air pre-cleaner, louvres and a grille on the hood, red reflectors, the fuel tank and filler, a handrail, mirror, roof guard bars and a wiper.",
+            },
             new Post { date = "Update 71  ·  Nov 26, 2026", title = "Grain dirt (test): Nakusp Logging's dirt for the excavators",
                 body =
                 "• New, to try out: grain dirt. Turn it on in Settings, Game (\"Grain dirt for the excavators\"). Every lump of dirt an excavator digs is then its own grain, about the size of a fist, and the graphics card works them all out together the way Nakusp Logging's dirt does: they pile, slide, roll down the heap and hold their slope, and they push on each other and on the steel." + "\n" +
@@ -542,6 +552,14 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with an excavator: the dirt is grains without turning anything on (there's no grain setting in Settings any more)",
+            "Tip a full bucket right out: every grain pours out, none stay stuck between the side plates",
+            "Pour a bucket of grains on the ground right beside the excavator and stay sat there: the heap settles back into ground",
+            "Excavator sound: idle, then rev and dig hard: the revs drop, the hydraulics whine higher and the relief valve squeals when you're stalled",
+            "Excavator smoke: thin grey at idle, black and puffing fast under a hard dig",
+            "Take a deep bite into the ground: the stick and bucket slow right down; a thin bite goes faster",
+            "Look over an excavator: rollers on top of the tracks, the stack, air cleaner, grille, mirror and handrail",
+            "Multiplayer world on your own: the excavators dig grains; with a friend in, they dig the old way",
             "Grain dirt (Settings, Game): dig with an excavator and the dirt is grains that pile and slide; curl the bucket in, lift, and it keeps its load",
             "Grain dirt: swing round and tip the bucket out: it pours out and the heap turns back into ground where it lands",
             "Grain dirt: dump a bucket of grains into a truck's bed, then into the wash plant's hopper: it goes in as their load",

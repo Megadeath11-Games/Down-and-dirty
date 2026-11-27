@@ -60,10 +60,15 @@ namespace FPSBase.DebugTools
                     {
                         case "dig": yield return DigCycleTests(); break;
                         case "menudig": yield return MenuDigTests(); break;
+                        case "exload": yield return ExcavatorLoadTests(); break;
                         case "grains": yield return GrainDigTests(false); break;
                         case "graintruck": yield return GrainDigTests(true); break;
                         case "grainhopper": yield return GrainHopperTests(); break;
                         case "grainpush": yield return GrainPushTests(); break;
+                        case "dirtcompare":
+                            yield return DirtCompareShots(false, false); yield return DirtCompareShots(true, false);
+                            yield return DirtCompareShots(false, true); yield return DirtCompareShots(true, true);
+                            break;
                         case "grainall":
                             {
                                 var dl = FindFirstObjectByType<VehicleDealer>(); var names = new System.Collections.Generic.List<string>();
@@ -6905,6 +6910,8 @@ namespace FPSBase.DebugTools
                 for (int i = 0; i < 10; i++) yield return null;
                 // lowered down into the unbroken ground in a slot it cut for itself (the dirt where the steel goes is
                 // dug out as it goes and thrown away), till the bucket's buried with solid walls either side of it
+                // (the rams at full power: the slot's dug out for it, the dig's own power limit isn't what's tested here)
+                bool plWas = MiniExcavator.PowerLimit; MiniExcavator.PowerLimit = false;
                 for (float t = 0f; t < 8f && e.SideBuried() < 0.6f; t += Time.deltaTime)
                 {
                     e.TestControl(new MiniExcavator.Inputs { boom = -1f, stick = -0.3f });
@@ -6914,6 +6921,7 @@ namespace FPSBase.DebugTools
                     e.bucketLoad = default;
                     yield return null;
                 }
+                MiniExcavator.PowerLimit = plWas;
                 DirtGrains.ClearAll();
                 log.AppendLine($"INFO    lowered in: bucket {e.DeepestInDirt():0.00} m in, {e.SideBuried(1f) * 100f:0}% walled the way it'll swing");
                 e.TestControl(new MiniExcavator.Inputs());
@@ -7109,6 +7117,102 @@ namespace FPSBase.DebugTools
             FPSBase.Grains.GrainArgs.GrainDirt = false;
         }
 
+        /// <summary>
+        /// (pictures) the same dig, lift and pour by the 20 t with the clod dirt and with the grain dirt, the camera in the same
+        /// places: Screenshots/compare_{old,new}_{bucket,pouring,truck,heap}.png. Into a truck when `truck`, else onto the ground.
+        /// </summary>
+        IEnumerator DirtCompareShots(bool grains, bool truck)
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = grains;
+            string tag = grains ? "new" : "old";
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("20")) prefab = l.prefab;
+            var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>();
+            // a fresh patch of ground for each run
+            Vector3 at = new Vector3(30f - 16f * ((grains ? 1 : 0) + (truck ? 2 : 0)), 0f, -76f); at.y = site.SurfaceY(at);
+            rb.isKinematic = true;
+            e.transform.SetPositionAndRotation(at, Quaternion.identity);
+            e.SetPose(10f, -70f, 0f, 0f);
+            e.bucketLoad = default; e.fuel = e.fuelCapacity;
+            Physics.SyncTransforms();
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            float cap = e.bucketCapacity;
+            float Got() => grains ? e.GrainCut : e.bucketLoad.volume;
+            float P(float err, float band) => Mathf.Clamp(err / band, -1f, 1f);
+            IEnumerator To(float boom, float stick, float bucket, float swing, float secs)
+            {
+                for (float t = 0f; t < secs; t += Time.deltaTime)
+                {
+                    float eb = boom - e.BoomAngle, es = stick - e.StickAngle, ek = bucket - e.BucketAngle, ew = Mathf.DeltaAngle(e.SwingAngle, swing);
+                    if (Mathf.Abs(eb) < 1.5f && Mathf.Abs(es) < 2f && Mathf.Abs(ek) < 3f && Mathf.Abs(ew) < 1.5f) break;
+                    e.TestControl(new MiniExcavator.Inputs { boom = P(eb, 6f), stick = P(es, 8f), bucket = P(ek, 10f), swing = P(ew, 10f) });
+                    yield return null;
+                }
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+            IEnumerator Hold(MiniExcavator.Inputs i, float secs, System.Func<bool> until = null)
+            {
+                for (float t = 0f; t < secs && (until == null || !until()); t += Time.deltaTime) { e.TestControl(i); yield return null; }
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+            yield return To(10f, -70f, 0f, 0f, 3f);
+            yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
+            yield return Hold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, 5f, () => Got() >= cap * 1.1f);
+            yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 0.15f }, 4f, () => e.BucketAngle <= -115f);
+            yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2f, () => e.BucketAngle <= -140f);
+            for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+            Vector3 bc = e.bucketPivot.position;
+            yield return ShotAt(bc + e.transform.right * 3.5f + Vector3.up * 1.5f + e.transform.forward * 1f, bc, $"Screenshots/compare_{tag}_bucket.png");
+            float held = grains ? (e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : 0f) : e.bucketLoad.volume;
+            yield return To(44f, -40f, -145f, e.SwingAngle, 2.5f);
+            yield return To(44f, -40f, -145f, 90f, 4f);
+            DumpPickup tk = null;
+            if (truck)
+            {
+                tk = Instantiate(Prefab0(dealer, "Single-Axle Dump Truck"), at + new Vector3(0f, 30f, 0f), Quaternion.identity).GetComponent<DumpPickup>();
+                yield return null;
+                Vector3 dP = e.DumpPoint(18f);
+                Vector3 bedC = tk.bedVolume != null ? tk.bedVolume.bounds.center : tk.transform.position;
+                Vector3 put = tk.transform.position + new Vector3(dP.x - bedC.x, 0f, dP.z - bedC.z); put.y = site.SurfaceY(put) + 1f;
+                tk.transform.position = put; tk.GetComponent<Rigidbody>().position = put;
+                Physics.SyncTransforms();
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                tk.load = default;
+            }
+            // tip it, and take the picture while it's pouring
+            Vector3 mouth = e.bucketTip.position;
+            Vector3 reach = mouth - e.transform.position; reach.y = 0f; reach.Normalize();
+            Vector3 low = mouth; low.y = site.SurfaceY(mouth);
+            Vector3 look = Vector3.Lerp(mouth, low, 0.45f);
+            Vector3 camAt = look + Vector3.Cross(Vector3.up, reach) * 6.5f - reach * 1.5f + Vector3.up * 1.2f;
+            bool tipped = false;
+            IEnumerator Tip() { yield return To(44f, -40f, 18f, 90f, 6f); tipped = true; }
+            StartCoroutine(Tip());
+            yield return ShotAt(camAt, look, $"Screenshots/compare_{tag}_pouring.png");
+            for (float t = 0f; t < 7f && !tipped; t += Time.deltaTime) yield return null;
+            yield return Hold(new MiniExcavator.Inputs(), 3f);
+            yield return To(44f, -40f, -40f, 90f, 1.5f);
+            float poured = truck ? tk.load.volume : 0f;
+            if (truck)
+            {
+                Vector3 tb = tk.bedVolume.bounds.center;
+                yield return ShotAt(tb + new Vector3(4f, 4f, 4f), tb, $"Screenshots/compare_{tag}_truck.png");
+            }
+            else
+            {
+                low.y = site.SurfaceY(low);
+                yield return ShotAt(low + new Vector3(4f, 3f, 4f), low, $"Screenshots/compare_{tag}_heap.png");
+            }
+            log.AppendLine($"INFO  compare {tag}{(truck ? " (truck)" : "")}: {held:0.00} m³ lifted in a {cap:0.00} m³ bucket{(truck ? $", {poured:0.00} m³ in the truck" : "")}");
+            Destroy(e.gameObject); if (tk != null) Destroy(tk.gameObject);
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
         /// <summary>A dozer drives into a fresh heap of grain dirt: its blade shoves the grains along, they don't pass through it (and without the blade as steel they did).</summary>
         IEnumerator GrainPushTests()
         {
@@ -7218,6 +7322,148 @@ namespace FPSBase.DebugTools
             for (float x = -half; x < half; x += site.Cell) for (float z = -half; z < half; z += site.Cell)
                 v += (site.NativeY(c + new Vector3(x, 0f, z)) - (c.y - 10f)) * a;
             return v;
+        }
+
+        /// <summary>
+        /// Groundbreak's excavator: the 20 t idling, then biting deep into the ground. The dig takes more than the
+        /// hydraulics' power, so the rams slow, the pressure goes to the relief setting, the diesel lugs (the revs drop under
+        /// the load, its note opens up), the pump whine climbs, and the exhaust goes from a thin grey haze to black puffs.
+        /// Without the power limit (the old way) the arm digs at full speed. The bucket still fills.
+        /// </summary>
+        IEnumerator ExcavatorLoadTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            EngineAudio.TestRunning = true;
+            // the synthesised voice off the audio thread: quiet at idle, louder and brighter under load, never broken
+            var idleT = new DieselSynth.Targets { fireHz = 47.5f, lowpassHz = 322f, noise = 0.25f, turboHz = 3890f, turbo = 0f, whineHz = 427f, whine = 0f, relief = 0f, level = 0.22f * EngineAudio.SynthGain };
+            var loadT = new DieselSynth.Targets { fireHz = 82f, lowpassHz = 1330f, noise = 0.85f, turboHz = 5420f, turbo = 0.015f, whineHz = 722f, whine = 0.08f, relief = 0.05f, level = 0.57f * EngineAudio.SynthGain };
+            DieselSynth.RenderOffline(idleT, 1f, 48000, out float rmsIdle);
+            var dl = DieselSynth.RenderOffline(loadT, 1f, 48000, out float rmsLoad);
+            bool finite = true; foreach (var x in dl) if (float.IsNaN(x) || float.IsInfinity(x) || Mathf.Abs(x) > 1.001f) { finite = false; break; }
+            var oldIdle = Resources.Load<AudioClip>("Audio/SFX/diesel_idle");
+            float oldRms = 0f;
+            if (oldIdle != null && oldIdle.loadType == AudioClipLoadType.DecompressOnLoad)
+            {
+                var od = new float[Mathf.Min(oldIdle.samples, 48000) * oldIdle.channels]; oldIdle.GetData(od, 0);
+                double q = 0; foreach (var x in od) q += x * x; oldRms = Mathf.Sqrt((float)(q / Mathf.Max(1, od.Length))) * 0.26f;
+            }
+            log.AppendLine($"INFO  excavator voice: rms idle {rmsIdle:0.000}, flat out {rmsLoad:0.000} (the old idle recording plays at {oldRms:0.000})");
+            Check(finite && rmsIdle > 0.01f && rmsLoad > rmsIdle * 1.4f, $"Groundbreak's excavator voice: louder flat out than at idle ({rmsIdle:0.000} -> {rmsLoad:0.000} rms), no broken samples");
+
+            MiniExcavator Spawn(string n, Vector3 at)
+            {
+                var ex = Instantiate(Prefab0(dealer, n), at, Quaternion.identity).GetComponent<MiniExcavator>();
+                var body = ex.GetComponent<Rigidbody>(); body.isKinematic = true;
+                ex.transform.SetPositionAndRotation(at, Quaternion.identity);
+                ex.bucketLoad = default; ex.fuel = ex.fuelCapacity;
+                Physics.SyncTransforms();
+                return ex;
+            }
+            float P(float err, float band) => Mathf.Clamp(err / band, -1f, 1f);
+            IEnumerator To(MiniExcavator e, float boom, float stick, float bucket, float secs)
+            {
+                for (float t = 0f; t < secs; t += Time.deltaTime)
+                {
+                    float eb = boom - e.BoomAngle, es = stick - e.StickAngle, ek = bucket - e.BucketAngle;
+                    if (Mathf.Abs(eb) < 1.5f && Mathf.Abs(es) < 2f && Mathf.Abs(ek) < 3f) break;
+                    e.TestControl(new MiniExcavator.Inputs { boom = P(eb, 6f), stick = P(es, 8f), bucket = P(ek, 10f) });
+                    yield return null;
+                }
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+            float slowest = 1f, peakP = 0f, minRpm = 9999f, maxLoad = 0f, darkest = 1f, maxWhine = 0f, maxLp = 0f, stickRate = 0f, got = 0f;
+            int relief = 0, puffs0 = 0, puffsDig = 0; float digSecs = 0f;
+            IEnumerator Bite(MiniExcavator e, bool shoot)
+            {
+                var sm = e.GetComponent<ExhaustSmoke>();
+                e.SetPose(10f, -70f, 0f, 0f);
+                yield return To(e, 10f, -70f, 0f, 3f);
+                for (float t = 0f; t < 4f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.45f * e.sizeScale); t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+                puffs0 = sm != null ? sm.Puffs : 0;
+                float s0 = e.StickAngle, t0 = Time.time; bool shot = false;
+                for (float t = 0f; t < 4f && e.bucketLoad.volume < e.bucketCapacity * 1.05f; t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.5f, boom = -0.3f });
+                    yield return null;
+                    var en = e.Engine;
+                    slowest = Mathf.Min(slowest, e.DigSlow); peakP = Mathf.Max(peakP, e.HydPressure);
+                    if (e.ReliefBlowing) relief++;
+                    if (en != null && t > 0.5f) { minRpm = Mathf.Min(minRpm, en.Rpm); maxLoad = Mathf.Max(maxLoad, en.EngineLoad); maxWhine = Mathf.Max(maxWhine, en.LastTargets.whineHz); maxLp = Mathf.Max(maxLp, en.LastTargets.lowpassHz); }
+                    if (sm != null && sm.Puffs > puffs0 && t > 0.6f) darkest = Mathf.Min(darkest, sm.LastGrey);
+                    if (shoot && !shot && t > 1.2f && e.exhaust != null)
+                    {
+                        shot = true;
+                        Vector3 st = e.exhaust.position;
+                        yield return ShotAt(st + e.transform.right * 4f - e.transform.forward * 5f + Vector3.up * 1.5f, st + Vector3.up * 1.2f, "Screenshots/exhaust_dig.png");
+                    }
+                }
+                digSecs = Time.time - t0;
+                stickRate = Mathf.Abs(Mathf.DeltaAngle(s0, e.StickAngle)) / Mathf.Max(0.05f, digSecs);
+                puffsDig = sm != null ? sm.Puffs - puffs0 : 0;
+                got = e.bucketLoad.volume;
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+
+            var e20 = Spawn("20 t", new Vector3(46f, 0f, -60f) + Vector3.up * site.SurfaceY(new Vector3(46f, 0f, -60f)));
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            var smoke = e20.GetComponent<ExhaustSmoke>();
+            Check(smoke != null && e20.exhaust != null, "the 20 t has its exhaust stack's top marked and smoke on it");
+            // idle: auto-idle revs, a thin light haze
+            e20.TestControl(new MiniExcavator.Inputs());
+            int p0 = smoke != null ? smoke.Puffs : 0;
+            for (float t = 0f; t < 2.5f; t += Time.deltaTime) yield return null;
+            var eng = e20.Engine;
+            float idleRpm = eng != null ? eng.Rpm : 0f, idleGrey = smoke != null ? smoke.LastGrey : 0f;
+            float idleWhine = eng != null ? eng.LastTargets.whineHz : 0f, idleLp = eng != null ? eng.LastTargets.lowpassHz : 0f;
+            float idleRate = smoke != null ? (smoke.Puffs - p0) / 2.5f : 0f;
+            Check(eng != null && eng.UsingSynth, "the excavators use Groundbreak's live diesel and hydraulics");
+            Check(Mathf.Abs(idleRpm - 950f) < 80f && idleGrey > 0.4f && idleRate > 4f, $"idling, the 20 t ticks over at {idleRpm:0} rpm with a thin grey haze out of the stack (grey {idleGrey:0.00}, {idleRate:0.0} puffs a second)");
+            var ps = smoke != null ? smoke.System : null;
+            var rr = ps != null ? ps.GetComponent<ParticleSystemRenderer>() : null;
+            Check(rr != null && rr.sharedMaterial != null && rr.sharedMaterial.shader.name == "DownAndDirty/ExhaustSmoke" && rr.sharedMaterial.shader.isSupported, $"the exhaust smoke draws with its own soft smoke shader ({(rr != null && rr.sharedMaterial != null ? rr.sharedMaterial.shader.name : "none")})");
+            // free air: the arm swings through nothing, nothing holds it back
+            e20.SetPose(40f, -60f, -60f, 0f);
+            float freeSlow = 1f;
+            for (float t = 0f; t < 1f; t += Time.deltaTime) { e20.TestControl(new MiniExcavator.Inputs { stick = -1f }); yield return null; freeSlow = Mathf.Min(freeSlow, e20.DigSlow); }
+            e20.TestControl(new MiniExcavator.Inputs());
+            Check(freeSlow > 0.99f, $"in the air the arm moves at full speed (slowed to {freeSlow:0.00})");
+            yield return Bite(e20, true);
+            float rate1 = stickRate, got1 = got, secs1 = digSecs;
+            log.AppendLine($"INFO  20 t deep bite: rams slowed to {slowest:0.00}, pressure {peakP:0.00}, relief valve {relief} frames, revs {minRpm:0} (idle {idleRpm:0}), load {maxLoad:0.00}, whine {idleWhine:0} -> {maxWhine:0} Hz, note filter {idleLp:0} -> {maxLp:0} Hz, smoke grey {idleGrey:0.00} -> {darkest:0.00}, {puffsDig / Mathf.Max(0.1f, secs1):0.0} puffs a second, stick {rate1:0.0} deg/s, {got1:0.00} of {e20.bucketCapacity:0.00} m3 in {secs1:0.0} s");
+            Check(slowest < 0.85f, $"a deep bite takes more than the hydraulics have: the rams slow ({slowest:0.00} of full speed)");
+            Check(peakP > 0.95f && relief > 0, $"digging flat out the pressure is at the relief setting ({peakP:0.00}) and the relief valve blows ({relief} frames)");
+            Check(maxLoad > 0.7f && minRpm < 1800f - 80f && minRpm > idleRpm, $"the diesel loads up and lugs: {maxLoad:0.00} load, the revs pulled down to {minRpm:0} rpm");
+            Check(maxWhine > idleWhine + 150f && maxLp > idleLp * 2f, $"the pump whine climbs ({idleWhine:0} -> {maxWhine:0} Hz) and the diesel's note opens up ({idleLp:0} -> {maxLp:0} Hz)");
+            Check(darkest < 0.25f && puffsDig / Mathf.Max(0.1f, secs1) > idleRate * 1.8f, $"the exhaust goes from grey haze to black puffs (grey {idleGrey:0.00} -> {darkest:0.00}), puffing faster");
+            Check(got1 > e20.bucketCapacity * 0.6f, $"the slowed bucket still fills ({got1:0.00} of {e20.bucketCapacity:0.00} m3)");
+            Destroy(e20.gameObject);
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            // the old way: no power limit, the same bite at full speed
+            MiniExcavator.PowerLimit = false;
+            slowest = 1f; peakP = 0f; relief = 0;
+            var eOld = Spawn("20 t", new Vector3(30f, 0f, -60f) + Vector3.up * site.SurfaceY(new Vector3(30f, 0f, -60f)));
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            yield return Bite(eOld, false);
+            MiniExcavator.PowerLimit = true;
+            log.AppendLine($"INFO  20 t deep bite, no power limit: stick {stickRate:0.0} deg/s, {got:0.00} m3 in {digSecs:0.0} s");
+            Check(stickRate > rate1 * 1.15f, $"without the power limit the arm dug at full speed ({stickRate:0.0} deg/s against {rate1:0.0})");
+            Destroy(eOld.gameObject);
+            // every excavator gets its smoke
+            int with = 0, all = 0; string missing = "";
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                all++;
+                var ex = Instantiate(l.prefab, new Vector3(0f, -60f - all * 8f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                ex.GetComponent<Rigidbody>().isKinematic = true;
+                yield return null; yield return null;
+                if (ex.GetComponent<ExhaustSmoke>() != null && ex.exhaust != null) with++; else missing += l.name + " ";
+                Destroy(ex.gameObject);
+            }
+            Check(all > 0 && with == all, $"every excavator smokes out of its stack ({with} of {all}{(missing.Length > 0 ? ": not " + missing : "")})");
+            EngineAudio.TestRunning = false;
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
         }
 
         IEnumerator MenuDigTests()

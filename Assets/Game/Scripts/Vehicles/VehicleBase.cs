@@ -41,6 +41,10 @@ namespace FPSBase.Vehicles
         protected float workAmount; // 0..1 set by subclasses each frame for fuel burn
         // for the sound, set by subclasses each frame (0..1): rams moving, pushing hard into the ground, an edge scraping
         protected float hydraulicAmount, strainAmount, scrapeAmount;
+        /// <summary>This frame's hydraulic pressure (0..1, &lt; 0: none given, the strain stands in) and the relief valve blowing (0..1), for the engine's sound.</summary>
+        protected float pressureAmount = -1f, reliefAmount;
+        /// <summary>The machine's sound (once it's made: the first frame).</summary>
+        public EngineAudio Engine => engine;
 
         public override string Prompt => NetRemoteDriven ? $"{displayName}  —  {NetDriverName} is driving it"
                                                          : $"Get in {displayName}   (fuel {fuel:0}/{fuelCapacity:0} L)";
@@ -553,6 +557,7 @@ namespace FPSBase.Vehicles
             else if (parkSite != null && (Occupied || (transform.position - parkPos).sqrMagnitude > 0.01f)) ParkRelease();
             workAmount = 0f;
             hydraulicAmount = strainAmount = scrapeAmount = 0f;
+            pressureAmount = -1f; reliefAmount = 0f;
             cab = default;
             bool blocked = GameUI.Instance != null && GameUI.Instance.BlocksGameplay;
             if (Occupied && !blocked)
@@ -567,6 +572,7 @@ namespace FPSBase.Vehicles
             if ((trampleTimer -= Time.deltaTime) <= 0f) { trampleTimer = 0.1f; TrampleGround(); }
             if (engine == null) engine = EngineAudio.Attach(this);
             if (body == null) body = GetComponent<Rigidbody>();
+            engine.Hydraulics(pressureAmount, reliefAmount);
             engine.Drive(Occupied && fuel > 0f, workAmount, body != null && !body.isKinematic ? body.linearVelocity.magnitude : 0f, hydraulicAmount, strainAmount, scrapeAmount);
 
             if (Occupied && fuel > 0f)

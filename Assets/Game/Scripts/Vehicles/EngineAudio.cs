@@ -25,6 +25,8 @@ namespace FPSBase.Vehicles
             float t = rb != null ? rb.mass / 1000f : 5f;
             e.basePitch = Mathf.Clamp(1.35f - Mathf.Log10(Mathf.Max(1f, t)) * 0.38f, 0.6f, 1.35f);
             e.tracked = v.GetComponentInChildren<TrackAnimator>(true) != null;
+            // the excavators sound like Groundbreak's: a live diesel and hydraulics that load up as they dig
+            if (v is MiniExcavator) e.UseSynth();
             if (v.vehicleCamera != null && v.vehicleCamera.GetComponentInChildren<AudioListener>(true) == null)
                 v.vehicleCamera.gameObject.AddComponent<AudioListener>();
             return e;
@@ -87,13 +89,27 @@ namespace FPSBase.Vehicles
         public void Drive(bool running, float work, float speed, float hydraulic, float push, float blade)
         {
             float dt = Time.deltaTime;
-            float target = running ? Mathf.Clamp01(Mathf.Max(work, speed / 10f)) : 0f;
+            if (TestRunning) running = true;
+            // (a hard dig revs it up too: the pump wants the flow)
+            float pw = UsingSynth && pIn > 0f ? pIn : 0f;
+            float target = running ? Mathf.Clamp01(Mathf.Max(Mathf.Max(work, speed / 10f), pw)) : 0f;
             rpm = Mathf.MoveTowards(rpm, target, dt * (target > rpm ? 1.6f : 0.9f));
             hyd = Mathf.MoveTowards(hyd, running ? Mathf.Clamp01(hydraulic) : 0f, dt * (hydraulic > hyd ? 6f : 3f));
             strain = Mathf.MoveTowards(strain, running ? Mathf.Clamp01(push) : 0f, dt * (push > strain ? 5f : 2f));
             scrape = Mathf.MoveTowards(scrape, running ? Mathf.Clamp01(blade) : 0f, dt * (blade > scrape ? 6f : 3f));
             float vol = FPSBase.Core.GameSettings.EngineVolume;
             float level = Mathf.Lerp(0.26f, 0.62f, rpm);
+            Running = running;
+            if (UsingSynth)
+            {
+                DriveSynth(running, dt, speed, hyd, strain, vol);
+                Set(src, false, 0f, 1f); Set(high, false, 0f, 1f); Set(whine, false, 0f, 1f); Set(groan, false, 0f, 1f);
+                Set(scraper, running, scrape * 0.4f * vol, Mathf.Lerp(0.8f, 1.1f, Mathf.Clamp01(speed / 3f)));
+                float trs = tracked ? Mathf.Clamp01(speed / 2.2f) : 0f;
+                Set(clank, running, trs * 0.32f * vol, Mathf.Lerp(0.55f, 1.6f, Mathf.Clamp01(speed / 4.5f)) * Mathf.Lerp(0.85f, 1.1f, basePitch - 0.6f));
+                return;
+            }
+            if (synth != null) { pIn = -1f; rIn = 0f; Set(synth.Source, false, 0f, 1f); }
             if (high != null)
             {
                 // idle loop at low revs, the working loop as it revs up
@@ -108,6 +124,84 @@ namespace FPSBase.Vehicles
             Set(scraper, running, scrape * 0.4f * vol, Mathf.Lerp(0.8f, 1.1f, Mathf.Clamp01(speed / 3f)));
             float tr = tracked ? Mathf.Clamp01(speed / 2.2f) : 0f;
             Set(clank, running, tr * 0.32f * vol, Mathf.Lerp(0.55f, 1.6f, Mathf.Clamp01(speed / 4.5f)) * Mathf.Lerp(0.85f, 1.1f, basePitch - 0.6f));
+        }
+
+        // ------------------------------------------------------------------ Groundbreak's excavator voice
+        /// <summary>(tests, settings) false: the excavators play the recorded diesel and hydraulics, the old way.</summary>
+        public static bool GroundbreakSound = true;
+        /// <summary>(tests) every machine's engine runs, nobody in the seat.</summary>
+        public static bool TestRunning;
+        /// <summary>Overall loudness of the synthesised voice next to the other sounds.</summary>
+        public static float SynthGain = 0.9f;
+        DieselSynth synth;
+        public int cylinders = 6;
+        public float idleRpm = 950f, maxRpm = 1800f;
+        float pIn = -1f, rIn, pressure, load, rpmNow = 950f, demandNow;
+        /// <summary>The engine's revs (rpm) and how hard it's loaded (0..1): the smoke follows the load.</summary>
+        public float Rpm => rpmNow;
+        public float EngineLoad => load;
+        /// <summary>0..1: the hydraulic pressure the sound is at (the pump whine climbs with it).</summary>
+        public float Pressure => pressure;
+        public bool Running { get; private set; }
+        public bool UsingSynth => synth != null && GroundbreakSound;
+        public DieselSynth.Targets LastTargets { get; private set; }
+
+        /// <summary>Use Groundbreak's live diesel and hydraulics instead of the recordings (the excavators).</summary>
+        public void UseSynth()
+        {
+            if (synth != null) return;
+            var go = new GameObject("Engine (Groundbreak)");
+            go.transform.SetParent(transform, false);
+            var s = go.AddComponent<AudioSource>();
+            Setup(s, null);
+            synth = go.AddComponent<DieselSynth>();
+        }
+
+        /// <summary>
+        /// This frame's hydraulic pressure (0..1: 1 = the pump at full pressure, digging as hard as it can) and
+        /// whether the relief valve is blowing (a ram held against something it can't move). Set before Drive.
+        /// </summary>
+        public void Hydraulics(float pressure01, float relief01) { pIn = pressure01; rIn = relief01; }
+
+        void DriveSynth(bool running, float dt, float speed, float hydraulic, float push, float vol)
+        {
+            float p = pIn >= 0f ? pIn : push;
+            float relief = rIn;
+            pIn = -1f; rIn = 0f;
+            if (!running) { p = 0f; relief = 0f; }
+            // (the gauge needle: Groundbreak's 0.25 a hydraulic step at 60 Hz)
+            pressure += (Mathf.Clamp01(p) - pressure) * Mathf.Min(1f, dt * 15f);
+            float travel = Mathf.Clamp01(speed / 2f);
+            float demand = Mathf.Clamp(hydraulic * 0.35f + pressure * 0.6f + travel * 0.2f, 0f, 1.2f);
+            demandNow = running ? demand : 0f;
+            load += (Mathf.Clamp01(demandNow) - load) * Mathf.Min(1f, dt * 4f);
+            // the governor holds the revs the work asks for (auto idle when the levers are let go); the load drags them
+            // down (the diesel lugs under a hard dig)
+            float want = running ? idleRpm + (maxRpm - idleRpm) * rpm - 160f * Mathf.Clamp(demandNow, 0f, 1.3f) : idleRpm * 0.6f;
+            rpmNow += (want - rpmNow) * Mathf.Min(1f, dt * 3f);
+            // bigger machines sound lower: the 20 t is Groundbreak's (its pitch here is 0.86)
+            float ps = basePitch / 0.86f, ph = Mathf.Sqrt(ps);
+            var t = new DieselSynth.Targets
+            {
+                fireHz = rpmNow / 60f * (cylinders / 2f) * ps,
+                lowpassHz = (180f + load * 900f + rpmNow * 0.15f) * ph,
+                noise = 0.25f + load * 0.6f,
+                turboHz = (1800f + rpmNow * 2.2f) * ph,
+                turbo = 0.015f * load,
+                // (the pump whine: louder than Groundbreak's, and loudest at full pressure, so you hear it load up)
+                whineHz = (380f + pressure * 260f + rpmNow * 0.05f) * ph,
+                whine = (0.03f + 0.05f * pressure) * Mathf.Min(1f, Mathf.Max(demandNow, hyd)),
+                relief = relief > 0.5f ? 0.05f : 0f,
+                level = (0.22f + load * 0.35f) * SynthGain,
+            };
+            LastTargets = t;
+            synth.Set(t);
+            var s = synth.Source;
+            float v = running ? vol : Mathf.MoveTowards(s.volume, 0f, dt);
+            if (v > 0.002f && !s.isPlaying) s.Play();
+            s.volume = v;
+            s.pitch = 1f;
+            if (v <= 0.002f && s.isPlaying) s.Stop();
         }
 
         static void Set(AudioSource s, bool running, float volume, float pitch)

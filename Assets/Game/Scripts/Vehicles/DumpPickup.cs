@@ -10,7 +10,7 @@ namespace FPSBase.Vehicles
     /// raise the box to tip the load into the hopper.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class DumpPickup : VehicleBase, IMaterialReceiver, IGrainCatch
+    public partial class DumpPickup : VehicleBase, IMaterialReceiver, IGrainCatch
     {
         [Header("Wheels (FL, FR, RL, RR)")]
         public WheelCollider[] wheels = new WheelCollider[4];
@@ -52,11 +52,15 @@ namespace FPSBase.Vehicles
         [Tooltip("Tailgate, hinged along its top edge: swings out as the load pushes on it.")]
         public Transform tailgate;
         public float tailgateMaxSwing = 75f;
+        [Tooltip("How far the tailgate hangs down from its hinge (0: the box's full depth).")]
+        public float tailgateHeight = 0f;
 
         /// <summary>How far the tailgate chains let it open: full dump, half, quarter, a crack to spread a thin even layer, latched shut.</summary>
         public static readonly float[] GateSettings = { 1f, 0.5f, 0.25f, 0.1f, 0f };
         static readonly string[] GateNames = { "FULL OPEN", "HALF", "QUARTER", "SPREAD (thin layer)", "LATCHED" };
         public int gateSetting;
+        /// <summary>What the tailgate chains are set to, in words (the cab screen).</summary>
+        public string GateName => GateNames[Mathf.Clamp(gateSetting, 0, GateNames.Length - 1)];
         float gateSwing;
         /// <summary>Volume poured out of the tailgate so far (m3).</summary>
         public float Poured { get; private set; }
@@ -73,7 +77,7 @@ namespace FPSBase.Vehicles
 
         public float FreeSpace => Mathf.Max(0f, capacity - load.volume);
 
-        public BoxCollider GrainCatchVolume => bedVolume;
+        public BoxCollider GrainCatchVolume => gBedOn ? null : bedVolume;   // (a grain box: the grains stay grains in it, see DumpPickupGrains.cs)
         public bool AcceptsAt(Vector3 worldPoint)
         {
             if (tilt > 8f || bedVolume == null || GooseneckFitted) return false;
@@ -86,6 +90,7 @@ namespace FPSBase.Vehicles
         {
             // another player runs this truck: the dirt goes into it on their game
             if (NetRemote && NetForwardLoad != null) { NetForwardLoad(this, l); return; }
+            if (GrainReceive(l)) return;
             load.Add(l); UpdateContents();
         }
 
@@ -420,7 +425,7 @@ namespace FPSBase.Vehicles
                 if (Controls.Pressed(GameAction.BoxUp)) GameUI.Toast("Dump box locked: the gooseneck ball is fitted (take it out from the truck's menu)");
                 tiltIn = Mathf.Min(tiltIn, 0f);
             }
-            SetTilt(tilt + tiltIn * tiltSpeed * dt);
+            SetTilt(tilt + tiltIn * tiltSpeed * CabTuning.TruckHoist * CabTuning.Speed(this) * dt); // (the cab screen's sensitivity and work mode)
             if (Controls.Pressed(GameAction.Tailgate))
             {
                 gateSetting = (gateSetting + 1) % GateSettings.Length;
@@ -476,6 +481,8 @@ namespace FPSBase.Vehicles
             float want = tilt > pourStartTilt * 0.6f ? gate * tailgateMaxSwing * Mathf.Clamp01((tilt - pourStartTilt * 0.6f) / 12f) : 0f;
             gateSwing = Mathf.MoveTowards(gateSwing, want, 90f * dt);
             if (tailgate != null) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
+            GrainVisuals();
+            if (gBedOn) { pourTrail = false; return; }   // grains: the load slides out by itself
             if (!flowing || tailgatePour == null) { pourTrail = false; return; }
             float f = Mathf.InverseLerp(pourStartTilt, maxTilt, tilt);
             // a fully unlatched gate lets the whole load rush out in a few seconds, like a real dump truck
@@ -524,10 +531,11 @@ namespace FPSBase.Vehicles
             if (FirmSteering)
             {
                 // (quick at a crawl, steadier at speed: a full swing of the wheel takes a moment on the road)
-                float rate = Mathf.Lerp(4f, 1.8f, fast);
+                float rate = Mathf.Lerp(4f, 1.8f, fast) * CabTuning.TruckSteer; // (the cab screen's steering sensitivity)
                 steerNow = Mathf.MoveTowards(steerNow, steer, rate * Time.deltaTime * (Mathf.Abs(steer) < Mathf.Abs(steerNow) ? 1.6f : 1f));
                 steer = steerNow;
             }
+            else if (Mathf.Abs(CabTuning.TruckSteer - 1f) > 0.01f) steer = steerNow = Mathf.MoveTowards(steerNow, steer, 5f * CabTuning.TruckSteer * Time.deltaTime);   // (set slower or quicker on the cab screen; as it came, the wheel follows the stick at once)
             else steerNow = steer;
             float steerAngle = steer * maxSteer * Mathf.Lerp(1f, FirmSteering ? 0.42f : 0.35f, fast);
             // the front tyres' side grip: more of it as the speed comes up (it's what turns a truck in at speed)

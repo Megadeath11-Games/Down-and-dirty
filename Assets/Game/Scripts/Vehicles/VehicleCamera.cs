@@ -23,6 +23,13 @@ namespace FPSBase.Vehicles
         /// <summary>True while looking out from the seat.</summary>
         public bool CabView => cabView;
 
+        /// <summary>Into the seat (or back out to the chase camera), looking straight ahead.</summary>
+        public void SetCabView(bool on) { if (seat == null || cabView == on) return; cabView = on; yawOffset = 0f; pitchOffset = 0f; }
+
+        Transform focus; Vector2 focusSize; float focusBlend;
+        /// <summary>The cab screen: look down at `face` (its +z away from you) and close in on it until it fills the view, `blend` of the way (0 = the normal view).</summary>
+        public void Focus(Transform face, Vector2 size, float blend) { focus = face; focusSize = size; focusBlend = Mathf.Clamp01(blend); }
+
         /// <summary>Automated tests: look out from the seat, `down` degrees below the default.</summary>
         public void TestCabView(bool on, float down = 0f, float yaw = 0f) { cabView = on; pitchOffset = down; yawOffset = yaw; }
 
@@ -32,8 +39,9 @@ namespace FPSBase.Vehicles
             var mouse = Mouse.current;
             var kb = Keyboard.current;
             bool blocked = GameUI.Instance != null && GameUI.Instance.BlocksGameplay;
+            bool screen = CabScreen.IsOpen; // (working the cab screen: the mouse and sticks are on the screen, not looking about)
 
-            if (!blocked && Controls.Pressed(GameAction.CabView) && seat != null)
+            if (!blocked && !screen && Controls.Pressed(GameAction.CabView) && seat != null)
             {
                 cabView = !cabView;
                 yawOffset = 0f; pitchOffset = 0f; // into the seat (or back out): looking straight ahead
@@ -46,7 +54,7 @@ namespace FPSBase.Vehicles
                 zoom = Mathf.Clamp(zoom, 0.35f, 3f);
             }
 
-            if (!blocked && AllowMouse && mouse != null)
+            if (!blocked && !screen && AllowMouse && mouse != null)
             {
                 Vector2 d = mouse.delta.ReadValue() * GameSettings.MouseSensitivity * 0.022f;
                 if (GameSettings.InvertY) d.y = -d.y;
@@ -57,7 +65,7 @@ namespace FPSBase.Vehicles
             // the blade / arms / boom, so hold L3 (left stick click) to look with it instead
             var gp = Gamepad.current;
             bool padLook = false;
-            if (!blocked && gp != null)
+            if (!blocked && !screen && gp != null)
             {
                 var vb = target.GetComponentInParent<VehicleBase>();
                 bool free = vb is DumpPickup || vb is SemiTruck;
@@ -82,6 +90,17 @@ namespace FPSBase.Vehicles
                 transform.rotation = followTargetYaw
                     ? target.rotation * Quaternion.Euler(10f + pitchOffset, yawOffset, 0f)
                     : Quaternion.Euler(10f + pitchOffset, baseYaw + yawOffset, 0f);
+                if (focus != null && focusBlend > 0.001f)
+                {
+                    // the screen fills most of the view: as close as the lens needs, never nearer than its near plane allows
+                    var cam = GetComponent<Camera>();
+                    float fov = cam != null ? cam.fieldOfView : 60f, aspect = cam != null ? cam.aspect : 16f / 9f;
+                    float tv = Mathf.Tan(fov * 0.5f * Mathf.Deg2Rad);
+                    float dist = Mathf.Max(focusSize.y * 0.5f / (tv * 0.8f), focusSize.x * 0.5f / (tv * aspect * 0.85f));
+                    dist = Mathf.Max(dist, (cam != null ? cam.nearClipPlane : 0.05f) + 0.03f);
+                    transform.position = Vector3.Lerp(seat.position, focus.position - focus.forward * dist, focusBlend);
+                    transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(focus.forward, focus.up), focusBlend);
+                }
                 return;
             }
 

@@ -26,6 +26,7 @@ namespace FPSBase.Grains
         public static void Step(GrainSim sim)
         {
             if (sim != scanned) { parts.Clear(); scanned = sim; scanAt = -9f; }
+            DumpPickup.GrainStepAll(sim);   // the dump boxes first: they're containers, not pushers
             if (!On) { Clear(sim); return; }
             if (Time.time - scanAt > 1f || scanAt < 0f) { scanAt = Time.time; Scan(sim); }
             PartCount = 0; BoxCount = 0;

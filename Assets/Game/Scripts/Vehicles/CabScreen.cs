@@ -1,0 +1,539 @@
+using System.Collections.Generic;
+using FPSBase.Core;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.Rendering.HighDefinition;
+using UnityEngine.UI;
+
+namespace FPSBase.Vehicles
+{
+    /// <summary>
+    /// A machine's engine and hydraulic gauges: the coolant warms up through the thermostat in a few minutes of running and
+    /// sits in the mid-80s, hotter when the engine works hard; the engine oil follows it a little hotter; the hydraulic oil
+    /// warms slowest and climbs with the pressure the pump is held at; the hour meter counts engine hours (game hours, the
+    /// same clock the fuel burns on). Switched off, everything cools back to the air.
+    /// </summary>
+    public class MachineGauges
+    {
+        public const float Ambient = 16f;
+        public float coolant = Ambient, oil = Ambient, hyd = Ambient, hydLoad, rpm, load;
+        /// <summary>Engine hours (a double: a float at thousands of hours loses the small steps it counts in).</summary>
+        public double hours;
+        public bool running;
+
+        public void Step(float dt, bool run, float engineLoad, float pressure, float rpmNow, float hoursPerSec)
+        {
+            if (dt <= 0f) return;
+            running = run;
+            rpm = run ? rpmNow : Mathf.MoveTowards(rpm, 0f, 3000f * dt);
+            float k = 1f - Mathf.Exp(-dt * 3f);
+            load = Mathf.Lerp(load, run ? Mathf.Clamp01(engineLoad) : 0f, k);
+            hydLoad = Mathf.Lerp(hydLoad, run ? Mathf.Clamp01(pressure) : 0f, k);
+            float coolWant = run ? 83f + 8f * load + 3f * hydLoad : Ambient;
+            coolant += (coolWant - coolant) * (1f - Mathf.Exp(-dt / (run ? 140f : 900f)));
+            float oilWant = run ? coolant + 5f + 14f * load : coolant;
+            oil += (oilWant - oil) * (1f - Mathf.Exp(-dt / (run ? 190f : 800f)));
+            float hydWant = run ? Ambient + 24f + 40f * hydLoad + 6f * load : Ambient;
+            hyd += (hydWant - hyd) * (1f - Mathf.Exp(-dt / (run ? 420f : 1300f)));
+            if (run) hours += hoursPerSec * dt;
+        }
+    }
+
+    public enum MachineKind { Excavator, Dozer, Loader, Grader, Truck, Other }
+    public enum WorkMode { Eco, Standard, Power }
+
+    /// <summary>
+    /// The settings a machine's cab screen changes: how quick each of its functions is for the stick or key travel
+    /// (sensitivity), and its work mode (Eco: the hydraulics a little slower for less fuel, Power: a little quicker for more).
+    /// Kept per kind of machine between sessions, like the other settings.
+    /// </summary>
+    public static class CabTuning
+    {
+        public static MachineKind KindOf(VehicleBase v) =>
+            v is MiniExcavator ? MachineKind.Excavator : v is Bulldozer ? MachineKind.Dozer : v is FrontLoader ? MachineKind.Loader :
+            v is MotorGrader ? MachineKind.Grader : v is DumpPickup || v is SemiTruck ? MachineKind.Truck : MachineKind.Other;
+
+        static readonly Dictionary<string, float> cache = new();
+        static float Get(string key, float def) { if (!cache.TryGetValue(key, out float v)) cache[key] = v = PlayerPrefs.GetFloat(key, def); return v; }
+        static void Set(string key, float v) { cache[key] = v; PlayerPrefs.SetFloat(key, v); }
+
+        public static float DozerBlade { get => Get("set.dzBlade", 1f); set => Set("set.dzBlade", Mathf.Clamp(value, 0.25f, 2f)); }
+        public static float LoaderArms { get => Get("set.ldArms", 1f); set => Set("set.ldArms", Mathf.Clamp(value, 0.25f, 2f)); }
+        public static float LoaderBucket { get => Get("set.ldBucket", 1f); set => Set("set.ldBucket", Mathf.Clamp(value, 0.25f, 2f)); }
+        public static float GraderBlade { get => Get("set.grBlade", 1f); set => Set("set.grBlade", Mathf.Clamp(value, 0.25f, 2f)); }
+        public static float TruckSteer { get => Get("set.tkSteer", 1f); set => Set("set.tkSteer", Mathf.Clamp(value, 0.25f, 2f)); }
+        public static float TruckHoist { get => Get("set.tkHoist", 1f); set => Set("set.tkHoist", Mathf.Clamp(value, 0.25f, 2f)); }
+        public static bool RearCamera { get => Get("set.rearCam", 1f) > 0.5f; set => Set("set.rearCam", value ? 1f : 0f); }
+
+        public static WorkMode Mode(MachineKind k) => (WorkMode)Mathf.Clamp(Mathf.RoundToInt(Get("set.mode." + k, 1f)), 0, 2);
+        public static void SetMode(MachineKind k, WorkMode m) => Set("set.mode." + k, (int)m);
+        public static WorkMode Mode(VehicleBase v) => Mode(KindOf(v));
+        /// <summary>The work mode's hydraulic speed (Standard 1).</summary>
+        public static float Speed(VehicleBase v) => Mode(v) switch { WorkMode.Eco => 0.85f, WorkMode.Power => 1.12f, _ => 1f };
+        /// <summary>The work mode's fuel burn (Standard 1).</summary>
+        public static float Fuel(VehicleBase v) => Mode(v) switch { WorkMode.Eco => 0.78f, WorkMode.Power => 1.15f, _ => 1f };
+
+        /// <summary>One adjustable line on the screen.</summary>
+        public class Knob
+        {
+            public string label; public System.Func<string> show; public System.Action<int> step;
+        }
+
+        static Knob Sens(string label, System.Func<float> get, System.Action<float> set) => new Knob
+        {
+            label = label, show = () => $"{get() * 100f:0}%",
+            step = d => set(Mathf.Clamp(Mathf.Round((get() + d * 0.05f) * 20f) / 20f, 0.25f, 2f)),
+        };
+
+        public static List<Knob> Sensitivity(VehicleBase v)
+        {
+            var l = new List<Knob>();
+            switch (KindOf(v))
+            {
+                case MachineKind.Excavator:
+                    l.Add(Sens("Swing", () => GameSettings.ExSwingSens, x => GameSettings.ExSwingSens = x));
+                    l.Add(Sens("Boom", () => GameSettings.ExBoomSens, x => GameSettings.ExBoomSens = x));
+                    l.Add(Sens("Stick", () => GameSettings.ExStickSens, x => GameSettings.ExStickSens = x));
+                    l.Add(Sens("Bucket", () => GameSettings.ExBucketSens, x => GameSettings.ExBucketSens = x));
+                    break;
+                case MachineKind.Dozer: l.Add(Sens("Blade and ripper", () => DozerBlade, x => DozerBlade = x)); break;
+                case MachineKind.Loader:
+                    l.Add(Sens("Lift arms", () => LoaderArms, x => LoaderArms = x));
+                    l.Add(Sens("Bucket", () => LoaderBucket, x => LoaderBucket = x));
+                    break;
+                case MachineKind.Grader: l.Add(Sens("Blade", () => GraderBlade, x => GraderBlade = x)); break;
+                case MachineKind.Truck:
+                    l.Add(Sens("Steering", () => TruckSteer, x => TruckSteer = x));
+                    if (v is DumpPickup) l.Add(Sens("Dump box", () => TruckHoist, x => TruckHoist = x));
+                    break;
+            }
+            l.Add(Sens("Look (mouse)", () => GameSettings.MouseSensitivity / 2f, x => GameSettings.MouseSensitivity = x * 2f));
+            return l;
+        }
+
+        public static List<Knob> Modes(VehicleBase v)
+        {
+            var k = KindOf(v);
+            var l = new List<Knob>();
+            if (k != MachineKind.Other)
+                l.Add(new Knob
+                {
+                    label = "Work mode", show = () => Mode(k) switch { WorkMode.Eco => "ECO", WorkMode.Power => "POWER", _ => "STANDARD" },
+                    step = d => SetMode(k, (WorkMode)(((int)Mode(k) + d + 3) % 3)),
+                });
+            if (k == MachineKind.Excavator)
+                l.Add(new Knob
+                {
+                    label = "Controls", show = () => GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic ? "REALISTIC" : "SIMPLIFIED",
+                    step = d => GameSettings.ExcavatorControls = GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic ? ExcavatorControlMode.Simplified : ExcavatorControlMode.Realistic,
+                });
+            if (v is DumpPickup pk && pk.tailgate != null && !(v is MixerTruck))
+                l.Add(new Knob
+                {
+                    label = "Tailgate chains", show = () => pk.GateName,
+                    step = d => pk.gateSetting = (pk.gateSetting + d + DumpPickup.GateSettings.Length) % DumpPickup.GateSettings.Length,
+                });
+            l.Add(new Knob { label = "Rear camera", show = () => RearCamera ? "ON" : "OFF", step = d => RearCamera = !RearCamera });
+            return l;
+        }
+    }
+
+    /// <summary>
+    /// The little screen in a machine's cab. Driving, it shows the rear camera (what's behind you) with the gauges along
+    /// the bottom. Press the cab screen key (Tab, or hold R3 on a controller) and the driver looks down at it, the view
+    /// closes in on it, and you work it with the mouse (a pointer on the screen, click / scroll) or the keys / D-pad
+    /// (up and down choose a line, left and right change it, Q / E or LB / RB the page): the stats, the sensitivity of
+    /// each of the machine's functions, and its modes. The same key, Backspace, right-click or B looks back up.
+    /// </summary>
+    public class CabScreen : MonoBehaviour
+    {
+        /// <summary>The screen being worked right now (null: none).</summary>
+        public static CabScreen Open { get; private set; }
+        public static bool IsOpen => Open != null;
+
+        public VehicleBase vehicle;
+        /// <summary>The screen's face (its +z points away from the driver), and its size in metres.</summary>
+        public Transform face;
+        public Vector2 size;
+        public int page;      // 0 stats, 1 sensitivity, 2 mode
+        public int sel;
+        public Camera rearCam;
+        public RenderTexture rearTex;
+        /// <summary>Frames the rear camera has drawn (for the tests).</summary>
+        public int RearFrames { get; private set; }
+        /// <summary>The text on the screen right now (for the tests).</summary>
+        public string Shown
+        {
+            get
+            {
+                if (header == null) return "";
+                var sb = new System.Text.StringBuilder(header.text).Append("  ").Append(tabs.text).Append('\n');
+                for (int i = 0; i < Rows; i++) if (rowL[i].enabled) sb.Append(rowL[i].text).Append(' ').Append(rowV[i].text).Append('\n');
+                return sb.Append(foot.text).ToString();
+            }
+        }
+
+        static readonly string[] Pages = { "STATS", "SENSITIVITY", "MODE" };
+        const float W = 800f;
+        Canvas canvas; RectTransform cRect;
+        Text header, tabs, foot, strip; RawImage rear; Image bg, hi, pointer;
+        const int Rows = 8;
+        readonly Text[] rowL = new Text[Rows], rowV = new Text[Rows];
+        float H;
+        Vector2 cursor = new(400f, 200f);
+        bool wasCab, cabAtPress; float r3Held; float openBlend;
+        List<CabTuning.Knob> knobs = new();
+        static Font font;
+
+        // ------------------------------------------------------------------ where the screen goes
+
+        /// <summary>The machine's screen (made the first time).</summary>
+        public static CabScreen For(VehicleBase v)
+        {
+            if (v == null) return null;
+            var s = v.GetComponent<CabScreen>();
+            if (s == null) { s = v.gameObject.AddComponent<CabScreen>(); s.vehicle = v; s.Build(); }
+            return s;
+        }
+
+        void Build()
+        {
+            var cc = vehicle.GetComponentInChildren<CabControls>(true);
+            Transform at = cc != null ? cc.transform : (vehicle.vehicleCamera != null && vehicle.vehicleCamera.seat != null ? vehicle.vehicleCamera.seat : vehicle.transform);
+            Vector3 pos; Quaternion rot; bool backing;
+            if (cc != null && cc.leftLever != null) { pos = new Vector3(0.36f, -0.3f, 0.42f); rot = Quaternion.Euler(-15f, -25f, 0f); size = new Vector2(0.2f, 0.14f); backing = false; }      // the excavator's monitor on its post
+            else if (cc != null && cc.leftPedal != null && cc.wheel == null) { pos = new Vector3(0f, -0.44f, 0.55f); rot = Quaternion.Euler(-20f, 0f, 0f); size = new Vector2(0.22f, 0.12f); backing = false; } // the dozer's / grader's dash screen
+            else if (cc != null && cc.wheel != null) { pos = new Vector3(0.34f, -0.36f, 0.53f); rot = Quaternion.Euler(-18f, -20f, 0f); size = new Vector2(0.2f, 0.125f); backing = true; }  // a truck: on the dash, right of the wheel
+            else { pos = new Vector3(0.28f, -0.34f, 0.36f); rot = Quaternion.Euler(-15f, -28f, 0f); size = new Vector2(0.18f, 0.115f); backing = true; }                            // a loader / skid steer: on the right-hand post
+            var mount = new GameObject("Cab Screen").transform;
+            mount.SetParent(at, false);
+            // turned to face the driver's eye (the interior's origin), upright; in its own housing over the panel the cab came with
+            if (cc != null) rot = Quaternion.LookRotation(pos.normalized, Vector3.up);
+            backing = true;
+            mount.localPosition = pos; mount.localRotation = rot;
+            if (backing)
+            {
+                var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(box.GetComponent<Collider>());
+                box.name = "Screen Housing";
+                box.transform.SetParent(mount, false);
+                box.transform.localPosition = new Vector3(0f, 0f, 0.015f);
+                box.transform.localScale = new Vector3(size.x + 0.025f, size.y + 0.025f, 0.03f);
+                var mr = cc != null ? cc.GetComponent<MeshRenderer>() : null;
+                Material dark = null;
+                if (mr != null) foreach (var m in mr.sharedMaterials) if (m != null && (dark == null || m.name.ToLower().Contains("dark"))) dark = m;
+                if (dark != null) box.GetComponent<MeshRenderer>().sharedMaterial = dark;
+                var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(arm.GetComponent<Collider>());
+                arm.name = "Screen Arm";
+                arm.transform.SetParent(mount, false);
+                arm.transform.localPosition = new Vector3(0f, -size.y * 0.5f - 0.04f, 0.03f);
+                arm.transform.localScale = new Vector3(0.03f, 0.08f, 0.03f);
+                if (dark != null) arm.GetComponent<MeshRenderer>().sharedMaterial = dark;
+            }
+            face = new GameObject("Screen Face").transform;
+            face.SetParent(mount, false);
+            face.localPosition = new Vector3(0f, 0f, -0.002f);
+            BuildCanvas();
+            BuildRearCamera();
+        }
+
+        void BuildCanvas()
+        {
+            if (font == null) font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            H = W * size.y / size.x;
+            var go = new GameObject("Canvas", typeof(RectTransform));
+            go.transform.SetParent(face, false);
+            canvas = go.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+            var scaler = go.AddComponent<CanvasScaler>(); scaler.dynamicPixelsPerUnit = 2f;
+            cRect = (RectTransform)go.transform;
+            cRect.sizeDelta = new Vector2(W, H);
+            cRect.localScale = Vector3.one * (size.x / W);
+            bg = Img("Background", new Color(0.02f, 0.03f, 0.05f), 0f, 0f, W, H);
+            rear = new GameObject("Rear Camera", typeof(RectTransform)).AddComponent<RawImage>();
+            Place(rear.rectTransform, 0f, 0f, W, H);
+            rear.uvRect = new Rect(1f, 0f, -1f, 1f); // a backup camera's picture is mirrored, like a mirror
+            rear.color = Color.white;
+            hi = Img("Selected", new Color(0.95f, 0.62f, 0.1f, 0.28f), 0f, 0f, W, 10f);
+            header = Txt("Header", 25, TextAnchor.MiddleLeft, 18f, H - 64f, W - 36f - TabsW, 58f);
+            tabs = Txt("Pages", 29, TextAnchor.MiddleRight, W - 18f - TabsW, H - 64f, TabsW, 58f);
+            // the lines: a label on the left, its value in a column of its own
+            LineH = Mathf.Min(46f, (BodyTop - 50f) / 7f);
+            for (int i = 0; i < Rows; i++)
+            {
+                float y = BodyTop - (i + 1) * LineH;
+                rowL[i] = Txt("Label " + i, 31, TextAnchor.MiddleLeft, 30f, y, 360f, LineH);
+                rowV[i] = Txt("Value " + i, 31, TextAnchor.MiddleLeft, 400f, y, W - 420f, LineH);
+            }
+            foot = Txt("Footer", 22, TextAnchor.MiddleCenter, 10f, 6f, W - 20f, 40f);
+            strip = Txt("Gauges", 26, TextAnchor.MiddleLeft, 14f, 4f, W - 28f, 44f);
+            pointer = Img("Pointer", new Color(1f, 1f, 1f, 0.9f), 0f, 0f, 14f, 14f);
+        }
+
+        Image Img(string n, Color c, float x, float y, float w, float h)
+        {
+            var i = new GameObject(n, typeof(RectTransform)).AddComponent<Image>();
+            Place(i.rectTransform, x, y, w, h); i.color = c; i.raycastTarget = false; return i;
+        }
+        Text Txt(string n, int sizePx, TextAnchor a, float x, float y, float w, float h)
+        {
+            var t = new GameObject(n, typeof(RectTransform)).AddComponent<Text>();
+            Place(t.rectTransform, x, y, w, h);
+            t.font = font; t.fontSize = sizePx; t.alignment = a; t.color = new Color(0.86f, 0.93f, 0.9f); t.supportRichText = true;
+            t.horizontalOverflow = HorizontalWrapMode.Overflow; t.verticalOverflow = VerticalWrapMode.Overflow; t.raycastTarget = false;
+            return t;
+        }
+        /// <summary>A rectangle on the screen, from its bottom left corner (canvas units).</summary>
+        void Place(RectTransform r, float x, float y, float w, float h)
+        {
+            r.SetParent(cRect, false);
+            r.anchorMin = r.anchorMax = Vector2.zero; r.pivot = Vector2.zero;
+            r.anchoredPosition = new Vector2(x, y); r.sizeDelta = new Vector2(w, h);
+        }
+
+        void BuildRearCamera()
+        {
+            // on the back of the machine, high up, looking back and down. An excavator's is on its counterweight (it swings with the house)
+            var cc = vehicle.GetComponentInChildren<CabControls>(true);
+            Transform parent = cc != null && cc.leftLever != null && cc.transform.parent != null ? cc.transform.parent : vehicle.transform;
+            bool any = false; Vector3 lo = Vector3.zero, hi3 = Vector3.zero;
+            foreach (var r in vehicle.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (parent != vehicle.transform && !r.transform.IsChildOf(parent)) continue;
+                var b = r.bounds;
+                for (int i = 0; i < 8; i++)
+                {
+                    var c = parent.InverseTransformPoint(new Vector3((i & 1) == 0 ? b.min.x : b.max.x, (i & 2) == 0 ? b.min.y : b.max.y, (i & 4) == 0 ? b.min.z : b.max.z));
+                    if (!any) { lo = hi3 = c; any = true; } else { lo = Vector3.Min(lo, c); hi3 = Vector3.Max(hi3, c); }
+                }
+            }
+            var go = new GameObject("Rear Camera");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = new Vector3(0f, Mathf.Lerp(lo.y, hi3.y, 0.62f), lo.z - 0.05f);
+            go.transform.localRotation = Quaternion.Euler(28f, 180f, 0f);
+            rearCam = go.AddComponent<Camera>();
+            rearCam.enabled = false;
+            rearCam.fieldOfView = 95f; rearCam.nearClipPlane = 0.08f; rearCam.farClipPlane = 250f;
+            rearTex = new RenderTexture(448, 252, 24, RenderTextureFormat.ARGB32) { name = "Rear Camera" };
+            rearCam.targetTexture = rearTex;
+            try
+            {
+                var hd = go.AddComponent<HDAdditionalCameraData>();
+                hd.customRenderingSettings = true;
+                foreach (var f in new[] { FrameSettingsField.Volumetrics, FrameSettingsField.SSR, FrameSettingsField.SSAO, FrameSettingsField.ContactShadows,
+                                          FrameSettingsField.MotionVectors, FrameSettingsField.SSGI, FrameSettingsField.Decals, FrameSettingsField.TransparentObjects,
+                                          FrameSettingsField.ScreenSpaceShadows, FrameSettingsField.SubsurfaceScattering })
+                {
+                    hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true;
+                    hd.renderingPathCustomFrameSettings.SetEnabled(f, false);
+                }
+            }
+            catch (System.Exception e) { Debug.LogWarning("rear camera frame settings: " + e.Message); }
+            rear.texture = rearTex;
+        }
+
+        void OnDestroy()
+        {
+            if (Open == this) Close();
+            if (rearTex != null) { rearTex.Release(); Destroy(rearTex); }
+        }
+
+        // ------------------------------------------------------------------ using it
+
+        /// <summary>Tests: the screen runs as if the player were sitting in the machine.</summary>
+        public bool testDrive;
+        bool LocalDriving => vehicle != null && ((vehicle.Occupied && !vehicle.NetRemote) || testDrive);
+
+        void OpenIt()
+        {
+            if (Open != null && Open != this) Open.Close();
+            Open = this;
+            var vc = vehicle.vehicleCamera;
+            wasCab = vc != null && vc.CabView;
+            if (vc != null) vc.SetCabView(true);
+            Controls.ScreenHeld = true;   // (the machine's own controls let go while you're at the screen)
+            sel = Mathf.Clamp(sel, 0, 99);
+            cursor = new Vector2(W * 0.5f, H * 0.5f);
+            RefreshKnobs();
+        }
+
+        public void Close()
+        {
+            if (Open != this) return;
+            Open = null;
+            Controls.ScreenHeld = false;
+            var vc = vehicle != null ? vehicle.vehicleCamera : null;
+            if (vc != null && !wasCab) vc.SetCabView(false);
+        }
+
+        void RefreshKnobs() => knobs = page == 1 ? CabTuning.Sensitivity(vehicle) : page == 2 ? CabTuning.Modes(vehicle) : new List<CabTuning.Knob>();
+
+        /// <summary>The tests: work the screen as a player would (open it, a page, a line, a step).</summary>
+        public void TestOpen(bool on) { if (on) OpenIt(); else Close(); }
+        public void TestPick(int pg, int line, int step) { page = pg; RefreshKnobs(); sel = line; if (step != 0 && sel < knobs.Count) knobs[sel].step(step); Draw(); }
+
+        void Update()
+        {
+            if (vehicle == null) { Destroy(this); return; }
+            bool driving = LocalDriving;
+            var ui = GameUI.Instance;
+            bool menu = ui != null && ui.BlocksGameplay;
+            if (Open == this && (!driving || menu)) Close();
+            if (driving && !menu)
+            {
+                var kb = Keyboard.current; var gp = Gamepad.current;
+                bool key = kb != null && kb.tabKey.wasPressedThisFrame && !kb.shiftKey.isPressed;
+                // a controller: hold R3 (a tap is the cab view: the view it was in when R3 went down is the one to go back to)
+                bool padOpen = false;
+                if (gp != null && gp.rightStickButton.wasPressedThisFrame && vehicle.vehicleCamera != null) cabAtPress = vehicle.vehicleCamera.CabView;
+                if (gp != null && gp.rightStickButton.isPressed) { r3Held += Time.unscaledDeltaTime; if (r3Held > 0.45f && r3Held - Time.unscaledDeltaTime <= 0.45f) { key = true; padOpen = Open != this; } }
+                else r3Held = 0f;
+                if (Open == this)
+                {
+                    bool back = key || (kb != null && (kb.backspaceKey.wasPressedThisFrame || kb.escapeKey.wasPressedThisFrame)) || (Mouse.current != null && Mouse.current.rightButton.wasPressedThisFrame) || (gp != null && gp.buttonEast.wasPressedThisFrame);
+                    if (back) Close(); else Work(kb, gp);
+                }
+                else if (key) { OpenIt(); if (padOpen) wasCab = cabAtPress; }
+            }
+            openBlend = Mathf.MoveTowards(openBlend, Open == this ? 1f : 0f, Time.unscaledDeltaTime * 3.5f);
+            if (vehicle.vehicleCamera != null && driving) vehicle.vehicleCamera.Focus(face, size, Mathf.SmoothStep(0f, 1f, openBlend));
+            Draw();
+        }
+
+        void Work(Keyboard kb, Gamepad gp)
+        {
+            int dy = 0, dx = 0, dp = 0;
+            if (kb != null)
+            {
+                if (kb.upArrowKey.wasPressedThisFrame || kb.wKey.wasPressedThisFrame) dy--;
+                if (kb.downArrowKey.wasPressedThisFrame || kb.sKey.wasPressedThisFrame) dy++;
+                if (kb.leftArrowKey.wasPressedThisFrame || kb.aKey.wasPressedThisFrame) dx--;
+                if (kb.rightArrowKey.wasPressedThisFrame || kb.dKey.wasPressedThisFrame || kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame) dx++;
+                if (kb.qKey.wasPressedThisFrame || kb.pageUpKey.wasPressedThisFrame) dp--;
+                if (kb.eKey.wasPressedThisFrame || kb.pageDownKey.wasPressedThisFrame) dp++;
+                if (kb.digit1Key.wasPressedThisFrame) { page = 0; RefreshKnobs(); }
+                if (kb.digit2Key.wasPressedThisFrame) { page = 1; RefreshKnobs(); }
+                if (kb.digit3Key.wasPressedThisFrame) { page = 2; RefreshKnobs(); }
+            }
+            if (gp != null)
+            {
+                if (gp.dpad.up.wasPressedThisFrame) dy--;
+                if (gp.dpad.down.wasPressedThisFrame) dy++;
+                if (gp.dpad.left.wasPressedThisFrame) dx--;
+                if (gp.dpad.right.wasPressedThisFrame || gp.buttonSouth.wasPressedThisFrame) dx++;
+                if (gp.leftShoulder.wasPressedThisFrame) dp--;
+                if (gp.rightShoulder.wasPressedThisFrame) dp++;
+                // the left stick moves the pointer
+                Vector2 st = gp.leftStick.ReadValue();
+                if (st.sqrMagnitude > 0.04f) cursor += st * W * 0.6f * Time.unscaledDeltaTime;
+            }
+            if (dp != 0) { page = (page + dp + Pages.Length) % Pages.Length; sel = 0; RefreshKnobs(); }
+            if (knobs.Count > 0)
+            {
+                sel = Mathf.Clamp(sel + dy, 0, knobs.Count - 1);
+                if (dx != 0) knobs[sel].step(dx);
+            }
+            // the mouse: a pointer on the screen; click a page's name to go to it, a line's left half to lower it and right half to raise it, or scroll on it
+            var m = Mouse.current;
+            if (m != null)
+            {
+                cursor += m.delta.ReadValue() * 1.4f;
+                cursor = new Vector2(Mathf.Clamp(cursor.x, 0f, W), Mathf.Clamp(cursor.y, 0f, H));
+                int line = LineAt(cursor.y);
+                if (line >= 0 && line < knobs.Count && Mathf.Abs(m.delta.ReadValue().y) > 0.5f) sel = line;
+                bool click = m.leftButton.wasPressedThisFrame;
+                float sc = m.scroll.ReadValue().y;
+                if (click && cursor.y > H - 64f) { int pg = Mathf.Clamp(Mathf.FloorToInt((cursor.x - TabX0) / TabW), -1, Pages.Length - 1); if (pg >= 0) { page = pg; sel = 0; RefreshKnobs(); } }
+                else if (line >= 0 && line < knobs.Count && (click || Mathf.Abs(sc) > 0.01f))
+                {
+                    sel = line;
+                    int d = Mathf.Abs(sc) > 0.01f ? (sc > 0f ? 1 : -1) : (cursor.x < W * 0.62f ? -1 : 1);
+                    knobs[sel].step(d);
+                }
+            }
+            cursor = new Vector2(Mathf.Clamp(cursor.x, 0f, W), Mathf.Clamp(cursor.y, 0f, H));
+        }
+
+        // the page names along the top right: three of TabW each
+        const float TabsW = 420f, TabW = TabsW / 3f;
+        static float TabX0 => W - 18f - TabsW;
+        float LineH = 46f;
+        float BodyTop => H - 86f;
+        int LineAt(float y) => Mathf.FloorToInt((BodyTop - y) / LineH);
+
+        // ------------------------------------------------------------------ drawing it
+
+        float drawAt = -1f;
+        void Draw()
+        {
+            if (canvas == null) return;
+            var g = vehicle.Gauges;
+            bool live = LocalDriving;
+            bool power = live && (g.running || vehicle.HasFuel);
+            bool open = Open == this;
+            // the rear camera: only while you're driving it and the screen can be seen (the cab view, or working the screen)
+            var vc = vehicle.vehicleCamera;
+            bool showRear = power && !open && CabTuning.RearCamera && vc != null && vc.CabView;
+            if (showRear && rearCam != null && Time.frameCount % 3 == 0) { rearCam.Render(); RearFrames++; }
+            rear.enabled = showRear;
+            bg.color = power ? new Color(0.02f, 0.035f, 0.055f) : new Color(0.005f, 0.005f, 0.008f);
+            strip.enabled = power && !open;
+            header.enabled = tabs.enabled = foot.enabled = hi.enabled = pointer.enabled = open;
+            for (int i = 0; i < Rows; i++) rowL[i].enabled = rowV[i].enabled = open;
+            if (!power) return;
+            if (!open)
+            {
+                if (Time.unscaledTime - drawAt < 0.25f) return;
+                drawAt = Time.unscaledTime;
+                strip.text = (CabTuning.RearCamera ? "<color=#f0a030>REAR</color>   " : "") +
+                    $"{T(g.coolant)} coolant   {T(g.hyd)} hyd   {g.hours:0.0} h";
+                return;
+            }
+            string nm = Short(vehicle.displayName);
+            header.text = nm.Length > 22 ? nm.Substring(0, 21) + "." : nm;
+            tabs.text = TabsText();
+            int n = 0;
+            void Row(string l, string v) { if (n >= Rows) return; rowL[n].text = l; rowV[n].text = v; n++; }
+            if (page == 0)
+            {
+                Row("Engine", g.running ? $"<color=#7dff9a>RUNNING</color>   {g.rpm:0} rpm" : "<color=#ff8060>OFF</color>");
+                Row("Coolant temp", Col(g.coolant, 98f, 104f));
+                Row("Engine oil temp", Col(g.oil, 108f, 118f));
+                Row("Hydraulic temp", Col(g.hyd, 75f, 85f));
+                if (CabTuning.KindOf(vehicle) != MachineKind.Truck || vehicle is DumpPickup)
+                    Row("Hydraulic load", $"{Bar(g.hydLoad)}  {g.hydLoad * 100f:0}%");
+                Row("Fuel", $"{vehicle.FuelFraction * 100f:0}%   ({vehicle.fuel:0} L)");
+                Row("Engine hours", $"{g.hours:0.0} h");
+                hi.enabled = false;
+            }
+            else
+            {
+                for (int i = 0; i < knobs.Count; i++)
+                    Row(knobs[i].label, i == sel ? $"<color=#f0a030><   {knobs[i].show()}   ></color>" : $"<   {knobs[i].show()}   >");
+                if (knobs.Count == 0) Row("(nothing to set here)", "");
+                hi.enabled = knobs.Count > 0;
+                Place(hi.rectTransform, 14f, BodyTop - (sel + 1) * LineH, W - 28f, LineH);
+            }
+            for (int i = n; i < Rows; i++) { rowL[i].text = ""; rowV[i].text = ""; rowL[i].enabled = rowV[i].enabled = false; }
+            foot.text = Gamepad.current != null ? "D-pad choose / change   LB RB page   B back" : "W S choose   A D change   Q E page   Tab back";
+            Place(pointer.rectTransform, cursor.x - 7f, cursor.y - 7f, 14f, 14f);
+        }
+
+        string TabsText()
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < Pages.Length; i++)
+            {
+                string n = i == 1 ? "SENS" : Pages[i];
+                sb.Append(i == page ? $"<color=#f0a030>[{n}]</color>" : $" {n} ").Append("  ");
+            }
+            return sb.ToString();
+        }
+
+        static string Short(string n) => string.IsNullOrEmpty(n) ? "" : n.ToUpperInvariant();
+        static string T(float c) => $"{c:0}°C";
+        static string Col(float c, float warn, float hot) => c >= hot ? $"<color=#ff5040>{T(c)}  HOT</color>" : c >= warn ? $"<color=#ffc040>{T(c)}</color>" : c < 40f ? $"<color=#80b0ff>{T(c)}  cold</color>" : T(c);
+        static string Bar(float x) { int n = Mathf.Clamp(Mathf.RoundToInt(x * 10f), 0, 10); return "[" + new string('|', n) + new string('.', 10 - n) + "]"; }
+    }
+}

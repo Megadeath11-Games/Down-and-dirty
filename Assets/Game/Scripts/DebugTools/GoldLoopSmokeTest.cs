@@ -65,6 +65,9 @@ namespace FPSBase.DebugTools
                         case "graintruck": yield return GrainDigTests(true); break;
                         case "grainhopper": yield return GrainHopperTests(); break;
                         case "grainpush": yield return GrainPushTests(); break;
+                        case "grainbeds": yield return GrainBedTests(); break;
+                        case "cabscreen": yield return CabScreenTests(); break;
+                        case "grainperf": grainPerf = true; yield return GrainDigTests(false, "Mining Shovel 150 t", 5); grainPerf = false; break;
                         case "dirtcompare":
                             yield return DirtCompareShots(false, false); yield return DirtCompareShots(true, false);
                             yield return DirtCompareShots(false, true); yield return DirtCompareShots(true, true);
@@ -6949,6 +6952,16 @@ namespace FPSBase.DebugTools
         /// Grain dirt (Nakusp Logging's grains, -graindirt): the 20 t excavator digs a bucketful out of the ground as grains,
         /// carries them, swings and tips them out; they pour into a heap that turns back into ground, and no dirt or gold is lost.
         /// </summary>
+        bool grainPerf;
+        // (grainperf) where a frame's time goes with this many grains: the solver on the graphics card (waited for), drawing them, catching them
+        string GrainCost(FPSBase.Grains.GrainSim sim)
+        {
+            float solve = sim.Bench(20);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < 20; i++) sim.DrawNow();
+            float draw = (float)sw.Elapsed.TotalMilliseconds / 20f;
+            return $"{sim.AliveCount} grains ({sim.AwakeCount} awake, {sim.HighWater} slots): the solver {solve:0.00} ms a physics step (x50 a second = {solve * 50f / 10f:0.0}% of the card's time), drawing {draw:0.00} ms a frame (CPU)";
+        }
         IEnumerator GrainDigTests(bool intoTruck, string machine = null, int spot = 0)
         {
             var site = DigSite.Instance;
@@ -6973,6 +6986,8 @@ namespace FPSBase.DebugTools
             var sim = FPSBase.Grains.GrainSim.I;
             Check(sim != null && e.GrainMode, $"grain dirt starts on the graphics card ({SystemInfo.graphicsDeviceName}) and the excavator's bucket joins it");
             if (sim == null || !e.GrainMode) { Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            // (the books from here: a test before this one may have left its own grains' totals in the counters)
+            double dig0 = sim.DigVolume, booksSettled0 = sim.SettledVolume, booksCaught0 = sim.CaughtVolume;
             log.AppendLine($"INFO  grains: radius {FPSBase.Grains.GrainSim.GrainR} m, {FPSBase.Grains.GrainSim.Vg * 1000f:0.00} L each, window {FPSBase.Grains.GrainSim.GN} points of {site.Cell} m; bucket steel {e.GrainToolNow.boxes.Count} boxes, cavity {e.GrainToolNow.capMin:0.00} .. {e.GrainToolNow.capMax:0.00}");
             float cap = e.bucketCapacity;
             float P(float err, float band) => Mathf.Clamp(err / band, -1f, 1f);
@@ -7035,6 +7050,7 @@ namespace FPSBase.DebugTools
             Vector3 bc = e.bucketPivot.position;
             yield return ShotAt(bc + e.transform.right * 3.5f + Vector3.up * 1.5f + e.transform.forward * 1f, bc, "Screenshots/grains_bucket.png");
             log.AppendLine($"INFO  curled and lifted: {inBucket:0.00} m³ of grains in the bucket ({e.GrainToolNow.Inside} grains), {sim.AliveCount} grains out, {sim.AwakeCount} awake; bucket load shows {e.bucketLoad.volume:0.00} m³");
+            if (grainPerf) log.AppendLine("INFO  cost, lifted: " + GrainCost(sim));
             Check(inBucket > cap * 0.4f, $"the bucket comes up with a load of grains ({inBucket:0.00} m³ of a {cap:0.00} m³ bucket)");
             if (!intoTruck)
             {
@@ -7068,8 +7084,20 @@ namespace FPSBase.DebugTools
                 tk.load = default;
                 log.AppendLine($"INFO  truck under the bucket: bed {tk.bedVolume.bounds.min:0.00} .. {tk.bedVolume.bounds.max:0.00}, the bucket's mouth at {dP:0.00}, teeth {e.bucketTip.position:0.00}");
             }
+            bool tipDone = false;
+            IEnumerator PourWatch()
+            {
+                // (grainperf) how the load falls out: the grains' speeds every few frames while it pours
+                for (int f = 0; !tipDone; f++)
+                {
+                    if (f % 15 == 0) { sim.Diag(out float mx, out float mean, out float maxY, out float minY, out int bad); log.AppendLine($"INFO    pour {f}: {(e.GrainToolNow != null ? e.GrainToolNow.Inside : 0)} in the bucket, {sim.AwakeCount} awake, fastest {mx:0.0} m/s, mean {mean:0.00} m/s, frame {Time.unscaledDeltaTime * 1000f:0} ms, bucket {e.BucketAngle:0}"); if (f % 60 == 0) log.AppendLine("INFO      fastest: " + sim.FastestInfo()); }
+                    yield return null;
+                }
+            }
+            if (grainPerf) StartCoroutine(PourWatch());
             yield return To(44f, -40f, 18f, 90f, 5f);
             yield return Hold(new MiniExcavator.Inputs(), 4f);
+            tipDone = true;
             float left = e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : 0f;
             if (e.GrainToolNow != null)
             {
@@ -7089,6 +7117,7 @@ namespace FPSBase.DebugTools
                 yield return ShotAt(bp + e.transform.right * 2.5f + Vector3.up * 0.5f - (e.bucketPivot.position - e.transform.position).normalized * 0.5f, bp, "Screenshots/grains_tipped.png");
                 log.AppendLine($"INFO  tipped: bucket angle {e.BucketAngle:0}, world up in the bucket's frame {mouthUp:0.00} (mouth is -y), carry {gt.carry}, hold {gt.hold}; {near} grains in it ({asleep} asleep) from {lo:0.00} to {hi:0.00}, middle {(near > 0 ? sum / near : Vector3.zero):0.00}");
             }
+            if (grainPerf) log.AppendLine("INFO  cost, poured: " + GrainCost(sim));
             Check(left < carried * 0.2f, $"tipped, it pours out ({left:0.00} m³ left in the bucket)");
             if (intoTruck)
             {
@@ -7096,18 +7125,70 @@ namespace FPSBase.DebugTools
                 Check(tk.load.volume > (carried - left) * 0.8f, $"the grains pour into the truck's bed and are its load ({tk.load.volume:0.00} m³ of the {carried - left:0.00} poured; {sim.CaughtGrains} grains caught, {tk.load.goldGrams:0.0} g of gold)");
                 Vector3 tb = tk.bedVolume.bounds.center;
                 yield return ShotAt(tb + new Vector3(4f, 4f, 4f), tb, "Screenshots/grains_truck.png");
+                if (DumpPickup.GrainBeds)
+                {
+                    int inBed = tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0;
+                    Check(tk.GrainBed && inBed * FPSBase.Grains.GrainSim.Vg > tk.load.volume * 0.8f && sim.CaughtGrains == 0,
+                        $"in the truck's box they stay grains: its steel holds them ({inBed} grains, {inBed * FPSBase.Grains.GrainSim.Vg:0.00} m³; the load reads {tk.load.volume:0.00} m³; {sim.CaughtGrains} turned into clods)");
+                    // the grain window goes elsewhere (the excavator moved on): the load is kept as a count, shown as a heap; back, it's grains again
+                    float before = tk.load.volume;
+                    Vector3 away = at + new Vector3(0f, 0f, 70f); away.y = site.SurfaceY(away);
+                    e.TestControl(null);   // (nobody working the excavator: it doesn't pull the window back to itself)
+                    sim.Center(away);
+                    for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                    Check(!tk.GrainBed && tk.GrainBanked && Mathf.Abs(tk.load.volume - before) < before * 0.03f + 0.01f,
+                        $"with the grain window gone, the box keeps its load as a heap ({tk.load.volume:0.00} of {before:0.00} m³, banked {tk.GrainBanked})");
+                    sim.Center(tk.bedVolume.bounds.center);
+                    e.TestControl(new MiniExcavator.Inputs());
+                    for (int i = 0; i < 90; i++) yield return new WaitForFixedUpdate();
+                    float back = tk.GrainBedTool != null ? tk.GrainBedTool.Inside * FPSBase.Grains.GrainSim.Vg : 0f;
+                    Check(tk.GrainBed && Mathf.Abs(back - before) < before * 0.05f + 0.01f, $"back in the window, the heap is grains in the box again ({back:0.00} of {before:0.00} m³)");
+                    yield return ShotAt(tb + new Vector3(4f, 4f, 4f), tb, "Screenshots/grains_truck_back.png");
+                    // tip it: the load lets go, slides down the floor against the gate and out of the back as the gate swings open
+                    tk.gateSetting = 0;
+                    float v0 = tk.load.volume, tStart = Time.time, emptyAt = -1f, gateMax = 0f;
+                    Vector3 back0 = tk.tailgatePour.position;
+                    for (float t = 0f; t < 12f; t += Time.deltaTime)
+                    {
+                        tk.SetTilt(Mathf.Min(tk.maxTilt, t / 4f * tk.maxTilt));
+                        if (tk.tailgate != null) gateMax = Mathf.Max(gateMax, Quaternion.Angle(Quaternion.identity, tk.tailgate.localRotation));
+                        if (emptyAt < 0f && tk.load.volume < v0 * 0.1f) emptyAt = t;
+                        if (Mathf.Abs(t - 2.5f) < Time.deltaTime) yield return ShotAt(back0 - tk.transform.forward * 5f + tk.transform.right * 4f + Vector3.up * 2f, back0, "Screenshots/grains_truck_tip.png");
+                        if (emptyAt >= 0f && t > emptyAt + 1f) break;
+                        yield return null;
+                    }
+                    if (tk.GrainBedTool != null)
+                    {
+                        var gt = tk.GrainBedTool; sim.Snapshot(out var gp, out var gs); sim.SnapshotVel(out var gv); int nIn = 0, nSl = 0; Vector3 lo = Vector3.one * 99f, hi = -lo, sm = Vector3.zero, vs = Vector3.zero;
+                        for (int i = 0; i < sim.HighWater; i++)
+                        {
+                            if ((gs[i] & 1u) == 0u) continue;
+                            Vector3 l = Quaternion.Inverse(gt.rot) * ((Vector3)gp[i] - gt.pos);
+                            if (l.x < gt.capMin.x || l.x > gt.capMax.x || l.z < gt.capMin.z || l.z > gt.capMax.z || l.y < gt.capMin.y - gt.heapAbove || l.y > gt.capMax.y) continue;
+                            nIn++; if ((gs[i] & 2u) != 0u) nSl++; lo = Vector3.Min(lo, l); hi = Vector3.Max(hi, l); sm += l; vs += (Vector3)gv[i];
+                        }
+                        log.AppendLine($"INFO    left in the box: {nIn} grains ({nSl} asleep) from {lo:0.00} to {hi:0.00}, middle {(nIn > 0 ? sm / nIn : Vector3.zero):0.00}; cavity {gt.capMin:0.00} .. {gt.capMax:0.00} (+z is to the back: the gate's at -z? up is -y), carry {gt.carry}, tilt {tk.Tilt:0}, mean velocity {(nIn > 0 ? vs / nIn : Vector3.zero):0.000}, state of one {(nIn > 0 ? "" : "")}");
+                        foreach (var bx in gt.boxes) log.AppendLine($"INFO      bed box at {bx.c:0.00} half {bx.h:0.00} turn {bx.q.eulerAngles:0}");
+                        log.AppendLine($"INFO      tools: {sim.ToolsInUse} in use, {sim.BoxesInUse} boxes; pushers {FPSBase.Grains.GrainPushers.PartCount}");
+                    }
+                    log.AppendLine($"INFO  truck tipped: {v0:0.00} m³ of grains, {tk.load.volume:0.00} left, emptied (to a tenth) after {emptyAt:0.0} s, the gate swung {gateMax:0} deg, poured {tk.GrainPoured:0.00} m³");
+                    Check(emptyAt > 0f && emptyAt < 9f, $"tipped, the grains slide out of the back of the box ({v0:0.00} m³ in, {tk.load.volume:0.00} left after {Mathf.Max(emptyAt, 12f):0.0} s)");
+                    for (float t = 0f; t < 3f; t += Time.deltaTime) { tk.SetTilt(Mathf.Max(0f, tk.Tilt - tk.maxTilt * Time.deltaTime / 3f)); yield return null; }
+                    tk.SetTilt(0f);
+                }
             }
             Vector3 heap = e.bucketTip.position; heap.y = site.SurfaceY(heap);
             yield return ShotAt(heap + new Vector3(4f, 3f, 4f), heap, "Screenshots/grains_pour.png");
             // the heap settles and turns back into ground
             yield return To(44f, -40f, -40f, 90f, 1.5f);
-            float tw = 0f; for (; tw < 20f && sim.AliveCount > 30; tw += Time.deltaTime) yield return null;
+            int Loose() => sim.AliveCount - (tk != null && tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0);
+            float tw = 0f; for (; tw < 20f && Loose() > 30; tw += Time.deltaTime) yield return null;
             log.AppendLine($"INFO  {tw:0.0} s later: {sim.AliveCount} grains left, {sim.SettledGrains} settled into the ground ({FPSBase.Grains.GrainGround.LooseFlushed:0.00} m³, {FPSBase.Grains.GrainGround.LooseLost:0.000} off the ground), ledger {sim.Ledger()}");
-            Check(sim.AliveCount < 200, $"the poured heap turns back into ground ({sim.AliveCount} grains still about after {tw:0.0} s)");
+            Check(Loose() < 200, $"the poured heap turns back into ground ({Loose()} grains still about after {tw:0.0} s)");
             site.SettleNow();
             float ground1 = site.TotalLoose() + NativeVolume(site, at, 14f) + sim.AliveCount * FPSBase.Grains.GrainSim.Vg + sim.PendingVolume;
             // every grain is dirt that was dug, and goes back: dug = settled + still out + not yet made
-            float books = sim.DigVolume - sim.SettledVolume - sim.CaughtVolume - sim.AliveCount * FPSBase.Grains.GrainSim.Vg - sim.PendingVolume;
+            float books = (float)(sim.DigVolume - dig0 - (sim.SettledVolume - booksSettled0) - (sim.CaughtVolume - booksCaught0)) - sim.AliveCount * FPSBase.Grains.GrainSim.Vg - sim.PendingVolume;
             Check(Mathf.Abs(books) < 0.01f, $"no dirt lost: {sim.DigVolume:0.000} m³ dug into grains, {sim.SettledVolume:0.000} back in the ground, {sim.CaughtVolume:0.000} in trucks, {sim.AliveCount * FPSBase.Grains.GrainSim.Vg:0.000} still grains, {sim.PendingVolume:0.000} not yet made (off by {books:0.0000})");
             // (the ground holds more than before by the dug dirt's swell: out of the bank it takes more room)
             if (!intoTruck) Check(ground1 - ground0 > -0.02f && ground1 - ground0 < sim.DigVolume * 0.35f, $"the ground holds what it did plus the dug dirt's swell ({ground0:0.00} -> {ground1:0.00} m³)");
@@ -7313,6 +7394,225 @@ namespace FPSBase.DebugTools
             plant.hopper = default;
             sim.ClearAll();
             FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
+        /// <summary>
+        /// Every dump truck's box on grain dirt, the articulated haulers' scow bodies too: grains dropped into the front of the
+        /// box only stay there level, then the box goes up and the load lets go, slides down the floor gathering speed, pushes
+        /// the tailgate open and shoots out of the back.
+        /// </summary>
+        IEnumerator GrainBedTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            FPSBase.Grains.GrainGround.Site = site;
+            var sim = FPSBase.Grains.GrainSim.Ensure();
+            Check(sim != null, "grain dirt starts");
+            if (sim == null) { FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            GameObject Find(string n) { foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<DumpPickup>() != null && (l.name.Contains(n) || l.prefab.name.Contains(n))) return l.prefab; return null; }
+            int k = 0;
+            foreach (var nm in new[] { "Single-Axle Dump Truck", "Dump Truck 10 t", "Haul Truck 25t", "Articulated Haul Truck 50 t" })
+            {
+                var pf = Find(nm);
+                if (pf == null) { log.AppendLine($"INFO  no {nm} at the dealer"); continue; }
+                Vector3 at = new Vector3(-20f + 22f * k, 0f, -60f); k++;
+                at.y = site.SurfaceY(at) + 1.2f;
+                var tk = Instantiate(pf, at, Quaternion.identity).GetComponent<DumpPickup>();
+                tk.fuel = tk.fuelCapacity;
+                for (int i = 0; i < 120; i++) yield return new WaitForFixedUpdate();
+                tk.load = default;
+                var vol = tk.bedVolume; var vt = vol.transform;
+                sim.Center(vol.bounds.center);
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                Check(tk.GrainBed && tk.tailgate != null, $"{nm}: its box is grain steel, with a tailgate ({tk.GrainBed}, gate {(tk.tailgate != null ? tk.tailgate.name : "none")})");
+                if (!tk.GrainBed) { Destroy(tk.gameObject); continue; }
+                // the front third of the box, dropped in from just over the rim
+                Vector3 c = vol.center, sz = vol.size;
+                int want = Mathf.Min(10000, Mathf.RoundToInt(tk.capacity * 0.3f / FPSBase.Grains.GrainSim.Vg)), made = 0;
+                for (int f = 0; made < want && f < 400; f++)
+                {
+                    for (int j = 0; j < 160 && made < want; j++)
+                    {
+                        Vector3 l = new Vector3(c.x + Random.Range(-0.4f, 0.4f) * sz.x, c.y + sz.y * 0.5f + Random.Range(0.1f, 0.6f), c.z + Random.Range(0.05f, 0.3f) * sz.z);
+                        if (sim.SpawnRaw(vt.TransformPoint(l), Vector3.down, (made & 1) == 0 ? FPSBase.Grains.GrainSoil.Topsoil : FPSBase.Grains.GrainSoil.Clay, false, 0.2f) >= 0) made++;
+                    }
+                    yield return new WaitForFixedUpdate();
+                }
+                for (int i = 0; i < 150; i++) yield return new WaitForFixedUpdate();
+                float v0 = tk.load.volume, put = made * FPSBase.Grains.GrainSim.Vg;
+                // where the load sits along the box: the middle of the grains in the box's frame (+z toward the cab)
+                float MidZ() { var gt = tk.GrainBedTool; if (gt == null) return 0f; sim.Snapshot(out var gp, out var gs); float sm = 0f; int n = 0; for (int i = 0; i < sim.HighWater; i++) { if ((gs[i] & 1u) == 0u) continue; Vector3 l = vt.InverseTransformPoint(gp[i]) - c; if (Mathf.Abs(l.x) > sz.x * 0.5f || Mathf.Abs(l.z) > sz.z * 0.5f || Mathf.Abs(l.y) > sz.y * 0.5f + 0.3f) continue; sm += l.z; n++; } return n > 0 ? sm / n / (sz.z * 0.5f) : 0f; }
+                float mid0 = MidZ();
+                Check(v0 > put * 0.85f && mid0 > 0.2f, $"{nm}: a third of a load dropped into the front of the box stays there ({v0:0.00} of {put:0.00} m³, its middle {mid0:0.00} of the way to the headboard)");
+                yield return ShotAt(vol.bounds.center + tk.transform.right * 6f + Vector3.up * 5f, vol.bounds.center, $"Screenshots/grains_bed{k}_front.png");
+                tk.gateSetting = 0;
+                float startAt = -1f, emptyAt = -1f, gateMax = 0f, fastest = 0f, startTilt = 0f;
+                Vector3 back0 = tk.tailgatePour.position;
+                for (float t = 0f; t < 14f; t += Time.deltaTime)
+                {
+                    tk.SetTilt(Mathf.Min(tk.maxTilt, t / 5f * tk.maxTilt));
+                    if (tk.tailgate != null) gateMax = Mathf.Max(gateMax, Quaternion.Angle(Quaternion.identity, tk.tailgate.localRotation));
+                    if (startAt < 0f && tk.load.volume < v0 * 0.8f) { startAt = t; startTilt = tk.Tilt; }
+                    if (Mathf.FloorToInt(t / 1f) != Mathf.FloorToInt((t - Time.deltaTime) / 1f)) log.AppendLine($"INFO    {t:0} s: tilt {tk.Tilt:0}, {tk.load.volume:0.00} m³ in, middle {MidZ():0.00}");
+                    if (startAt >= 0f && emptyAt < 0f) { sim.Diag(out float mx, out _, out _, out _, out _); fastest = Mathf.Max(fastest, mx); }
+                    if (emptyAt < 0f && tk.load.volume < v0 * 0.1f) emptyAt = t;
+                    if (startAt >= 0f && Mathf.Abs(t - startAt - 0.6f) < Time.deltaTime) yield return ShotAt(back0 - tk.transform.forward * 7f + tk.transform.right * 6f + Vector3.up * 2f, back0, $"Screenshots/grains_bed{k}_tip.png");
+                    if (emptyAt >= 0f && t > emptyAt + 1f) break;
+                    yield return null;
+                }
+                if (tk.load.volume > v0 * 0.1f && tk.GrainBedTool != null)
+                {
+                    // where what stayed is: by length along the box (+1 = the headboard) and height, in the box volume's frame
+                    sim.Snapshot(out var gp, out var gs); sim.SnapshotVel(out var gv);
+                    var zb = new int[10]; float vs = 0f; int n = 0, asleep = 0; float ylo = 99f, yhi = -99f;
+                    for (int i = 0; i < sim.HighWater; i++)
+                    {
+                        if ((gs[i] & 1u) == 0u) continue;
+                        Vector3 l = vt.InverseTransformPoint(gp[i]) - c;
+                        if (Mathf.Abs(l.x) > sz.x * 0.5f || Mathf.Abs(l.z) > sz.z * 0.5f || Mathf.Abs(l.y) > sz.y * 0.5f + 0.3f) continue;
+                        zb[Mathf.Clamp(Mathf.FloorToInt((l.z / sz.z + 0.5f) * 10f), 0, 9)]++; n++; if ((gs[i] & 2u) != 0u) asleep++;
+                        vs += ((Vector3)gv[i]).magnitude; ylo = Mathf.Min(ylo, l.y); yhi = Mathf.Max(yhi, l.y);
+                    }
+                    log.AppendLine($"INFO    stayed: {n} grains ({asleep} asleep), mean speed {(n > 0 ? vs / n : 0f):0.00} m/s, height {ylo:0.00} .. {yhi:0.00} (box half height {sz.y * 0.5f:0.00}), by length tail..head: {string.Join(" ", zb)}");
+                    foreach (var bx in tk.GrainBedTool.boxes) log.AppendLine($"INFO      bed box at {bx.c:0.00} half {bx.h:0.00} turn {bx.q.eulerAngles:0}");
+                    log.AppendLine($"INFO      cavity {tk.GrainBedTool.capMin:0.00} .. {tk.GrainBedTool.capMax:0.00}, carry {tk.GrainBedTool.carry}, hold {tk.GrainBedTool.hold}, let go {tk.GrainBedTool.letGo}, friction {tk.GrainBedTool.friction}");
+                }
+                log.AppendLine($"INFO  {nm}: {v0:0.00} m³ in the front, it let go at {startTilt:0} deg ({startAt:0.0} s), out (to a tenth) at {emptyAt:0.0} s, {tk.load.volume:0.00} left, fastest grain {fastest:0.0} m/s, the gate swung {gateMax:0} deg");
+                Check(emptyAt > 0f && emptyAt - startAt < 4f && gateMax > 30f && fastest > 3f,
+                    $"{nm}: tipped, the front load slides back, gathers speed and shoots out past the tailgate ({(emptyAt > 0f ? emptyAt - startAt : -1f):0.0} s from letting go to out, the fastest grain {fastest:0.0} m/s, the gate {gateMax:0} deg)");
+                for (float t = 0f; t < 2f; t += Time.deltaTime) { tk.SetTilt(Mathf.Max(0f, tk.Tilt - tk.maxTilt * Time.deltaTime / 2f)); yield return null; }
+                Destroy(tk.gameObject);
+                yield return null;
+            }
+            sim.ClearAll();
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
+        /// <summary>
+        /// The screen in every machine's cab: it sits in the cab in front of the driver, below the eye; its gauges warm up
+        /// running and cool off; the sensitivity and mode pages change the settings (the machine's functions go at the new
+        /// speed); the rear camera draws what's behind; the hour meter is kept in a save.
+        /// </summary>
+        IEnumerator CabScreenTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int total = 0, good = 0; string bad = "";
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<VehicleBase>() == null || l.prefab.GetComponentInChildren<CabControls>(true) == null) continue;
+                total++;
+                var go = Instantiate(l.prefab, new Vector3(200f + total * 30f, -400f, 0f), Quaternion.identity);
+                var rbx = go.GetComponent<Rigidbody>(); if (rbx != null) rbx.isKinematic = true;
+                var vx = go.GetComponent<VehicleBase>();
+                var sx = CabScreen.For(vx);
+                var cc = go.GetComponentInChildren<CabControls>(true);
+                Vector3 l3 = cc.transform.InverseTransformPoint(sx.face.position);
+                Vector3 toEye = -l3.normalized, facing = cc.transform.InverseTransformDirection(-sx.face.forward);
+                bool ok = l3.magnitude < 0.8f && l3.z > 0.2f && l3.y < -0.1f && Vector3.Dot(toEye, facing) > 0.95f && sx.rearCam != null;
+                if (ok) good++; else bad += $"{l.name} (at {l3:0.00}, facing the eye {Vector3.Dot(toEye, facing):0.00}) ";
+                Destroy(go);
+                yield return null;
+            }
+            Check(total > 10 && good == total, $"every machine with a cab has its screen in front of the driver, below the eye, facing them, and a rear camera ({good} of {total}{(bad.Length > 0 ? ": " + bad : "")})");
+
+            foreach (var nm in new[] { "Excavator 20 t", "Single-Axle Dump Truck" })
+            {
+                var pf = Prefab0(dealer, nm);
+                if (pf == null) { log.AppendLine($"INFO  no {nm}"); continue; }
+                Vector3 at = new Vector3(0f, 0f, -40f); at.y = site.SurfaceY(at) + 0.3f;
+                var v = Instantiate(pf, at, Quaternion.Euler(0f, 30f, 0f)).GetComponent<VehicleBase>();
+                var rb = v.GetComponent<Rigidbody>(); rb.isKinematic = true;
+                v.fuel = v.fuelCapacity;
+                yield return null;
+                var s = CabScreen.For(v);
+                s.testDrive = true;
+                // the gauges: six and a half minutes working hard, then an hour switched off
+                var g = v.Gauges; double h0 = g.hours;
+                for (int i = 0; i < 900; i++) g.Step(1f, true, 0.6f, 0.7f, 1700f, v.timeScaleHours);
+                Check(g.coolant > 80f && g.coolant < 100f && g.oil > g.coolant && g.hyd > 45f && g.hyd < 85f && System.Math.Abs(g.hours - h0 - 900.0 * v.timeScaleHours) < 0.001,
+                    $"{nm}: a quarter of an hour run hard, the gauges warm up (coolant {g.coolant:0} °C, oil {g.oil:0} °C, hydraulic {g.hyd:0} °C, load {g.hydLoad:P0}) and the hour meter counts ({h0:0.0} to {g.hours:0.00} h)");
+                float warm = g.coolant;
+                for (int i = 0; i < 3600; i++) g.Step(1f, false, 0f, 0f, 0f, v.timeScaleHours);
+                Check(g.coolant < warm - 30f && System.Math.Abs(g.hours - h0 - 900.0 * v.timeScaleHours) < 0.001, $"{nm}: switched off it cools ({warm:0} to {g.coolant:0} °C) and the hours stop ({g.hours:0.00} h)");
+                for (int i = 0; i < 300; i++) g.Step(1f, true, 0.3f, 0.2f, 1300f, v.timeScaleHours);
+                // the stats page
+                s.TestOpen(true);
+                s.TestPick(0, 0, 0);
+                yield return null;
+                string shown = s.Shown;
+                Check(shown.Contains("Coolant") && shown.Contains("Engine oil") && shown.Contains("Hydraulic temp") && shown.Contains("Engine hours") && (v is DumpPickup || shown.Contains("Hydraulic load")),
+                    $"{nm}: the stats page shows the temperatures, the hydraulic load and the hours ({shown.Replace("\n", " | ")})");
+                yield return ShotAt(s.face.position - s.face.forward * 0.32f, s.face.position, $"Screenshots/cabscreen_{(v is DumpPickup ? "truck" : "excavator")}_stats.png");
+                // the sensitivity page: the first line up one step, then back
+                var kn = CabTuning.Sensitivity(v);
+                string before = kn[0].show();
+                s.TestPick(1, 0, +1);
+                string after = kn[0].show();
+                Check(before != after && s.Shown.Contains(kn[0].label), $"{nm}: on the sensitivity page, the {kn[0].label} goes from {before} to {after}");
+                if (v is MiniExcavator ex)
+                {
+                    // the swing goes 5% quicker for the same stick
+                    float rate1 = 0f, rate0 = 0f;
+                    for (int pass = 0; pass < 2; pass++)
+                    {
+                        s.TestOpen(false);
+                        float a0 = ex.SwingAngle;
+                        for (int i = 0; i < 20; i++) { ex.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return null; }
+                        float a1 = ex.SwingAngle; ex.TestControl(new MiniExcavator.Inputs());
+                        if (pass == 0) rate1 = Mathf.Abs(Mathf.DeltaAngle(a0, a1)); else rate0 = Mathf.Abs(Mathf.DeltaAngle(a0, a1));
+                        if (pass == 0) s.TestPick(1, 0, -1);
+                    }
+                    s.TestOpen(true);
+                    log.AppendLine($"INFO  {nm}: swing over 20 frames {rate1:0.0} deg at {after}, {rate0:0.0} deg at {before}");
+                }
+                else s.TestPick(1, 0, -1);
+                Check(kn[0].show() == before, $"{nm}: and back down ({kn[0].show()})");
+                yield return ShotAt(s.face.position - s.face.forward * 0.32f, s.face.position, $"Screenshots/cabscreen_{(v is DumpPickup ? "truck" : "excavator")}_sens.png");
+                // the mode page: the work mode to Power and back to Standard
+                var k = CabTuning.KindOf(v);
+                s.TestPick(2, 0, +1);
+                bool power = CabTuning.Mode(k) == WorkMode.Power && CabTuning.Speed(v) > 1.05f && CabTuning.Fuel(v) > 1.05f;
+                s.TestPick(2, 0, -1);
+                Check(power && CabTuning.Mode(k) == WorkMode.Standard, $"{nm}: the mode page sets the work mode (Power: hydraulics {1.12f:0.00}x, fuel {1.15f:0.00}x; back to {CabTuning.Mode(k)})");
+                if (v is DumpPickup pk)
+                {
+                    int gs0 = pk.gateSetting, line = CabTuning.Modes(v).FindIndex(x => x.label == "Tailgate chains");
+                    s.TestPick(2, line, +1);
+                    Check(line >= 0 && pk.gateSetting == (gs0 + 1) % DumpPickup.GateSettings.Length, $"{nm}: the tailgate chains can be set from the screen ({pk.GateName})");
+                    pk.gateSetting = gs0;
+                }
+                s.TestOpen(false);
+                // the rear camera: in the cab view, the screen shows what's behind
+                var vc = v.vehicleCamera;
+                if (vc != null) vc.TestCabView(true);
+                int rf0 = s.RearFrames;
+                for (int i = 0; i < 12; i++) yield return null;
+                float lum = 0f;
+                if (s.rearTex != null)
+                {
+                    var prev = RenderTexture.active; RenderTexture.active = s.rearTex;
+                    var tex = new Texture2D(s.rearTex.width, s.rearTex.height, TextureFormat.RGB24, false);
+                    tex.ReadPixels(new Rect(0, 0, s.rearTex.width, s.rearTex.height), 0, 0); tex.Apply();
+                    RenderTexture.active = prev;
+                    foreach (var c in tex.GetPixels(0, 0, tex.width, tex.height)) lum += c.grayscale;
+                    lum /= tex.width * tex.height; Destroy(tex);
+                }
+                Check(s.RearFrames > rf0 && lum > 0.03f, $"{nm}: driving, the screen shows the rear camera ({s.RearFrames - rf0} frames drawn, brightness {lum:0.00}; camera at {v.transform.InverseTransformPoint(s.rearCam.transform.position):0.0})");
+                yield return ShotAt(s.face.position - s.face.forward * 0.32f, s.face.position, $"Screenshots/cabscreen_{(v is DumpPickup ? "truck" : "excavator")}_rear.png");
+                Vector3 rc = s.rearCam.transform.position;
+                yield return ShotAt(rc - s.rearCam.transform.forward * 4f + Vector3.up * 2f + v.transform.right * 2f, rc, $"Screenshots/cabscreen_{(v is DumpPickup ? "truck" : "excavator")}_camera.png");
+                if (vc != null) vc.TestCabView(false);
+                // kept in a save: the hour meter and how warm it was
+                double hh = g.hours;
+                v.LoadGauges(hh + 12.5, 70f, 75f, 40f);
+                Check(System.Math.Abs(v.Gauges.hours - hh - 12.5) < 1e-6 && v.Gauges.coolant == 70f, $"{nm}: a save puts the hour meter back ({v.Gauges.hours:0.0} h)");
+                s.testDrive = false;
+                Destroy(v.gameObject);
+                yield return null;
+            }
+            Check(!CabScreen.IsOpen && !Controls.ScreenHeld, "the screen let go of the controls");
         }
 
         /// <summary>Unbroken ground (m³ above a floor 10 m down) in a square round a point (for the books).</summary>

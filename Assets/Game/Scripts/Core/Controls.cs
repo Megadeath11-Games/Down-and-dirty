@@ -173,6 +173,8 @@ namespace FPSBase.Core
 
         /// <summary>The chat box is open: the game's controls are all off while you type.</summary>
         public static bool Typing;
+        /// <summary>The cab screen is being worked: the machine's own controls read nothing (like typing in the chat).</summary>
+        public static bool ScreenHeld;
 
         /// <summary>Is key `k` used by one of the actions in these groups (the ones in play right now)?</summary>
         public static bool KeyUsedIn(Key k, string[] categories)
@@ -279,11 +281,11 @@ namespace FPSBase.Core
         static bool PadOnMenu(GameAction a) => a != GameAction.Map && a != GameAction.Phone && GameUI.Instance != null && GameUI.Instance.BlocksGameplay;
 
         /// <summary>The key for this action was pressed this frame (keyboard only, not the controller).</summary>
-        public static bool KeyPressed(GameAction a) => !Typing && (Ctl(a)?.wasPressedThisFrame ?? false);
+        public static bool KeyPressed(GameAction a) => !Typing && !ScreenHeld && (Ctl(a)?.wasPressedThisFrame ?? false);
 
         static float PadValue(GameAction a)
         {
-            if (Typing) return 0f;
+            if (Typing || ScreenHeld) return 0f;
             var p = PadOf(a);
             var c = PadCtl(p);
             if (c == null || RightStickTaken(p) || PadOnMenu(a)) return 0f;
@@ -348,7 +350,7 @@ namespace FPSBase.Core
         public static string AltName(GameAction a) => Alt.TryGetValue(a, out var k) ? KeyName(k) : null;
         static bool Down(GameAction a)
         {
-            if (Typing) return false;
+            if (Typing || ScreenHeld) return false;
             if (Ctl(a)?.isPressed ?? false) return true;
             var kb = Keyboard.current;
             return kb != null && Alt.TryGetValue(a, out var k) && Get(a) != k && kb[k].isPressed;
@@ -365,7 +367,7 @@ namespace FPSBase.Core
         public static bool Held(GameAction a) => Down(a) || PadValue(a) > 0.5f;
         public static bool Pressed(GameAction a)
         {
-            if (Typing) return false;
+            if (Typing || ScreenHeld) return false;
             if (Ctl(a)?.wasPressedThisFrame ?? false) return true;
             var p = PadOf(a);
             var c = PadCtl(p);

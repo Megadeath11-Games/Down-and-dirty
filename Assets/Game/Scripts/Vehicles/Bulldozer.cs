@@ -181,19 +181,20 @@ namespace FPSBase.Vehicles
             ReadDriveKeys();
             float bladeIn = Controls.Axis(GameAction.BladeUp, GameAction.BladeDown);
             if (!HasFuel) bladeIn = Mathf.Min(bladeIn, 0f);
-            SetBlade(bladeHeight + bladeIn * bladeSpeed * dt);
+            float bs = CabTuning.DozerBlade * CabTuning.Speed(this); // (the cab screen's sensitivity and work mode)
+            SetBlade(bladeHeight + bladeIn * bladeSpeed * bs * dt);
             float ripIn = 0f;
             if (HasRipper)
             {
                 ripIn = Controls.Axis(GameAction.RipperDown, GameAction.RipperUp);
                 if (!HasFuel) ripIn = Mathf.Min(ripIn, 0f);
-                SetRipper(ripper + ripIn * ripperSpeed * dt);
+                SetRipper(ripper + ripIn * ripperSpeed * bs * dt);
             }
             float tiltIn = Controls.Axis(GameAction.BladeTiltLeft, GameAction.BladeTiltRight);
             float angleIn = Controls.Axis(GameAction.BladeAngleRight, GameAction.BladeAngleLeft);
             if (!HasFuel) { tiltIn = 0f; angleIn = 0f; }
-            if (tiltIn != 0f) SetBladeTilt(bladeTilt + tiltIn * tiltSpeed * dt);
-            if (angleIn != 0f) SetBladeAngle(bladeAngle + angleIn * angleSpeed * dt);
+            if (tiltIn != 0f) SetBladeTilt(bladeTilt + tiltIn * tiltSpeed * bs * dt);
+            if (angleIn != 0f) SetBladeAngle(bladeAngle + angleIn * angleSpeed * bs * dt);
             cab.right = new Vector2(-tiltIn, -bladeIn); // blade joystick: forward = lower, sideways = tilt
             cab.aux = ripIn != 0f ? ripIn : angleIn;
             Work(ForwardSpeed, dt);

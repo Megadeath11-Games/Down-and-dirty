@@ -13,6 +13,21 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 73  ·  Nov 26, 2026", title = "Grains stay grains in the trucks, every truck has a tailgate, and a screen in every cab",
+                body =
+                "• Dirt poured into a truck stays grains: it heaps in the box, rides along and settles there instead of turning into clods." + "\n" +
+                "• Tipping the box: the load grips the steel until the box is steep enough (about 30 degrees), then breaks loose all at once. It slides down the floor gathering speed, pushes the tailgate open and shoots out of the back. A load only in the front of the box slides the whole length and goes out just as fast. The old clods rolling slowly to the back and vanishing at the tailgate are gone." + "\n" +
+                "• Every truck has a working tailgate: the 25 t and 50 t articulated haulers got one, hung from a beam on brackets above the back of the box. It lifts up clear as the box tips, and their boxes now tip to 70 degrees like the real ones, so the scow body empties over its raised tail lip." + "\n" +
+                "• Drive a loaded truck away from where the grains are and its load rides as a heap. Tip it back on a dig site and it's grains again. (Tipping it off a dig site still pours the dirt the old way.)" + "\n" +
+                "• The 150 t shovel is much smoother on grains, both digging and dumping a full bucket. The grains no longer jump and jitter on the way down (a grain's neighbours were being lifted with it), and drawing them takes a quarter of the time it did." + "\n" +
+                "• Fixed: grains floating on top of the bucket (the steel's skin was too thick). The dirt is less sticky too." + "\n" +
+                "• The screen in every cab works. Press Tab (on a controller, hold R3) and your driver looks down at it while the view closes in. Use the mouse pointer (click, or scroll on a line), or W/S A/D and Q/E, or the D-pad and LB/RB. Tab, Backspace, right-click or B looks back up." + "\n" +
+                "• Stats page: the engine (running, its revs), coolant temp, engine oil temp, hydraulic oil temp, hydraulic load, fuel and engine hours. The temperatures warm up as you run: the coolant sits in the mid-80s, the oil a little hotter, and the hydraulic oil climbs with how hard you push. Switched off, they cool. The hours count while the engine runs and are kept in your save. A machine that was already on the map has some hours on it; one you buy is new." + "\n" +
+                "• Sensitivity page: how quick each of the machine's functions is. On an excavator that's swing, boom, stick and bucket; on a dozer the blade; on a loader the arms and bucket; on a grader the blade; on a truck the steering and dump box. Mouse look is on every machine." + "\n" +
+                "• Mode page: the work mode (Eco is a little slower on less fuel, Power a little quicker on more), the excavator's control style, a dump truck's tailgate chains, and the rear camera on or off." + "\n" +
+                "• Driving in the cab view, the screen shows the rear camera (what's behind you, mirrored like a real one) with the coolant, hydraulic temp and hours along the bottom." + "\n" +
+                "• In a game with a friend the dirt is still the old clods.",
+            },
             new Post { date = "Update 72  ·  Nov 26, 2026", title = "Grain dirt is the dirt now, and the excavator sounds, smokes and works like Groundbreak's",
                 body =
                 "• Grain dirt is no longer a test you turn on: it's how the excavators dig now, and the setting is gone. (In a game with a friend in it the excavators still dig the old way for now; a multiplayer world you're alone in gets the grains.)" + "\n" +
@@ -552,6 +567,16 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dump an excavator bucket of grains into a truck: they stay grains in the box (not clods)",
+            "Tip a truck with dirt only in the front of the box: it holds, then breaks loose, slides back fast and shoots out past the tailgate",
+            "25 t and 50 t articulated haulers: the tailgate lifts clear as the box tips, and the box empties",
+            "Drive a loaded truck off the dig site and back: a heap while away, grains again when you tip it on the dig site",
+            "150 t shovel: dig and dump a full bucket: no big lag, and the dirt falls smoothly (no jumping)",
+            "Grains sit in the bucket, not floating above it, and feel less sticky",
+            "In any machine press Tab (controller: hold R3): you look at the cab screen; change pages and settings with the mouse and with the controller",
+            "Cab screen Sensitivity: turn a function up and it moves quicker. Mode: Eco is slower, Power is quicker",
+            "Drive in the cab view: the cab screen shows the rear camera",
+            "Cab screen Stats: the temps warm up as you run and the hours count; save and load keeps the hours",
             "Dig with an excavator: the dirt is grains without turning anything on (there's no grain setting in Settings any more)",
             "Tip a full bucket right out: every grain pours out, none stay stuck between the side plates",
             "Pour a bucket of grains on the ground right beside the excavator and stay sat there: the heap settles back into ground",

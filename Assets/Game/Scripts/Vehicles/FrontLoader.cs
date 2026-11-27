@@ -129,7 +129,8 @@ namespace FPSBase.Vehicles
             float armIn = Controls.Axis(GameAction.ArmsUp, GameAction.ArmsDown);
             float tiltIn = Controls.Axis(GameAction.BucketDump, GameAction.BucketCurl);
             if (!HasFuel) { armIn = Mathf.Min(armIn, 0f); tiltIn = 0f; }
-            SetPose(arm + armIn * armSpeed * dt, tilt + tiltIn * tiltSpeed * dt);
+            float wm = CabTuning.Speed(this); // (the cab screen's sensitivity and work mode)
+            SetPose(arm + armIn * armSpeed * CabTuning.LoaderArms * wm * dt, tilt + tiltIn * tiltSpeed * CabTuning.LoaderBucket * wm * dt);
             cab.right = new Vector2(tiltIn, -armIn); // loader joystick: forward = lower, right = dump
             // shoving into a pile counts as driving into it even when the pile has stopped the machine
             Work(Mathf.Max(ForwardSpeed, throttle > 0.1f ? throttle * 0.6f : 0f), tiltIn, dt);

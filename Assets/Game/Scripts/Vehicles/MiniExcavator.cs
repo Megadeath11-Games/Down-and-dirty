@@ -701,10 +701,12 @@ namespace FPSBase.Vehicles
             }
             if (HeapDrag > 0.1f) strainAmount = Mathf.Max(strainAmount, 0.4f + 0.4f * HeapDrag);
             // (each function as quick as the player has set it in the settings)
-            swing += swingIn * swingSpeed * GameSettings.ExSwingSens * dt;
-            boom = Mathf.Clamp(boom + boomIn * boomSpeed * GameSettings.ExBoomSens * dt, boomRange.x, boomRange.y);
-            stick = Mathf.Clamp(stick + stickIn * stickSpeed * GameSettings.ExStickSens * dt, stickRange.x, stickRange.y);
-            bucket = Mathf.Clamp(bucket + bucketIn * bucketSpeed * GameSettings.ExBucketSens * dt, bucketRange.x, bucketRange.y);
+            // (and the work mode the cab screen is set to: Eco a touch slower, Power a touch quicker)
+            float wm = CabTuning.Speed(this);
+            swing += swingIn * swingSpeed * GameSettings.ExSwingSens * wm * dt;
+            boom = Mathf.Clamp(boom + boomIn * boomSpeed * GameSettings.ExBoomSens * wm * dt, boomRange.x, boomRange.y);
+            stick = Mathf.Clamp(stick + stickIn * stickSpeed * GameSettings.ExStickSens * wm * dt, stickRange.x, stickRange.y);
+            bucket = Mathf.Clamp(bucket + bucketIn * bucketSpeed * GameSettings.ExBucketSens * wm * dt, bucketRange.x, bucketRange.y);
             // the thumb (on the blade keys: the machines with one have no blade): it and the bucket close on each other
             if (thumb != null) ThumbWork(bladeIn, bucket0, dt);
             ApplyPose();

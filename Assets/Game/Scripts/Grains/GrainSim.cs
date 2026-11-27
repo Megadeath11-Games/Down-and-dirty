@@ -13,6 +13,8 @@ namespace FPSBase.Grains {
     public Vector3 capMin, capMax; public float heapAbove = 0.25f; public bool carry = true;
     /// <summary>A container that holds a rested load rigidly (the reference's "held" grains; needs carry on): grains inside its cavity that have rested go to sleep and ride with the steel at no cost, until carry goes off (the release), something touches them or this is cleared.</summary>
     public bool hold;
+    /// <summary>(Nov 26 2026) A container tipped to pour: no other tool carries or holds what's inside its cavity (and heap).</summary>
+    public bool letGo;
     /// <summary>(agent exc3) Dirt next to this tool but outside its cavity box and the heap above the rim has no cohesion, so what clings to the outside of a lifted bucket falls (the tool's own load keeps its cohesion).</summary>
     public bool shed;
     /// <summary>(exc5) A curved container: the cavity box's upper (+y) face is a parabolic roof, y <= lid.x + lid.y z + lid.z z^2 in the tool frame, so the carry assist, hold, shed and load count do not reach the steel's outside under the belly. Off = the plain box.</summary>
@@ -117,7 +119,8 @@ namespace FPSBase.Grains {
     public static bool SandDamp = ArgF("-gsand", 1f) > 0.5f;   // (the pillars in sheet_soils.jpg are the look test spawning a one-grain-wide column, with or without this: not this fix)
     /// <summary>Sliding friction of a slipping contact is divided by 1 + SlipK (the reference: friction spins the grain up, 1 + 2.5 x (1 - stick)); rolling is a separate cap by load, scaled RollK.</summary>
     public static float SlipK = 2.5f, RollK = 1f, SettleReach = 1000f;
-    static readonly Vector4[] RefMat0 = { new Vector4(1.2f, 0.96f, 0.02f, 30f), new Vector4(1.2f, 0.96f, 0.02f, 25f), new Vector4(0.55f, 0.44f, 0.05f, 0f), new Vector4(0.78f, 0.624f, 0.10f, 0f) };
+    // (Nov 26 2026, "too sticky") topsoil: friction 0.95 (was 1.2) and cohesion 8 (was 30, three times gravity: clumps hung off the steel and stood in columns); clay 1.1 / 14 (was 1.2 / 25)
+    static readonly Vector4[] RefMat0 = { new Vector4(0.95f, 0.76f, 0.02f, 8f), new Vector4(1.1f, 0.88f, 0.02f, 14f), new Vector4(0.55f, 0.44f, 0.05f, 0f), new Vector4(0.78f, 0.624f, 0.10f, 0f) };
     static readonly Vector4[] RefMat1 = { new Vector4(1f, 1.2f, 0, 0), new Vector4(1f, 1.2f, 0, 0), new Vector4(1f, 0.6f, 0, 0), new Vector4(1f, 0.7f, 0, 0) };
     /// <summary>Puts the reference set in place (called first in ApplyArgs; every -g switch after it still wins).</summary>
     static void ApplyRef() {
@@ -142,7 +145,7 @@ namespace FPSBase.Grains {
       if (b != null) { var rows = b.Split(';'); for (int i = 0; i < 4 && i < rows.Length; i++) { float v; if (float.TryParse(rows[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) Mat1[i].y = v; } }
     }
 
-    public const int MaxTools = 8, MaxBoxes = 128, MaxSub = 32, K = 12;
+    public const int MaxTools = 12, MaxBoxes = 192, MaxSub = 32, K = 12;   // (Nov 26 2026: 12 tools, 192 boxes, was 8 and 128: the dump boxes are tools too)
     /// <summary>Ground window nodes per side: 56 m whatever the ground cell size (112 at 0.5 m on the Nakusp map, 224 at 0.25 m in the Dirt Lab).</summary>
     public static int GN { get { if (gnCached == 0) gnCached = Mathf.Max(16, Mathf.RoundToInt(56f / GrainGround.FC)); return gnCached; } }
     static int gnCached;
@@ -176,6 +179,21 @@ namespace FPSBase.Grains {
       var h = new int[16]; for (int i = 0; i < hw; i++) if ((st[i] & 1u) != 0u && (st[i] & 2u) != 0u) h[Mathf.Clamp((int)it[i].w, 0, 15)]++; return h;
     }
     public int DiagOver005, DiagOver05;
+    /// <summary>Test: the fastest few awake grains: speed, velocity, height over the ground, nearest tool steel (blocks).</summary>
+    public string FastestInfo(int n = 3) {
+      var pos = new Vector4[Capacity]; var vel = new Vector4[Capacity]; var st = new uint[Capacity];
+      bPos[cur].GetData(pos); bVel[cur].GetData(vel); bState.GetData(st);
+      var idx = new List<int>(); for (int i = 0; i < hw; i++) if ((st[i] & 1u) != 0u && (st[i] & 2u) == 0u) idx.Add(i);
+      idx.Sort((a1, b1) => ((Vector3)vel[b1]).sqrMagnitude.CompareTo(((Vector3)vel[a1]).sqrMagnitude));
+      var sb = new System.Text.StringBuilder(); int over8 = 0; foreach (int i in idx) if (((Vector3)vel[i]).magnitude > 8f) over8++;
+      sb.Append(over8 + " over 8 m/s;");
+      for (int k = 0; k < n && k < idx.Count; k++) {
+        int i = idx[k]; Vector3 p = (Vector3)pos[i] + origin, v = vel[i];
+        string near = ""; foreach (var t in tools) if (t.active) near += t.Near(p, 0.15f) ? " ON STEEL" : "";
+        sb.Append(" [" + v.magnitude.ToString("0.0") + " m/s v " + v.ToString("0.0") + ", " + (p.y - WinH(p.x, p.z)).ToString("0.00") + " m up, soil " + ((st[i] >> 3) & 3u) + ", state " + st[i].ToString("x") + near + "]");
+      }
+      return sb.ToString();
+    }
     public void Diag(out float maxSpeed, out float meanSpeed, out float maxY, out float minY, out int bad) {
       var pos = new Vector4[Capacity]; var vel = new Vector4[Capacity]; var st = new uint[Capacity];
       bPos[cur].GetData(pos); bVel[cur].GetData(vel); bState.GetData(st);
@@ -546,6 +564,8 @@ namespace FPSBase.Grains {
         bool moved = false;
         foreach (var t in tools) {
           if (!t.active) continue;
+          // (perf) a tool whose steel can't reach this point: a dig by the 150 t spawned thousands of grains a frame, each tried against every box of every tool three times
+          if (t.reach > 0f && (p - t.pos).sqrMagnitude > (t.reach + 0.1f) * (t.reach + 0.1f)) continue;
           Quaternion inv = Quaternion.Inverse(t.rot);
           Vector3 cc = 0.5f * (t.capMin + t.capMax);
           foreach (var b in t.boxes) {
@@ -652,7 +672,7 @@ namespace FPSBase.Grains {
       SetParams(dt, S);
       GrainPerf.Add(GrainPerf.Tools, pT); pT = GrainPerf.T();
       int nSpawn = Mathf.Min(spawnSlots.Count, 4096), nKill = Mathf.Min(killData.Count, 4096);
-      cs.Dispatch(kToolClear, 1, 1, 1);
+      cs.Dispatch(kToolClear, (MaxTools * 32 + 255) / 256, 1, 1);
       if (nSpawn > 0) {
         var sd = new Vector4[nSpawn * 2]; for (int q = 0; q < nSpawn; q++) { Vector4 a0 = spawnData[q * 2]; sd[q * 2] = new Vector4(a0.x - origin.x, a0.y - origin.y, a0.z - origin.z, a0.w); sd[q * 2 + 1] = spawnData[q * 2 + 1]; }
         bSpawnData.SetData(sd); bSpawnSlot.SetData(spawnSlots, 0, 0, nSpawn);
@@ -726,7 +746,7 @@ namespace FPSBase.Grains {
         ti[t] = new TI {
           capMin = new Vector4(tool.capMin.x, tool.capMin.y, tool.capMin.z, tool.friction),
           capMax = new Vector4(tool.capMax.x, tool.capMax.y, tool.capMax.z, tool.heapAbove),
-          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f)),
+          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f)),
           lid = tool.lid
         };
         Vector3 pp = tool.posPrev - origin, pc = tool.pos - origin; Quaternion qp = tool.rotPrev, qc = tool.rot;
@@ -882,6 +902,7 @@ namespace FPSBase.Grains {
     }
 
     // ------------------------------------------------------------ whole-pool operations (tests, switching off, moving the window)
+    public void SnapshotVel(out Vector4[] vel) { vel = new Vector4[Capacity]; bVel[cur].GetData(vel); }
     public void Snapshot(out Vector4[] pos, out uint[] state) {
       pos = new Vector4[Capacity]; state = new uint[Capacity];
       bPos[cur].GetData(pos); bState.GetData(state);
@@ -976,6 +997,21 @@ namespace FPSBase.Grains {
       }
     }
 
+    /// <summary>(FPS-BaseBuilder) The grains in this container leave the sim with it: counted per soil into its Banked (a dump box driven out of the window).</summary>
+    public void BankTool(GrainTool t) { if (t != null && inited) FlushWhere(p => HeldBy(p) == t); }
+    /// <summary>(FPS-BaseBuilder) Grains of each soil in this container (and their gold) in the latest read-back copy. Never stalls.</summary>
+    public int CountHeld(GrainTool t, int[] soils, out float gold) {
+      System.Array.Clear(soils, 0, 4); gold = 0f; int n = 0;
+      if (t == null || !t.active) return 0;
+      Quaternion inv = Quaternion.Inverse(t.rot);
+      for (int i = 0; i < drawN; i++) {
+        if ((drawState[i] & 1u) == 0u || !alive[i] || slotStep[i] > drawStep) continue;
+        Vector3 l = inv * ((Vector3)drawPos[i] - t.pos);
+        if (l.x < t.capMin.x || l.x > t.capMax.x || l.z < t.capMin.z || l.z > t.capMax.z || l.y < t.capMin.y - t.heapAbove || l.y > t.capMax.y) continue;
+        soils[slotSoil[i]]++; gold += slotGold[i]; n++;
+      }
+      return n;
+    }
     /// <summary>Every grain turns back into ground where it lies (the option was switched off).</summary>
     public void FlushAll() { FlushWhere(null); }
     /// <summary>(FPS-BaseBuilder: saving) Every grain not riding in a bucket or a truck box turns back into ground now, so the ground the save writes has it. The containers keep theirs (their load number is what's saved).</summary>
@@ -1146,6 +1182,25 @@ namespace FPSBase.Grains {
       for (int k = 0; k < 4; k++) batches[k] = new List<Matrix4x4[]>();
     }
     Material[] mats;
+    Matrix4x4[] baseM = new Matrix4x4[0]; int baseBuilt;
+    GrainTool[] moveT = new GrainTool[0]; Quaternion[] moveInv = new Quaternion[0], moveRot = new Quaternion[0]; Vector3[] moveFrom = new Vector3[0];
+    /// <summary>How far a chip is drawn below its grain's centre (m): the chips are flatter than the grain is round, so drawn at the centre they hovered over the steel and the ground.</summary>
+    public static float DrawDrop = -0.35f;
+    float drawDrop => DrawDrop * GrainR;
+    /// <summary>Each slot's chip turn and size (its matrix with no position), from the slot's number.</summary>
+    void EnsureBase(int n) {
+      if (n <= baseBuilt) return;
+      if (baseM.Length < n) { var nb = new Matrix4x4[Mathf.Max(n, Mathf.Min(Capacity, baseM.Length * 2 + 1024))]; System.Array.Copy(baseM, nb, baseBuilt); baseM = nb; }
+      float sxz = GrainR * 1.25f, sy = GrainR * 2.0f;   // (thicker than the old 1.5: a pile of flat chips showed daylight between its layers)
+      var scale = new Vector3(sxz, sy, sxz);
+      for (int i = baseBuilt; i < baseM.Length; i++) {
+        uint h = Hash((uint)i * 2654435761u + 17u);
+        var rot = Quaternion.Euler((h & 31u) - 15f, (h >> 5) % 360u, ((h >> 14) & 31u) - 15f);
+        float sz = 0.85f + 0.3f * ((h >> 20) & 255u) / 255f;
+        baseM[i] = Matrix4x4.TRS(Vector3.zero, rot, scale * sz);
+      }
+      baseBuilt = baseM.Length;
+    }
     // ---- what's drawn: the latest read-back copy of every grain, carried along with the steel that holds it since it was read
     Vector4[] drawPos = new Vector4[0]; uint[] drawState = new uint[0]; int drawN; bool drawBusy;
     struct ToolSnap { public GrainTool t; public Vector3 p; public Quaternion q; }
@@ -1219,25 +1274,33 @@ namespace FPSBase.Grains {
     public void DrawNow() {
       if (!inited || mesh == null || drawN == 0 || AliveCount == 0 || GrainPerf.SkipDraw) { DrawnLast = 0; return; }
       for (int k = 0; k < 4; k++) batchN[k] = 0;
-      float sxz = GrainR * 1.25f, sy = GrainR * 1.5f; var scale = new Vector3(sxz, sy, sxz);
+      // (perf, Nov 26 2026) each slot's turn and size come from its number: made once and kept (a quaternion and a matrix built for every
+      // grain every frame were 4 ms a frame with the 150 t's 18 000 grains out); and only the containers that moved since the copy was read
+      // are looked at, with their turn worked out once a frame, not once a grain
+      EnsureBase(drawN);
+      int nm = 0;
+      if (moveT.Length < drawTools.Length) { moveT = new GrainTool[drawTools.Length]; moveInv = new Quaternion[drawTools.Length]; moveRot = new Quaternion[drawTools.Length]; moveFrom = new Vector3[drawTools.Length]; }
+      for (int t = 0; t < drawTools.Length; t++) {
+        var ts = drawTools[t]; var tl = ts.t; if (!tl.active) continue;
+        if ((tl.pos - ts.p).sqrMagnitude < 1e-8f && Quaternion.Dot(tl.rot, ts.q) > 0.9999999f) continue;   // (still where it was read: nothing to move)
+        moveT[nm] = tl; moveInv[nm] = Quaternion.Inverse(ts.q); moveRot[nm] = tl.rot; moveFrom[nm] = ts.p; nm++;
+      }
       int drawn = 0;
       for (int i = 0; i < drawN; i++) {
         uint st = drawState[i]; if ((st & 1u) == 0u || !alive[i]) continue;
         Vector3 p = drawPos[i];
         // in a bucket or a truck box that has moved on since the copy was read: moved with it (else the load trails the steel by a frame or two)
-        for (int t = 0; t < drawTools.Length; t++) {
-          var ts = drawTools[t]; var tl = ts.t; if (!tl.active) continue;
-          Vector3 l = Quaternion.Inverse(ts.q) * (p - ts.p);
+        for (int t = 0; t < nm; t++) {
+          var tl = moveT[t];
+          Vector3 l = moveInv[t] * (p - moveFrom[t]);
           if (l.x < tl.capMin.x - 0.1f || l.x > tl.capMax.x + 0.1f || l.z < tl.capMin.z - 0.1f || l.z > tl.capMax.z + 0.1f || l.y < tl.capMin.y - tl.heapAbove - 0.1f || l.y > tl.capMax.y + 0.1f) continue;
-          p = tl.pos + tl.rot * l; break;
+          p = tl.pos + moveRot[t] * l; break;
         }
-        uint h = Hash((uint)i * 2654435761u + 17u);
-        var rot = Quaternion.Euler((h & 31u) - 15f, (h >> 5) % 360u, ((h >> 14) & 31u) - 15f);
-        float sz = 0.85f + 0.3f * ((h >> 20) & 255u) / 255f;
         int k = (int)((st >> 3) & 3u);
         int bi = batchN[k] / 1023, bj = batchN[k] % 1023;
         if (bi >= batches[k].Count) batches[k].Add(new Matrix4x4[1023]);
-        batches[k][bi][bj] = Matrix4x4.TRS(p, rot, scale * sz);
+        Matrix4x4 m = baseM[i]; m.m03 = p.x; m.m13 = p.y + drawDrop; m.m23 = p.z;
+        batches[k][bi][bj] = m;
         batchN[k]++; drawn++;
       }
       for (int k = 0; k < 4; k++) {

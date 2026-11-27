@@ -1053,6 +1053,7 @@ namespace FPSBase.Core
             if (GUILayout.Button("Change key bindings…", GUILayout.Height(34))) { controlsOpen = true; controlsScroll = Vector2.zero; }
             GUILayout.Space(8);
             GUILayout.Label($"Camera: {Controls.N(GameAction.CabView)} switches first / third person on foot, and cab view in machines.", hudSmall);
+            GUILayout.Label("Cab screen: Tab (controller: hold R3) looks at the screen in the cab: the gauges, each function's sensitivity and the work mode. Driving, it shows the rear camera.", hudSmall);
             GUILayout.Label($"Map {Controls.N(GameAction.Map)}  ·  Help {Controls.N(GameAction.Help)}  ·  Flip machine {Controls.N(GameAction.Recover)}  ·  Use / get in {Controls.N(GameAction.Interact)}", hudSmall);
         }
     }

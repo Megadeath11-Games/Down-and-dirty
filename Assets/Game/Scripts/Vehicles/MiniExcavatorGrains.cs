@@ -227,7 +227,7 @@ namespace FPSBase.Vehicles
             Vector3 ToTool(Vector3 c) => inv * Vector3.Scale(gScale, shape.localPosition + shape.localRotation * c);
             void Add(Vector3 c, Vector3 size, Quaternion q)
             {
-                list.Add(new GrainTool.Box { c = ToTool(c), h = size * 0.5f * lin + Vector3.one * 0.02f, q = inv * shape.localRotation * q });
+                list.Add(new GrainTool.Box { c = ToTool(c), h = size * 0.5f * lin + Vector3.one * 0.008f, q = inv * shape.localRotation * q });   // (skin 8 mm, was 2 cm: the load sat on a cushion of air over the steel)
             }
             Vector3 S(Vector2 p) => new Vector3(0f, p.y, p.x);
             for (int i = 0; i + 1 < inner.Count; i++)

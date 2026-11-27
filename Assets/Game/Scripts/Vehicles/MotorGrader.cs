@@ -174,9 +174,10 @@ namespace FPSBase.Vehicles
                                                    : Mathf.MoveTowards(steerDeg, 0f, 35f * dt);
             artic = Mathf.Clamp(artic + articIn * 12f * dt, -maxArtic, maxArtic);
             lean = Mathf.Clamp(lean + leanIn * 15f * dt, -maxLean, maxLean);
-            SetBlade(lift + liftIn * liftSpeed * dt, roll + rollIn * rollSpeed * dt, circleDeg + circleIn * circleSpeed * dt,
-                     shiftM + shiftIn * shiftSpeed * dt, pitchDeg + pitchIn * pitchSpeed * dt);
-            SetRipper(ripper + ripIn * ripperSpeed * dt);
+            float bs = CabTuning.GraderBlade * CabTuning.Speed(this); // (the cab screen's sensitivity and work mode)
+            SetBlade(lift + liftIn * liftSpeed * bs * dt, roll + rollIn * rollSpeed * bs * dt, circleDeg + circleIn * circleSpeed * bs * dt,
+                     shiftM + shiftIn * shiftSpeed * bs * dt, pitchDeg + pitchIn * pitchSpeed * bs * dt);
+            SetRipper(ripper + ripIn * ripperSpeed * bs * dt);
             // turning comes from the steered front wheels plus the frame articulation
             steer = Mathf.Clamp(steerDeg / maxSteer * 0.75f + artic / maxArtic * 0.55f + lean / maxLean * 0.12f, -1f, 1f);
             Work(ForwardSpeed, dt);

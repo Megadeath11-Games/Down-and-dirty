@@ -199,6 +199,9 @@ namespace FPSBase.Mining
         FPSBase.Vehicles.VehicleBase vehicle;
         public int SpillCount { get; private set; }
 
+        /// <summary>Forget every clump at once, nothing poured or dropped (the load is shown some other way now: the grains).</summary>
+        public void ClearSilently() { clumps.Clear(); arriving.Clear(); hasLast = false; }
+
         void OnEnable() => all.Add(this);
         void OnDisable() => all.Remove(this);
 

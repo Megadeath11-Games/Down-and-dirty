@@ -23,7 +23,7 @@
 #define NONE 0xFFFFFFFFu
 #define KEYS 524288u
 #define HALFK 262144u
-#define MAXT 8
+#define MAXT 12
 
 #define ST_ALIVE 1u
 #define ST_ASLEEP 2u
@@ -119,6 +119,18 @@ float BoxSD(float3 x, float3 p, float4 q, BoxL b, out float3 n) {
   return outside + min(max(d.x, max(d.y, d.z)), 0.0);
 }
 
+// (Nov 26 2026) LETGO (tool flag 64): a container tipped to pour (a dump box): nothing else carries or holds what's inside it, so the reach of a
+// bucket held over the box (its carry zone runs out past its mouth) doesn't keep the dirt on a tipped floor from sliding out
+bool LetGo(float3 x, uint self) {
+  for (uint t = 0; t < toolCount; t++) {
+    if (t == self) continue;
+    ToolInfo ti = tools[t]; if (ti.misc.y < 0.5 || (((uint)(ti.misc.w + 0.5)) & 64u) == 0u) continue;
+    ToolPose tp = toolPoses[subIdx * MAXT + t];
+    float3 l = qrot(qinv(tp.q1), x - tp.p1.xyz);
+    if (l.x >= ti.capMin.x && l.x <= ti.capMax.x && l.z >= ti.capMin.z && l.z <= ti.capMax.z && l.y >= ti.capMin.y - ti.capMax.w && l.y <= ti.capMax.y) return true;
+  }
+  return false;
+}
 // within m of the tool's steel (any of its boxes)
 bool NearSteel(float3 x, ToolPose tp, ToolInfo ti, bool now, float m) {
   float3 tpp = now ? tp.p1.xyz : tp.p0.xyz; float4 tq = now ? tp.q1 : tp.q0;
@@ -152,7 +164,7 @@ RWStructuredBuffer<float4> copyDst; StructuredBuffer<float4> copySrc;
 
 // ---------------------------------------------------------------- housekeeping
 [numthreads(256, 1, 1)] void Clear(uint3 id : SV_DispatchThreadID) { counts[id.x] = 0; fill[id.x] = 0; }
-[numthreads(256, 1, 1)] void ToolClear(uint3 id : SV_DispatchThreadID) { toolAcc[id.x] = 0; }
+[numthreads(256, 1, 1)] void ToolClear(uint3 id : SV_DispatchThreadID) { uint tn, tsd; toolAcc.GetDimensions(tn, tsd); if (id.x < tn) toolAcc[id.x] = 0; }
 
 // ---------------------------------------------------------------- predict
 [numthreads(256, 1, 1)]
@@ -179,7 +191,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       uint flw = (uint)(tiw.misc.w + 0.5);
       // HOLD (flag 4, with carry 1): a rested load inside the cavity of a container that holds it rides rigidly with the container, asleep, at no cost,
       // until the container lets go (carry off), something touches it, or the owner clears the flag (the reference's "held" grains). Runs every substep, also in tick mode.
-      if ((flw & 5u) == 5u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u)) {
+      if ((flw & 5u) == 5u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {
         float3 lw = qrot(qinv(tpw.q0), p - tpw.p0.xyz);
         if (all(lw >= tiw.capMin.xyz) && all(lw <= tiw.capMax.xyz) && LidOK(tiw, lw, 0.0)) {
           if (lastSub != 0u) InterlockedAdd(toolAcc[tw * 32 + 7], 1);      // the load count the readback reports (asleep grains are not in the Velocity pass). (bank2) counted in the LAST substep with the Velocity count: at substep 0 a held grain that a neighbour woke later in the step was counted twice
@@ -222,6 +234,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
   for (uint ta = 0; ta < toolCount; ta++) {
     ToolPose tp = toolPoses[subIdx * MAXT + ta]; ToolInfo ti = tools[ta];
     if (ti.misc.y < 0.5 || ((uint)(ti.misc.w + 0.5) & 1u) == 0u || ((st & ST_SUP) == 0u && NeedSup(ti))) continue;
+    if (LetGo(p, ta)) break;
     float3 l = qrot(qinv(tp.q0), p - tp.p0.xyz);
     if (!(all(l >= ti.capMin.xyz) && all(l <= ti.capMax.xyz)) || !LidOK(ti, l, 0.0)) continue;
     float3 t1 = tp.p1.xyz + qrot(tp.q1, l);
@@ -583,6 +596,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
   float3 emaOut = float3(velInR[i].w, posInR[i].w, 0);
 
   bool touching = false; bool supN = tlamR[i] > 0.0;
+  bool touchStill = false;   // (Nov 26 2026) touching the ground or a sleeping grain: something at rest to land on
   float3 nsum = float3(0, 0, 0);
   {
     for (uint s = 0; s < K; s++) {
@@ -591,7 +605,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
       uint matj = (sj >> MAT_SHIFT) & 3u;
       float3 xj, p0j, vj, vprej;
       if (sj & ST_ASLEEP) { xj = predR[j].xyz; p0j = xj; vj = float3(0, 0, 0); vprej = float3(0, 0, 0); }
-      else { xj = iterFin[j].xyz; p0j = posInR[j].xyz; vj = (xj - p0j) * invDt; vprej = velInR[j].xyz + float3(0, -grav, 0) * dt; }
+      else { xj = iterFin[j].xyz; p0j = posInR[j].xyz + float3(0, predR[j].w, 0); vj = (xj - p0j) * invDt; vprej = velInR[j].xyz + float3(0, -grav, 0) * dt; }   // (Nov 26 2026) the neighbour's ground-rise lift isn't its speed either: counted, friction dragged the grains beside a lifted one up at 4 m/s (a big heap jumped and jittered as it settled)
       float3 d = x - xj; float dist = length(d); if (dist < 1e-6) continue;
       float3 n = d / dist;
       if ((sj & ST_SUP) != 0u && n.y > 0.25 && dist < 2.2 * rad) supN = true;
@@ -608,6 +622,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
       cAnch[i * K + s] = float4(an, 0);
       if (lam > 0.0) {
         touching = true;
+        if ((sj & ST_ASLEEP) != 0u) touchStill = true;
         nsum += n;
         float3 vr = v - vj; float vn = dot(vr, n); float3 vtn = vr - vn * n;
         float vnc = lam * wi * invDt;
@@ -689,14 +704,17 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
           float muSoil = gref != 0 ? mat0[mat].y / slipDiv + rollK * RollFade(vl) * mat1[mat].y : mat0[mat].y + mat1[mat].y;
           float muT = ti.capMin.w >= 0.0 ? ti.capMin.w : muSoil;   // the steel's friction if set, else the soil's
           if (vl > 1e-6) { float dvm = min(vl, muT * (ltp * mat1[mat].x * invDt + apprN)); v -= (vt / vl) * dvm; }
-          vref = vtc; touching = true;
+          // (Nov 26 2026) on the steel of a box tipped to pour (LETGO) the slow-speed stop below is left off: it held a load that should be
+          // creeping off down the floor to a standstill each step, so a box let go only once it was nearly at full tilt and a scow's pocket jammed
+          if ((((uint)(ti.misc.w + 0.5)) & 64u) == 0u) { vref = vtc; touching = true; }
         }
       }
     }
-    if (lo > 0.0) touching = true;
+    if (lo > 0.0) { touching = true; touchStill = true; }
     if (touching) { float3 vrel = v - vref; float sp = length(vrel); if (sp < restStop) v = vref + vrel * saturate(1.0 - restDamp * dt * (1.0 - sp / restStop)); }
     // a grain of a cohesionless soil that touches something loses its speed to what it lands on at mat1.z per second (it stops where it lands; the splash flattened the pile)
-    if (touching && mat1[mat].z > 0.0) { float3 vrel2 = v - vref; v = vref + vrel2 * saturate(1.0 - mat1[mat].z * dt); }
+    // (only landing on something at rest: against moving steel or a moving mass of grains it held a load sliding down a tipped floor to a crawl)
+    if (touchStill && mat1[mat].z > 0.0) { float3 vrel2 = v - vref; v = vref + vrel2 * saturate(1.0 - mat1[mat].z * dt); }
     // pressed under the surface (squeezed by steel, or the ground rose too fast): counted, then put back on top at rest
     if (x.y < h - 0.5 * rad) { stats[8] = asuint(x.y); stats[9] = asuint(h); stats[10] = asuint(x.x); stats[11] = asuint(x.z); stats[12] = asuint(p0.y); stats[13] = st; stats[14] = asuint(length(velInR[i].xyz)); stats[15] = asuint(nci); InterlockedAdd(stats[0], 1u); x.y = h + rad; v = float3(0, 0, 0); }   // below the ground: a counter that must stay at zero (no teleport)
     // sleep / capture

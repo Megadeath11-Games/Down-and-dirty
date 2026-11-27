@@ -110,6 +110,7 @@ namespace FPSBase.Core
                     WriteSites(w);
                     WritePoses(w);
                     WriteTrees(w);
+                    WriteGauges(w);
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -333,6 +334,27 @@ namespace FPSBase.Core
             FPSBase.World.KnockTree.Read(new BinaryReader(new MemoryStream(r.ReadBytes(len))));
         }
 
+        const int GaugesTag = 0x47415547; // "GAUG": each machine's hour meter and how warm it was. Older saves end before it (the machines start cold, hours as new).
+
+        static void WriteGauges(BinaryWriter w)
+        {
+            var machines = SavedMachines();
+            w.Write(GaugesTag); w.Write(machines.Count);
+            foreach (var v in machines) { var g = v.Gauges; w.Write(g.hours); w.Write(g.coolant); w.Write(g.oil); w.Write(g.hyd); }
+        }
+
+        static void ReadGauges(BinaryReader r, List<VehicleBase> machines)
+        {
+            long at = r.BaseStream.Position;
+            if (r.BaseStream.Length - at < 8 || r.ReadInt32() != GaugesTag) { r.BaseStream.Position = at; return; }
+            int n = r.ReadInt32();
+            for (int i = 0; i < n; i++)
+            {
+                double h = r.ReadDouble(); float c = r.ReadSingle(), o = r.ReadSingle(), y = r.ReadSingle();
+                if (i < machines.Count && machines[i] != null) machines[i].LoadGauges(h, c, o, y);
+            }
+        }
+
         const int SitesTag = 0x53495445; // "SITE": the houses being built (which plan, where, the pad height, the stage). Older saves end before it.
 
         static void WriteSites(BinaryWriter w)
@@ -512,6 +534,7 @@ namespace FPSBase.Core
                 var poses = ReadPoses(r);
                 for (int i = 0; i < poses.Count && i < machines.Count; i++) if (machines[i] != null && poses[i] != null) machines[i].LoadPose(poses[i]);
                 ReadTrees(r);
+                ReadGauges(r, machines);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

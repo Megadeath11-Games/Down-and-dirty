@@ -31,6 +31,22 @@ namespace FPSBase.Vehicles
         protected virtual void OnDisable() { all.Remove(this); ParkRelease(); }
 
         EngineAudio engine;
+        /// <summary>The engine and hydraulic gauges and the hour meter (the cab screen shows them).</summary>
+        public readonly MachineGauges Gauges = new MachineGauges();
+        bool gaugesSeeded;
+        /// <summary>A save put the hour meter and temperatures back.</summary>
+        public void LoadGauges(double hours, float coolant, float oil, float hyd)
+        {
+            gaugesSeeded = true;
+            Gauges.hours = System.Math.Max(0.0, hours); Gauges.coolant = coolant; Gauges.oil = oil; Gauges.hyd = hyd;
+        }
+        void StepGauges()
+        {
+            // a machine that was here when you came (not one you bought new off the lot) has some hours on it
+            if (!gaugesSeeded) { gaugesSeeded = true; if (GetComponent<BoughtFrom>() == null && Gauges.hours <= 0f) Gauges.hours = 600f + Mathf.Abs((displayName + name).GetHashCode() % 5400); }
+            bool run = engine != null && engine.Running;
+            Gauges.Step(Time.deltaTime, run, engine != null ? engine.EngineLoad : 0f, engine != null ? engine.Pressure : 0f, engine != null ? engine.Rpm : 0f, timeScaleHours);
+        }
 
         public bool Occupied { get; private set; }
         public bool HasFuel => fuel > 0f;
@@ -140,6 +156,7 @@ namespace FPSBase.Vehicles
             if (vehicleCamera != null) vehicleCamera.gameObject.SetActive(true);
             if (GameUI.Instance != null) GameUI.Instance.ActiveVehicle = this;
             OnEnterVehicle();
+            try { CabScreen.For(this); } catch (System.Exception e) { Debug.LogException(e); } // (the screen in the cab: made the first time you sit in it)
             if (enteredBuried)
             {
                 var rbody = GetComponent<Rigidbody>();
@@ -550,6 +567,7 @@ namespace FPSBase.Vehicles
                 if (engine == null) engine = EngineAudio.Attach(this);
                 // (a friend's machine: only how hard it's working comes over; the rams take most of it when it isn't driving)
                 engine.Drive(NetRemoteDriven && fuel > 0f, workAmount, Mathf.Abs(NetSpeed), Mathf.Clamp01(workAmount - Mathf.Abs(NetSpeed) / 6f), 0f, 0f);
+                StepGauges();
                 return;
             }
             if ((buryTimer -= Time.deltaTime) <= 0f) { buryTimer = 0.3f; BuryCheck(); }
@@ -574,10 +592,11 @@ namespace FPSBase.Vehicles
             if (body == null) body = GetComponent<Rigidbody>();
             engine.Hydraulics(pressureAmount, reliefAmount);
             engine.Drive(Occupied && fuel > 0f, workAmount, body != null && !body.isKinematic ? body.linearVelocity.magnitude : 0f, hydraulicAmount, strainAmount, scrapeAmount);
+            StepGauges();
 
             if (Occupied && fuel > 0f)
             {
-                float lph = Mathf.Lerp(idleBurn, workBurn, Mathf.Clamp01(workAmount));
+                float lph = Mathf.Lerp(idleBurn, workBurn, Mathf.Clamp01(workAmount)) * CabTuning.Fuel(this); // (the work mode: Eco burns less, Power more)
                 fuel = Mathf.Max(0f, fuel - lph * timeScaleHours * Time.deltaTime);
                 if (fuel <= 0f) GameUI.Toast($"{displayName} is out of fuel! Buy fuel at the fuel pump.");
             }

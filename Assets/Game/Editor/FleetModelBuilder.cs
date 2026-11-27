@@ -211,6 +211,7 @@ namespace FPSBase.EditorTools
 
             float bL = c.bedLength, bW = c.bedWidth, bH = c.bedHeight;
             Vector3 boxAt, inner, volC, volS;
+            float gateHeight = 0f;
             if (!adt)
             {
                 boxAt = new Vector3(0f, 0.12f, bL * 0.5f);
@@ -223,7 +224,7 @@ namespace FPSBase.EditorTools
             }
             else
             {
-                // the scow body: a flat keel floor, walls flared out over the tyres, a sloped headboard and a raised tail lip (no tailgate)
+                // the scow body: a flat keel floor, walls flared out over the tyres, a sloped headboard, a raised tail lip and a tailgate over it
                 boxAt = new Vector3(0f, 0.15f, bL * 0.4f);
                 ColBox(bedPivot, "Floor", new Vector3(0f, 0.1f, bL * 0.38f), new Vector3(bW * 0.8f, 0.1f, bL * 0.82f));
                 const float flare = 0.22f;
@@ -236,6 +237,27 @@ namespace FPSBase.EditorTools
                 ColBox(bedPivot, "Tail Lip", new Vector3(0f, bH * 0.37f, -bL * 0.07f), new Vector3(bW * 0.78f, 0.08f, scowLen), Quaternion.Euler(scowAng * Mathf.Rad2Deg, 0f, 0f));
                 inner = new Vector3(bW * 0.78f, bH * 0.95f, bL * 0.8f);
                 volC = new Vector3(0f, bH * 0.5f, 0f); volS = new Vector3(bW * 0.8f, bH * 1.1f, bL * 0.85f);
+                // the tailgate: hung from a beam on two brackets standing up off the back of the walls, down over the tail lip; it lifts
+                // up and away over the top as the box tips (a gate hinged at the walls' top left only a throat over the lip the dirt jammed in)
+                var paintG = fm.Paint(Hex(c.primaryColor));
+                float hingeY = bH * 1.25f, gateH = hingeY - bH * 0.6f, gateW = bW * 0.76f + bH * 0.3f;
+                var gbk = new Geo();
+                foreach (int sd in new[] { -1, 1 })
+                {
+                    gbk.Box(fm.dark, new Vector3(sd * (gateW * 0.5f + 0.1f), (bH * 0.85f + hingeY) * 0.5f, -bL * 0.1f), new Vector3(0.12f, hingeY - bH * 0.85f + 0.1f, 0.16f), Quaternion.identity);
+                    gbk.Box(fm.dark, new Vector3(sd * (gateW * 0.5f + 0.1f), bH * 0.9f, -bL * 0.1f + 0.25f), new Vector3(0.1f, 0.1f, 0.6f), Quaternion.identity);
+                }
+                gbk.Attach(Marker(bedPivot, "Tailgate Brackets", Vector3.zero), id + "_TailgateBrackets");
+                var hinge = Marker(bedPivot, "Tailgate Hinge", new Vector3(0f, hingeY, -bL * 0.1f));
+                var gg = new Geo();
+                gg.Box(paintG, new Vector3(0f, -gateH * 0.5f, 0f), new Vector3(gateW, gateH, 0.06f), Quaternion.identity);
+                for (int i = 0; i < 3; i++) gg.Box(fm.dark, new Vector3(-gateW * 0.3f + i * gateW * 0.3f, -gateH * 0.5f, -0.05f), new Vector3(0.08f, gateH * 0.95f, 0.05f), Quaternion.identity);
+                gg.Box(fm.dark, new Vector3(0f, -gateH + 0.04f, -0.04f), new Vector3(gateW, 0.08f, 0.06f), Quaternion.identity);
+                gg.Box(fm.dark, new Vector3(0f, 0.06f, 0.02f), new Vector3(gateW + 0.16f, 0.12f, 0.12f), Quaternion.identity); // hinge beam
+                foreach (int sd in new[] { -1, 1 }) gg.Cyl(fm.pin, new Vector3(sd * gateW * 0.45f, 0f, 0f), AxisLat, 0.06f, 0.06f, 0.14f, 8);
+                gg.Attach(hinge, id + "_Tailgate");
+                nodes["Tailgate"] = hinge;
+                gateHeight = gateH;
             }
             var box = Marker(bedPivot, "DumpBox", boxAt);
             var volGo = new GameObject("BedVolume");
@@ -256,7 +278,9 @@ namespace FPSBase.EditorTools
             pk.bedInnerSize = inner;
             pk.tailgatePour = Marker(bedPivot, "PourPoint", adt ? new Vector3(0f, bH * 0.5f, -bL * 0.18f) : new Vector3(0f, 0.3f, -0.3f));
             pk.tailgate = nodes.TryGetValue("Tailgate", out var gate) ? gate : null;
-            pk.maxTilt = adt ? 58f : 52f;
+            pk.tailgateHeight = gateHeight;
+            if (gateHeight > 0f) pk.tailgateMaxSwing = 130f;
+            pk.maxTilt = adt ? 70f : 52f; // (an articulated hauler's scow body tips to 70: its tail lip still runs downhill under a load)
             pk.displayName = s.display;
             pk.fuelCapacity = s.fuel; pk.fuel = s.fuel * 0.6f; pk.idleBurn = s.workBurn * 0.12f; pk.workBurn = s.workBurn;
             pk.capacity = s.capacity; pk.topSpeedKmh = s.topSpeed;

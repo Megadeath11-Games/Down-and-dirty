@@ -210,6 +210,7 @@ namespace FPSBase.World
                 var nb = nature.GetComponent<NatureBatcher>();
                 if (nb != null) nb.Rebuild();
             }
+            CountryGround.Clear(); // (the country dig ground was on the old land)
             foreach (var lp in Object.FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None)) lp.Rebuild();
 
             BuildRoadAndPower(s);

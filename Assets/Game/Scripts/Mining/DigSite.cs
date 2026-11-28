@@ -42,6 +42,22 @@ namespace FPSBase.Mining
 
         [Tooltip("The main ground (the one with the gold claim). A second ground (the city) leaves this off.")]
         public bool primary = true;
+
+        // (Nov 28 2026, "make the entire map simulated dirt like the gold mine area") a piece of the countryside made as you come
+        // near (<see cref="FPSBase.World.CountryGround"/>): it owns `ownRect` and keeps a 2 m strip of each neighbour's ground round
+        // it (copied both ways, so a ditch dug across the line is the same on both); the strip, and anything under a dirt field
+        // in `holeRects`, isn't drawn, isn't solid and isn't this one's to dig or settle
+        [System.NonSerialized] public bool countryTile;
+        [System.NonSerialized] public Rect ownRect;
+        [System.NonSerialized] public List<Rect> holeRects;
+        [System.NonSerialized] public System.Func<float, float, bool> hardAt;
+        bool[,] hidden;
+        int ownX0, ownZ0, ownX1, ownZ1;
+        /// <summary>Has anything been done to this ground since the game started (dug, filled, rutted)?</summary>
+        public bool Worked => everChanged.Count > 0;
+        /// <summary>For the tests: tufts drawn, squares that can't be dug.</summary>
+        public int TuftCount { get { int n = 0; if (chunkTufts != null) foreach (var l in chunkTufts) n += l?.Count ?? 0; return n; } }
+        public int HardCount { get { int n = 0; if (hard != null) foreach (var b in hard) if (b) n++; return n; } }
         [Tooltip("Areas that can't be dug (under houses and streets).")]
         public List<Rect> hardRects = new();
         [Tooltip("Gold nuggets buried for the metal detector (none in town).")]
@@ -139,9 +155,9 @@ namespace FPSBase.Mining
             // looks just the same until it's dug)
             int srcRes = data.heightmapResolution;
             detail = Mathf.Clamp(GroundDetail, 1, 4);
-            while (detail > 1 && (srcRes - 1) * detail + 1 > 4097) detail--;
+            while (detail > 1 && (srcRes - 1) * detail + 1 > 4097 && !countryTile) detail--;
             if (!Mathf.IsPowerOfTwo(srcRes - 1)) detail = 1;
-            if (detail > 1)
+            if (detail > 1 && !countryTile)
             {
                 var src = data.GetHeights(0, 0, srcRes, srcRes);
                 int nr = (srcRes - 1) * detail + 1;
@@ -173,7 +189,7 @@ namespace FPSBase.Mining
             sizeY = data.size.y;
             maxStep = cell * Mathf.Tan(reposeAngle * Mathf.Deg2Rad);
 
-            MatchLandscapeEdge();
+            if (!countryTile) MatchLandscapeEdge();
             var h = data.GetHeights(0, 0, res, res);
             orig = new float[res, res]; native = new float[res, res];
             loose = new float[res, res]; looseGold = new float[res, res];
@@ -190,6 +206,7 @@ namespace FPSBase.Mining
                 int az = Mathf.Clamp(Mathf.FloorToInt((hr.yMin - origin.z) / cell), 0, res - 1), bz = Mathf.Clamp(Mathf.CeilToInt((hr.yMax - origin.z) / cell), 0, res - 1);
                 for (int z = az; z <= bz; z++) for (int x = ax; x <= bx; x++) hard[z, x] = true;
             }
+            if (countryTile) SetUpCountryTile();
 
             GenerateGeology();
             BuildChunks();
@@ -218,6 +235,63 @@ namespace FPSBase.Mining
                     any = true;
                 }
             if (any) data.SetHeights(0, 0, hs);
+        }
+
+        /// <summary>A country piece: what's under roads and buildings can't be dug, and only its own square is drawn and solid.</summary>
+        void SetUpCountryTile()
+        {
+            if (hardAt != null)
+                for (int z = 0; z < res; z++)
+                    for (int x = 0; x < res; x++)
+                        if (hardAt(origin.x + x * cell, origin.z + z * cell)) hard[z, x] = true;
+            ownX0 = Mathf.RoundToInt((ownRect.xMin - origin.x) / cell); ownX1 = Mathf.RoundToInt((ownRect.xMax - origin.x) / cell);
+            ownZ0 = Mathf.RoundToInt((ownRect.yMin - origin.z) / cell); ownZ1 = Mathf.RoundToInt((ownRect.yMax - origin.z) / cell);
+            hidden = new bool[res - 1, res - 1];
+            var solid = new bool[res - 1, res - 1];
+            for (int z = 0; z < res - 1; z++)
+                for (int x = 0; x < res - 1; x++)
+                {
+                    bool hid = x < ownX0 || x >= ownX1 || z < ownZ0 || z >= ownZ1;
+                    if (!hid && holeRects != null)
+                    {
+                        var c = new Vector2(origin.x + (x + 0.5f) * cell, origin.z + (z + 0.5f) * cell);
+                        foreach (var r in holeRects) if (r.Contains(c)) { hid = true; break; }
+                    }
+                    hidden[z, x] = hid; solid[z, x] = !hid;
+                }
+            data.SetHoles(0, 0, solid);
+        }
+
+        /// <summary>Is the square at x, z (or the block of `st` from it) left out here?</summary>
+        bool SqHidden(int x, int z, int st)
+        {
+            if (hidden == null) return false;
+            int h = st / 2;
+            return hidden[Mathf.Clamp(z + h, 0, res - 2), Mathf.Clamp(x + h, 0, res - 2)];
+        }
+
+        /// <summary>A country piece: the ground at a point of another piece next to it changed: the same here.</summary>
+        internal static bool edgeSyncing;
+        internal void CopyCellFrom(DigSite s, int sx, int sz, int x, int z)
+        {
+            if (x < 0 || z < 0 || x >= res || z >= res) return;
+            if (native[z, x] == s.native[sz, sx] && loose[z, x] == s.loose[sz, sx] && trampled[z, x] == s.trampled[sz, sx] && packed[z, x] == s.packed[sz, sx]) return;
+            native[z, x] = s.native[sz, sx]; loose[z, x] = s.loose[sz, sx]; looseGold[z, x] = s.looseGold[sz, sx];
+            looseSand[z, x] = s.looseSand[sz, sx]; looseGravel[z, x] = s.looseGravel[sz, sx]; looseClay[z, x] = s.looseClay[sz, sx];
+            trampled[z, x] = s.trampled[sz, sx]; packed[z, x] = s.packed[sz, sx];
+            edgeSyncing = true;
+            try { if (Owns(x, z)) Touch(x, z); else MarkHeights(x, z); }
+            finally { edgeSyncing = false; }
+        }
+
+        bool Owns(int x, int z) => !countryTile || (x >= ownX0 && x <= ownX1 && z >= ownZ0 && z <= ownZ1);
+
+        /// <summary>Far away: drawn coarse once more, and the dirt itself let go (the drawing and the solid ground stay).</summary>
+        public void Hibernate()
+        {
+            var far = origin + new Vector3(-1e5f, 0f, -1e5f);
+            for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) RebuildChunk(i, j, far);
+            Flush(int.MaxValue);
         }
 
         void BuildChunks()
@@ -255,6 +329,13 @@ namespace FPSBase.Mining
 
         public bool Contains(Vector3 world)
         {
+            if (countryTile)
+            {
+                var q = new Vector2(world.x, world.z);
+                if (!ownRect.Contains(q)) return false;
+                if (holeRects != null) foreach (var r in holeRects) if (r.Contains(q)) return false;
+                return true;
+            }
             Vector3 p = world - origin;
             return p.x > edgeMargin && p.z > edgeMargin && p.x < data.size.x - edgeMargin && p.z < data.size.z - edgeMargin;
         }
@@ -732,6 +813,7 @@ namespace FPSBase.Mining
         void Queue(int x, int z)
         {
             if (x < 1 || z < 1 || x > res - 2 || z > res - 2) return;
+            if (countryTile && !Owns(x, z)) return; // (the strip round it is its neighbour's to settle)
             int i = z * res + x;
             if (queued.Add(i)) next.Add(i);
         }
@@ -1194,6 +1276,15 @@ namespace FPSBase.Mining
                 for (int px = 0; px < nxp - 1; px++)
                 {
                     int ka = pz * nxp + px, kb = ka + 1, kc = ka + nxp, kd = kc + 1;
+                    if (hidden != null)
+                    {
+                        int sx = xa + px * st, sz = za + pz * st;
+                        if (SqHidden(sx, sz, st)) continue;
+                        if (sz - st >= 0 && SqHidden(sx, sz - st, st)) Skirt(ka, kb);
+                        if (sz + st < res - 1 && SqHidden(sx, sz + st, st)) Skirt(kd, kc);
+                        if (sx - st >= 0 && SqHidden(sx - st, sz, st)) Skirt(kc, ka);
+                        if (sx + st < res - 1 && SqHidden(sx + st, sz, st)) Skirt(kb, kd);
+                    }
                     // split each square along the diagonal whose corners are closest in height: a wall or the edge of a
                     // cut then runs along the facets instead of zig-zagging across them (no saw teeth)
                     float dAD = Mathf.Abs(vBuf[ka].y - vBuf[kd].y), dBC = Mathf.Abs(vBuf[kb].y - vBuf[kc].y);
@@ -1203,11 +1294,19 @@ namespace FPSBase.Mining
                 }
             // a coarse piece gets a short skirt round its edge, so no gap shows against a finer neighbour; and (Nov 28 2026, "fix the
             // gap between areas") every piece on the field's outer edge gets one there, so no crack shows where it meets the hills
-            bool e0 = st > 1 || za == 0, e1 = st > 1 || zb >= res - 1, e2 = st > 1 || xa == 0, e3 = st > 1 || xb >= res - 1;
+            bool e0 = st > 1 || za == 0 && !countryTile, e1 = st > 1 || zb >= res - 1 && !countryTile, e2 = st > 1 || xa == 0 && !countryTile, e3 = st > 1 || xb >= res - 1 && !countryTile;
             if (e0 || e1 || e2 || e3)
             {
-                for (int px = 0; px < nxp - 1; px++) { if (e0) Skirt(px, px + 1); if (e1) Skirt((nzp - 1) * nxp + px + 1, (nzp - 1) * nxp + px); }
-                for (int pz = 0; pz < nzp - 1; pz++) { if (e2) Skirt((pz + 1) * nxp, pz * nxp); if (e3) Skirt(pz * nxp + nxp - 1, (pz + 1) * nxp + nxp - 1); }
+                for (int px = 0; px < nxp - 1; px++)
+                {
+                    if (e0 && !SqHidden(xa + px * st, za, st)) Skirt(px, px + 1);
+                    if (e1 && !SqHidden(xa + px * st, za + (nzp - 2) * st, st)) Skirt((nzp - 1) * nxp + px + 1, (nzp - 1) * nxp + px);
+                }
+                for (int pz = 0; pz < nzp - 1; pz++)
+                {
+                    if (e2 && !SqHidden(xa, za + pz * st, st)) Skirt((pz + 1) * nxp, pz * nxp);
+                    if (e3 && !SqHidden(xa + (nxp - 2) * st, za + pz * st, st)) Skirt(pz * nxp + nxp - 1, (pz + 1) * nxp + nxp - 1);
+                }
                 minY -= 2f;
             }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1466,7 +1565,7 @@ namespace FPSBase.Mining
             TuftRenderer.Shuffle(list, ci * 7919 + cj * 104729 + seed);
         }
 
-        bool IsGrass(int x, int z) => !trampled[z, x] && !hard[z, x] && loose[z, x] <= 0.005f && orig[z, x] - native[z, x] <= 0.03f;
+        bool IsGrass(int x, int z) => (hidden == null || !hidden[Mathf.Min(z, res - 2), Mathf.Min(x, res - 2)]) && !trampled[z, x] && !hard[z, x] && loose[z, x] <= 0.005f && orig[z, x] - native[z, x] <= 0.03f;
 
         void DrawGrass()
         {

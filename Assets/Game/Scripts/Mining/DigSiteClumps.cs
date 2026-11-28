@@ -28,6 +28,7 @@ namespace FPSBase.Mining
                 {
                     float l = loose[z, x];
                     if (l < 0.04f) continue;
+                    if (hidden != null && hidden[Mathf.Min(z, res - 2), Mathf.Min(x, res - 2)]) continue; // (its neighbour draws these)
                     uint h = (uint)((x / st) * 73856093) ^ (uint)((z / st) * 19349663) ^ 0x9e3779b9u;
                     // a few clods here and there on the dirt, not a carpet of them: the ground itself shows the shape
                     int n = l > 0.35f ? 2 : 1;

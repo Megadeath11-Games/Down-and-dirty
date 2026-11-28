@@ -69,12 +69,26 @@ namespace FPSBase.Grains
         public static float FC => Site != null ? Site.Cell : 0.125f;
         public static float MinX => Site != null ? Site.Origin.x : 0f;
         public static float MinZ => Site != null ? Site.Origin.z : 0f;
-        public static float Height(float x, float z) => Site != null ? Site.SurfaceY(new Vector3(x, 0f, z)) : 0f;
+        // (Nov 28 2026: the countryside is dig ground in 28 m pieces now, so the grains' window often spans several: each point is
+        // read off whichever ground holds it)
+        static DigSite lastHeightSite;
+        public static float Height(float x, float z)
+        {
+            var s = Site;
+            if (s == null) return 0f;
+            var p = new Vector3(x, 0f, z);
+            if (!s.Contains(p))
+            {
+                if (lastHeightSite != null && lastHeightSite.Contains(p)) s = lastHeightSite;
+                else { var o = DigSite.At(p); if (o != null && o.Contains(p)) s = lastHeightSite = o; else if (FPSBase.World.LowPolyTerrain.DrawnHeightAt(x, z, out float hy)) return hy; }
+            }
+            return s.SurfaceY(p);
+        }
         /// <summary>A ground point changed (world x, z): the grains re-read the ground there.</summary>
         public static event Action<float, float> OnFineCell;
         public static int HookEpoch;
         public static int DropWalk = 0;
-        internal static void CellChanged(DigSite s, float x, float z) { if (s == Site) OnFineCell?.Invoke(x, z); }
+        internal static void CellChanged(DigSite s, float x, float z) { if (s == Site || s.countryTile) OnFineCell?.Invoke(x, z); }
 
         /// <summary>Dirt handed back to the ground by grains (m3), and what fell outside it.</summary>
         public static float LooseFlushed, LooseLost;
@@ -82,6 +96,7 @@ namespace FPSBase.Grains
         public static void Land(Vector3 bottom, float vol, int kind, float gold)
         {
             var s = Site;
+            if (s != null && !s.Contains(bottom)) { var o = DigSite.At(bottom); if (o != null && o.Contains(bottom)) s = o; }
             if (s == null || !s.Contains(bottom)) { LooseLost += vol; return; }
             LooseFlushed += vol;
             s.GrainLand(bottom, GrainSoil.Load(kind, vol, gold));

@@ -24,6 +24,8 @@ namespace FPSBase.Mining
             scratchTouched?.Add(i); // (changed by this game's own machines during a scratch)
             everChanged.Add(i);
             netChanged.Add(i);
+            // a country piece: the strips it shares with the pieces round it are kept the same in both
+            if (countryTile && !edgeSyncing && (x <= 33 || z <= 33 || x >= res - 34 || z >= res - 34)) FPSBase.World.CountryGround.SyncCell(this, x, z);
         }
 
         /// <summary>Cells changed since the last call (cleared). `all` = every cell changed since the start.</summary>

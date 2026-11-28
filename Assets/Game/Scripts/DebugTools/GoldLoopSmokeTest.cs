@@ -136,6 +136,7 @@ namespace FPSBase.DebugTools
                         case "town": yield return TownTests(); break;
                         case "shops": yield return ShopShots(); break;
                         case "seam": yield return SeamShots(); break;
+                        case "country": yield return CountryTests(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -9601,7 +9602,154 @@ namespace FPSBase.DebugTools
             yield return ShotAt(hill + new Vector3(-6f, 2f, -6f), hill, "Screenshots/grass_hill_close.png");
             int most = -1;
             foreach (var lp in lps) most = Mathf.Max(most, lp.GrassTuftsAt(hill));
+            var hs = DigSite.At(hill); // (out there the country dig ground grows the grass now: its tufts to a 16 m patch)
+            if (hs != null && hs.countryTile && hs.Contains(hill)) most = Mathf.Max(most, Mathf.RoundToInt(hs.TuftCount * 256f / (FPSBase.World.CountryGround.Own * FPSBase.World.CountryGround.Own)));
             Check(most > 400, $"grass grows on the hills away from the dirt fields, about as thick as on them ({most} tufts in a 16 m patch)");
+        }
+
+        /// <summary>(Nov 28 2026) "Make the entire map simulated dirt like the gold mine area is": out in the country the ground is dig
+        /// ground, made round you as the hills are drawn, one ditch across the line between two pieces, kept when you go away and
+        /// come back, and in the save.</summary>
+        IEnumerator CountryTests()
+        {
+            var CG = typeof(FPSBase.World.CountryGround);
+            Check(FPSBase.World.CountryGround.Enabled, "the country dig ground is on");
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            float G(float x, float z) => FPSBase.World.LowPolyTerrain.DrawnHeightAt(x, z, out float y) ? y : 0f;
+            // out on the hills east of the mine, on the line between two pieces (x = 252 = 9 x 28)
+            Vector3 p = new Vector3(252f, 0f, -30f); p.y = G(p.x, p.z);
+            IEnumerator Stand(Vector3 at, int steps)
+            {
+                for (int i = 0; i < steps; i++)
+                {
+                    if (cam != null) cam.transform.SetPositionAndRotation(at + new Vector3(0f, 3f, -8f), Quaternion.LookRotation(new Vector3(0f, -3f, 8f)));
+                    FPSBase.World.CountryGround.Step(at);
+                    yield return null;
+                }
+            }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            FPSBase.World.CountryGround.Made = 0; FPSBase.World.CountryGround.MakeMs = 0;
+            yield return Stand(p, 80);
+            log.AppendLine($"INFO  country ground round {p}: {FPSBase.World.CountryGround.AliveCount} pieces whole, {FPSBase.World.CountryGround.Made} made at {FPSBase.World.CountryGround.MakeMs / Mathf.Max(1, FPSBase.World.CountryGround.Made):0} ms each (loop {FPSBase.World.CountryGround.LoopMs / Mathf.Max(1, FPSBase.World.CountryGround.Made):0}, heights {FPSBase.World.CountryGround.HeightsMs / Mathf.Max(1, FPSBase.World.CountryGround.Made):0}, hard {FPSBase.World.CountryGround.HardMs / Mathf.Max(1, FPSBase.World.CountryGround.Made):0}, waking {FPSBase.World.CountryGround.WakeMs / Mathf.Max(1, FPSBase.World.CountryGround.Made):0}; then the hills redrawn {FPSBase.World.CountryGround.LandMs / Mathf.Max(1, FPSBase.World.CountryGround.Made):0})");
+            var west = DigSite.At(p + new Vector3(-1f, 0f, 0f)); var east = DigSite.At(p + new Vector3(1f, 0f, 0f));
+            Check(west != null && east != null && west.countryTile && east.countryTile && west != east, "the country is dig ground, in pieces either side of the line");
+            if (west == null || east == null || !west.countryTile || !east.countryTile) yield break;
+            log.AppendLine($"INFO  the piece west of the line: {west.TuftCount} tufts, {west.HardCount} of {west.Res * west.Res} squares can't be dug");
+            Check(FPSBase.World.CountryGround.AliveCount >= 12, $"the pieces round you are made ({FPSBase.World.CountryGround.AliveCount})");
+            // it's the ground just as the hills were drawn
+            float worst = 0f;
+            for (int k = 0; k < 40; k++)
+            {
+                Vector3 q = p + new Vector3(Random.Range(-40f, 40f), 0f, Random.Range(-40f, 40f));
+                var s = DigSite.At(q);
+                if (s == null || !s.countryTile || !s.Contains(q)) continue;
+                worst = Mathf.Max(worst, Mathf.Abs(s.SurfaceY(q) - G(q.x, q.z)));
+            }
+            Check(worst < 0.03f, $"the dig ground is where the hills were drawn (worst {worst * 100f:0.0} cm)");
+            // you stand on it: the physics ground is it, not the hills under it
+            Vector3 q0 = p + new Vector3(-6f, 0f, 3f);
+            bool onIt = Physics.Raycast(q0 + Vector3.up * 20f, Vector3.down, out var h0, 40f, ~0, QueryTriggerInteraction.Ignore) && DigSite.IsSiteCollider(h0.collider);
+            Check(onIt, $"what you stand on out there is the dig ground ({(h0.collider != null ? h0.collider.name : "nothing")})");
+            // a ditch dug across the line between the two pieces: the same ditch in both
+            float before = west.SurfaceY(p);
+            float floorY = before - 1.2f;
+            west.TestCut(p + new Vector3(-0.5f, 0f, 0f), 1.4f, 0.6f, (x, z) => floorY);
+            east.TestCut(p + new Vector3(0.8f, 0f, 0f), 1.4f, 0.6f, (x, z) => floorY);
+            for (int i = 0; i < 5; i++) yield return null;
+            float diff = 0f, deepest = 0f;
+            for (float dx = -1.5f; dx <= 1.5f; dx += 0.25f)
+            {
+                Vector3 q = p + new Vector3(dx, 0f, 0f);
+                diff = Mathf.Max(diff, Mathf.Abs(west.SurfaceY(q) - east.SurfaceY(q)));
+                deepest = Mathf.Max(deepest, before - DigSite.At(q).SurfaceY(q));
+            }
+            Check(deepest > 1f && diff < 0.02f, $"a ditch dug across the line between two pieces is one ditch ({deepest:0.00} m deep, the two differ by {diff * 100f:0.0} cm)");
+            bool fell = Physics.Raycast(p + Vector3.up * 20f, Vector3.down, out var h1, 40f, ~0, QueryTriggerInteraction.Ignore);
+            Check(fell && h1.point.y < before - 0.9f, $"and you can go down in it (solid ground at {(fell ? h1.point.y - before : 0f):0.00} m)");
+            yield return ShotAt(p + new Vector3(-4f, 3f, -6f), p + Vector3.down * 0.8f, "Screenshots/country_ditch.png");
+            // grain dirt poured out over the line: it lands and becomes ground on both sides, none lost
+            {
+                FPSBase.Grains.GrainArgs.GrainDirt = true;
+                Vector3 g0 = p + new Vector3(0f, 0f, 6f); g0.y = DigSite.At(g0).SurfaceY(g0);
+                FPSBase.Grains.GrainGround.Site = DigSite.At(g0);
+                var sim = FPSBase.Grains.GrainSim.Ensure();
+                if (sim != null)
+                {
+                    sim.Center(g0);
+                    for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                    // (the ground's volume over the spot, either side of the line: what's piled on it)
+                    float Vol(bool w)
+                    {
+                        float v = 0f, a = 0.125f * 0.125f;
+                        for (float x = -5f; x < 5f; x += 0.125f)
+                            for (float z = -5f; z < 5f; z += 0.125f)
+                            {
+                                Vector3 q = g0 + new Vector3(x + 0.0625f, 0f, z + 0.0625f);
+                                if ((q.x < p.x) != w) continue;
+                                var s2 = DigSite.At(q); if (s2 != null && s2.Contains(q)) v += s2.SurfaceY(q) * a;
+                            }
+                        return v;
+                    }
+                    float looseW0 = Vol(true), looseE0 = Vol(false), lost0 = FPSBase.Grains.GrainGround.LooseLost;
+                    int made = 0;
+                    for (int f = 0; f < 40; f++)
+                    {
+                        for (int j = 0; j < 100; j++)
+                        {
+                            Vector3 at = g0 + new Vector3(Random.Range(-1.6f, 1.6f), 1.5f + Random.Range(0f, 0.8f), Random.Range(-1.2f, 1.2f));
+                            if (sim.SpawnRaw(at, Vector3.down, FPSBase.Grains.GrainSoil.Topsoil, false, 0.2f) >= 0) made++;
+                        }
+                        yield return new WaitForFixedUpdate();
+                    }
+                    for (int i = 0; i < 300; i++) yield return new WaitForFixedUpdate();
+                    log.AppendLine($"INFO    after pouring: {sim.AliveCount} grains alive, {sim.AwakeCount} awake, flushed {sim.FlushedGrains}, the grains' ground at the middle {FPSBase.Grains.GrainGround.Height(g0.x, g0.z) - g0.y:0.00}, window on it {sim.Covers(g0, 2f)}; spawned {sim.SpawnedGrains}, settled {sim.SettledGrains}, caught {sim.CaughtGrains}, banked {sim.BankedGrains}; the grains' ground is {(FPSBase.Grains.GrainGround.Site != null ? FPSBase.Grains.GrainGround.Site.name : "none")}");
+                    sim.SettleLoose();
+                    log.AppendLine($"INFO    settled: {sim.AliveCount} alive, flushed {sim.FlushedGrains}");
+                    for (int i = 0; i < 5; i++) yield return null;
+                    float vol = made * FPSBase.Grains.GrainSim.Vg;
+                    float gotW = Vol(true) - looseW0, gotE = Vol(false) - looseE0, lost = FPSBase.Grains.GrainGround.LooseLost - lost0;
+                    log.AppendLine($"INFO  grains poured over the line: {vol:0.00} m3; ground now holds {gotW:0.00} (west) + {gotE:0.00} (east), lost {lost:0.000}");
+                    Check(gotW > 0.15f * vol && gotE > 0.15f * vol && gotW + gotE > 0.85f * vol && lost < 0.05f * vol, $"grain dirt poured over the line between two pieces piles up on both, none lost ({gotW + gotE:0.00} of {vol:0.00} m3)");
+                }
+                FPSBase.Grains.GrainArgs.GrainDirt = false;
+            }
+            // away and back: kept
+            Vector3 far = p + new Vector3(0f, 0f, 260f); far.y = G(far.x, far.z);
+            yield return Stand(far, 120);
+            log.AppendLine($"INFO  260 m away: {FPSBase.World.CountryGround.AliveCount} whole, {FPSBase.World.CountryGround.AsleepCount} asleep");
+            Check(FPSBase.World.CountryGround.AsleepCount >= 2, $"gone away, the worked pieces are kept (asleep: {FPSBase.World.CountryGround.AsleepCount})");
+            bool farSolid = Physics.Raycast(p + Vector3.up * 20f, Vector3.down, out var h2, 40f, ~0, QueryTriggerInteraction.Ignore);
+            Check(farSolid && h2.point.y < before - 0.9f, $"asleep, the ditch is still there to stand in ({(farSolid ? h2.point.y - before : 0f):0.00} m)");
+            yield return Stand(p, 80);
+            var w2 = DigSite.At(p + new Vector3(-1f, 0f, 0f));
+            Check(w2 != null && w2.countryTile && before - w2.SurfaceY(p) > 1f, $"back again, the ditch is just as it was ({(w2 != null ? before - w2.SurfaceY(p) : 0f):0.00} m deep)");
+            // in the save
+            var ms = new System.IO.MemoryStream();
+            FPSBase.World.CountryGround.Write(new System.IO.BinaryWriter(ms));
+            long bytes = ms.Length;
+            FPSBase.World.CountryGround.Clear();
+            yield return null;
+            ms.Position = 0;
+            FPSBase.World.CountryGround.Read(new System.IO.BinaryReader(ms));
+            var w3 = DigSite.At(p + new Vector3(-1f, 0f, 0f));
+            Check(w3 != null && w3.countryTile && before - w3.SurfaceY(p) > 1f, $"saved and loaded ({bytes / 1024} KB), the ditch is there ({(w3 != null ? before - w3.SurfaceY(p) : 0f):0.00} m deep)");
+            // what it costs a frame: standing out there with the pieces round you, and with them switched off
+            yield return Stand(p, 60);
+            float t0 = 0f; for (int i = 0; i < 120; i++) { if (cam != null) cam.transform.SetPositionAndRotation(p + new Vector3(0f, 3f, -8f), Quaternion.LookRotation(new Vector3(0f, -3f, 8f))); yield return null; t0 += Time.unscaledDeltaTime; }
+            var root = FPSBase.World.CountryGround.Instance != null ? FPSBase.World.CountryGround.Instance.gameObject : null;
+            if (root != null)
+            {
+                foreach (Transform c in root.transform) c.gameObject.SetActive(false);
+                root.GetComponent<FPSBase.World.CountryGround>().enabled = false;
+                float t1 = 0f; for (int i = 0; i < 120; i++) { yield return null; t1 += Time.unscaledDeltaTime; }
+                foreach (Transform c in root.transform) c.gameObject.SetActive(true);
+                root.GetComponent<FPSBase.World.CountryGround>().enabled = true;
+                log.AppendLine($"INFO  a frame out there: {t0 / 120f * 1000f:0.0} ms with {FPSBase.World.CountryGround.AliveCount} pieces of country dig ground round you, {t1 / 120f * 1000f:0.0} ms with them off");
+            }
+            log.AppendLine($"INFO  took {sw.Elapsed.TotalSeconds:0.0} s");
         }
 
         /// <summary>Freeze the player and put the camera at an exact spot looking at a point.</summary>

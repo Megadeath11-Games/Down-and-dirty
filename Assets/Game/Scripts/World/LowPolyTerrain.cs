@@ -42,13 +42,89 @@ namespace FPSBase.World
         Terrain grassTerrain;
         static Mesh fallbackTuft; static Material fallbackTuftMat;
 
+        /// <summary>The landscape tiles in the scene.</summary>
+        public static readonly List<LowPolyTerrain> Live = new();
+        Terrain land;
+
         void Awake()
         {
             var terrain = GetComponent<Terrain>();
+            land = terrain;
             terrain.drawHeightmap = false;
             terrain.drawTreesAndFoliage = false;
+            // (its own copy: holes are cut in it under the country dig ground as that's made, never in the saved asset)
+            if (Application.isPlaying && terrain.terrainData != null)
+            {
+                var copy = Instantiate(terrain.terrainData);
+                terrain.terrainData = copy;
+                var tc = GetComponent<TerrainCollider>();
+                if (tc != null) tc.terrainData = copy;
+            }
+            Live.Add(this);
             BuildMesh(terrain);
             BuildGrass(terrain);
+            CountryGround.EnsureRunning();
+        }
+
+        void OnDestroy() => Live.Remove(this);
+
+        // the heights, kept (read point by point through the terrain they cost ~30 ms for each piece of country ground)
+        float[,] hcache; TerrainData hcacheOf;
+        float[,] Heights()
+        {
+            var d = land.terrainData;
+            if (hcache == null || hcacheOf != d) { hcache = d.GetHeights(0, 0, d.heightmapResolution, d.heightmapResolution); hcacheOf = d; }
+            return hcache;
+        }
+
+        /// <summary>Country dig ground came or went over `r`: draw the hills round it again (not under it), cut or fill the
+        /// physics ground's holes there and grow the grass again.</summary>
+        public static void TilesChanged(Rect r)
+        {
+            foreach (var lp in Live) if (lp != null) lp.OnTiles(r);
+        }
+
+        void OnTiles(Rect r)
+        {
+            if (land == null || land.terrainData == null) return;
+            var data = land.terrainData;
+            Vector3 pos = land.transform.position;
+            if (r.xMax < pos.x || r.yMax < pos.z || r.xMin > pos.x + data.size.x || r.yMin > pos.z + data.size.z) return;
+            int res = data.heightmapResolution, cells = (res - 1) / step;
+            float cs = data.size.x / cells, span = cs * chunkCells;
+            int i0 = Mathf.FloorToInt((r.xMin - cs - pos.x) / span), i1 = Mathf.FloorToInt((r.xMax + cs - pos.x) / span);
+            int j0 = Mathf.FloorToInt((r.yMin - cs - pos.z) / span), j1 = Mathf.FloorToInt((r.yMax + cs - pos.z) / span);
+            int chunks = Mathf.CeilToInt(cells / (float)chunkCells);
+            for (int j = Mathf.Max(0, j0); j <= Mathf.Min(chunks - 1, j1); j++)
+                for (int i = Mathf.Max(0, i0); i <= Mathf.Min(chunks - 1, i1); i++) BuildChunk(i, j);
+            // the physics ground: a hole where it's all under dig ground (country or field), solid again where it isn't
+            int hr = data.holesResolution;
+            float hcs = data.size.x / hr;
+            int x0 = Mathf.Clamp(Mathf.FloorToInt((r.xMin - pos.x) / hcs) - 1, 0, hr - 1), x1 = Mathf.Clamp(Mathf.CeilToInt((r.xMax - pos.x) / hcs) + 1, 0, hr - 1);
+            int z0 = Mathf.Clamp(Mathf.FloorToInt((r.yMin - pos.z) / hcs) - 1, 0, hr - 1), z1 = Mathf.Clamp(Mathf.CeilToInt((r.yMax - pos.z) / hcs) + 1, 0, hr - 1);
+            var solid = new bool[z1 - z0 + 1, x1 - x0 + 1];
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                    solid[z - z0, x - x0] = !CellCovered(pos.x + x * hcs, pos.z + z * hcs, hcs);
+            data.SetHoles(x0, z0, solid);
+            // and the tufts there made again (none under the dig ground: it grows its own)
+            grassDrop.Clear();
+            var b = new Bounds(new Vector3(r.center.x, 0f, r.center.y), new Vector3(r.width + 2f, 1e5f, r.height + 2f));
+            foreach (var kv in grass) if (kv.Value.b.Intersects(b)) grassDrop.Add(kv.Key);
+            foreach (var k in grassDrop) grass.Remove(k);
+        }
+
+        /// <summary>Is the square from (x, z) `size` a side all under a dirt field or the country dig ground?</summary>
+        bool CellCovered(float x, float z, float size)
+        {
+            const float e = 0.01f;
+            for (int c = 0; c < 4; c++)
+            {
+                float px = (c & 1) == 0 ? x + e : x + size - e, pz = (c & 2) == 0 ? z + e : z + size - e;
+                if (excludeRect.Contains(new Vector2(px, pz))) continue;
+                if (!CountryGround.Covers(px, pz)) return false;
+            }
+            return true;
         }
 
         /// <summary>Draw it again from the terrain's heights (a generated map has reshaped it).</summary>
@@ -61,17 +137,58 @@ namespace FPSBase.World
                 if (c.name.StartsWith("LowPolyTerrain")) Destroy(c.gameObject);
             }
             grass.Clear();
+            meshChunks.Clear();
+            hcache = null;
             BuildMesh(terrain);
             BuildGrass(terrain);
+        }
+
+        /// <summary><see cref="DrawnHeightAt"/> for a whole grid of points at once (n x n from ox, oz, `stepM` apart): false where no tile covers one.</summary>
+        public static void DrawnHeights(float ox, float oz, float stepM, int n, float[,] into, bool[,] got)
+        {
+            foreach (var lp in Live)
+            {
+                var t = lp != null ? lp.land : null;
+                if (t == null || t.terrainData == null) continue;
+                var data = t.terrainData;
+                Vector3 pos = t.transform.position;
+                int res = data.heightmapResolution, st = Mathf.Max(1, lp.step), cells = (res - 1) / st;
+                float cs = data.size.x / cells, sy = data.size.y;
+                var hc = lp.Heights();
+                var r = lp.excludeRect;
+                for (int zi = 0; zi < n; zi++)
+                    for (int xi = 0; xi < n; xi++)
+                    {
+                        if (got[zi, xi]) continue;
+                        float wx = ox + xi * stepM, wz = oz + zi * stepM;
+                        float gx = (wx - pos.x) / cs, gz = (wz - pos.z) / cs;
+                        if (gx < 0f || gz < 0f || gx > cells || gz > cells) continue;
+                        int x = Mathf.Min((int)gx, cells - 1), z = Mathf.Min((int)gz, cells - 1);
+                        float fx = gx - x, fz = gz - z;
+                        float a = Hc(hc, x, z, st, sy, pos, cs, r), b = Hc(hc, x + 1, z, st, sy, pos, cs, r), c = Hc(hc, x, z + 1, st, sy, pos, cs, r), d = Hc(hc, x + 1, z + 1, st, sy, pos, cs, r);
+                        float y;
+                        if (((x + z) & 1) == 0) y = fz > fx ? a + (d - c) * fx + (c - a) * fz : a + (b - a) * fx + (d - b) * fz;
+                        else y = fx + fz < 1f ? a + (b - a) * fx + (c - a) * fz : d + (c - d) * (1f - fx) + (b - d) * (1f - fz);
+                        into[zi, xi] = y; got[zi, xi] = true;
+                    }
+            }
+        }
+
+        static float Hc(float[,] hc, int cx, int cz, int st, float sy, Vector3 pos, float cs, Rect r)
+        {
+            float v = hc[cz * st, cx * st] * sy + pos.y;
+            float px = pos.x + cx * cs, pz = pos.z + cz * cs;
+            if (px > r.xMin && px < r.xMax && pz > r.yMin && pz < r.yMax) v -= 0.1f;
+            return v;
         }
 
         /// <summary>The height of the ground as drawn here (the facets, with the bit under a dirt field tucked down), at a spot on
         /// any of the landscape tiles: false if none covers it.</summary>
         public static bool DrawnHeightAt(float wx, float wz, out float y)
         {
-            foreach (var lp in FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None))
+            foreach (var lp in Live)
             {
-                var t = lp.GetComponent<Terrain>();
+                var t = lp != null ? lp.land : null;
                 if (t == null || t.terrainData == null) continue;
                 var data = t.terrainData;
                 Vector3 pos = t.transform.position;
@@ -81,9 +198,10 @@ namespace FPSBase.World
                 if (gx < 0f || gz < 0f || gx > cells || gz > cells) continue;
                 int x = Mathf.Min(Mathf.FloorToInt(gx), cells - 1), z = Mathf.Min(Mathf.FloorToInt(gz), cells - 1);
                 float fx = gx - x, fz = gz - z;
+                var hc = lp.Heights();
                 float H(int cx, int cz)
                 {
-                    float v = data.GetHeight(cx * st, cz * st) + pos.y;
+                    float v = hc[cz * st, cx * st] * data.size.y + pos.y;
                     float px = pos.x + cx * cs, pz = pos.z + cz * cs;
                     var r = lp.excludeRect;
                     if (px > r.xMin && px < r.xMax && pz > r.yMin && pz < r.yMax) v -= 0.1f;
@@ -99,56 +217,75 @@ namespace FPSBase.World
             return false;
         }
 
+        readonly Dictionary<Vector2Int, GameObject> meshChunks = new();
+        readonly List<Vector3> mVerts = new();
+        readonly List<int>[] mTris = { new(), new(), new(), new() };
+
         void BuildMesh(Terrain terrain)
         {
+            land = terrain;
+            var data = terrain.terrainData;
+            int cells = (data.heightmapResolution - 1) / step;
+            int chunks = Mathf.CeilToInt(cells / (float)chunkCells);
+            for (int j = 0; j < chunks; j++)
+                for (int i = 0; i < chunks; i++) BuildChunk(i, j);
+        }
+
+        /// <summary>Draw one piece of the hills (again), leaving out what's under the dirt fields and the country dig ground.</summary>
+        void BuildChunk(int i, int j)
+        {
+            var key = new Vector2Int(i, j);
+            if (meshChunks.TryGetValue(key, out var old) && old != null)
+            {
+                var omf = old.GetComponent<MeshFilter>();
+                if (omf != null && omf.sharedMesh != null) Destroy(omf.sharedMesh);
+                Destroy(old);
+            }
+            meshChunks.Remove(key);
+            var terrain = land;
             var data = terrain.terrainData;
             int res = data.heightmapResolution;
             int cells = (res - 1) / step;
             float cs = data.size.x / cells;
             Vector3 pos = terrain.transform.position;
-            var h = data.GetHeights(0, 0, res, res);
-            float H(int cx, int cz) => h[cz * step, cx * step] * data.size.y;
-
-            int chunks = Mathf.CeilToInt(cells / (float)chunkCells);
-            var verts = new List<Vector3>();
-            var tris = new List<int>[] { new(), new(), new(), new() };
-            for (int j = 0; j < chunks; j++)
-                for (int i = 0; i < chunks; i++)
+            int xa = i * chunkCells, xb = Mathf.Min(xa + chunkCells, cells);
+            int za = j * chunkCells, zb = Mathf.Min(za + chunkCells, cells);
+            int sx0 = xa * step, sz0 = za * step, sw = (xb - xa) * step + 1, sh = (zb - za) * step + 1;
+            var h = data.GetHeights(sx0, sz0, sw, sh);
+            float H(int cx, int cz) => h[cz * step - sz0, cx * step - sx0] * data.size.y;
+            var verts = mVerts; var tris = mTris;
+            verts.Clear(); foreach (var t in tris) t.Clear();
+            for (int z = za; z < zb; z++)
+                for (int x = xa; x < xb; x++)
                 {
-                    verts.Clear(); foreach (var t in tris) t.Clear();
-                    int xa = i * chunkCells, xb = Mathf.Min(xa + chunkCells, cells);
-                    int za = j * chunkCells, zb = Mathf.Min(za + chunkCells, cells);
-                    for (int z = za; z < zb; z++)
-                        for (int x = xa; x < xb; x++)
-                        {
-                            float wx0 = pos.x + x * cs, wz0 = pos.z + z * cs;
-                            bool inside = wx0 >= excludeRect.xMin && wx0 + cs <= excludeRect.xMax && wz0 >= excludeRect.yMin && wz0 + cs <= excludeRect.yMax;
-                            if (inside) continue;
-                            Vector3 a = P(x, z), b = P(x + 1, z), c = P(x, z + 1), d = P(x + 1, z + 1);
-                            if (((x + z) & 1) == 0) { Tri(a, c, d, x, z, 0); Tri(a, d, b, x, z, 1); }
-                            else { Tri(a, c, b, x, z, 0); Tri(b, c, d, x, z, 1); }
-                        }
-                    if (verts.Count == 0) continue;
-                    var mesh = new Mesh { name = $"LowPolyTerrain {i},{j}" };
-                    if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
-                    mesh.SetVertices(verts);
-                    mesh.subMeshCount = tris.Length;
-                    for (int k = 0; k < tris.Length; k++) mesh.SetTriangles(tris[k], k, false);
-                    mesh.RecalculateNormals();
-                    mesh.RecalculateBounds();
-                    var go = new GameObject(mesh.name);
-                    go.transform.SetParent(transform, false);
-                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterials = materials;
+                    float wx0 = pos.x + x * cs, wz0 = pos.z + z * cs;
+                    if (CellCovered(wx0, wz0, cs)) continue;
+                    Vector3 a = P(x, z), b = P(x + 1, z), c = P(x, z + 1), d = P(x + 1, z + 1);
+                    if (((x + z) & 1) == 0) { Tri(a, c, d, x, z, 0); Tri(a, d, b, x, z, 1); }
+                    else { Tri(a, c, b, x, z, 0); Tri(b, c, d, x, z, 1); }
                 }
+            if (verts.Count == 0) return;
+            var mesh = new Mesh { name = $"LowPolyTerrain {i},{j}" };
+            if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+            mesh.SetVertices(verts);
+            mesh.subMeshCount = tris.Length;
+            for (int k = 0; k < tris.Length; k++) mesh.SetTriangles(tris[k], k, false);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            var go = new GameObject(mesh.name);
+            go.transform.SetParent(transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = materials;
+            meshChunks[key] = go;
 
             Vector3 P(int cx, int cz)
             {
                 var v = new Vector3(cx * cs, H(cx, cz), cz * cs);
-                // tuck the ground under the dirt field's edge so the two never fight
+                // tuck the ground under the dirt field's edge so the two never fight (and a little under the country dig ground)
                 float wx = pos.x + v.x, wz = pos.z + v.z;
                 if (wx > excludeRect.xMin && wx < excludeRect.xMax && wz > excludeRect.yMin && wz < excludeRect.yMax) v.y -= 0.1f;
+                else if (CountryGround.CoversInside(wx, wz)) v.y -= 0.03f;
                 return v;
             }
 
@@ -202,6 +339,7 @@ namespace FPSBase.World
                 float u = (x - tp.x) / data.size.x, v = (z - tp.z) / data.size.z;
                 if (u < 0f || u > 1f || v < 0f || v > 1f) continue;
                 if (excludeRect.Contains(new Vector2(x, z))) continue;
+                if (CountryGround.Covers(x, z)) continue; // (the country dig ground grows its own)
                 if (noGrassRadius > 0f && Vector2.Distance(new Vector2(x, z), noGrassCenter) < noGrassRadius) continue;
                 // a few bare patches (as on the field: about one in eight)
                 if (Mathf.PerlinNoise(x * 0.06f + 3f, z * 0.06f + 9f) < 0.2f) continue;

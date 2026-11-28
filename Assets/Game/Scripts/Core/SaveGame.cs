@@ -113,6 +113,7 @@ namespace FPSBase.Core
                     WriteTrees(w);
                     WriteGauges(w);
                     WriteLots(w);
+                    FPSBase.World.CountryGround.Write(w); // (the worked country dig ground)
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -557,6 +558,7 @@ namespace FPSBase.Core
                 ReadTrees(r);
                 ReadGauges(r, machines);
                 ReadLots(r);
+                FPSBase.World.CountryGround.Read(r);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

@@ -1150,13 +1150,23 @@ namespace FPSBase.Net
                 var cells = sites[k].TakeChangedCells(false);
                 if (cells.Count > 0) SendCells(k, cells, null);
             }
+            // and the country dig ground round us (each piece by where it is)
+            FPSBase.World.CountryGround.AliveTiles(countryList);
+            foreach (var (n, s) in countryList)
+            {
+                var cells = s.TakeChangedCells(false);
+                if (cells.Count > 0) SendCells(n, cells, null);
+            }
             TerrainSendMs += sw.Elapsed.TotalMilliseconds;
         }
 
         /// <summary>Changed ground cells of ground number `k` (<see cref="DigSite.Ordered"/>).</summary>
+        readonly List<(int, DigSite)> countryList = new();
+
         void SendCells(int k, List<int> cells, CSteamID? to)
         {
-            var site = DigSite.Ordered()[k];
+            var site = FPSBase.World.CountryGround.ByNet(k);
+            if (site == null) return;
             const int per = 6000;
             for (int s = 0; s < cells.Count; s += per)
             {
@@ -1202,9 +1212,9 @@ namespace FPSBase.Net
             var raw = new MemoryStream();
             using (var z = new DeflateStream(packed, CompressionMode.Decompress)) z.CopyTo(raw);
             raw.Position = 0;
-            var sites = DigSite.Ordered();
             TerrainReadCells += n;
-            if (k >= 0 && k < sites.Count) sites[k].ReadCells(new BinaryReader(raw), n);
+            var site = FPSBase.World.CountryGround.ByNet(k); // (a country piece we haven't made yet is made now)
+            if (site != null) site.ReadCells(new BinaryReader(raw), n);
         }
 
         // ------------------------------------------------------------------ wash plant (the host's is the real one)
@@ -1299,6 +1309,11 @@ namespace FPSBase.Net
             }
             var sites = DigSite.Ordered();
             for (int k = 0; k < sites.Count; k++) SendCells(k, sites[k].TakeChangedCells(true), to);
+            foreach (var key in FPSBase.World.CountryGround.WorkedKeys())
+            {
+                var s = FPSBase.World.CountryGround.Ensure(key);
+                if (s != null) SendCells(FPSBase.World.CountryGround.NetIndex(key), s.TakeChangedCells(true), to);
+            }
             SendPiles(to, true);
             if (IsHost) { SendPlants(to); SendJobs(to); }
             foreach (var kv in spawnedListing) if (kv.Key != null) SendSpawn(kv.Key, kv.Value, to);

@@ -13,6 +13,15 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 82  ·  Nov 28, 2026", title = "Dig anywhere",
+                body =
+                "• The whole map is dig ground now, not just the mine and the town. Out on the hills, in the valleys, along the highway: dig a ditch, a pond or a cut for a road, push it with a dozer, rut it with a truck." + "\n" +
+                "• It's the same fine dirt as the mine (grass on top, topsoil, then clay, sand and gravel further down, the odd rock and bit of junk buried in it), and it looks exactly like the hills did until you dig it." + "\n" +
+                "• It's made in squares round wherever you are as you go. A hole dug across the line between two of them is one hole: you can't see where one stops." + "\n" +
+                "• What you dig stays dug. Drive away and come back and it's just as you left it; it's in your save, and friends see it." + "\n" +
+                "• You can't dig under the roads, the highway, buildings, trees or rocks." + "\n" +
+                "• Grains of dirt work out there too: dump a load in the country and it piles up like it does at the mine.",
+            },
             new Post { date = "Update 81  ·  Nov 28, 2026", title = "Grass all over, no seams",
                 body =
                 "• Grass grows over the whole map now, as thick on the hills and out in the country as it is on the dig ground. It used to stop not far past the mine." + "\n" +
@@ -633,6 +642,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Drive an excavator out onto the hills away from the mine and dig a long ditch: it digs like the mine's dirt, and the ditch has no steps or lines in it",
+            "Dig out in the country, drive far away, come back: the hole's still there; save and load: still there",
+            "Out in the country, try to dig under a road, a tree or a rock: you can't",
+            "Dump a truck load of dirt out in the country: it piles up properly and stays",
+            "Walk and drive round the country for a while: no stutter or bare patches where new ground is made round you",
             "Walk or drive from the mine to town: grass the whole way, as thick on the hills as on the dig ground",
             "Look along the edge of the mine's dig ground and of the town: no brown line, no step and no gap where they meet the hills",
             "Out in the country, no grass sticking up through the road to town, the highway, rivers or buildings",

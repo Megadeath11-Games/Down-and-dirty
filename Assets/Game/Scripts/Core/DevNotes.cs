@@ -13,6 +13,16 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 79  ·  Nov 27, 2026", title = "The shops move into town",
+                body =
+                "• The grey concrete yard with the gold buyer, the pumps and the dealer is gone. They're real buildings now, spread around Pine Hollow." + "\n" +
+                "• Pine Hollow Fuel is where the road comes into town: a forecourt, a red and white canopy over two diesel pumps, a store behind, a bulk tank and a price sign." + "\n" +
+                "• The gold buyer (Pine Hollow Assay & Gold Exchange) is a brick office at the south end of East Ave, with a counter, a scale, a safe and parking out front." + "\n" +
+                "• The equipment dealer is a showroom with a service bay at the north end of East Ave. Machines you buy wait on its sales lot; the big ones are still delivered to the heavy yard by the claim." + "\n" +
+                "• East Ave now runs on south and north to reach both shops. The whole town is the safe zone, and the map marks each shop." + "\n" +
+                "• The landscape supply (gravel, sand, topsoil) has moved to the north end of West Ave, where it's easier to find. The block yard and the concrete plant stay on the south side." + "\n" +
+                "• No more grass and dirt poking up through the roads, the walks and the lots: the town ground is kept just under the paving, and the road from the mine is paved where it comes into town.",
+            },
             new Post { date = "Update 78  ·  Nov 27, 2026", title = "Generated maps, a highway, and land for sale",
                 body =
                 "• New worlds can be generated: turn on \"Generate the map\" when you start or host one, type a seed (or press Random) and set how hilly, how cliffy and how mountainous it is, and how many rivers (0 to 4). The same seed and settings always make the same map." + "\n" +
@@ -608,6 +618,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Drive into town: the fuel station is at the edge of town where the road comes in, and you can refuel at either pump under the canopy",
+            "Sell gold at the brick assay office at the south end of East Ave",
+            "Buy a small machine: it waits on the dealer's lot at the north end of East Ave; a big one still goes to the heavy yard",
+            "The old grey concrete yard out by the claim is gone, and nothing is left floating or buried there",
+            "Buy gravel at the landscape supply, now at the north end of West Ave",
+            "Drive round town: no grass or dirt showing through the roads, walks or the shop lots",
             "Start a new world with Generate the map on: try a few seeds and the Hills, Cliffs, Mountains and Rivers settings; each looks different and the same seed comes out the same",
             "On a generated map your claim, the stores, the road east and the town are just as before, with nothing buried or floating",
             "Drive the highway end to end: it's smooth, crosses rivers on bridges, and the power line runs along it",

@@ -132,6 +132,7 @@ namespace FPSBase.DebugTools
                         case "update8": yield return Update8Tests(); break;
                         case "update9": yield return Update9Tests(); break;
                         case "town": yield return TownTests(); break;
+                        case "shops": yield return ShopShots(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -254,7 +255,7 @@ namespace FPSBase.DebugTools
             Check(eco.Money > money0, $"sold {g:0.00} g for ${eco.Money - money0:N0}");
 
             // outpost + dealer: every machine for sale spawns and settles upright
-            Check(SafeZone.At(new Vector3(60f, 0f, 88f)) != null, "outpost safe zone exists");
+            Check(SafeZone.At(new Vector3(470f, 0f, 10f)) != null, "the town's safe zone exists");
             Check(FindObjectsByType<FuelPump>(FindObjectsSortMode.None).Length >= 2, "outpost has fuel pumps");
             var dealer = FindFirstObjectByType<VehicleDealer>();
             Check(dealer != null && dealer.listings.Length >= 4, "equipment dealer has listings");
@@ -1800,6 +1801,10 @@ namespace FPSBase.DebugTools
                         {
                             var p = new Vector3(x, 0f, z);
                             if (!town.Contains(p)) continue;
+                            bool nearPaving = false; // (kept down under the roads and lots, easing back over 7 m)
+                            foreach (var hr in town.hardRects)
+                                if ((hr.width > 7f || hr.height > 7f) && p.x > hr.xMin - 7.5f && p.x < hr.xMax + 7.5f && p.z > hr.yMin - 7.5f && p.z < hr.yMax + 7.5f) nearPaving = true;
+                            if (nearPaving) continue;
                             float d = Mathf.Abs(town.OriginalY(p) - (hills.SampleHeight(p) + hills.transform.position.y));
                             if (d > worst) { worst = d; worstAt = p; }
                         }
@@ -9390,6 +9395,26 @@ namespace FPSBase.DebugTools
         IEnumerator PourStream(Vector3 from, MaterialLoad each, int frames)
         {
             for (int i = 0; i < frames; i++) { MaterialTransfer.Pour(from, each, null); yield return null; }
+        }
+
+        /// <summary>The shops in town: each is there, stands on the ground, and pictures of them.</summary>
+        IEnumerator ShopShots()
+        {
+            var buyer = FindFirstObjectByType<GoldBuyer>(); var dealer = FindFirstObjectByType<VehicleDealer>();
+            var pumps = FindObjectsByType<FuelPump>(FindObjectsSortMode.None);
+            Check(buyer != null && dealer != null && pumps.Length >= 2, "the gold buyer, the dealer and two fuel pumps are there");
+            if (buyer == null || dealer == null || pumps.Length == 0) yield break;
+            foreach (var t in new[] { buyer.transform, dealer.transform, pumps[0].transform })
+            {
+                float g = Physics.Raycast(t.position + Vector3.up * 1.2f, Vector3.down, out var gh, 20f, ~0, QueryTriggerInteraction.Ignore) ? gh.point.y : -99f;
+                log.AppendLine($"INFO  {t.name} at {t.position}, ground {g:F2}");
+                Check(Mathf.Abs(g - t.position.y) < 2.5f, $"{t.name} stands on the ground (ground {g:F2}, it {t.position.y:F2})");
+                Check(SafeZone.At(t.position) != null, $"{t.name} is in the town's safe zone");
+            }
+            yield return ShotAt(new Vector3(318f, 14f, 6f), new Vector3(342f, 1f, 33f), "Screenshots/shop_fuel.png");
+            yield return ShotAt(new Vector3(566f, 12f, -60f), new Vector3(543f, 2f, -86f), "Screenshots/shop_gold.png");
+            yield return ShotAt(new Vector3(566f, 14f, 80f), new Vector3(530f, 2f, 104f), "Screenshots/shop_dealer.png");
+            yield return ShotAt(new Vector3(470f, 170f, -170f), new Vector3(470f, 0f, 10f), "Screenshots/shop_town.png");
         }
 
         /// <summary>Freeze the player and put the camera at an exact spot looking at a point.</summary>

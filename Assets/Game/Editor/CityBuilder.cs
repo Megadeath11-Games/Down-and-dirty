@@ -47,6 +47,8 @@ namespace FPSBase.EditorTools
             float dc = Vector2.Distance(new Vector2(wx, wz), new Vector2(CityCenter.x, CityCenter.z));
             hill *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(CityFlatR, CityFlatR + 70f, dc));  // the valley
             hill *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(9f, 45f, RoadDist(wx, wz)));       // the pass
+            float fdx = Mathf.Max(0f, Mathf.Abs(wx - 342f) - 15f), fdz = Mathf.Max(0f, Mathf.Abs(wz - 30f) - 13f);
+            hill *= Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(2f, 16f, Mathf.Sqrt(fdx * fdx + fdz * fdz))); // the fuel station
             return 2f / 60f + n * hill * 0.9f;
         }
 
@@ -92,7 +94,7 @@ namespace FPSBase.EditorTools
             var fr = CityFieldRect;
             bool Blocked(Vector3 p, float pad) =>
                 (p.x > fr.xMin - pad && p.x < fr.xMax + pad && p.z > fr.yMin - pad && p.z < fr.yMax + pad) ||
-                RoadDist(p.x, p.z) < 10f + pad || p.x < 303f || p.x > 892f || Mathf.Abs(p.z) > 292f;
+                RoadDist(p.x, p.z) < 10f + pad || (p.x > 320f - pad && p.x < 362f + pad && p.z > 14f - pad && p.z < 50f + pad) || p.x < 303f || p.x > 892f || Mathf.Abs(p.z) > 292f;
             int trees = 0;
             for (int i = 0; i < 9000 && trees < 1300; i++)
             {
@@ -136,6 +138,7 @@ namespace FPSBase.EditorTools
             if (eastTile == null) return;
             var root = new GameObject("Town").transform;
             var hard = new List<Rect>();
+            var paved = new List<Rect>(); // (roads, walks, pads and shops: the town ground is kept below these)
 
             var asphalt = Flat("Asphalt", new Color(0.19f, 0.19f, 0.2f), 0.15f);
             var walk = Flat("Sidewalk", new Color(0.66f, 0.64f, 0.6f));
@@ -145,6 +148,7 @@ namespace FPSBase.EditorTools
                 var road = Block(root, "Road to Town", new Vector3((a.x + b.x) / 2f, 0.06f - 0.15f, (a.y + b.y) / 2f), new Vector3(9f, 0.3f, d.magnitude + 4f), asphalt, 4f);
                 road.transform.rotation = Quaternion.Euler(0f, Mathf.Atan2(d.x, d.y) * Mathf.Rad2Deg, 0f);
                 GameObjectUtility.SetStaticEditorFlags(road, StaticEditorFlags.BatchingStatic);
+                hard.Add(new Rect(b.x - 14f, b.y - 5.5f, 16f, 11f)); paved.Add(hard[hard.Count - 1]);
             }
 
             // streets: three east-west, an avenue at each end
@@ -156,20 +160,21 @@ namespace FPSBase.EditorTools
                 var st = s.AddComponent<Street>();
                 st.streetName = name;
                 st.rect = new Rect(c.x - size.x / 2f, c.z - size.z / 2f, size.x, size.z);
-                hard.Add(st.rect);
+                hard.Add(st.rect); paved.Add(st.rect);
                 if (!walks) return;
                 for (int k = -1; k <= 1; k += 2)
                 {
                     float sx = (x1 - StreetHalf - Walk / 2f) - (x0 + StreetHalf + Walk / 2f) + Walk;
                     var w = Block(root, name + " sidewalk", new Vector3((x0 + x1) / 2f, top + 0.02f - 0.15f, c.z + k * (StreetHalf + Walk / 2f)), new Vector3(sx - 4f, 0.3f, Walk), walk, 2f);
                     GameObjectUtility.SetStaticEditorFlags(w, StaticEditorFlags.BatchingStatic);
-                    hard.Add(new Rect(w.transform.position.x - w.transform.localScale.x / 2f, w.transform.position.z - Walk / 2f, w.transform.localScale.x, Walk));
+                    hard.Add(new Rect(w.transform.position.x - w.transform.localScale.x / 2f, w.transform.position.z - Walk / 2f, w.transform.localScale.x, Walk)); paved.Add(hard[hard.Count - 1]);
                 }
             }
             for (int s = -1; s <= 1; s++)
                 Street(StreetNames[s + 1], new Vector3((x0 + x1) / 2f, 0f, CityCenter.z + s * StreetGap), new Vector3(x1 - x0, 0f, StreetHalf * 2f), 0.065f, true);
-            Street("West Ave", new Vector3(x0, 0f, CityCenter.z - 22f), new Vector3(StreetHalf * 2f, 0f, 168f), 0.06f, false);
-            Street("East Ave", new Vector3(x1, 0f, CityCenter.z), new Vector3(StreetHalf * 2f, 0f, StreetGap * 2f + StreetHalf * 2f), 0.06f, false);
+            // (West Ave runs on north to the landscape supply; East Ave south to the gold buyer and north to the dealer)
+            Street("West Ave", new Vector3(x0, 0f, 5f), new Vector3(StreetHalf * 2f, 0f, 222f), 0.06f, false);
+            Street("East Ave", new Vector3(x1, 0f, 14f), new Vector3(StreetHalf * 2f, 0f, 204f), 0.06f, false);
 
             // street signs at the corners, and a welcome board where the road comes in
             var signGreen = ColorMat("Street_Sign", new Color(0.1f, 0.42f, 0.2f), 0f, 0.4f);
@@ -403,12 +408,14 @@ namespace FPSBase.EditorTools
                     }
             }
 
-            // the landscape supply: a concrete pad off the west avenue with an overhead bin to drive under
-            var supply = new Vector3(CityCenter.x - 82f, 0f, CityCenter.z - 96f);
+            // the landscape supply: a concrete pad at the north end of West Ave with an overhead bin to drive under
+            // (it was down by the block yard on the south edge of town, hard to find)
+            var yards = new Vector3(CityCenter.x - 82f, 0f, CityCenter.z - 96f);
+            var supply = new Vector3(x0 + 26f, 0f, 104f);
             {
                 var pad = Block(root, "Landscape Supply Pad", supply + new Vector3(0.5f, 0.07f - 0.15f, 0f), new Vector3(37f, 0.3f, 22f), m.stone, 3f);
                 GameObjectUtility.SetStaticEditorFlags(pad, StaticEditorFlags.BatchingStatic);
-                hard.Add(new Rect(supply.x - 18f, supply.z - 11f, 37f, 22f));
+                hard.Add(new Rect(supply.x - 18f, supply.z - 11f, 37f, 22f)); paved.Add(hard[hard.Count - 1]);
                 var bin = new GameObject("Landscape Supply Bin").transform;
                 bin.SetParent(root, false);
                 bin.position = supply + new Vector3(0f, 0.07f, 0f);
@@ -431,11 +438,12 @@ namespace FPSBase.EditorTools
                 gb.chute = chute;
                 MapMark(bin, "Landscape supply", new Color(0.55f, 0.85f, 0.4f), new Vector3(6f, 0f, -8f));
             }
-            BuildBlockYard(root, supply, hard);
-            BuildConcretePlant(root, supply + new Vector3(62f, 0f, -1f), hard);
+            BuildBlockYard(root, yards, hard);
+            BuildConcretePlant(root, yards + new Vector3(62f, 0f, -1f), hard);
 
-            // the yards: a second diggable ground
-            BuildCityField(hard);
+            // the yards: a second diggable ground (not under the shops and their lots)
+            hard.AddRange(ShopHard); paved.AddRange(ShopHard);
+            BuildCityField(hard, paved);
 
             var town = new GameObject("Town (marker)").transform;
             town.SetParent(root, false);
@@ -486,7 +494,7 @@ namespace FPSBase.EditorTools
         }
 
         /// <summary>The town ground's heights: the hills under it (`ground` = world height at x, z), with gentle facets.</summary>
-        static float[,] TownFieldHeights(int res, System.Func<float, float, float> ground)
+        static float[,] TownFieldHeights(int res, System.Func<float, float, float> ground, List<Rect> paved = null)
         {
             float cell = CityFieldSize / (res - 1);
             var o = CityFieldOrigin;
@@ -498,6 +506,19 @@ namespace FPSBase.EditorTools
                     float y = ground(w.x, w.z);
                     bool edge = x == 0 || z == 0 || x == res - 1 || z == res - 1;
                     if (!edge) y += (Mathf.PerlinNoise(w.x * 0.4f + 5f, w.z * 0.4f + 2f) - 0.5f) * 0.05f;
+                    if (!edge && paved != null)
+                    {
+                        // below the paving (tops at 0.04..0.08) under it and a metre round it, easing back up over 6 m
+                        float d = 1e9f;
+                        foreach (var r in paved)
+                        {
+                            float dx = Mathf.Max(0f, r.xMin - w.x, w.x - r.xMax), dz = Mathf.Max(0f, r.yMin - w.z, w.z - r.yMax);
+                            d = Mathf.Min(d, Mathf.Sqrt(dx * dx + dz * dz));
+                        }
+                        const float under = -0.08f;
+                        if (d < 1f) y = Mathf.Min(y, under);
+                        else if (d < 7f) y = Mathf.Min(y, Mathf.Lerp(under, y, Mathf.SmoothStep(0f, 1f, (d - 1f) / 6f)));
+                    }
                     hs[z, x] = (y - o.y) / FieldHeight;
                 }
             return hs;
@@ -519,14 +540,14 @@ namespace FPSBase.EditorTools
             Debug.Log($"[Repair] town ground rebuilt: {town.heightmapResolution} a side over {town.size.x} m");
         }
 
-        static void BuildCityField(List<Rect> hard)
+        static void BuildCityField(List<Rect> hard, List<Rect> paved)
         {
             var surf = FieldMaterials();
             // (a heightmap is 2^n + 1 samples a side: ask for anything else and Unity rounds it up, so read back
             // what it really is: 513 over 224 m, 0.44 m cells)
             var data = new TerrainData { heightmapResolution = 513, size = new Vector3(CityFieldSize, FieldHeight, CityFieldSize) };
             var o = CityFieldOrigin;
-            data.SetHeights(0, 0, TownFieldHeights(data.heightmapResolution, (x, z) => eastTile.SampleHeight(new Vector3(x, 0f, z)) + eastTile.transform.position.y));
+            data.SetHeights(0, 0, TownFieldHeights(data.heightmapResolution, (x, z) => eastTile.SampleHeight(new Vector3(x, 0f, z)) + eastTile.transform.position.y, paved));
             AssetDatabase.CreateAsset(data, $"{Gen}/TownFieldData.asset");
             var go = Terrain.CreateTerrainGameObject(data);
             go.name = "Town Ground (diggable yards)";

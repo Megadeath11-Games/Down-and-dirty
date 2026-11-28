@@ -810,7 +810,7 @@ namespace FPSBase.City
             {
                 GUI.Label(new Rect(chat.x + 20, chat.y + 20, chat.width - 40, 200),
                     "Your phone. Customers in town text you when they need a gravel driveway or a drainage ditch, with what they'll pay.\n\n" +
-                    "Accept a job and the house gets marked on your map (" + Controls.N(GameAction.Map) + ") and staked out. Buy gravel at the landscape supply on the south side of town, haul it over, dump it on the drive and spread it with a skid steer or loader. When it passes, tap Finish to get paid." +
+                    "Accept a job and the house gets marked on your map (" + Controls.N(GameAction.Map) + ") and staked out. Buy gravel at the landscape supply at the north end of West Ave, haul it over, dump it on the drive and spread it with a skid steer or loader. When it passes, tap Finish to get paid." +
                     (InSession ? "\n\nPlaying with friends: everyone sees the same customers. Take a job yourself (you get all the pay) or share it with the crew (anyone can work it and finish it, and the pay is split between you)." : ""), ShopTheme.Body);
                 return;
             }

@@ -726,7 +726,7 @@ namespace FPSBase.Core
             H("The gold loop");
             P("1. Strip the topsoil and clay off the claim (gold-coloured stakes) — it carries little gold.");
             P("2. Dig the PAY GRAVEL underneath (richest just above bedrock) and load it in a truck.");
-            P("3. Tip it into the wash plant hopper. Clean up the sluice, then sell the gold at the assay office in the Outpost.");
+            P("3. Tip it into the wash plant hopper. Clean up the sluice, then sell the gold at the gold buyer (the assay office at the south end of East Ave in town).");
             P($"Use {K(GameAction.Interact)} on buildings, pumps and machines. Esc pauses (save, settings, music and sound volumes, key bindings, unlimited-money test mode).");
             H("Controller");
             P("On foot: left stick walks, right stick looks, A jump, B crouch, L3 sprint, X use, LB / RB pick a menu option. D-pad up: metal detector, RT digs with the hand shovel.");
@@ -747,11 +747,11 @@ namespace FPSBase.Core
             P($"{K(GameAction.DetectorToggle)} takes it out. Walk slowly over the dirt field: HIGH tone = gold, middle = coins/relics, low grunt = junk iron. {K(GameAction.DetectorDiscriminate)} ignores iron.");
             P($"Stand where it's loudest and press {K(GameAction.HandDig)} to dig with the shovel until the find pops out. Nuggets go to your gold, coins and relics pay cash. Bigger finds ring deeper.");
             H("Machines");
-            P($"{K(GameAction.Phone)} opens your phone: people in the town over the hill (east, follow the road from the heavy yard) text you jobs, a gravel driveway or a trench (how long, deep and wide, and where on their lot), with what they'll pay. Accept one and it's marked out (a light blue box shows how wide and deep to dig), pinned on the map, an orange beacon stands over the house, and the text tells you which way to turn coming into town. Don't hit their house, mailbox, fences or trees: they take a share off the bill for damage. Buy gravel at the landscape supply on the south side of town (back a truck under the bin), dump it on the drive, spread it with a skid steer, then Finish on the phone to get paid.");
+            P($"{K(GameAction.Phone)} opens your phone: people in the town over the hill (east, follow the road from the heavy yard) text you jobs, a gravel driveway or a trench (how long, deep and wide, and where on their lot), with what they'll pay. Accept one and it's marked out (a light blue box shows how wide and deep to dig), pinned on the map, an orange beacon stands over the house, and the text tells you which way to turn coming into town. Don't hit their house, mailbox, fences or trees: they take a share off the bill for damage. Buy gravel at the landscape supply at the north end of West Ave (back a truck under the bin), dump it on the drive, spread it with a skid steer, then Finish on the phone to get paid.");
             P("Playing with friends, everyone gets the same customers. Accept a job Just me (all the pay is yours) or Share with crew (anyone can do it and finish it, and the pay is split between everyone).");
             P("The minimap in the bottom right follows you: machines are little icons that look like them, and players are arrows pointing where they look. The big map zooms with the scroll wheel and drags around.");
             P($"{K(GameAction.Map)} opens the map: fast travel, see all your machines, have one towed (to you, or anywhere: you ride along) or flip it upright. Look at a machine on foot and scroll to refuel it from a tidy tank, reposition it or call a tow. In a machine, {K(GameAction.Recover)} flips it upright / unsticks it.");
-            P("Machines burn diesel — refuel at the Outpost pumps. Buy bigger machines from the dealer (heavy ones are delivered to the heavy-equipment yard).");
+            P("Machines burn diesel — refuel at the fuel station where the road comes into town. Buy bigger machines from the dealer (heavy ones are delivered to the heavy-equipment yard).");
             P("Excavator: push the bucket in too hard and the ground lifts the machine — the HUD warns you. Big dozers have rippers for hard ground and boulders.");
         }
 

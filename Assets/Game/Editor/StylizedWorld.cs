@@ -228,7 +228,7 @@ namespace FPSBase.EditorTools
             };
             lp.excludeRect = FieldRect;
             lp.tuftMesh = tuft; lp.tuftMaterial = tuftMat;
-            lp.noGrassCenter = new Vector2(60f, 88f); lp.noGrassRadius = 27f;
+            lp.noGrassCenter = new Vector2(60f, 88f); lp.noGrassRadius = 0f; // (the old outpost yard is gone: grass there again)
             terrain.drawHeightmap = false;
         }
 

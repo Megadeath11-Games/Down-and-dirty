@@ -1090,12 +1090,11 @@ namespace FPSBase.Vehicles
             ThumbLine +
             ChainLine();
 
-        public override float HudBar => bucketLoad.volume / bucketCapacity;
+        // (Nov 27 2026) no bucket bar: the bucket's full when it's heaped and spilling over, not at a number. The bar only comes up to warn of digging too hard
+        public override float HudBar => Overload > 0.12f ? 0f : -1f;
         public override string HudBarLabel => Overload > 0.12f
             ? $"DIGGING TOO HARD  —  the ground is lifting the machine ({Overload * 100f:0}% of its weight). Ease off the boom or curl slower."
-            : bucketLoad.volume >= bucketCapacity * 0.98f
-            ? "BUCKET FULL  —  swing over the truck and open the bucket"
-            : $"Bucket {bucketLoad.volume * 1000f:0} / {bucketCapacity * 1000f:0} L";
+            : $"Bucket {bucketLoad.volume * 1000f:0} L";   // (no "full": the bucket's full when it's heaped and spilling over)
 
         public override string HudControls => GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic
             ? $"Tracks: {N(GameAction.TracksForward)}/{N(GameAction.TracksBack)}/{N(GameAction.TracksLeft)}/{N(GameAction.TracksRight)}\n" +

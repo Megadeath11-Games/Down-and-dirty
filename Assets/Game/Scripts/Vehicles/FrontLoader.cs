@@ -349,10 +349,9 @@ namespace FPSBase.Vehicles
             bucketLoadVisual.localPosition = loadBasePos + Vector3.up * loadBaseScale.y * (h - 1f) * 0.5f;
         }
 
-        public override float HudBar => bucketLoad.volume / bucketCapacity;
-        public override string HudBarLabel => bucketLoad.volume >= bucketCapacity * 0.98f
-            ? $"BUCKET FULL  —  curl back ({N(GameAction.BucketCurl)}), raise ({N(GameAction.ArmsUp)}), drive to the truck, dump ({N(GameAction.BucketDump)})"
-            : $"Bucket {bucketLoad.volume:0.00} / {bucketCapacity:0.0} m³";
+        // (Nov 27 2026) no bucket bar: the bucket's full when it's heaped and spilling over, not at a number
+        public override float HudBar => -1f;
+        public override string HudBarLabel => $"Bucket {bucketLoad.volume:0.00} m³";   // (no "full": the bucket's full when it's heaped and spilling over)
         public override string HudBody => $"Fuel {fuel:0.0} / {fuelCapacity:0} L    Speed {Mathf.Abs(ForwardSpeed) * 3.6f:0.0} km/h\n" +
                                           $"Arms {arm:0}° · Bucket {(tilt < -2f ? "curled" : tilt > dumpAngle ? "DUMPING" : "flat")} ({tilt:0}°)\n" +
                                           $"Bucket: {bucketLoad.Describe()}\n" +

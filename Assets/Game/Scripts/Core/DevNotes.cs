@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 75  ·  Nov 27, 2026", title = "No more BUCKET FULL",
+                body =
+                "• The bucket bar and its BUCKET FULL message are gone from the excavators and loaders. A bucket is full when it's heaped up and the dirt spills over the sides, so keep digging until it overflows and judge it by eye." + "\n" +
+                "• The excavator still puts up a warning bar when you're digging so hard the ground lifts the machine." + "\n" +
+                "• Trucks, the dozer, the grader and the mixer keep their bars.",
+            },
             new Post { date = "Update 74  ·  Nov 27, 2026", title = "The grain dirt looks like clods",
                 body =
                 "• The grains are drawn as lumpy clods in the dig site's own dirt, sand, clay and gravel, instead of small flat chips. Sizes are mixed, with a big chunk here and there, so a bucketful looks like a scoop of dug dirt." + "\n" +
@@ -572,6 +578,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Excavator and loader: no bucket bar or BUCKET FULL message; keep digging and the bucket heaps up until dirt spills over the sides",
             "Dig with any excavator: the dirt looks like lumpy clods (not flat chips), and the bucket still cuts in and scoops it up",
             "Dump an excavator bucket of grains into a truck: they stay grains in the box (not clods)",
             "Tip a truck with dirt only in the front of the box: it holds, then breaks loose, slides back fast and shoots out past the tailgate",

@@ -173,6 +173,7 @@ namespace FPSBase.Mining
             sizeY = data.size.y;
             maxStep = cell * Mathf.Tan(reposeAngle * Mathf.Deg2Rad);
 
+            MatchLandscapeEdge();
             var h = data.GetHeights(0, 0, res, res);
             orig = new float[res, res]; native = new float[res, res];
             loose = new float[res, res]; looseGold = new float[res, res];
@@ -192,6 +193,31 @@ namespace FPSBase.Mining
 
             GenerateGeology();
             BuildChunks();
+        }
+
+        /// <summary>(Nov 28 2026, "make the transition between the mine area and town seamless, there's a line; fix the gap between
+        /// areas") the field's outer edge was the landscape's height sampled finely, but the landscape is drawn in bigger facets: along
+        /// the edge one stood a few cm proud of the other, a line with a shadow. The edge now sits exactly on the landscape's facets,
+        /// easing back to the field's own ground over 3 m.</summary>
+        void MatchLandscapeEdge()
+        {
+            var hs = data.GetHeights(0, 0, res, res);
+            float sy = data.size.y, by = transform.position.y, cl = data.size.x / (res - 1);
+            int band = Mathf.Max(2, Mathf.CeilToInt(3f / cl));
+            bool any = false;
+            for (int z = 0; z < res; z++)
+                for (int x = 0; x < res; x++)
+                {
+                    int d = Mathf.Min(Mathf.Min(x, z), Mathf.Min(res - 1 - x, res - 1 - z));
+                    if (d > band) { x = Mathf.Max(x, res - 2 - band); continue; }
+                    float wx = transform.position.x + x * cl, wz = transform.position.z + z * cl;
+                    if (!FPSBase.World.LowPolyTerrain.DrawnHeightAt(wx, wz, out float my)) continue;
+                    float w = 1f - d / (float)band; w = w * w * (3f - 2f * w);
+                    float y0 = hs[z, x] * sy + by;
+                    hs[z, x] = Mathf.Clamp01((Mathf.Lerp(y0, my, w) - by) / sy);
+                    any = true;
+                }
+            if (any) data.SetHeights(0, 0, hs);
         }
 
         void BuildChunks()
@@ -1175,11 +1201,13 @@ namespace FPSBase.Mining
                     if (alongAD) { TriK(ka, kc, kd); TriK(ka, kd, kb); }
                     else { TriK(ka, kc, kb); TriK(kb, kc, kd); }
                 }
-            // a coarse piece gets a short skirt round its edge, so no gap shows against a finer neighbour
-            if (st > 1)
+            // a coarse piece gets a short skirt round its edge, so no gap shows against a finer neighbour; and (Nov 28 2026, "fix the
+            // gap between areas") every piece on the field's outer edge gets one there, so no crack shows where it meets the hills
+            bool e0 = st > 1 || za == 0, e1 = st > 1 || zb >= res - 1, e2 = st > 1 || xa == 0, e3 = st > 1 || xb >= res - 1;
+            if (e0 || e1 || e2 || e3)
             {
-                for (int px = 0; px < nxp - 1; px++) { Skirt(px, px + 1); Skirt((nzp - 1) * nxp + px + 1, (nzp - 1) * nxp + px); }
-                for (int pz = 0; pz < nzp - 1; pz++) { Skirt((pz + 1) * nxp, pz * nxp); Skirt(pz * nxp + nxp - 1, (pz + 1) * nxp + nxp - 1); }
+                for (int px = 0; px < nxp - 1; px++) { if (e0) Skirt(px, px + 1); if (e1) Skirt((nzp - 1) * nxp + px + 1, (nzp - 1) * nxp + px); }
+                for (int pz = 0; pz < nzp - 1; pz++) { if (e2) Skirt((pz + 1) * nxp, pz * nxp); if (e3) Skirt(pz * nxp + nxp - 1, (pz + 1) * nxp + nxp - 1); }
                 minY -= 2f;
             }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1368,7 +1396,7 @@ namespace FPSBase.Mining
             // (deep enough to cover the seam at a tall cut wall, and drawn as dirt: it's the side of the ground)
             Vector3 pa = vBuf[a], pb = vBuf[b], da = pa + Vector3.down * 2f, db = pb + Vector3.down * 2f;
             int cat = scoreBuf[a] >= scoreBuf[b] ? catBuf[a] : catBuf[b];
-            if (Mathf.Max(scoreBuf[a], scoreBuf[b]) == 0) cat = Topsoil;
+            // (on grass the skirt is grass too: drawn as dirt it was the brown line where the field met the hills)
             Tri(pa, db, da, cat); Tri(pa, pb, db, cat);
         }
 

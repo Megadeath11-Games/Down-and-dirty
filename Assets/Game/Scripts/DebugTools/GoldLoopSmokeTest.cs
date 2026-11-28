@@ -135,6 +135,7 @@ namespace FPSBase.DebugTools
                         case "update9": yield return Update9Tests(); break;
                         case "town": yield return TownTests(); break;
                         case "shops": yield return ShopShots(); break;
+                        case "seam": yield return SeamShots(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -9566,6 +9567,41 @@ namespace FPSBase.DebugTools
             yield return ShotAt(new Vector3(566f, 12f, -60f), new Vector3(543f, 2f, -86f), "Screenshots/shop_gold.png");
             yield return ShotAt(new Vector3(566f, 14f, 80f), new Vector3(530f, 2f, 104f), "Screenshots/shop_dealer.png");
             yield return ShotAt(new Vector3(470f, 170f, -170f), new Vector3(470f, 0f, 10f), "Screenshots/shop_town.png");
+        }
+
+        /// <summary>(Nov 28 2026) "Make the transition between the gold mine area and town seamless, continue the grass for the whole
+        /// map, fix the gap between areas": grass on the hills as thick as on the dirt fields, and pictures where they meet.</summary>
+        IEnumerator SeamShots()
+        {
+            float G(float x, float z) => Physics.Raycast(new Vector3(x, 200f, z), Vector3.down, out var h, 400f, ~0, QueryTriggerInteraction.Ignore) ? h.point.y : 0f;
+            var lps = FindObjectsByType<FPSBase.World.LowPolyTerrain>(FindObjectsSortMode.None);
+            Check(lps.Length >= 2, $"both landscape tiles draw their ground ({lps.Length})");
+            // where each picture looks: the town's west edge by the road in, the mine field's east edge, its north edge
+            var spots = new (Vector3 eye, Vector3 at, string name)[]
+            {
+                (new Vector3(350f, 0f, -14f), new Vector3(364f, 0f, 30f), "seam_town_west"),
+                (new Vector3(232f, 0f, -40f), new Vector3(210f, 0f, -10f), "seam_mine_east"),
+                (new Vector3(80f, 0f, 76f), new Vector3(90f, 0f, 52f), "seam_mine_north"),
+                (new Vector3(300f, 0f, 120f), new Vector3(260f, 0f, 150f), "grass_hills"),
+            };
+            foreach (var (eye0, at0, name) in spots)
+            {
+                Vector3 eye = eye0, at = at0;
+                eye.y = G(eye.x, eye.z) + 2.2f; at.y = G(at.x, at.z) + 0.3f;
+                yield return ShotAt(eye, at, $"Screenshots/{name}.png"); // (it waits there long enough for the grass round it to be made)
+                foreach (var lp in lps)
+                {
+                    int n = lp.GrassTuftsAt(at);
+                    if (n >= 0) log.AppendLine($"INFO  {name}: the hills' grass patch at {at} has {n} tufts ({lp.GrassPatches} patches made on {lp.name})");
+                }
+            }
+            // a hill well away from the fields has grass about as thick as the field's
+            Vector3 hill = new Vector3(280f, 0f, 160f);
+            hill.y = G(hill.x, hill.z);
+            yield return ShotAt(hill + new Vector3(-6f, 2f, -6f), hill, "Screenshots/grass_hill_close.png");
+            int most = -1;
+            foreach (var lp in lps) most = Mathf.Max(most, lp.GrassTuftsAt(hill));
+            Check(most > 400, $"grass grows on the hills away from the dirt fields, about as thick as on them ({most} tufts in a 16 m patch)");
         }
 
         /// <summary>Freeze the player and put the camera at an exact spot looking at a point.</summary>

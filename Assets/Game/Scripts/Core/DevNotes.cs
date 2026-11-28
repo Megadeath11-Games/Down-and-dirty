@@ -13,6 +13,13 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 81  ·  Nov 28, 2026", title = "Grass all over, no seams",
+                body =
+                "• Grass grows over the whole map now, as thick on the hills and out in the country as it is on the dig ground. It used to stop not far past the mine." + "\n" +
+                "• No more line where the mine's dig ground or the town ground meets the hills: the edge sat a few centimetres off the hills' facets, with a brown strip and a shadow along it. They now meet exactly, grass to grass." + "\n" +
+                "• No gaps along the edges of the dig ground either: every piece at its edge has a lip underneath, the same colour as the ground on top." + "\n" +
+                "• The grass stays off the roads, the highway, the buildings, the rivers and steep rock.",
+            },
             new Post { date = "Update 80  ·  Nov 28, 2026", title = "Clods stay in the bucket, loads stay in the truck",
                 body =
                 "• Dirt in the excavator's bucket no longer jitters about or spills out as you swing. A load that's settled in the bucket rides with it as one, round and back again, until you curl it out to dump." + "\n" +
@@ -626,6 +633,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Walk or drive from the mine to town: grass the whole way, as thick on the hills as on the dig ground",
+            "Look along the edge of the mine's dig ground and of the town: no brown line, no step and no gap where they meet the hills",
+            "Out in the country, no grass sticking up through the road to town, the highway, rivers or buildings",
             "Dig a full bucket with the excavator and swing it round fast, then back: the dirt sits still in the bucket and none falls out until you dump it",
             "Load the 10 t dump truck full and drive it flat out, brake hard, and drive on far away: the load stays in the box the whole time",
             "With the thumb, pinch a rock against the bucket and lift it, including one that's half buried",

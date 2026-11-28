@@ -906,6 +906,9 @@ namespace FPSBase.Vehicles
             if (!grounded) { suspension.ResetTrack(); return; }
             // tracks grip hard: set the velocity along the ground, keep what the springs and gravity do across it
             Vector3 n = suspension.Touching > 0 ? suspension.GroundNormal : Vector3.up;
+            // (only standing still: driving, the big machines need the track forces' twist to climb over a windrow)
+            bool parked = Mathf.Abs(trackInput) < 0.01f && Mathf.Abs(turnInput) < 0.01f;
+            if (parked)
             {
                 // (Nov 28 2026, "with the blade down it slowly rotates to the left on a hill") and they don't let the pushes on it turn it about
                 // the ground: the blade (or the bucket) pressed down pushes straight up at one end, and on a machine tilted across a slope that
@@ -931,7 +934,8 @@ namespace FPSBase.Vehicles
             // the tracks don't let it turn about the ground under them (Nov 28 2026: it was about the world's up only; tilted on a slope with
             // the blade down, the pitch and roll it rocked through on the blade wound it round about its own up, 20 to 30 deg in 15 s)
             Vector3 w = rb.angularVelocity, nu = (n + transform.up).normalized;
-            rb.angularVelocity = w - nu * Vector3.Dot(w, nu);
+            if (parked) rb.angularVelocity = w - nu * Vector3.Dot(w, nu);
+            else { w.y = 0f; rb.angularVelocity = w; }
         }
 
         /// <summary>

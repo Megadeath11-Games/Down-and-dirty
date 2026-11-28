@@ -516,6 +516,14 @@ namespace FPSBase.Mining
         readonly Collider[] overlaps = new Collider[12];
 
         public static int Live => inst == null ? 0 : inst.count;
+        /// <summary>The clods moving faster than `minSpeed` (where, how fast, how big): for the splashes in the water.</summary>
+        public static void Moving(List<(Vector3 p, Vector3 v, float r)> into, float minSpeed)
+        {
+            into.Clear();
+            if (inst == null) return;
+            float m2 = minSpeed * minSpeed;
+            for (int i = 0; i < inst.count; i++) { var g = inst.g[i]; if (g.v.sqrMagnitude > m2) into.Add((g.p, g.v, g.r)); }
+        }
         /// <summary>(tests) where every clod with dirt in it is.</summary>
         public static void Positions(List<Vector3> into) { into.Clear(); if (inst != null) for (int i = 0; i < inst.count; i++) if (!inst.g[i].visual) into.Add(inst.g[i].p); }
         /// <summary>Every clod gone at once, without landing anywhere (the menu's machines packing up).</summary>

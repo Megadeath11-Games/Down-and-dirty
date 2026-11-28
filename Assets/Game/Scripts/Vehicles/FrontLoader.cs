@@ -59,7 +59,7 @@ namespace FPSBase.Vehicles
                 // while the bucket is cutting into the ground the load is packed in: nothing falls out
                 cc.packed = () =>
                 {
-                    var s = DigSite.At(transform.position);
+                    var s = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
                     if (bucketTip == null) return false;
                     Vector3 t = bucketTip.position;
                     return s != null && s.Contains(t) && s.SurfaceY(t) > t.y - 0.08f;
@@ -146,7 +146,7 @@ namespace FPSBase.Vehicles
         bool TipInGround()
         {
             if (bucketTip == null) return false;
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
             return site != null && site.Contains(bucketTip.position) && site.IsUnderground(bucketTip.position + Vector3.up * 0.05f);
         }
 
@@ -239,7 +239,7 @@ namespace FPSBase.Vehicles
         public void Work(float v, float tiltIn, float dt)
         {
             Vector3 tip = bucketTip.position;
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
             LastScooped = 0f; scoopedAt = null;
             bool tippedDown = tilt >= dumpAngle;
             bool full = bucketLoad.volume >= bucketCapacity * 0.98f;

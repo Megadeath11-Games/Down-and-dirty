@@ -40,19 +40,40 @@ namespace FPSBase.Core
                 if (++frames < 3 || DigSite.Instance == null) return;
                 Init();
             }
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             if (!Baked)
             {
-                for (int k = 0; k < 24000; k++)
+                // a time budget, not a count: on a big generated map each ground check costs more (thousands of trees),
+                // and a fixed 24000 a frame was 300-600 ms frames for a minute after a new map
+                while (sw.Elapsed.TotalMilliseconds < BakeBudgetMs)
                 {
-                    Sample(cursor % Res, cursor / Res);
-                    if (++cursor >= Res * Res) { cursor = 0; Baked = true; FindLive(); }
+                    if (coarse)
+                    {
+                        // first a quick picture, one check in every 4 x 4 pixels, so the map's there within seconds
+                        const int Q = Res / 4;
+                        for (int k = 0; k < 64 && coarse; k++)
+                        {
+                            int x = cursor % Q * 4, y = cursor / Q * 4;
+                            Sample(x, y);
+                            int s = y * Res + x;
+                            for (int b = 0; b < 16; b++) { int d = (y + b / 4) * Res + x + b % 4; px[d] = px[s]; hgt[d] = hgt[s]; }
+                            if (++cursor >= Q * Q) { cursor = 0; coarse = false; }
+                        }
+                        continue;
+                    }
+                    for (int k = 0; k < 256; k++)
+                    {
+                        Sample(cursor % Res, cursor / Res);
+                        if (++cursor >= Res * Res) { cursor = 0; Baked = true; break; }
+                    }
+                    if (Baked) { FindLive(); break; }
                 }
             }
             else
             {
                 // baked: the dig grounds are what changes (dug, filled, built on), so they're kept fresh; the rest of the
                 // world (hills, town, trees) is only gone over slowly. Was 2500 rays a frame over the whole world, always.
-                for (int k = 0; k < 500 && live != null && live.Length > 0; k++)
+                for (int k = 0; k < 500 && live != null && live.Length > 0 && ((k & 63) != 0 || sw.Elapsed.TotalMilliseconds < 1.5); k++)
                 {
                     int i = live[liveCursor]; if (++liveCursor >= live.Length) liveCursor = 0;
                     Sample(i % Res, i / Res);
@@ -70,31 +91,45 @@ namespace FPSBase.Core
                 tex.SetPixels32(px); tex.Apply(false);
                 dirty = false;
             }
+            LastMs = sw.Elapsed.TotalMilliseconds; LagParts.MapMs += LastMs;
         }
 
+        /// <summary>How long the first picture may take each frame (ms).</summary>
+        public const double BakeBudgetMs = 3.0;
+        /// <summary>Time the map took last frame (ms), for the lag log.</summary>
+        public static double LastMs;
+
+        bool coarse = true;
         int[] live; int liveCursor;
         /// <summary>The map's pixels over the dig grounds (the part of the world that changes).</summary>
         void FindLive()
         {
+            // (the mine, the town's fields: each field's own pixel range, not every pixel against every field; the country
+            // pieces come and go round you and are left to the slow pass)
+            var mark = new bool[Res * Res];
             var l = new List<int>();
-            for (int y = 0; y < Res; y++)
-                for (int x = 0; x < Res; x++)
-                {
-                    float wx = World.x + (x + 0.5f) / Res * World.width, wz = World.y + (y + 0.5f) / Res * World.height;
-                    foreach (var g in DigSite.All) if (g != null && g.FieldRect.Contains(new Vector2(wx, wz))) { l.Add(y * Res + x); break; }
-                }
+            foreach (var g in DigSite.All)
+            {
+                if (g == null || g.countryTile) continue;
+                var f = g.FieldRect;
+                int x0 = Mathf.Max(0, Mathf.CeilToInt((f.xMin - World.x) / World.width * Res - 0.5f)), x1 = Mathf.Min(Res - 1, Mathf.FloorToInt((f.xMax - World.x) / World.width * Res - 0.5f));
+                int y0 = Mathf.Max(0, Mathf.CeilToInt((f.yMin - World.y) / World.height * Res - 0.5f)), y1 = Mathf.Min(Res - 1, Mathf.FloorToInt((f.yMax - World.y) / World.height * Res - 0.5f));
+                for (int y = y0; y <= y1; y++)
+                    for (int x = x0; x <= x1; x++)
+                        if (!mark[y * Res + x]) { mark[y * Res + x] = true; l.Add(y * Res + x); }
+            }
             live = l.ToArray(); liveCursor = 0;
         }
 
         /// <summary>Draw the map again from scratch (a generated map has reshaped the land).</summary>
-        public void Rebake() { tex = null; Baked = false; cursor = 0; frames = 3; }
+        public void Rebake() { tex = null; Baked = false; cursor = 0; frames = 3; coarse = true; }
 
         /// <summary>Bake the whole picture now (tests and screenshots).</summary>
         public void BakeAll()
         {
             if (tex == null) Init();
             for (int i = 0; i < Res * Res; i++) Sample(i % Res, i / Res);
-            cursor = 0; Baked = true; FindLive();
+            cursor = 0; Baked = true; coarse = false; FindLive();
             tex.SetPixels32(px); tex.Apply(false);
         }
 
@@ -142,6 +177,7 @@ namespace FPSBase.Core
                 if (slope > 0.25f) c = Color.Lerp(c, new Color(0.52f, 0.47f, 0.4f), Mathf.Clamp01((slope - 0.25f) / 0.2f));
                 if (FPSBase.World.WorldGen.Generated)
                 {
+                    if (FPSBase.World.PropertyMarket.CrownAt(wx, wz)) c = Color.Lerp(c, new Color(0.5f, 0.42f, 0.66f), 0.3f); // (crown land)
                     if (FPSBase.World.WorldGen.WaterEdge(wx, wz) < 0.3f) c = new Color(0.2f, 0.42f, 0.58f);
                     if (FPSBase.World.WorldGen.OnHighway(wx, wz, 0f)) c = new Color(0.22f, 0.22f, 0.24f);
                 }

@@ -364,22 +364,27 @@ namespace FPSBase.World
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;
             Vector3 cp = cam.transform.position;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             float reach = grassDrawDistance + GrassChunk;
             // make the patches coming into range, a few a frame, nearest first
             var data = grassTerrain.terrainData; Vector3 tp = grassTerrain.transform.position;
             int i0 = Mathf.FloorToInt(tp.x / GrassChunk), i1 = Mathf.FloorToInt((tp.x + data.size.x - 0.01f) / GrassChunk);
             int j0 = Mathf.FloorToInt(tp.z / GrassChunk), j1 = Mathf.FloorToInt((tp.z + data.size.z - 0.01f) / GrassChunk);
             int ci = Mathf.FloorToInt(cp.x / GrassChunk), cj = Mathf.FloorToInt(cp.z / GrassChunk), rings = Mathf.CeilToInt(reach / GrassChunk);
+            // (one time budget a frame for all the tiles together: each making 3 a frame was 27 patches, 50 ms frames, for
+            // a while after a new big map)
+            if (budgetFrame != Time.frameCount) { budgetFrame = Time.frameCount; budget.Restart(); madeThisFrame = 0; }
             int made = 0;
             for (int ring = 0; made < 3 && ring <= rings; ring++)
                 for (int j = cj - ring; j <= cj + ring && made < 3; j++)
                     for (int i = ci - ring; i <= ci + ring && made < 3; i++)
                     {
+                        if (madeThisFrame > 0 && budget.Elapsed.TotalMilliseconds > GrassBudgetMs) { made = 3; break; }
                         if (Mathf.Max(Mathf.Abs(i - ci), Mathf.Abs(j - cj)) != ring || i < i0 || i > i1 || j < j0 || j > j1) continue;
                         var key = new Vector2Int(i, j);
                         if (grass.ContainsKey(key)) continue;
                         if (new Vector2((i + 0.5f) * GrassChunk - cp.x, (j + 0.5f) * GrassChunk - cp.z).magnitude > reach) continue;
-                        grass[key] = MakeGrassPatch(key); made++;
+                        grass[key] = MakeGrassPatch(key); made++; madeThisFrame++;
                     }
             var planes = TuftRenderer.Planes(cam);
             float d2 = grassDrawDistance * grassDrawDistance, drop2 = (reach + 48f) * (reach + 48f);
@@ -393,7 +398,12 @@ namespace FPSBase.World
                 TuftRenderer.Draw(tuftMesh, tuftMaterial, m, b, Mathf.Sqrt(bd2), grassDrawDistance);
             }
             foreach (var k in grassDrop) grass.Remove(k);
+            FPSBase.Core.LagParts.GrassMs += sw.Elapsed.TotalMilliseconds;
         }
+
+        const double GrassBudgetMs = 2.0;
+        static readonly System.Diagnostics.Stopwatch budget = new();
+        static int budgetFrame = -1, madeThisFrame;
 
         /// <summary>Patches made so far, and how many tufts the patch at a spot has (-1: not made yet), for the test.</summary>
         public int GrassPatches => grass.Count;

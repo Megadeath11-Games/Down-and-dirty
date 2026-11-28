@@ -245,14 +245,19 @@ namespace FPSBase.World
             foreach (var t in new List<Terrain>(Tiles()))
                 Apply(t, Mathf.RoundToInt((t.transform.position.x - X0) / Span) * (Res - 1), Mathf.RoundToInt((t.transform.position.z - Z0) / Span) * (Res - 1), made.Contains(t));
             foreach (var t in made) t.gameObject.SetActive(true); // (their low-poly drawing starts now, on the new ground)
-            // the nature: on the new ground, none in the rivers, on the road or on a cliff face
+            CountryGround.Clear(); // (the country dig ground was on the old land)
+            foreach (var lp in Object.FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None))
+                if (!made.Contains(lp.GetComponent<Terrain>())) lp.Rebuild();
+            // the nature: on the new ground, none in the rivers, on the road or on a cliff face. Stood on the ground as it's
+            // drawn (Nov 28 2026, "there is floating trees"): the hills are drawn in facets over every second height, and on
+            // a bump the heights in between stand above the facets, so a tree set on them floated
             if (nature != null)
             {
                 foreach (var (t, y0) in natureOld)
                 {
                     if (t == null) continue;
                     Vector3 p = t.position;
-                    float ny = GroundY(p.x, p.z);
+                    float ny = Protected(p.x, p.z) > 0.999f ? GroundY(p.x, p.z) : FootY(p.x, p.z);
                     bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && WaterEdge(p.x, p.z) > 3f && Slope(p.x, p.z) < 0.9f;
                     if (Protected(p.x, p.z) > 0.999f) keep = true;
                     if (!keep) { t.gameObject.SetActive(false); continue; }
@@ -262,9 +267,6 @@ namespace FPSBase.World
                 var nb = nature.GetComponent<NatureBatcher>();
                 if (nb != null) nb.Rebuild();
             }
-            CountryGround.Clear(); // (the country dig ground was on the old land)
-            foreach (var lp in Object.FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None))
-                if (!made.Contains(lp.GetComponent<Terrain>())) lp.Rebuild();
 
             BuildRoadAndPower(s);
             RiverWater.MapMade(); // (the rivers' and creeks' water: drawn, and run near you)
@@ -386,7 +388,7 @@ namespace FPSBase.World
                     if (OnHighway(x, z, CorridorHalf - HighwayHalf + 6f) || WaterEdge(x, z) < 3f || Slope(x, z) > 0.9f) continue;
                     var g = Object.Instantiate(tpl.gameObject, root);
                     g.name = tpl.name;
-                    g.transform.SetPositionAndRotation(new Vector3(x, GroundY(x, z) + lift * sc, z), Quaternion.Euler(0f, yaw, 0f) * tpl.rotation);
+                    g.transform.SetPositionAndRotation(new Vector3(x, FootY(x, z) + lift * sc, z), Quaternion.Euler(0f, yaw, 0f) * tpl.rotation);
                     g.transform.localScale = tpl.localScale * sc;
                     foreach (var mr in g.GetComponentsInChildren<MeshRenderer>(true)) mr.enabled = true; // (the batcher had hidden the one it was copied from)
                     natureAdded.Add(g);
@@ -394,7 +396,21 @@ namespace FPSBase.World
             }
         }
 
-        static float Slope(float x, float z)
+        /// <summary>The lowest the ground is drawn round a spot (a tree's or a rock's foot, so it never stands clear of it).</summary>
+        public static float FootY(float x, float z)
+        {
+            float y = float.MaxValue;
+            for (int k = 0; k < 5; k++)
+            {
+                float px = x + (k == 1 ? 0.7f : k == 2 ? -0.7f : 0f), pz = z + (k == 3 ? 0.7f : k == 4 ? -0.7f : 0f);
+                float g = GroundY(px, pz);
+                if (LowPolyTerrain.DrawnHeightAt(px, pz, out float d)) g = Mathf.Min(g, d);
+                y = Mathf.Min(y, g);
+            }
+            return y;
+        }
+
+        public static float Slope(float x, float z)
         {
             float a = GroundY(x - 1.5f, z), b = GroundY(x + 1.5f, z), c = GroundY(x, z - 1.5f), d = GroundY(x, z + 1.5f);
             return new Vector2(b - a, d - c).magnitude / 3f;
@@ -721,15 +737,16 @@ namespace FPSBase.World
             var wire = Mat("Power wire", new Color(0.08f, 0.08f, 0.08f), 0.4f, 0.6f);
 
             // the highway: asphalt, a dashed yellow middle line and white edge lines
+            // (one strip the whole length, its corners shared from piece to piece: 2 m pieces each square to their own line
+            // left thin wedge gaps on the outside of every bend, "theres also gaps in the road")
             var road = new MeshKit();
-            for (int i = 0; i + 2 < NZ; i += 2)
-            {
-                float za = i + Z0, zb = i + 2 + Z0;
-                road.Strip(asphalt, P(za, 0f, 0.04f), P(zb, 0f, 0.04f), HighwayHalf);
-                if ((i / 2) % 4 < 2) road.Strip(paintY, P(za, 0f, 0.055f), P(zb, 0f, 0.055f), 0.08f);
-                road.Strip(paintW, P(za, HighwayHalf - 0.5f, 0.055f), P(zb, HighwayHalf - 0.5f, 0.055f), 0.07f);
-                road.Strip(paintW, P(za, -HighwayHalf + 0.5f, 0.055f), P(zb, -HighwayHalf + 0.5f, 0.055f), 0.07f);
-            }
+            var line = new List<Vector3>();
+            for (int i = 0; i < NZ; i += 2) line.Add(P(i + Z0, 0f, 0.04f));
+            if ((NZ - 1) % 2 != 0) line.Add(P(NZ - 1 + Z0, 0f, 0.04f));
+            road.Ribbon(asphalt, line, 0f, HighwayHalf, 0f);
+            road.Ribbon(paintW, line, HighwayHalf - 0.5f, 0.07f, 0.015f);
+            road.Ribbon(paintW, line, -HighwayHalf + 0.5f, 0.07f, 0.015f);
+            for (int i = 0; i + 2 < line.Count; i += 4) road.Ribbon(paintY, line.GetRange(i, 3), 0f, 0.08f, 0.015f);
             // bridges: a deck slab and girders under the road, railings, piers down to the river bed
             foreach (var span in BridgeSpans)
             {
@@ -818,6 +835,27 @@ namespace FPSBase.World
                 }
                 Vector3 c = (a + b) * 0.5f;
                 Box(m, c - Vector3.up * thick * 0.5f, new Vector3(half * 2f, thick, d.magnitude + 0.02f), Quaternion.LookRotation(d.normalized) * Quaternion.Euler(-Mathf.Atan2(b.y - a.y, d.magnitude) * Mathf.Rad2Deg, 0f, 0f));
+            }
+
+            /// <summary>A flat band along a line of points, `lat` off to the side of it and `half` wide each side, `up` above:
+            /// each point's corners shared with the pieces either side (no gaps on a bend).</summary>
+            public void Ribbon(Material m, List<Vector3> pts, float lat, float half, float up)
+            {
+                if (pts.Count < 2) return;
+                var p = Of(m); int i0 = p.v.Count;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    Vector3 d = pts[Mathf.Min(i + 1, pts.Count - 1)] - pts[Mathf.Max(i - 1, 0)]; d.y = 0f;
+                    Vector3 side = new Vector3(d.z, 0f, -d.x).normalized;
+                    Vector3 c = pts[i] + side * lat + Vector3.up * up;
+                    p.v.Add(c - side * half); p.v.Add(c + side * half);
+                }
+                for (int i = 0; i + 1 < pts.Count; i++)
+                {
+                    int a = i0 + i * 2;
+                    // (as Strip: a-, a+, b+ / a-, b+, b-)
+                    p.t.AddRange(new[] { a, a + 3, a + 1, a, a + 2, a + 3 });
+                }
             }
 
             public void Box(Material m, Vector3 c, Vector3 size, Quaternion r)

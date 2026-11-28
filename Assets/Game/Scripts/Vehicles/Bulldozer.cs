@@ -215,7 +215,7 @@ namespace FPSBase.Vehicles
 
         public void Work(float v, float dt)
         {
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bladeEdge != null ? bladeEdge.position : transform.position) /* (the ground under the blade: out in the country the next piece may hold it) */;
             if (site == null || bladeEdge == null) return;
             Vector3 edge = bladeEdge.position;
             float moved = 0f, hard = 0f;

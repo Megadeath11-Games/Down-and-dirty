@@ -74,7 +74,9 @@ namespace FPSBase.World
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;
             Vector3 eye = cam.transform.position;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             Step(eye);
+            FPSBase.Core.LagParts.CountryMs += sw.Elapsed.TotalMilliseconds;
         }
 
         /// <summary>Make (or wake) the nearest missing piece in range, and let go of one well out of it.</summary>
@@ -99,6 +101,22 @@ namespace FPSBase.World
             foreach (var t in tiles.Values) if (t.site != null && Dist(t.key, eye) > DropRadius) scratch.Add(t);
             if (scratch.Count > 0) Sleep(scratch[0]);
             Count();
+        }
+
+        // (the dig ground's materials and one more: the hills' own rock, for the rock faces)
+        static Material[] withRock, withRockFrom;
+        static Material[] WithRockFace(Material[] m)
+        {
+            if (m == null) return m;
+            if (withRock != null && withRockFrom == m) return withRock;
+            Material rock = null;
+            foreach (var lp in LowPolyTerrain.Live)
+                if (lp != null && lp.materials != null && lp.materials.Length > 3 && lp.materials[3] != null) { rock = lp.materials[3]; break; }
+            var a = new Material[Mathf.Max(12, m.Length)];
+            System.Array.Copy(m, a, m.Length);
+            if (a[11] == null) a[11] = rock != null ? rock : m.Length > 7 ? m[7] : null;
+            withRock = a; withRockFrom = m;
+            return a;
         }
 
         static float Dist(Vector2Int k, Vector3 eye)
@@ -233,16 +251,31 @@ namespace FPSBase.World
             int hn = Mathf.RoundToInt(Span / hc) + 1;
             var hard = new bool[hn, hn];
             bool gen = WorldGen.Generated;
+            // (all the rays down at once, run alongside: one at a time they were 90 ms a piece by the town)
+            var cmds = new Unity.Collections.NativeArray<RaycastCommand>(hn * hn, Unity.Collections.Allocator.TempJob);
+            var hits = new Unity.Collections.NativeArray<RaycastHit>(hn * hn, Unity.Collections.Allocator.TempJob);
+            var gys = new float[hn * hn];
+            var qp = new QueryParameters(~0, false, QueryTriggerInteraction.Ignore, false);
             for (int z = 0; z < hn; z++)
                 for (int x = 0; x < hn; x++)
                 {
                     float wx = o.x + x * hc, wz = o.y + z * hc;
                     float gy = baseY + hs[Mathf.Min(res - 1, Mathf.RoundToInt(z * hc / cell)), Mathf.Min(res - 1, Mathf.RoundToInt(x * hc / cell))] * sizeY;
+                    gys[z * hn + x] = gy;
+                    cmds[z * hn + x] = new RaycastCommand(new Vector3(wx, gy + 40f, wz), Vector3.down, qp, 41f);
+                }
+            RaycastCommand.ScheduleBatch(cmds, hits, 64, 1).Complete();
+            for (int z = 0; z < hn; z++)
+                for (int x = 0; x < hn; x++)
+                {
+                    float wx = o.x + x * hc, wz = o.y + z * hc;
                     bool h = gen && WorldGen.OnHighway(wx, wz, 0.5f);
-                    if (!h && Physics.Raycast(new Vector3(wx, gy + 40f, wz), Vector3.down, out var hit, 41f, ~0, QueryTriggerInteraction.Ignore))
-                        h = !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > gy - 0.3f;
+                    var hit = hits[z * hn + x];
+                    if (!h && hit.collider != null)
+                        h = !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > gys[z * hn + x] - 0.3f;
                     hard[z, x] = h;
                 }
+            cmds.Dispose(); hits.Dispose();
             bool HardAt(float wx, float wz)
             {
                 int x = Mathf.Clamp(Mathf.RoundToInt((wx - o.x) / hc), 0, hn - 1), z = Mathf.Clamp(Mathf.RoundToInt((wz - o.y) / hc), 0, hn - 1);
@@ -264,7 +297,7 @@ namespace FPSBase.World
             JsonUtility.FromJsonOverwrite(JsonUtility.ToJson(main), site);
             site.primary = false;
             site.chunkCells = 32; site.slumpBudget = 15000; // (the main ground's were scaled up for its fine squares as it woke: these are scaled again)
-            site.surfaceMaterials = main.surfaceMaterials; site.pileMaterial = main.pileMaterial; site.rockMaterial = main.rockMaterial;
+            site.surfaceMaterials = WithRockFace(main.surfaceMaterials); site.pileMaterial = main.pileMaterial; site.rockMaterial = main.rockMaterial;
             site.grassTuftMesh = main.grassTuftMesh; site.grassTuftMaterial = main.grassTuftMaterial;
             site.claimRect = new Rect(0f, 0f, 0f, 0f);
             site.nuggetCount = 0; site.goldNuggets = 0;

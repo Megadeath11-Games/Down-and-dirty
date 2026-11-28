@@ -64,6 +64,7 @@ namespace FPSBase.World
         {
             if (Instance != null || !Enabled) return;
             Instance = new GameObject("River Water").AddComponent<RiverWater>();
+            Instance.gameObject.AddComponent<WaterSplash>(); // (rings and splashes where things go through it)
         }
 
         void Awake()
@@ -185,6 +186,7 @@ namespace FPSBase.World
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;
             Vector3 eye = cam.transform.position;
+            var all = System.Diagnostics.Stopwatch.StartNew();
             Follow(eye);
             Resample(3000);
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -201,6 +203,13 @@ namespace FPSBase.World
             Draw(eye);
             Flecks(eye, Time.deltaTime);
             Stones(eye);
+            if ((drownTick -= Time.deltaTime) <= 0f)
+            {
+                drownTick = 1f;
+                foreach (var s in DigSite.All)
+                    if (s != null && s.countryTile && s.Live && (s.transform.position - eye).sqrMagnitude < 150f * 150f) s.DrownTufts();
+            }
+            FPSBase.Core.LagParts.WaterMs += all.Elapsed.TotalMilliseconds;
         }
 
         /// <summary>(tests) put the window round a point now, everything in it read in.</summary>
@@ -883,6 +892,8 @@ namespace FPSBase.World
                 }
             return l;
         }
+
+        float drownTick;
 
         /// <summary>The ground changed: the stones there are laid again.</summary>
         void LateUpdate()

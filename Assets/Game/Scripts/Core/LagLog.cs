@@ -5,6 +5,12 @@ using UnityEngine;
 
 namespace FPSBase.Core
 {
+    /// <summary>Running totals (ms) of the big per-frame jobs, for the lag log's lines.</summary>
+    public static class LagParts
+    {
+        public static double MapMs, WaterMs, CountryMs, GrassMs;
+    }
+
     /// <summary>
     /// Writes the game's stutters to the log (Player.log): every frame that takes over 50 ms gets a line saying what
     /// went on in it (ground redrawn, physics steps, a memory clean-up, network messages), and every 30 seconds a
@@ -46,12 +52,14 @@ namespace FPSBase.Core
             return $"{Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}, vsync {QualitySettings.vSyncCount}, fps limit {Application.targetFrameRate}, {bat}, {SystemInfo.graphicsDeviceName}";
         }
 
+        double mp0, wa0, cg0, gr0;
         double rb0, co0, up0, de0, rl0, ns0, nr0; long out0, in0; int gc0, gc1_0, rbn0; float fixed0;
         float sumTimer, lastLine; int frames, hitches, gcs; float worst, total; long sumOut, sumIn;
 
         void Snap()
         {
             rb0 = DigSite.RebuildMs; co0 = DigSite.ColliderMs; up0 = DigSite.UploadMs; de0 = DigSite.DecorMs; rl0 = DigSite.RelaxMs; rbn0 = DigSite.Rebuilds;
+            mp0 = LagParts.MapMs; wa0 = LagParts.WaterMs; cg0 = LagParts.CountryMs; gr0 = LagParts.GrassMs;
             ns0 = NetSession.TerrainSendMs; nr0 = NetSession.TerrainReadMs; out0 = NetSession.BytesOut; in0 = NetSession.BytesIn;
             gc0 = System.GC.CollectionCount(0); gc1_0 = System.GC.CollectionCount(1); fixed0 = Time.fixedTime;
         }
@@ -82,7 +90,7 @@ namespace FPSBase.Core
                         + $"network: ground out {NetSession.TerrainSendMs - ns0:0.0} ms / in {NetSession.TerrainReadMs - nr0:0.0} ms, {(NetSession.BytesOut - out0) / 1024f:0.0} KB out, {(NetSession.BytesIn - in0) / 1024f:0.0} KB in, {NetSession.Backlog} waiting; "
                         + $"in {(me != null ? me.displayName : "nothing (on foot)")}, {DirtGrains.Live} clods");
                     // where the frame's time went, part by part (the frame just before this one, the one that was slow)
-                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {LagTiming.LastFixedScripts:0.0} ms, physics engine {LagTiming.LastPhysics:0.0} ms, frame scripts {LagTiming.LastUpdate:0.0} ms, drawing and waiting {LagTiming.LastRest:0.0} ms; graphics card {Ms(gpu)}, render thread {Ms(render)}");
+                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {LagTiming.LastFixedScripts:0.0} ms, physics engine {LagTiming.LastPhysics:0.0} ms, frame scripts {LagTiming.LastUpdate:0.0} ms, drawing and waiting {LagTiming.LastRest:0.0} ms; graphics card {Ms(gpu)}, render thread {Ms(render)}; map picture {LagParts.MapMs - mp0:0.0} ms, river water {LagParts.WaterMs - wa0:0.0} ms, landscape dig ground {LagParts.CountryMs - cg0:0.0} ms, grass {LagParts.GrassMs - gr0:0.0} ms");
                 }
             }
             if ((sumTimer += Time.unscaledDeltaTime) >= SummaryEvery)

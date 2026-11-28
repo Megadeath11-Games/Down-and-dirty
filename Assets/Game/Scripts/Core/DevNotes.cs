@@ -13,6 +13,19 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 85  ·  Nov 28, 2026", title = "Land in acres, crown land, splashes",
+                body =
+                "• Smoother after a new map: the map picture (M) is drawn a little each frame instead of all at once, the grass round you comes in a bit at a time, and new dig ground out in the country is made far quicker. The lag log now says how long each of these takes." + "\n" +
+                "• No more floating trees or rocks: they stand on the ground as it's drawn." + "\n" +
+                "• No more gaps across the highway: it's one smooth strip round the bends." + "\n" +
+                "• Digging out in the country (by a river, anywhere off the mine) is as easy as in the mine: the dozer, grader, loader and excavator were losing their cut every 28 m where one piece of ground meets the next." + "\n" +
+                "• Steep faces are rock up close too, not dirt and grass, with broken rock and gravel when you dig into them. No grass under the water." + "\n" +
+                "• Water splashes: walk or drive through a river or creek and rings spread out from you and drift off downstream; go fast and spray comes up; drop something in (or dump dirt in) and it splashes." + "\n" +
+                "• Land for sale comes in all sizes, from half an acre to over twenty, priced by the acre by where it is (on the highway, by town, a creek through it, flat or rough). The phone lists them in acres." + "\n" +
+                "• The signs say what's for sale: price, acres and lot number painted on them. Walk up to one and press E to buy it right there." + "\n" +
+                "• Crown land: big pieces of the country belong to the Crown, with green signs round them. You can't buy them and you can't dig on them. They show purple on the map." + "\n" +
+                "• A saved game's land moves over to the new lots (the one most over it), or you get your money back.",
+            },
             new Post { date = "Update 84  ·  Nov 28, 2026", title = "Rivers that run",
                 body =
                 "• Rivers and creeks really flow now. Near you the water runs downhill over the ground as it actually is, and little flecks on top show which way it's going." + "\n" +
@@ -660,6 +673,19 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Start a new generated map and press M straight away: the map fills in over a few seconds and the game doesn't stutter",
+            "Drive round a new big map for a few minutes: no floating trees or rocks anywhere",
+            "Drive along the highway round its bends: no thin green lines or gaps across the road",
+            "Dig with the dozer out in the country (by a river): it cuts smoothly, with no jolts every so often",
+            "Dig with an excavator by a river: as easy as in the mine",
+            "Walk up to a steep rocky face: still rock and gravel up close, no grass on it; dig it: gravel",
+            "Look at a river's edge: no grass sticking up through the water",
+            "Walk into a river: rings spread out round you; drive a machine through: rings and spray",
+            "Dump a load of dirt into a river: it splashes",
+            "Open the phone's Property page: lots of all sizes, in acres, all different prices",
+            "Walk up to a red For Sale sign: price, acres and lot number on it; press E with the money: it's yours",
+            "Find a green Crown Land sign: can't buy it; try digging inside it: you can't",
+            "Load a save from before this update where you'd bought land: you still own land there (or got your money back)",
             "Stand by a river on a generated map: the water's moving downstream (the flecks on top drift that way)",
             "Push a dirt dam right across a river: over a few minutes the water rises behind it and the river below goes dry",
             "Dig a ditch out from a river, deeper than the water: water runs into the ditch",

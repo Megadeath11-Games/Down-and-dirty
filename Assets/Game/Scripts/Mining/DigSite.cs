@@ -93,7 +93,7 @@ namespace FPSBase.Mining
         public float edgeMargin = 1.5f;
         public int chunkCells = 32;
 
-        const int GrassA = 0, GrassB = 1, LooseA = 2, LooseB = 3, Topsoil = 4, Paydirt = 5, Deep = 6, Bedrock = 7, SandCat = 8, ClayCat = 9, GravelCat = 10;
+        const int GrassA = 0, GrassB = 1, LooseA = 2, LooseB = 3, Topsoil = 4, Paydirt = 5, Deep = 6, Bedrock = 7, SandCat = 8, ClayCat = 9, GravelCat = 10, RockFace = 11;
 
         /// <summary>
         /// How much finer the dirt is than the ground's map: 2 = 25 cm squares on a 0.5 m map, so ditches and holes
@@ -246,6 +246,42 @@ namespace FPSBase.Mining
             int x = Mathf.Clamp(Mathf.RoundToInt((wx - origin.x) / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt((wz - origin.z) / cell), 0, res - 1);
             return bed[z, x];
         }
+        // (Nov 28 2026, "i really like the look of steeper faces being made of rocks or gravel etc but when i get close it just turns
+        // to dirt with grass") where the hills are drawn as rock (a facet steeper than about 39 degrees), the dig ground there is
+        // rock to look at, gravel and stones a way down, and grows no grass
+        bool[,] rocky;
+        /// <summary>Where digging isn't allowed (crown land): set by the property market.</summary>
+        public static System.Func<float, float, bool> NoDigAt;
+        bool[,] noDig;
+        bool RockyWorld(float wx, float wz)
+        {
+            if (rocky == null) return false;
+            int x = Mathf.Clamp(Mathf.RoundToInt((wx - origin.x) / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt((wz - origin.z) / cell), 0, res - 1);
+            return rocky[z, x];
+        }
+        /// <summary>Grass tufts the river's water has come up over are taken away (only pieces of ground by a river).</summary>
+        public void DrownTufts()
+        {
+            if (chunkTufts == null || bed == null || chunkBounds == null) return;
+            for (int j = 0; j < chunksZ; j++)
+                for (int i = 0; i < chunksX; i++)
+                {
+                    var l = chunkTufts[j, i];
+                    if (l == null || l.Count == 0) continue;
+                    var b = chunkBounds[j, i];
+                    if (FPSBase.World.WorldGen.WaterEdge(b.center.x, b.center.z) > b.extents.x * 1.5f + 3f) continue;
+                    l.RemoveAll(m => FPSBase.World.RiverWater.DepthAt(m.GetColumn(3), out float d, out _) && d > 0.03f);
+                }
+        }
+        /// <summary>(tests) where the grass tufts on this ground stand.</summary>
+        public IEnumerable<Vector3> TuftPositions()
+        {
+            if (chunkTufts == null) yield break;
+            foreach (var l in chunkTufts) if (l != null) foreach (var m in l) yield return m.GetColumn(3);
+        }
+        /// <summary>(tests) is this point a rock face (steep, drawn as rock)?</summary>
+        public bool IsRockFace(Vector3 p) => RockyWorld(p.x, p.z);
+        bool Stony(int x, int z) => bed != null && bed[z, x] || rocky != null && rocky[z, x];
         /// <summary>Has its ground (not torn down).</summary>
         public bool Live => data != null;
         /// <summary>(tests) is this point the stony bed of a river or creek?</summary>
@@ -259,8 +295,45 @@ namespace FPSBase.Mining
                 var b = new bool[res, res];
                 for (int z = 0; z < res; z++)
                     for (int x = 0; x < res; x++)
-                        if (FPSBase.World.WorldGen.WaterEdge(origin.x + x * cell, origin.z + z * cell) < 0.4f) { b[z, x] = true; any = true; }
+                    {
+                        // (the bed, and the banks as far as the river's water comes up them: no grass under the water)
+                        float wx = origin.x + x * cell, wz = origin.z + z * cell, we = FPSBase.World.WorldGen.WaterEdge(wx, wz);
+                        if (we < 0.9f || we < 2.5f && FPSBase.World.WorldGen.WaterLevel(wx, wz) > orig[z, x] - 0.05f) { b[z, x] = true; any = true; }
+                    }
                 bed = any ? b : null;
+            }
+            {
+                // (the slope where the hills are drawn, every half metre, all in one go: one point at a time was slow)
+                bool any = false;
+                var rk = new bool[res, res];
+                const int Q = 2;
+                float step = Q * cell;
+                int n = (res - 1) / Q + 2;
+                var hy = new float[n, n]; var got = new bool[n, n];
+                FPSBase.World.LowPolyTerrain.DrawnHeights(origin.x, origin.z, step, n, hy, got);
+                for (int j = 0; j + 1 < n; j++)
+                    for (int i = 0; i + 1 < n; i++)
+                    {
+                        if (!got[j, i] || !got[j, i + 1] || !got[j + 1, i] || !got[j + 1, i + 1]) continue;
+                        float gx = (hy[j, i + 1] - hy[j, i] + hy[j + 1, i + 1] - hy[j + 1, i]) * 0.5f / step;
+                        float gz = (hy[j + 1, i] - hy[j, i] + hy[j + 1, i + 1] - hy[j, i + 1]) * 0.5f / step;
+                        if (1f / Mathf.Sqrt(1f + gx * gx + gz * gz) >= 0.78f) continue; // (as LowPolyTerrain: rock on steep facets)
+                        int x = i * Q, z = j * Q;
+                        for (int dz = 0; dz < Q && z + dz < res; dz++)
+                            for (int dx = 0; dx < Q && x + dx < res; dx++) rk[z + dz, x + dx] = true;
+                        any = true;
+                    }
+                rocky = any ? rk : null;
+            }
+            if (NoDigAt != null)
+            {
+                // (crown land: none of it can be dug)
+                bool any = false;
+                var nd = new bool[res, res];
+                for (int z = 0; z < res; z++)
+                    for (int x = 0; x < res; x++)
+                        if (NoDigAt(origin.x + x * cell, origin.z + z * cell)) { nd[z, x] = true; any = true; }
+                noDig = any ? nd : null;
             }
             if (hardAt != null)
                 for (int z = 0; z < res; z++)
@@ -392,7 +465,7 @@ namespace FPSBase.Mining
 
         bool InClaim(float wx, float wz) => claimRect.Contains(new Vector2(wx, wz));
 
-        float Floor(int x, int z) => solidFloor != null && !float.IsNaN(solidFloor[z, x]) ? solidFloor[z, x] : hard[z, x] ? orig[z, x] : orig[z, x] - (InClaim(origin.x + x * cell, origin.z + z * cell) ? bedrockDepth : offClaimDigDepth);
+        float Floor(int x, int z) => solidFloor != null && !float.IsNaN(solidFloor[z, x]) ? solidFloor[z, x] : hard[z, x] || noDig != null && noDig[z, x] ? orig[z, x] : orig[z, x] - (InClaim(origin.x + x * cell, origin.z + z * cell) ? bedrockDepth : offClaimDigDepth);
 
         void OnDestroy()
         {
@@ -1089,7 +1162,8 @@ namespace FPSBase.Mining
             {
                 score = 2;
                 if (native[z, x] <= Floor(x, z) + 0.05f && InClaim(origin.x + x * cell, origin.z + z * cell)) return Bedrock;
-                if (bed != null && bed[z, x] && cut < 0.7f) return GravelCat;
+                if (rocky != null && rocky[z, x] && cut < 0.6f) return Bedrock; // (broken into, a rock face is still rock)
+                if (Stony(x, z) && cut < 0.7f) return GravelCat;
                 if (cut < overburdenDepth) return Topsoil;
                 switch (LayerAt(origin.x + x * cell, origin.z + z * cell, cut - 0.05f).kind)
                 {
@@ -1104,12 +1178,13 @@ namespace FPSBase.Mining
             score = 0;
             int gx = x / detail, gz = z / detail;
             if (bed != null && bed[z, x]) return Mathf.PerlinNoise(gx * 0.6f + 5.3f, gz * 0.6f + 1.7f) > 0.62f ? Bedrock : GravelCat; // (a stony river bed)
+            if (rocky != null && rocky[z, x]) return surfaceMaterials.Length > RockFace && surfaceMaterials[RockFace] != null ? RockFace : Bedrock; // (a rock face, as the hills draw it)
             float n = Mathf.PerlinNoise(gx * 0.09f + 3.1f, gz * 0.09f + 7.7f) + (((gx * 31 + gz * 17) % 5) - 2) * 0.06f;
             return n > 0.55f ? GrassB : GrassA;
         }
 
         readonly List<Vector3> verts = new(), norms = new();
-        readonly List<int>[] tris = { new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new() };
+        readonly List<int>[] tris = { new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new() };
         int[] catBuf = new int[0], scoreBuf = new int[0];
         Vector3[] vBuf = new Vector3[0];
         int[,] chunkLod;
@@ -1584,12 +1659,13 @@ namespace FPSBase.Mining
                     float sc = 0.7f + ((hsh >> 8) & 15) / 15f * 0.7f;
                     Vector3 p = origin + new Vector3((x + ox * st) * cell, 0f, (z + oz * st) * cell);
                     p.y = SurfaceY(p);
+                    if (countryTile && FPSBase.World.RiverWater.DepthAt(p, out float wd, out _) && wd > 0.01f) continue; // (none under the water)
                     list.Add(Matrix4x4.TRS(p, Quaternion.Euler(0f, rot, 0f), Vector3.one * sc));
                 }
             TuftRenderer.Shuffle(list, ci * 7919 + cj * 104729 + seed);
         }
 
-        bool IsGrass(int x, int z) => (bed == null || !bed[z, x]) && (hidden == null || !hidden[Mathf.Min(z, res - 2), Mathf.Min(x, res - 2)]) && !trampled[z, x] && !hard[z, x] && loose[z, x] <= 0.005f && orig[z, x] - native[z, x] <= 0.03f;
+        bool IsGrass(int x, int z) => !Stony(x, z) && (hidden == null || !hidden[Mathf.Min(z, res - 2), Mathf.Min(x, res - 2)]) && !trampled[z, x] && !hard[z, x] && loose[z, x] <= 0.005f && orig[z, x] - native[z, x] <= 0.03f;
 
         void DrawGrass()
         {

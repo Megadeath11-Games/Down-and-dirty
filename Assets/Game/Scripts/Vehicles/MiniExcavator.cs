@@ -239,7 +239,7 @@ namespace FPSBase.Vehicles
         /// <summary>How deep the bucket's steel is under the drawn dirt right now, at its deepest point (m; for the test).</summary>
         public float DeepestInDirt()
         {
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
             if (site == null || shellLocal == null) return 0f;
             var m = bucketPivot.localToWorldMatrix;
             float d = 0f;
@@ -264,7 +264,7 @@ namespace FPSBase.Vehicles
         public float SideBuried(float swingDir = 0f)
         {
             if (swingDir == 0f) return Mathf.Max(SideBuried(1f), SideBuried(-1f));
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
             if (site == null || shellLocal == null || bucketPivot == null) return 0f;
             var m = bucketPivot.localToWorldMatrix;
             Vector3 axis = transform.position, up = transform.up;
@@ -781,7 +781,7 @@ namespace FPSBase.Vehicles
             PowerStep(dt);
             if (digging)
             {
-                var site = DigSite.At(transform.position);
+                var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
                 // off the dirt field (a dumped pile somewhere else): the old way, from the pile under the teeth
                 if ((site == null || !site.Contains(bucketTip.position)) && DirtPile.FindContaining(bucketTip.position) != null)
                 {
@@ -850,7 +850,7 @@ namespace FPSBase.Vehicles
         bool Packed()
         {
             if (Time.time - lastCutAt < 0.35f) return true;
-            var s = DigSite.At(transform.position);
+            var s = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
             if (bucketTip == null) return false;
             Vector3 t = bucketTip.position;
             if (s == null || !s.Contains(t)) return false;
@@ -950,7 +950,7 @@ namespace FPSBase.Vehicles
         float Penetration(out Vector3 at)
         {
             at = bucketTip != null ? bucketTip.position : transform.position;
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
             if (site == null || bucketTip == null || !site.Contains(bucketTip.position)) return 0f;
             float allowed = allowedPenetration >= 0f ? allowedPenetration : 0.03f * sizeScale;
             float excess = 0f;
@@ -960,14 +960,18 @@ namespace FPSBase.Vehicles
             for (int i = 0; i < shellLocal.Length; i += 2)
             {
                 Vector3 p = bm.MultiplyPoint3x4(shellLocal[i]);
+                var ps = site.Contains(p) ? site : DigSite.At(p); // (the bucket across two pieces of country ground)
+                if (!ps.Contains(p)) continue;
                 // (pressed down flat, the packed dirt on top holds it up too)
-                float d = (Pressing ? site.SurfaceY(p) : site.NativeY(p)) - p.y - allowed;
+                float d = (Pressing ? ps.SurfaceY(p) : ps.NativeY(p)) - p.y - allowed;
                 if (d > excess) { excess = d; at = p; }
             }
             for (int i = 0; armLocal != null && i < armLocal.Length; i++)
             {
                 Vector3 p = armFrame[i].TransformPoint(armLocal[i]);
-                float d = site.NativeY(p) - p.y - allowed;
+                var ps = site.Contains(p) ? site : DigSite.At(p);
+                if (!ps.Contains(p)) continue;
+                float d = ps.NativeY(p) - p.y - allowed;
                 if (d > excess) { excess = d; at = p; PenetrationBy = armFrame[i].name; }
             }
             return excess;
@@ -1077,7 +1081,7 @@ namespace FPSBase.Vehicles
         /// </summary>
         public float BladeWork()
         {
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bladeEdge != null ? bladeEdge.position : transform.position);
             if (blade == null || bladeEdge == null || site == null || rb == null) return 0f;
             float v = Vector3.Dot(rb.linearVelocity, transform.forward);
             Vector3 e = bladeEdge.position;
@@ -1100,7 +1104,7 @@ namespace FPSBase.Vehicles
         {
             get
             {
-                var site = DigSite.At(transform.position);
+                var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
                 if (site == null || bucketTip == null) return "—";
                 string g = site.GroundNameAt(bucketTip.position, out float ease);
                 return ease > 0f && ease < 0.8f ? g + " (sticky, slow)" : ease > 1.1f ? g + " (digs fast)" : g;

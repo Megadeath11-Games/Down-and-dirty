@@ -33,7 +33,21 @@ namespace FPSBase.World
             public GameObject sign, stakes;
             public bool Road => roadLen >= RoadNeeded && roadLinked;
             public float Area => r.width * r.height;
+            public float Acres => Area / Acre;
+            /// <summary>Crown land: kept by the Crown, not for sale, and no digging on it.</summary>
+            public bool crown;
         }
+
+        public const float Acre = 4046.86f;
+        /// <summary>The crown land (not for sale, no digging).</summary>
+        public readonly List<Lot> Crown = new();
+        /// <summary>Is this spot crown land?</summary>
+        public bool IsCrown(float x, float z)
+        {
+            foreach (var c in Crown) if (c.r.Contains(new Vector2(x, z))) return true;
+            return false;
+        }
+        public static bool CrownAt(float x, float z) => Instance != null && Instance.IsCrown(x, z);
 
         public const float RoadNeeded = 30f;
         public readonly List<Lot> Lots = new();
@@ -50,7 +64,7 @@ namespace FPSBase.World
             Instance.Layout();
         }
 
-        void Awake() => Instance = this;
+        void Awake() { Instance = this; FPSBase.Mining.DigSite.NoDigAt = CrownAt; }
         void OnDestroy() { if (Instance == this) Instance = null; }
 
         // ---------------------------------------------------------------- the lots
@@ -65,29 +79,46 @@ namespace FPSBase.World
 
         void Layout()
         {
-            foreach (var l in Lots) { if (l.sign != null) Destroy(l.sign); if (l.stakes != null) Destroy(l.stakes); if (roadRoot != null) Destroy(roadRoot); }
-            Lots.Clear();
+            foreach (var l in Lots) { if (l.sign != null) Destroy(l.sign); if (l.stakes != null) Destroy(l.stakes); }
+            foreach (var l in Crown) if (l.sign != null) Destroy(l.sign);
+            if (roadRoot != null) Destroy(roadRoot);
+            Lots.Clear(); Crown.Clear();
+            // (Nov 28 2026, "make the property for sale all differnt sizes measured in acres and prices and locations etc. with
+            // some being crown land you cannot buy and cannot dig there")
             var rng = new System.Random(WorldGen.Current.seed * 31 + 7);
+            float R(float a, float c) => a + (float)rng.NextDouble() * (c - a);
             var b = WorldGen.Bounds;
-            // along the highway, both sides
-            for (float z = b.yMin + 15f; z + 60f <= b.yMax - 10f; z += 72f)
+            // the crown land first: big pieces out in the country
+            int wantCrown = WorldGen.Current.Big ? 7 : 3;
+            for (int t = 0; t < 300 && Crown.Count < wantCrown; t++)
             {
-                float zc = z + 30f;
-                foreach (int side in new[] { -1, 1 })
-                {
-                    float edge = WorldGen.HighwayX(zc) + side * (WorldGen.HighwayHalf + 20f);
-                    float depth = 60f + (float)rng.NextDouble() * 30f;
-                    var r = side > 0 ? new Rect(edge, z, depth, 60f) : new Rect(edge - depth, z, depth, 60f);
-                    TryAdd(r, true); // (a highway lot may come nearer the start area)
-                }
+                float w = R(180f, 420f), h = R(180f, 420f);
+                var r = new Rect(R(b.xMin + 10f, b.xMax - 10f - w), R(b.yMin + 10f, b.yMax - 10f - h), w, h);
+                if (!Clear(r, 0.05f, 40f)) continue;
+                var grow = new Rect(r.x - 80f, r.y - 80f, r.width + 160f, r.height + 160f);
+                if (Crown.Exists(o => o.r.Overlaps(grow))) continue;
+                Crown.Add(new Lot { r = r, crown = true, id = -1 - Crown.Count });
             }
-            // out in the country
-            for (float x = b.xMin + 10f; x + 80f <= b.xMax - 10f; x += 90f)
-                for (float z = b.yMin + 10f; z + 80f <= b.yMax - 10f; z += 90f)
+            // along the highway, both sides: all widths and depths
+            foreach (int side in new[] { -1, 1 })
+                for (float z = b.yMin + 15f; z < b.yMax - 50f;)
                 {
-                    float w = 60f + (float)rng.NextDouble() * 25f, h = 60f + (float)rng.NextDouble() * 25f;
-                    TryAdd(new Rect(x + (float)rng.NextDouble() * (85f - w), z + (float)rng.NextDouble() * (85f - h), w, h), false);
+                    float len = R(40f, 150f), depth = R(50f, 220f);
+                    if (z + len > b.yMax - 10f) break;
+                    float edge = WorldGen.HighwayX(z + len / 2f) + side * (WorldGen.HighwayHalf + 20f);
+                    TryAdd(side > 0 ? new Rect(edge, z, depth, len) : new Rect(edge - depth, z, depth, len), true, rng); // (a highway lot may come nearer the start area)
+                    z += len + R(6f, 30f);
                 }
+            // out in the country: from half an acre to forty, the big ones laid out first (else the small ones fill every gap)
+            for (int t = 0; t < 6000; t++)
+            {
+                float acres = t < 1200 ? R(15f, 40f) : t < 2600 ? R(6f, 15f) : t < 4200 ? R(2f, 6f) : R(0.5f, 2f);
+                if (t < 1200 && Lots.FindAll(l => l.Acres >= 15f).Count >= 10) continue;
+                if (t >= 1200 && t < 2600 && Lots.FindAll(l => l.Acres >= 6f && l.Acres < 15f).Count >= 25) continue;
+                float a = acres * Acre, asp = R(0.6f, 1.7f), w = Mathf.Sqrt(a * asp), h = a / w;
+                if (w > b.width - 20f || h > b.height - 20f) continue;
+                TryAdd(new Rect(R(b.xMin + 4f, b.xMax - 4f - w), R(b.yMin + 4f, b.yMax - 4f - h), w, h), false, rng);
+            }
             int n = 0;
             foreach (var l in Lots)
             {
@@ -98,23 +129,44 @@ namespace FPSBase.World
                 l.name = $"Lot {l.id + 1}, {where}";
                 MakeSign(l);
             }
-            Debug.Log($"[Property] {Lots.Count} lots for sale ({Lots.FindAll(l => l.frontage).Count} on the highway)");
+            foreach (var c in Crown) MakeSign(c);
+            Debug.Log($"[Property] {Lots.Count} lots for sale ({Lots.FindAll(l => l.frontage).Count} on the highway, {Lots.FindAll(l => l.Acres < 2f).Count} under 2 acres, {Lots.FindAll(l => l.Acres >= 10f).Count} of 10 acres or more), {Crown.Count} pieces of crown land");
         }
 
-        void TryAdd(Rect r, bool frontage)
+        /// <summary>Clear of the start area, the town and their roads, and the highway (`hwPad` off it), all on the map.</summary>
+        static bool Clear(Rect r, float protMax, float hwPad)
         {
             var b = WorldGen.Bounds;
-            if (r.xMin < b.xMin + 2f || r.xMax > b.xMax - 2f || r.yMin < b.yMin + 2f || r.yMax > b.yMax - 2f) return;
-            // clear of the start area, the town and their roads, the highway and the other lots
-            for (int i = 0; i <= 4; i++)
-                for (int j = 0; j <= 4; j++)
+            if (r.xMin < b.xMin + 2f || r.xMax > b.xMax - 2f || r.yMin < b.yMin + 2f || r.yMax > b.yMax - 2f) return false;
+            int n = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(r.width, r.height) / 25f), 4, 16);
+            for (int i = 0; i <= n; i++)
+                for (int j = 0; j <= n; j++)
                 {
-                    float x = Mathf.Lerp(r.xMin, r.xMax, i / 4f), z = Mathf.Lerp(r.yMin, r.yMax, j / 4f);
-                    if (WorldGen.Protected(x, z) > (frontage ? 0.45f : 0.15f)) return;
-                    if (Mathf.Abs(x - WorldGen.HighwayX(z)) < WorldGen.HighwayHalf + 10f) return;
+                    float x = Mathf.Lerp(r.xMin, r.xMax, i / (float)n), z = Mathf.Lerp(r.yMin, r.yMax, j / (float)n);
+                    if (WorldGen.Protected(x, z) > protMax) return false;
+                    if (Mathf.Abs(x - WorldGen.HighwayX(z)) < WorldGen.HighwayHalf + hwPad) return false;
                 }
+            return true;
+        }
+
+        void TryAdd(Rect r, bool frontage, System.Random rng)
+        {
+            if (!Clear(r, frontage ? 0.45f : 0.15f, 10f)) return;
+            foreach (var c in Crown) if (c.r.Overlaps(r)) return;
+            var l = Assess(r, frontage, Lots, false);
+            if (l == null) return;
+            // (a bit up or down on what the land's like, as prices are)
+            l.price = Round(l.price * (0.85f + (float)rng.NextDouble() * 0.3f));
+            Lots.Add(l);
+        }
+
+        static float Round(float p) => p < 100000f ? Mathf.Round(p / 500f) * 500f : Mathf.Round(p / 1000f) * 1000f;
+
+        /// <summary>A lot here if it's clear of the others and fit to sell, priced (`oldPrices`: as before Update 85).</summary>
+        static Lot Assess(Rect r, bool frontage, List<Lot> others, bool oldPrices)
+        {
             var grow = new Rect(r.x - 4f, r.y - 4f, r.width + 8f, r.height + 8f);
-            foreach (var o in Lots) if (o.r.Overlaps(grow)) return;
+            foreach (var o in others) if (o.r.Overlaps(grow)) return null;
             // how rough the ground is, a creek through it
             float sum = 0f, sum2 = 0f; int k = 0; bool creek = false; float wet = 0f;
             for (int i = 0; i <= 6; i++)
@@ -124,14 +176,54 @@ namespace FPSBase.World
                     float y = WorldGen.GroundY(x, z); sum += y; sum2 += y * y; k++;
                     if (WorldGen.WaterEdge(x, z) < 3f) { creek = true; wet += 1f; }
                 }
-            if (wet > 12f) return; // (mostly river)
+            if (wet > 12f) return null; // (mostly river)
             float mean = sum / k, sd = Mathf.Sqrt(Mathf.Max(0f, sum2 / k - mean * mean));
-            if (sd > 22f) return; // (a mountainside, not a lot)
+            if (sd > 22f * (oldPrices ? 1f : Mathf.Sqrt(Mathf.Max(1f, r.width * r.height / Acre / 4f)))) return null; // (a mountainside, not a lot; a big lot has more ups and downs in it)
             var l = new Lot { r = r, frontage = frontage, creek = creek, flat = Mathf.Clamp(1.2f - sd / 15f, 0.6f, 1.2f) };
             float near = 1f + 0.4f * (1f - Mathf.Clamp01(Vector2.Distance(r.center, new Vector2(150f, -20f)) / 700f));
-            float p = l.Area * 3.5f * (frontage ? 1.6f : 1f) * (creek ? 1.25f : 1f) * l.flat * near;
-            l.price = Mathf.Round(p / 500f) * 500f;
-            Lots.Add(l);
+            // (an acre comes cheaper the more of them there are)
+            float bulk = oldPrices ? 1f : Mathf.Pow(Mathf.Max(l.Acres, 0.5f) / 2f, -0.2f);
+            float p = l.Area * 3.5f * bulk * (frontage ? 1.6f : 1f) * (creek ? 1.25f : 1f) * l.flat * near;
+            l.price = oldPrices ? Mathf.Round(p / 500f) * 500f : Round(p);
+            return l;
+        }
+
+        /// <summary>The lots as they were laid out before Update 85 (to move a saved game's land over).</summary>
+        static List<Lot> OldLayout()
+        {
+            var lots = new List<Lot>();
+            var rng = new System.Random(WorldGen.Current.seed * 31 + 7);
+            var b = WorldGen.Bounds;
+            bool OldClear(Rect r, bool frontage)
+            {
+                if (r.xMin < b.xMin + 2f || r.xMax > b.xMax - 2f || r.yMin < b.yMin + 2f || r.yMax > b.yMax - 2f) return false;
+                for (int i = 0; i <= 4; i++)
+                    for (int j = 0; j <= 4; j++)
+                    {
+                        float x = Mathf.Lerp(r.xMin, r.xMax, i / 4f), z = Mathf.Lerp(r.yMin, r.yMax, j / 4f);
+                        if (WorldGen.Protected(x, z) > (frontage ? 0.45f : 0.15f)) return false;
+                        if (Mathf.Abs(x - WorldGen.HighwayX(z)) < WorldGen.HighwayHalf + 10f) return false;
+                    }
+                return true;
+            }
+            void Add(Rect r, bool frontage) { if (!OldClear(r, frontage)) return; var l = Assess(r, frontage, lots, true); if (l != null) lots.Add(l); }
+            for (float z = b.yMin + 15f; z + 60f <= b.yMax - 10f; z += 72f)
+            {
+                float zc = z + 30f;
+                foreach (int side in new[] { -1, 1 })
+                {
+                    float edge = WorldGen.HighwayX(zc) + side * (WorldGen.HighwayHalf + 20f);
+                    float depth = 60f + (float)rng.NextDouble() * 30f;
+                    Add(side > 0 ? new Rect(edge, z, depth, 60f) : new Rect(edge - depth, z, depth, 60f), true);
+                }
+            }
+            for (float x = b.xMin + 10f; x + 80f <= b.xMax - 10f; x += 90f)
+                for (float z = b.yMin + 10f; z + 80f <= b.yMax - 10f; z += 90f)
+                {
+                    float w = 60f + (float)rng.NextDouble() * 25f, h = 60f + (float)rng.NextDouble() * 25f;
+                    Add(new Rect(x + (float)rng.NextDouble() * (85f - w), z + (float)rng.NextDouble() * (85f - h), w, h), false);
+                }
+            return lots;
         }
 
         /// <summary>What a lot is worth now: its price, more with a road in, power and a house on it.</summary>
@@ -150,23 +242,35 @@ namespace FPSBase.World
             matSold ??= M(new Color(0.15f, 0.55f, 0.2f));
             matPost ??= M(new Color(0.85f, 0.85f, 0.82f));
             matStake ??= M(new Color(0.95f, 0.45f, 0.08f));
+            matCrown ??= M(new Color(0.1f, 0.3f, 0.18f));
             if (l.sign != null) Destroy(l.sign);
             if (l.stakes != null) Destroy(l.stakes);
+            if (l.crown)
+            {
+                // crown land: a sign in the middle of each side, facing out
+                var croot = new GameObject("Crown Land");
+                croot.transform.SetParent(transform, false);
+                var face = Face(l);
+                var cc = l.r.center;
+                foreach (var (p, outward) in new[] { (new Vector2(cc.x, l.r.yMin), Vector3.back), (new Vector2(cc.x, l.r.yMax), Vector3.forward), (new Vector2(l.r.xMin, cc.y), Vector3.left), (new Vector2(l.r.xMax, cc.y), Vector3.right) })
+                {
+                    if (WorldGen.WaterEdge(p.x, p.y) < 2f) continue;
+                    var s = Board(croot.transform, new Vector3(p.x, WorldGen.FootY(p.x, p.y), p.y), Quaternion.LookRotation(-outward), matCrown, face);
+                    s.AddComponent<LotSign>().lot = l;
+                }
+                l.sign = croot;
+                return;
+            }
             // the sign at the front of the lot (the highway side for a highway lot)
             Vector2 c = l.r.center;
             Vector2 at = c;
             if (l.frontage) at = new Vector2(WorldGen.HighwayX(c.y) < c.x ? l.r.xMin + 2f : l.r.xMax - 2f, c.y);
-            var root = new GameObject($"For Sale: {l.name}");
-            root.transform.SetParent(transform, false);
-            float y = WorldGen.GroundY(at.x, at.y);
-            root.transform.position = new Vector3(at.x, y, at.y);
-            if (l.frontage) root.transform.rotation = Quaternion.LookRotation(WorldGen.HighwayX(c.y) < c.x ? Vector3.left : Vector3.right);
-            Part(root.transform, new Vector3(-0.7f, 0.9f, 0f), new Vector3(0.1f, 1.8f, 0.1f), matPost);
-            Part(root.transform, new Vector3(0.7f, 0.9f, 0f), new Vector3(0.1f, 1.8f, 0.1f), matPost);
-            Part(root.transform, new Vector3(0f, 1.45f, 0f), new Vector3(1.7f, 0.9f, 0.06f), l.owner == 0 ? matSale : matSold);
-            Part(root.transform, new Vector3(0f, 1.45f, 0.035f), new Vector3(1.3f, 0.12f, 0.01f), matPost);
+            var root = Board(transform, new Vector3(at.x, WorldGen.FootY(at.x, at.y), at.y),
+                l.frontage ? Quaternion.LookRotation(WorldGen.HighwayX(c.y) < c.x ? Vector3.left : Vector3.right) : Quaternion.identity, l.owner == 0 ? matSale : matSold, Face(l));
+            root.name = $"For Sale: {l.name}";
+            root.AddComponent<LotSign>().lot = l;
             var mk = root.AddComponent<MapMarker>();
-            mk.label = l.owner == 0 ? $"For sale ${l.price:N0}" : l.owner == Me ? "Your land" : "Sold";
+            mk.label = l.owner == 0 ? $"For sale ${l.price:N0}, {l.Acres:0.#} ac" : l.owner == Me ? "Your land" : "Sold";
             mk.color = l.owner == 0 ? new Color(0.9f, 0.3f, 0.25f) : new Color(0.3f, 0.85f, 0.35f);
             mk.travel = false;
             l.sign = root;
@@ -175,8 +279,50 @@ namespace FPSBase.World
             var st = new GameObject("Stakes");
             st.transform.SetParent(transform, false);
             foreach (var p in new[] { new Vector2(l.r.xMin, l.r.yMin), new Vector2(l.r.xMax, l.r.yMin), new Vector2(l.r.xMin, l.r.yMax), new Vector2(l.r.xMax, l.r.yMax) })
-                Part(st.transform, new Vector3(p.x, WorldGen.GroundY(p.x, p.y) + 0.6f, p.y), new Vector3(0.12f, 1.2f, 0.12f), matStake, true);
+                Part(st.transform, new Vector3(p.x, WorldGen.FootY(p.x, p.y) + 0.6f, p.y), new Vector3(0.12f, 1.2f, 0.12f), matStake, true);
             l.stakes = st;
+        }
+
+        static Material matCrown;
+        static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+        /// <summary>What's painted on a lot's sign (Nov 28 2026, "make the red forsale signs have the price and acres etc on them").</summary>
+        Material Face(Lot l)
+        {
+            Color white = new Color(0.97f, 0.95f, 0.9f);
+            string acres = $"{l.Acres.ToString(l.Acres < 10f ? "0.0" : "0", Inv)} ACRES";
+            Texture2D t;
+            if (l.crown) t = SignText.Make(256, 136, new Color(0.1f, 0.3f, 0.18f), new Color(0.98f, 0.85f, 0.3f), new[] { ("CROWN LAND", 4), ("NOT FOR SALE", 3), ("NO DIGGING", 4) });
+            else if (l.owner == 0) t = SignText.Make(256, 136, new Color(0.72f, 0.1f, 0.08f), white, new[] { ("FOR SALE", 4), ("$" + l.price.ToString("N0", Inv), 5), (acres, 3), ($"LOT {l.id + 1}", 2) });
+            else if (l.owner == Me) t = SignText.Make(256, 136, new Color(0.15f, 0.5f, 0.2f), white, new[] { ("SOLD", 5), ("YOUR LAND", 3), (acres, 3), ($"LOT {l.id + 1}", 2) });
+            else t = SignText.Make(256, 136, new Color(0.15f, 0.5f, 0.2f), white, new[] { ("SOLD", 6), (acres, 3) });
+            return SignText.Material(t);
+        }
+
+        /// <summary>A sign on two posts, the board painted with `face` both sides; looked at, it's the lot's (E to buy).</summary>
+        GameObject Board(Transform parent, Vector3 at, Quaternion rot, Material board, Material face)
+        {
+            var root = new GameObject("Sign");
+            root.transform.SetParent(parent, false);
+            root.transform.SetPositionAndRotation(at, rot);
+            // (the posts either side of the board, not over the lettering)
+            Part(root.transform, new Vector3(-0.9f, 0.95f, 0f), new Vector3(0.1f, 1.9f, 0.1f), matPost);
+            Part(root.transform, new Vector3(0.9f, 0.95f, 0f), new Vector3(0.1f, 1.9f, 0.1f), matPost);
+            Part(root.transform, new Vector3(0f, 1.45f, 0f), new Vector3(1.7f, 0.9f, 0.06f), board);
+            foreach (float side in new[] { -1f, 1f })
+            {
+                var q = GameObject.CreatePrimitive(PrimitiveType.Quad);
+                Destroy(q.GetComponent<Collider>());
+                q.transform.SetParent(root.transform, false);
+                q.transform.localPosition = new Vector3(0f, 1.45f, side * 0.032f);
+                q.transform.localRotation = side < 0f ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
+                q.transform.localScale = new Vector3(1.64f, 0.86f, 1f);
+                q.GetComponent<MeshRenderer>().sharedMaterial = face;
+            }
+            // (looked at: a trigger round it, so it doesn't stop you)
+            var bc = root.AddComponent<BoxCollider>();
+            bc.isTrigger = true; bc.center = new Vector3(0f, 1.2f, 0f); bc.size = new Vector3(1.8f, 1.4f, 0.4f);
+            return root;
         }
 
         static void Part(Transform parent, Vector3 p, Vector3 size, Material m, bool world = false)
@@ -208,9 +354,17 @@ namespace FPSBase.World
         GameObject roadRoot;
         float scanTimer, houseTimer;
 
+        bool wasCrown; float crownTold = -99f;
+
         void Update()
         {
             if (Lots.Count == 0) return;
+            {
+                var cam = Camera.main;
+                bool inCrown = cam != null && IsCrown(cam.transform.position.x, cam.transform.position.z);
+                if (inCrown && !wasCrown && Time.time - crownTold > 20f) { crownTold = Time.time; GameUI.Toast("Crown land: it's not for sale, and you can't dig here"); }
+                wasCrown = inCrown;
+            }
             if ((scanTimer -= Time.deltaTime) <= 0f)
             {
                 scanTimer = 0.2f;
@@ -288,6 +442,7 @@ namespace FPSBase.World
 
         public void Write(BinaryWriter w)
         {
+            w.Write(-2); // (the lots of Update 85: before it, the count came first)
             w.Write(Lots.Count);
             foreach (var l in Lots)
             {
@@ -300,12 +455,37 @@ namespace FPSBase.World
         public void Read(BinaryReader r)
         {
             int n = r.ReadInt32();
+            bool old = n >= 0;
+            if (!old) n = r.ReadInt32();
+            List<Lot> was = null;
             for (int i = 0; i < n; i++)
             {
                 ulong owner = r.ReadUInt64(); bool power = r.ReadBoolean();
                 int nr = r.ReadInt32();
                 var pts = new List<Vector3>(nr);
                 for (int k = 0; k < nr; k++) pts.Add(new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()));
+                if (old)
+                {
+                    // a save from before the lots changed: the land you'd bought goes to the new lot most over it, or you get
+                    // what you paid back if it's crown land now or no lot's there
+                    if (owner == 0) continue;
+                    was ??= OldLayout();
+                    if (i >= was.Count) continue;
+                    var o = was[i];
+                    Lot best = null; float bestA = 0f;
+                    foreach (var l2 in Lots)
+                    {
+                        if (l2.owner != 0) continue;
+                        var a = Rect.MinMaxRect(Mathf.Max(o.r.xMin, l2.r.xMin), Mathf.Max(o.r.yMin, l2.r.yMin), Mathf.Min(o.r.xMax, l2.r.xMax), Mathf.Min(o.r.yMax, l2.r.yMax));
+                        float area = a.width > 0f && a.height > 0f ? a.width * a.height : 0f;
+                        if (area > bestA) { bestA = area; best = l2; }
+                    }
+                    if (best == null || bestA < o.Area * 0.25f) { Economy.Instance?.Earn(o.price); Debug.Log($"[Property] an old lot ({o.r}) has no lot now: ${o.price:N0} back"); continue; }
+                    best.owner = FPSBase.Net.NetSession.InSession ? owner : Me; best.power = power;
+                    foreach (var p in pts) if (best.r.Contains(new Vector2(p.x, p.z))) AddRoad(best, p, false);
+                    MakeSign(best);
+                    continue;
+                }
                 if (i >= Lots.Count) continue;
                 var l = Lots[i];
                 // (a saved game played alone: the lots you bought are yours)
@@ -344,7 +524,7 @@ namespace FPSBase.World
             if (GUI.Button(new Rect(list.x + listW / 2 + 3, list.y + 6, listW / 2 - 9, 30), $"Yours  ({mine})", showMine ? ShopTheme.TabOn : ShopTheme.Tab)) showMine = true;
             var rows = new List<Lot>();
             foreach (var l in Lots) if (showMine ? l.owner == Me : l.owner == 0) rows.Add(l);
-            rows.Sort((a, b) => (b.frontage ? 1 : 0).CompareTo(a.frontage ? 1 : 0) != 0 ? (b.frontage ? 1 : 0).CompareTo(a.frontage ? 1 : 0) : a.price.CompareTo(b.price));
+            rows.Sort((a, b) => a.price.CompareTo(b.price));
             const float rowH = 58f;
             var view = new Rect(0, 0, listW - 36, Mathf.Max(list.height - 54, rows.Count * (rowH + 6)));
             scroll = GUI.BeginScrollView(new Rect(list.x + 6, list.y + 44, listW - 12, list.height - 50), scroll, view);
@@ -355,7 +535,7 @@ namespace FPSBase.World
                 ShopTheme.Fill(rr, sel == l.id || rr.Contains(e.mousePosition) ? ShopTheme.CardHover : ShopTheme.Deep);
                 GUI.Label(new Rect(rr.x + 12, rr.y + 6, rr.width - 24, 22), l.name, ShopTheme.CardName);
                 GUI.Label(new Rect(rr.x + 12, rr.y + 28, rr.width - 24, 26),
-                    $"{l.r.width:0} × {l.r.height:0} m   ·   ${(l.owner == 0 ? l.price : Value(l)):N0}{(l.frontage ? "   ·   highway" : "")}{(l.creek ? "   ·   creek" : "")}", ShopTheme.DimStyle);
+                    $"{l.Acres:0.0} acres   ·   ${(l.owner == 0 ? l.price : Value(l)):N0}{(l.frontage ? "   ·   highway" : "")}{(l.creek ? "   ·   creek" : "")}", ShopTheme.DimStyle);
                 if (e.type == EventType.MouseDown && e.button == 0 && rr.Contains(e.mousePosition)) { sel = l.id; e.Use(); }
                 y += rowH + 6;
             }
@@ -377,9 +557,10 @@ namespace FPSBase.World
             string Line(string a, string b) => $"{a}:  {b}";
             var lines = new List<string>
             {
-                Line("Size", $"{lot.r.width:0} × {lot.r.height:0} m ({acres:0.0} acres)"),
+                Line("Size", $"{acres:0.0} acres ({lot.r.width:0} × {lot.r.height:0} m), ${lot.price / Mathf.Max(0.1f, acres):N0} an acre"),
                 Line("Where", $"{d.magnitude:0} m {dir} of you{(lot.frontage ? ", on the highway" : "")} (the red For Sale sign is on the map)"),
                 Line("Ground", lot.flat > 1.05f ? "flat" : lot.flat > 0.85f ? "rolling" : "rough and steep") + (lot.creek ? ", a creek runs through it" : ""),
+                "Or walk up to its sign and buy it there.  Crown land (green signs) isn't for sale, and there's no digging on it.",
             };
             foreach (var s in lines) { GUI.Label(new Rect(x0, yy, w, 26), s, ShopTheme.Body); yy += 28; }
             yy += 8;
@@ -402,6 +583,36 @@ namespace FPSBase.World
                 GUI.Label(new Rect(x0, yy, w, 26), $"{Tick(lot.house)}  A house  (+100 % and $40,000)", ShopTheme.Body); yy += 36;
                 GUI.Label(new Rect(x0, yy, w, 80), "Lay the road with a dozer or the grader: drive in from the highway with the blade on the ground.", ShopTheme.DimStyle);
             }
+        }
+    }
+
+    /// <summary>A lot's sign: look at it to see what it is, E to buy it there (Nov 28 2026, "be able to buy them from the sign").</summary>
+    public class LotSign : Interactable
+    {
+        public PropertyMarket.Lot lot;
+
+        public override string Prompt
+        {
+            get
+            {
+                if (lot == null) return "";
+                if (lot.crown) return "Crown land: not for sale, and no digging on it";
+                if (lot.owner == 0) return $"{lot.name}:  {lot.Acres:0.0} acres for ${lot.price:N0}";
+                if (lot.owner == PropertyMarket.Me) return $"{lot.name}:  your land, {lot.Acres:0.0} acres, worth ${PropertyMarket.Value(lot):N0}";
+                return $"{lot.name}:  sold";
+            }
+        }
+
+        public override void GetOptions(List<InteractOption> list)
+        {
+            if (lot == null || lot.crown || lot.owner != 0) return;
+            bool can = Economy.Instance != null && Economy.Instance.CanAfford(lot.price);
+            list.Add(new InteractOption { label = $"Buy it for ${lot.price:N0}", enabled = can, note = can ? null : $"You need ${lot.price:N0} for {lot.name}", run = _ => PropertyMarket.Instance?.Buy(lot) });
+        }
+
+        public override void Interact(PlayerInteractor player)
+        {
+            if (lot != null && !lot.crown && lot.owner == 0) PropertyMarket.Instance?.Buy(lot);
         }
     }
 }

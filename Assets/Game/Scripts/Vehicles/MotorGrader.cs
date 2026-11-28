@@ -216,7 +216,7 @@ namespace FPSBase.Vehicles
         /// <summary>Blade + ripper work at forward speed `v`. Public for the automated test.</summary>
         public void Work(float v, float dt)
         {
-            var site = DigSite.At(transform.position);
+            var site = DigSite.At(bladeEndL != null && bladeEndR != null ? Vector3.Lerp(bladeEndL.position, bladeEndR.position, 0.5f) : transform.position) /* (the ground under the blade) */;
             if (site == null || bladeEndL == null || bladeEndR == null) return;
             Vector3 a = bladeEndL.position, b = bladeEndR.position;
             float moved = 0f;

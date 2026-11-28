@@ -64,6 +64,7 @@ namespace FPSBase.Mining
         public SoilLayer LayerAt(float wx, float wz, float depth)
         {
             if (bed != null && depth < 0.7f && BedWorld(wx, wz)) return LGravel; // (a river's bed: gravel and stones)
+            if (rocky != null && depth < 0.6f && RockyWorld(wx, wz)) return LGravel; // (a rock face: broken rock and gravel)
             if (depth < overburdenDepth) return LTopsoil;
             if (depth < overburdenDepth + ClayThickness(wx, wz)) return LClay;
             float sandN = Mathf.PerlinNoise(wx * 0.045f + 11f, wz * 0.045f - 3f + seed * 0.05f);
@@ -84,6 +85,7 @@ namespace FPSBase.Mining
                 var l = LooseAt(x, z);
                 return "loose " + l.Kind.ToLowerInvariant();
             }
+            if (noDig != null && noDig[z, x]) { digEase = 0f; return "Crown land (no digging)"; }
             if (native[z, x] <= Floor(x, z) + 0.05f) { digEase = 0f; return InClaim(p.x, p.z) ? "Bedrock (can't dig)" : "Hardpan (can't dig deeper here)"; }
             var layer = LayerAt(p.x, p.z, orig[z, x] - p.y);
             digEase = layer.digEase;

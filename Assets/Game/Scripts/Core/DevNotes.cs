@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 87  ·  Nov 28, 2026", title = "Smooth falling clods, water and ground range",
+                body =
+                "• Falling dirt is smooth now. The clods were being drawn from a copy of where they were that came back from the graphics card a frame or two late and unevenly, while they only move 50 times a second: at 150+ frames a second a falling clod hung still for two or three frames then jumped (on a timing run it hung on 70 of every 100 frames), which looked like jittery slow motion. Each clod is now drawn moved on by its own speed to the moment the machines are drawn at, so it falls smoothly every frame. They always fell at the right speed underneath; now they look it." + "\n" +
+                "• New in Options, Graphics: Running water out to (36, 60, 84 or 108 m from you: how far the river water is run for real, damming and filling ditches; past it the rivers are drawn as they normally run) and Dig-able ground out to (40 to 160 m: how far round you the landscape is the detailed ground you can dig). Further looks better at a distance; nearer gives more frames a second. They start at 60 m and 70 m, as before. Changing the water's range keeps any water you've changed.",
+            },
             new Post { date = "Update 86  ·  Nov 28, 2026", title = "Faster frames, exhausts on every machine",
                 body =
                 "• Quicker drawing: the ground and everything solid was being drawn twice every frame (once just for its depth, a pass nothing in the game needs). That's gone: about a quarter less work for the graphics card and nearly half as many draws, a good 15 to 25 more frames a second on a laptop like the one it was timed on." + "\n" +
@@ -681,6 +686,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dump a bucket of dirt from up high: the clods fall smoothly at full speed, no jitter or slow motion",
+            "Options, Graphics: set Running water out to 108 m by a river: the water runs further off; set it to 36 m: the frame rate goes up and the water near you still runs",
+            "Dam a river, then change Running water out to: the dam's water stays backed up",
+            "Options, Graphics: set Dig-able ground out to 160 m, drive out and dig a long way off; then set it to 40 m and see the frame rate go up",
             "Play on a big generated map for a while with the FPS showing (Options): it should be noticeably higher than before this update",
             "Walk along a river: the frame rate stays up, and the water still runs, backs up behind a dam and fills a ditch",
             "Save by a river and load it again: the water's as you left it",

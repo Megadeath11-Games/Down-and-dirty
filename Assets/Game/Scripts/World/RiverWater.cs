@@ -20,10 +20,11 @@ namespace FPSBase.World
         public const float C = 0.5f;                 // a square's side (m)
         public const int ChunkCells = 48;            // squares a side of one piece of the window
         public const float ChunkM = C * ChunkCells;  // 24 m
-        const int NC = 5;                            // pieces a side in the window
-        const int N = NC * ChunkCells;               // squares a side in the window
-        const int S = N + 2;                         // with a ring of squares round it (just outside: where water leaves)
-        const int Blk = 16, NB = N / Blk;            // the window in blocks: only those with water in or next to them are run
+        const int Blk = 16;
+        static int NC = 5;                           // pieces a side in the window (Options: 3, 5, 7 or 9)
+        static int N = NC * ChunkCells;              // squares a side in the window
+        static int S = N + 2;                        // with a ring of squares round it (just outside: where water leaves)
+        static int NB = N / Blk;                     // the window in blocks: only those with water in or next to them are run
         const float G = 9.81f, Cf = 0.05f, StepDt = 1f / 30f, Wet = 0.004f;
         public static bool Enabled = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-nowater") < 0;
         public static RiverWater Instance { get; private set; }
@@ -78,6 +79,32 @@ namespace FPSBase.World
             Join();
             FPSBase.Grains.GrainGround.OnFineCell -= GroundCell;
             if (Instance == this) Instance = null;
+        }
+
+        /// <summary>How many 24 m pieces a side the running water's window is (3, 5, 7 or 9), and how far it reaches from you to its edge.</summary>
+        public static int WindowPieces => NC;
+        public static float WindowReach(int nc) => nc * ChunkM * 0.5f;
+
+        /// <summary>(Options) the window made bigger or smaller: what's in it now put away as it is (as when you walk off), and a new window
+        /// of the new size round you, read in again piece by piece.</summary>
+        public static void SetWindow(int nc)
+        {
+            nc = Mathf.Clamp(nc | 1, 3, 9);
+            if (nc == NC) return;
+            var w = Instance;
+            if (w != null)
+            {
+                w.Join();
+                if (w.placed)
+                    for (int cj = 0; cj < NC; cj++)
+                        for (int ci = 0; ci < NC; ci++)
+                            if (w.ready[cj * NC + ci]) w.PutAway(w.origin + new Vector2Int(ci, cj), ci, cj, w.g, w.h);
+                w.enabled = false;
+                Instance = null;
+                Destroy(w.gameObject);
+            }
+            NC = nc; N = NC * ChunkCells; S = N + 2; NB = N / Blk;
+            if (w != null) EnsureRunning();
         }
 
         /// <summary>A new generated map: its water from scratch.</summary>

@@ -26,6 +26,8 @@ namespace FPSBase.Core
             Cameras();
             foreach (var site in FPSBase.Mining.DigSite.All) if (site != null) site.grassDrawDistance = GameSettings.GrassDistance;
             foreach (var t in Object.FindObjectsByType<FPSBase.World.LowPolyTerrain>(FindObjectsSortMode.None)) t.grassDrawDistance = GameSettings.GrassDistance * 0.92f;
+            FPSBase.World.RiverWater.SetWindow(GameSettings.WaterRange);
+            FPSBase.World.CountryGround.SetRange(GameSettings.DetailRange);
         }
 
         public static void Window()

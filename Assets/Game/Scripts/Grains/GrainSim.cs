@@ -1244,6 +1244,15 @@ namespace FPSBase.Grains {
     }
     // ---- what's drawn: the latest read-back copy of every grain, carried along with the steel that holds it since it was read
     Vector4[] drawPos = new Vector4[0]; uint[] drawState = new uint[0]; int drawN; bool drawBusy;
+    // (Nov 28 2026, "the clods are still kinda falling in slow mo when dumped and like jitter frame by frame when falling") each grain's speed
+    // with the copy and the physics time it's from: drawn moved on by its speed to the time the machines are drawn at (a step behind, as
+    // their bodies are interpolated). The copies come back a frame or two late and unevenly, and the grains step 50 times a second, so at
+    // 150 frames a second a falling clod hung for two or three frames then jumped.
+    Vector4[] drawVel = new Vector4[0]; float drawT;
+    /// <summary>(tests) false: drawn where the copy has them, the old way.</summary>
+    public static bool SmoothFall = !GrainArgs.Flag("-gnosmoothfall");
+    /// <summary>(tests) the grain slot whose drawn place is kept in TrackedDrawn each frame.</summary>
+    public int TrackSlot = -1; public Vector3 TrackedDrawn; public int TrackedFrame; public float TrackedTime;
     struct ToolSnap { public GrainTool t; public Vector3 p; public Quaternion q; }
     ToolSnap[] drawTools = new ToolSnap[0];
     readonly List<Matrix4x4[]>[] batches = new List<Matrix4x4[]>[4]; readonly int[] batchN = new int[4];
@@ -1251,10 +1260,11 @@ namespace FPSBase.Grains {
     public int DrawReads, DrawnLast;
     void RequestDraw() {
       if (drawBusy || hw == 0) return;
-      drawBusy = true; int n = hw; Vector3 so = origin; int pend = 2, got = 0, sn = stepNo;
-      var pp = new Vector4[n]; var ss = new uint[n];
+      drawBusy = true; int n = hw; Vector3 so = origin; int pend = SmoothFall ? 3 : 2, got = 0, sn = stepNo; float tt = Time.fixedTime;
+      var pp = new Vector4[n]; var ss = new uint[n]; var vv = SmoothFall ? new Vector4[n] : null;
       var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && t.carry && !t.first) { t.DrawPose(out var dp, out var dq); ts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
-      void Done() { if (++got < pend) return; drawPos = pp; drawState = ss; drawN = n; drawTools = ts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
+      void Done() { if (++got < pend) return; drawPos = pp; drawState = ss; drawVel = vv ?? new Vector4[0]; drawT = tt; drawN = n; drawTools = ts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
+      if (vv != null) AsyncGPUReadback.Request(bVel[cur], n * 16, 0, (r) => { if (!r.hasError && inited) r.GetData<Vector4>().CopyTo(vv); Done(); });
       AsyncGPUReadback.Request(bPos[cur], n * 16, 0, (r) => { if (!r.hasError && inited) { r.GetData<Vector4>().CopyTo(pp); for (int q = 0; q < n; q++) { pp[q].x += so.x; pp[q].y += so.y; pp[q].z += so.z; } } Done(); });
       AsyncGPUReadback.Request(bState, n * 4, 0, (r) => { if (!r.hasError && inited) r.GetData<uint>().CopyTo(ss); Done(); });
     }
@@ -1329,16 +1339,21 @@ namespace FPSBase.Grains {
       }
       int drawn = 0;
       for (int k = 0; k < 4; k++) { bMin[k] = new Vector3(1e9f, 1e9f, 1e9f); bMax[k] = -bMin[k]; }
+      // (how far on from the copy's time: to a step before now, as the machines are drawn; at most a few frames' worth on, if the copy's late)
+      float fdt = Time.fixedDeltaTime;
+      float ahead = drawVel.Length >= drawN ? Mathf.Clamp(Time.time - fdt - drawT, -fdt, 0.06f) : 0f;
       for (int i = 0; i < drawN; i++) {
         uint st = drawState[i]; if ((st & 1u) == 0u || !alive[i]) continue;
-        Vector3 p = drawPos[i];
+        Vector3 p = drawPos[i]; bool carried = false;
         // in a bucket or a truck box that has moved on since the copy was read: moved with it (else the load trails the steel by a frame or two)
         for (int t = 0; t < nm; t++) {
           var tl = moveT[t];
           Vector3 l = moveInv[t] * (p - moveFrom[t]);
           if (l.x < tl.capMin.x - 0.1f || l.x > tl.capMax.x + 0.1f || l.z < tl.capMin.z - 0.1f || l.z > tl.capMax.z + 0.1f || l.y < tl.capMin.y - tl.heapAbove - 0.1f || l.y > tl.capMax.y + 0.1f) continue;
-          p = moveTo[t] + moveRot[t] * l; break;
+          p = moveTo[t] + moveRot[t] * l; carried = true; break;
         }
+        if (!carried && ahead != 0f) { Vector4 v = drawVel[i]; p.x += v.x * ahead; p.y += v.y * ahead; p.z += v.z * ahead; }
+        if (i == TrackSlot) { TrackedDrawn = p; TrackedFrame = Time.frameCount; TrackedTime = Time.time; }
         int k = (int)((st >> 3) & 3u);
         int bi = batchN[k] / 1023, bj = batchN[k] % 1023;
         if (bi >= batches[k].Count) batches[k].Add(new Matrix4x4[1023]);

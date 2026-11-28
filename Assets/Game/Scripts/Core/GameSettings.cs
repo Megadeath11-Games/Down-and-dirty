@@ -114,6 +114,10 @@ namespace FPSBase.Core
         static float? fov;
         public static float ShadowDistance { get => GetF("set.shadowDist", 150f); set => SetF("set.shadowDist", value); }
         public static float GrassDistance { get => GetF("set.grassDist", 120f); set => SetF("set.grassDist", value); }
+        /// <summary>The running water's window: pieces a side (3, 5, 7, 9; 5 = 60 m from you to its edge).</summary>
+        public static int WaterRange { get => GetI("set.waterRange", 5); set => SetI("set.waterRange", value); }
+        /// <summary>How far round you the landscape is detailed dig ground (m).</summary>
+        public static float DetailRange { get => GetF("set.detailRange", 70f); set => SetF("set.detailRange", value); }
         public static int AntiAliasing { get => GetI("set.aa", 1); set => SetI("set.aa", value); }                 // 0 off, 1 FXAA, 2 SMAA, 3 TAA
         public static bool MotionBlur { get => GetI("set.motionBlur", 0) == 1; set => SetI("set.motionBlur", value ? 1 : 0); }
         public static bool ShowTestList { get => showTestList ??= GetI("set.showTestList", 1) == 1; set { showTestList = value; SetI("set.showTestList", value ? 1 : 0); } }

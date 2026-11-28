@@ -149,6 +149,7 @@ namespace FPSBase.DebugTools
                         case "waterfx": yield return WaterFxTests(); break;
                         case "perf": yield return PerfTests(); break;
                         case "exhaust": yield return ExhaustTests(); break;
+                        case "grainfall": yield return GrainFallTests(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -10160,6 +10161,70 @@ namespace FPSBase.DebugTools
 
         /// <summary>(Nov 28 2026) "the dozens and front loader etc dont have exhausts etc make sure they have exhausts similer to the
         /// excavator that change when you rev and etc"</summary>
+        /// <summary>(Nov 28 2026) "the clods are still kinda falling in slow mo when dumped and like jitter frame by frame when falling": a lump
+        /// of grains let go 6 m up falls as fast as anything falls (the sim's own places against g), and is drawn falling smoothly frame to frame.</summary>
+        IEnumerator GrainFallTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            FPSBase.Grains.GrainGround.Site = site;
+            var sim = FPSBase.Grains.GrainSim.Ensure();
+            if (sim == null) { Check(false, "grain dirt starts"); yield break; }
+            for (int run = 0; run < 2; run++)
+            {
+                FPSBase.Grains.GrainSim.SmoothFall = run == 1;
+                Vector3 st = new Vector3(10f + run * 8f, 0f, -150f); st.y = site.SurfaceY(st);
+                sim.Center(st);
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                var slots = new System.Collections.Generic.List<int>();
+                for (int y = 0; y < 3; y++) for (int z = 0; z < 5; z++) for (int x = 0; x < 5; x++)
+                {
+                    int s = sim.SpawnRaw(st + new Vector3((x - 2) * 0.2f, 6f + y * 0.2f, (z - 2) * 0.2f), Vector3.zero, FPSBase.Grains.GrainSoil.Topsoil);
+                    if (s >= 0) slots.Add(s);
+                }
+                sim.TrackSlot = slots.Count > 37 ? slots[37] : -1;
+                var ts = new System.Collections.Generic.List<float>(); var ys = new System.Collections.Generic.List<float>(); var dy = new System.Collections.Generic.List<float>(); var dt = new System.Collections.Generic.List<float>();
+                float lastY = float.NaN, lastT = 0f, top = float.NaN;
+                int frames = 0;
+                for (float t = 0f; t < 1.6f; t += Time.deltaTime)
+                {
+                    yield return null;
+                    frames++;
+                    sim.Snapshot(out var gp, out var gs);
+                    float my = 0f; int n = 0;
+                    foreach (int s in slots) if (s < gp.Length && (gs[s] & 1u) != 0u) { my += gp[s].y; n++; }
+                    if (n == 0) continue;
+                    my /= n;
+                    if (float.IsNaN(top)) top = my;
+                    ts.Add(Time.time); ys.Add(top - my);
+                    // the drawn place of one of them, frame to frame, while it's well in the air
+                    if (sim.TrackedFrame >= Time.frameCount - 1 && sim.TrackedTime > lastT)
+                    {
+                        float yd = sim.TrackedDrawn.y;
+                        if (!float.IsNaN(lastY) && yd > st.y + 1.5f && yd < st.y + 5.6f) { dy.Add(lastY - yd); dt.Add(sim.TrackedTime - lastT); }
+                        lastY = yd; lastT = sim.TrackedTime;
+                    }
+                }
+                sim.TrackSlot = -1;
+                // the time from 0.1 m down to 2.5 m down, against g's (0.571 s)
+                float t1 = -1f, t2 = -1f;
+                for (int i = 0; i < ys.Count; i++) { if (t1 < 0f && ys[i] >= 0.1f) t1 = ts[i]; if (t2 < 0f && ys[i] >= 2.5f) t2 = ts[i]; }
+                float took = t1 >= 0f && t2 >= 0f ? t2 - t1 : 99f;
+                float want = Mathf.Sqrt(2f * 2.5f / 9.81f) - Mathf.Sqrt(2f * 0.1f / 9.81f);
+                // jitter: how unevenly the drawn clod moves from one frame to the next, against how far it moves (its speed per frame)
+                float rough = 0f, mean = 0f; int stalls = 0;
+                for (int i = 1; i < dy.Count; i++) { float a = dy[i] / Mathf.Max(1e-4f, dt[i]), b = dy[i - 1] / Mathf.Max(1e-4f, dt[i - 1]); rough += Mathf.Abs(a - b); mean += Mathf.Abs(a); if (dy[i] < 1e-4f) stalls++; }
+                float jit = dy.Count > 2 ? rough / Mathf.Max(1e-3f, mean) : 99f;
+                log.AppendLine($"INFO  {(run == 1 ? "smoothed" : "as copied")}: {slots.Count} grains fell 0.1 -> 2.5 m in {took:0.000} s (free fall {want:0.000} s); drawn: {dy.Count} frames in the air at {frames / 1.6f:0} fps, jitter {jit:0.00}, {stalls} frames it hung");
+                if (run == 0) Check(took < want * 1.12f, $"a lump of grains let go falls as fast as anything falls ({took:0.000} s for 2.4 m, free fall {want:0.000} s)");
+                else Check(dy.Count >= 5 && jit < 0.35f && stalls == 0, $"a falling clod's drawn smoothly, frame to frame (jitter {jit:0.00}, {stalls} frames it hung, {dy.Count} frames seen)");
+                for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                sim.FlushAll();
+            }
+            FPSBase.Grains.GrainSim.SmoothFall = true;
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
         IEnumerator ExhaustTests()
         {
             var site = DigSite.Instance;
@@ -10589,6 +10654,30 @@ namespace FPSBase.DebugTools
             {
                 Vector3 farDown = rp[Mathf.Min(rp.Count - 1, pj + 110)];
                 Check(!FPSBase.World.RiverWater.FarShownAt(ri, farDown), "and further down the river is dry too");
+            }
+            // (Options: how far the running water reaches) made bigger and smaller: the dam's water kept each time, and the window the size asked
+            foreach (int nc in new[] { 9, 3, 5 })
+            {
+                FPSBase.World.RiverWater.SetWindow(nc);
+                yield return null;
+                FPSBase.World.RiverWater.Place(p);
+                FPSBase.World.RiverWater.Run(1f);
+                float topN = Top(up);
+                Vector3 edge = p + side * (FPSBase.World.RiverWater.WindowReach(nc) - 14f);
+                bool inWin = FPSBase.World.RiverWater.Instance != null && FPSBase.World.RiverWater.WindowPieces == nc;
+                Check(inWin && topN > top0 + 0.4f, $"running water out to {FPSBase.World.RiverWater.WindowReach(nc):0} m: still dammed back ({top0:0.00} to {topN:0.00})");
+            }
+            // (Options: how far the ground's dig-able) out to 150 m: pieces made that far off
+            {
+                FPSBase.World.CountryGround.SetRange(150f);
+                Vector3 off = p - dir * 135f; off.y = 0f;
+                yield return Stand(p, 160);
+                int alive = FPSBase.World.CountryGround.AliveCount;
+                bool far1 = FPSBase.World.CountryGround.Covers(off.x, off.z) || FPSBase.World.WorldGen.Protected(off.x, off.z) > 0.01f;
+                FPSBase.World.CountryGround.SetRange(70f);
+                yield return Stand(p, 120);
+                log.AppendLine($"INFO  dig ground out to 150 m: {alive} pieces; back to 70 m: {FPSBase.World.CountryGround.AliveCount + FPSBase.World.CountryGround.AsleepCount}");
+                Check(far1 && alive > 40, $"with the dig-able ground set out to 150 m, the ground 135 m off is dig ground ({alive} pieces round you)");
             }
             yield return Stand(p, 20);
             yield return ShotAt(p + side * 16f + new Vector3(0f, 7f, 0f) - dir * 14f, p - dir * 4f, "Screenshots/river_dammed.png");

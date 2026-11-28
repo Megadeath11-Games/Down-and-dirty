@@ -21,6 +21,8 @@ namespace FPSBase.World
         public const int NetBase = 1 << 24;
         public static bool Enabled = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-nocountry") < 0;
         public static float MakeRadius = 70f, DropRadius = 120f;
+        /// <summary>(Options) how far round you the landscape is made into dig ground; pieces are let go 50 m past that.</summary>
+        public static void SetRange(float m) { MakeRadius = Mathf.Clamp(m, 40f, 160f); DropRadius = MakeRadius + 50f; }
         public static CountryGround Instance { get; private set; }
 
         class Tile

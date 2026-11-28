@@ -1064,6 +1064,13 @@ namespace FPSBase.Core
             if (Mathf.Abs(sd - GameSettings.ShadowDistance) > 1f) { GameSettings.ShadowDistance = Mathf.Round(sd / 10f) * 10f; changed = true; }
             float gd = Slider("Grass distance", GameSettings.GrassDistance, 30f, 250f, "{0:0} m");
             if (Mathf.Abs(gd - GameSettings.GrassDistance) > 1f) { GameSettings.GrassDistance = Mathf.Round(gd / 5f) * 5f; changed = true; }
+            // (how far the running water and the dig-able ground reach round you: further looks better at a distance, nearer runs faster)
+            int wi = Mathf.Clamp((GameSettings.WaterRange - 3) / 2, 0, 3);
+            int nwi = MT.SegmentedRow("Running water out to", wi, System.Array.ConvertAll(new[] { 3, 5, 7, 9 }, n => $"{FPSBase.World.RiverWater.WindowReach(n):0} M"));
+            if (nwi != wi) { GameSettings.WaterRange = 3 + nwi * 2; changed = true; }
+            float dr = Slider("Dig-able ground out to", GameSettings.DetailRange, 40f, 160f, "{0:0} m");
+            if (Mathf.Abs(dr - GameSettings.DetailRange) > 1f) { GameSettings.DetailRange = Mathf.Round(dr / 10f) * 10f; changed = true; }
+            Note("Further shows the water's real flow and fine dug ground further off; nearer gives more frames a second.");
             int aa = MT.SegmentedRow("Anti-aliasing", GameSettings.AntiAliasing, System.Array.ConvertAll(GraphicsApply.AaNames, n => n.ToUpperInvariant()));
             if (aa != GameSettings.AntiAliasing) { GameSettings.AntiAliasing = aa; changed = true; }
             bool mb = Toggle("Motion blur", GameSettings.MotionBlur);

@@ -154,6 +154,10 @@ namespace FPSBase.UI
             foreach (var mb in m.GetComponentsInChildren<MonoBehaviour>(true))
             {
                 if (mb is FPSBase.Vehicles.TrackAnimator ta) { ta.drawDistance = 1e6f; continue; }
+                // (the trucks stand their tyres up from the wheel's pose every frame, a quarter turn about the axle's
+                // length: with the script gone the picture showed them lying sideways)
+                if (mb is FPSBase.Vehicles.DumpPickup dp && dp.wheelVisuals != null)
+                    foreach (var wv in dp.wheelVisuals) if (wv != null) wv.rotation = m.transform.rotation * Quaternion.Euler(0f, 0f, 90f);
                 DestroyImmediate(mb);
             }
             foreach (var j in m.GetComponentsInChildren<Joint>(true)) DestroyImmediate(j);

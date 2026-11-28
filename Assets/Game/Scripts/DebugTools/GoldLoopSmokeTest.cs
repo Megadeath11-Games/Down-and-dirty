@@ -120,6 +120,10 @@ namespace FPSBase.DebugTools
                         case "fine": yield return FineGroundTests(); break;
                         case "dirtphys": yield return DirtPhysicsTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "hill": yield return PickupHillTests(); break;
+                        case "truckride": yield return TruckRideTests(); break;
+                        case "cabview5": yield return CabView5Tests(); break;
+                        case "exroad": yield return ExRoadTests(); break;
+                        case "exroadx": yield return ExRoadExperiment(); break;
                         case "loosehill": yield return LooseHillTests(); break;
                         case "heavy": yield return HeavyTests(); break;
                         case "skidcarry": yield return SkidCarryTests(); break;
@@ -931,6 +935,375 @@ namespace FPSBase.DebugTools
             Check(slopeDeg < 8f || climbed > 5f, $"an empty 3/4-ton drives up a {slopeDeg:0}° hill of freshly dozed loose fill in 4-high, no 4-low needed (up {climbed:0.0} m in 10 s)");
             Check(groundStuck > 1.5f || spinStuck > groundStuck * 2f + 0.5f, $"stuck at a steep loose bank with the throttle down, its wheels spin (tyres {spinStuck:0.00} m/s, truck {groundStuck:0.00} m/s)");
             site.wallCollapse = collapse;
+        }
+
+        /// <summary>
+        /// The trucks' ride: their suspension has travel both ways at rest; they drive over a course of bumps under one side
+        /// and then the other without hanging up; and loaded and empty they back up a 16-degree ramp (the wash plant's is 13).
+        /// </summary>
+        IEnumerator TruckRideTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            string[] names = { "GMT400", "Single-Axle Dump Truck", "Dump Truck 5 t", "Dump Truck 10 t", "Haul Truck 25t", "Articulated Haul Truck 50 t" };
+            const float slope = 16f;
+            Vector3 rampBase = new Vector3(-150f, 400f, 150f), padAt = new Vector3(150f, 400f, 150f);
+            Quaternion up = Quaternion.Euler(-slope, 0f, 0f);
+            var ramp = GameObject.CreatePrimitive(PrimitiveType.Cube); ramp.name = "Test ramp";
+            ramp.transform.SetPositionAndRotation(rampBase + up * new Vector3(0f, -0.5f, 40f), up);
+            ramp.transform.localScale = new Vector3(14f, 1f, 110f);
+            var pad = GameObject.CreatePrimitive(PrimitiveType.Cube); pad.name = "Test pad";
+            pad.transform.position = padAt + Vector3.down * 0.5f; pad.transform.localScale = new Vector3(30f, 1f, 160f);
+            // the bumps: 22 cm high, 60 cm long, under one side then the other, every 6 m
+            var bumps = new System.Collections.Generic.List<GameObject>();
+            for (int k = 0; k < 10; k++)
+            {
+                var b = GameObject.CreatePrimitive(PrimitiveType.Cube); b.name = "Test bump";
+                b.transform.position = padAt + new Vector3((k % 2 == 0 ? -1f : 1f) * 1.4f, 0.11f, -40f + k * 6f);
+                b.transform.localScale = new Vector3(2.6f, 0.22f, 0.6f);
+                bumps.Add(b);
+            }
+            Physics.SyncTransforms();
+            // a dirt ramp on the dig site: cut at 15 degrees into the natural hill, with a flat pad at its foot, all under
+            // 30 cm of fresh loose fill (what a dozer leaves)
+            var site = DigSite.Instance;
+            const float dirtSlope = 15f;
+            float rx = 200f, zTop = -98f, zFoot = zTop + 20f;
+            bool dirt = site != null && site.Contains(new Vector3(rx - 5f, 0f, zTop - 2f)) && site.Contains(new Vector3(rx + 5f, 0f, zFoot + 16f));
+            bool collapse = site != null && site.wallCollapse;
+            float yTop = 0f;
+            if (dirt)
+            {
+                site.wallCollapse = false;
+                yTop = site.SurfaceY(new Vector3(rx, 0f, zTop));
+                float tan = Mathf.Tan(dirtSlope * Mathf.Deg2Rad);
+                site.TestCut(new Vector3(rx, 0f, zTop + 18f), 5f, 18f, (wx, wz) => yTop - tan * Mathf.Clamp(wz - zTop, 0f, zFoot - zTop));
+                for (float zz = zTop - 1.75f; zz < zFoot + 16f; zz += 0.5f)
+                    for (float xx = rx - 4.75f; xx < rx + 5f; xx += 0.5f)
+                    {
+                        Vector3 at = new Vector3(xx, 0f, zz); at.y = site.SurfaceY(at);
+                        site.Deposit(at, MaterialLoad.Mix(0.075f, 0f, 0.1f, 0.1f, 0f), 0.5f);
+                    }
+                site.SettleNow();
+                for (int i = 0; i < 5; i++) yield return null;
+                float realDeg = Mathf.Atan2(site.SurfaceY(new Vector3(rx, 0f, zTop + 3f)) - site.SurfaceY(new Vector3(rx, 0f, zFoot - 3f)), zFoot - zTop - 6f) * Mathf.Rad2Deg;
+                log.AppendLine($"INFO  dirt ramp: {realDeg:0}° over {zFoot - zTop:0} m, {site.SurfaceY(new Vector3(rx, 0f, zTop)) - site.SurfaceY(new Vector3(rx, 0f, zFoot + 6f)):0.0} m high");
+            }
+            else log.AppendLine("INFO  truck ride: no room on the dig site for the dirt ramp");
+            foreach (var nm in names)
+            {
+                var pf = Prefab0(dealer, nm);
+                if (pf == null) { log.AppendLine($"INFO  truck ride: no {nm}"); continue; }
+                // --- backing up the dirt ramp, empty and loaded (in 4-high if it has it)
+                for (int loaded = 0; loaded < 2 && dirt; loaded++)
+                {
+                    Vector3 st = new Vector3(rx, 0f, zFoot + 9f); st.y = site.SurfaceY(st) + 1.2f;
+                    var tk = Instantiate(pf, st, Quaternion.identity).GetComponent<DumpPickup>();
+                    var trb = tk.GetComponent<Rigidbody>();
+                    yield return null;
+                    if (tk.transferCase) tk.SetDrive(DumpPickup.DriveMode.FourHigh, false);
+                    if (loaded == 1) tk.Receive(MaterialLoad.Mix(tk.capacity, 0f, 0.2f, 0.2f, 0.1f));
+                    for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                    float y0 = tk.transform.position.y, best = 0f, tt = 0f;
+                    tk.TestDrive(-1f);
+                    while (tt < 15f && tk.transform.position.z > zTop + 1f)
+                    {
+                        yield return new WaitForFixedUpdate(); tt += Time.fixedDeltaTime;
+                        best = Mathf.Max(best, tk.transform.position.y - y0);
+                    }
+                    float surf = 0f; foreach (var w in tk.wheels) surf += Mathf.Abs(w.rpm) * w.radius * 2f * Mathf.PI / 60f / tk.wheels.Length;
+                    float v = trb.linearVelocity.magnitude;
+                    tk.TestDrive(0f);
+                    bool top = tk.transform.position.z <= zTop + 1f;
+                    log.AppendLine($"INFO  {nm} {(loaded == 1 ? "loaded" : "empty")}: backing up the {dirtSlope:0}° loose dirt ramp, {(top ? $"at the top in {tt:0.0} s" : $"got {best:0.0} m up in 15 s")}; at the end {v * 3.6f:0.0} km/h, tyres turning {surf:0.00} m/s; mass {trb.mass:0} kg");
+                    Check(top, $"{nm} {(loaded == 1 ? "loaded" : "empty")} backs up a {dirtSlope:0}° ramp of loose dirt ({(top ? $"{tt:0.0} s" : $"stuck {best:0.0} m up")})");
+                    if (nm.Contains("10 t") && loaded == 1) yield return ShotAt(tk.transform.position + Vector3.right * 12f + Vector3.up * 3f, tk.transform.position, "Screenshots/truck_dirt_ramp.png");
+                    Destroy(tk.gameObject); yield return null;
+                }
+                // --- at rest on the flat: how far each wheel can go up and down
+                var pk = Instantiate(pf, padAt + new Vector3(10f, 1.5f, -70f), Quaternion.identity).GetComponent<DumpPickup>();
+                var rb = pk.GetComponent<Rigidbody>();
+                yield return null;
+                if (pk.transferCase) pk.SetDrive(DumpPickup.DriveMode.FourHigh, false);
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                float upMin = 9f, downMin = 9f; string per = "";
+                foreach (var w in pk.wheels)
+                {
+                    w.GetWorldPose(out Vector3 wp, out _);
+                    float drop = Vector3.Dot(w.transform.TransformPoint(w.center) - wp, w.transform.up);
+                    float upT = drop, downT = w.suspensionDistance - drop;
+                    upMin = Mathf.Min(upMin, upT); downMin = Mathf.Min(downMin, downT);
+                    per += $" {upT:0.00}/{downT:0.00}";
+                }
+                log.AppendLine($"INFO  {nm}: at rest each wheel can go up / down (m):{per}; travel {pk.wheels[0].suspensionDistance:0.00}, spring {pk.wheels[0].suspensionSpring.spring:0} damper {pk.wheels[0].suspensionSpring.damper:0} target {pk.wheels[0].suspensionSpring.targetPosition:0.00}, mass {rb.mass:0}");
+                Check(upMin > 0.08f && downMin > 0.06f, $"{nm}: at rest the suspension has travel both ways (at least {upMin:0.00} m up and {downMin:0.00} m down)");
+                Destroy(pk.gameObject); yield return null;
+                // --- the bump course at a steady throttle
+                pk = Instantiate(pf, padAt + new Vector3(0f, 1.5f, -60f), Quaternion.identity).GetComponent<DumpPickup>();
+                rb = pk.GetComponent<Rigidbody>();
+                yield return null;
+                if (pk.transferCase) pk.SetDrive(DumpPickup.DriveMode.FourHigh, false);
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                pk.TestDrive(0.5f);
+                int air = 0, steps = 0; float t = 0f, z0 = pk.transform.position.z;
+                while (pk.transform.position.z < padAt.z + 25f && t < 30f)
+                {
+                    yield return new WaitForFixedUpdate(); t += Time.fixedDeltaTime;
+                    if (pk.transform.position.z < padAt.z - 42f) continue;
+                    steps++;
+                    foreach (var w in pk.wheels) if (!w.isGrounded) { air++; break; }
+                    if (rb.linearVelocity.magnitude * 3.6f > 14f) pk.TestDrive(0f); else pk.TestDrive(0.5f);
+                }
+                pk.TestDrive(0f);
+                float airShare = air / (float)Mathf.Max(1, steps);
+                log.AppendLine($"INFO  {nm}: bump course {pk.transform.position.z - z0:0} m in {t:0.0} s, a wheel off the ground {airShare:P0} of the time");
+                Check(t < 30f, $"{nm}: drives over 22 cm bumps under one side then the other without hanging up ({t:0.0} s)");
+                Destroy(pk.gameObject); yield return null;
+                // --- backing up the ramp, empty and loaded
+                for (int loaded = 0; loaded < 2; loaded++)
+                {
+                    // nose down the ramp, the back to the top
+                    Quaternion facing = up * Quaternion.Euler(0f, 180f, 0f);
+                    pk = Instantiate(pf, rampBase + up * new Vector3(0f, 2f, 12f), facing).GetComponent<DumpPickup>();
+                    rb = pk.GetComponent<Rigidbody>();
+                    yield return null;
+                    if (pk.transferCase) pk.SetDrive(DumpPickup.DriveMode.FourHigh, false);
+                    if (loaded == 1) pk.Receive(MaterialLoad.Mix(pk.capacity, 0f, 0.2f, 0.2f, 0.1f));
+                    for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                    Vector3 p0 = pk.transform.position;
+                    pk.TestDrive(-1f);
+                    float spin = 0f; int n = 0;
+                    for (int i = 0; i < 50 * 10; i++)
+                    {
+                        yield return new WaitForFixedUpdate();
+                        if (i < 50 * 6) continue;
+                        float surf = 0f; foreach (var w in pk.wheels) surf += Mathf.Abs(w.rpm) * w.radius * 2f * Mathf.PI / 60f / pk.wheels.Length;
+                        spin += surf; n++;
+                    }
+                    float d = Vector3.Dot(pk.transform.position - p0, up * Vector3.forward);
+                    float v = Vector3.Dot(rb.linearVelocity, up * Vector3.forward);
+                    pk.TestDrive(0f);
+                    log.AppendLine($"INFO  {nm} {(loaded == 1 ? $"loaded ({pk.load.volume:0.0} m³)" : "empty")}: backed up the {slope:0}° ramp {d:0.0} m in 10 s, {v * 3.6f:0.0} km/h at the end, tyres turning {spin / Mathf.Max(1, n):0.00} m/s; mass {rb.mass:0} kg");
+                    Check(d > 15f, $"{nm} {(loaded == 1 ? "loaded" : "empty")} backs up a {slope:0}° ramp ({d:0.0} m in 10 s)");
+                    Destroy(pk.gameObject); yield return null;
+                }
+            }
+            Destroy(ramp); Destroy(pad); foreach (var b in bumps) Destroy(b);
+            if (site != null) site.wallCollapse = collapse;
+        }
+
+        /// <summary>
+        /// Every excavator tracks up a freshly dozed road: 30 cm of loose fill over the natural hill (about 11 degrees), with a
+        /// dozer's windrow (45 cm) across it halfway and the loose edge of the cut along its sides. None of them hangs up.
+        /// </summary>
+        IEnumerator ExRoadTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            float x = 0f, z0 = -60f, z1 = -104f; bool room = false;
+            foreach (float cx in new[] { 150f, 140f, 160f, 130f, 120f, 110f, 100f, 90f })
+                if (site.Contains(new Vector3(cx - 6f, 0f, z1)) && site.Contains(new Vector3(cx + 6f, 0f, z0)) && site.Contains(new Vector3(cx - 6f, 0f, z0)) && site.Contains(new Vector3(cx + 6f, 0f, z1))) { x = cx; room = true; break; }
+            if (!room) { log.AppendLine("INFO  ex road: no room"); yield break; }
+            bool collapse = site.wallCollapse; site.wallCollapse = false;
+            for (float zz = z1; zz < z0; zz += 0.5f)
+                for (float xx = x - 4.75f; xx < x + 5f; xx += 0.5f)
+                {
+                    Vector3 at = new Vector3(xx, 0f, zz); at.y = site.SurfaceY(at);
+                    float deep = 0.3f + (Mathf.Abs(zz - (z0 + z1) * 0.5f) < 0.9f ? 0.45f : 0f) + (Mathf.Abs(xx - x) > 4f ? 0.25f : 0f);
+                    site.Deposit(at, MaterialLoad.Mix(0.25f * deep, 0f, 0.1f, 0.1f, 0f), 0.5f);
+                }
+            site.SettleNow();
+            for (int i = 0; i < 5; i++) yield return null;
+            float slopeDeg = Mathf.Atan2(site.SurfaceY(new Vector3(x, 0f, z1 + 4f)) - site.SurfaceY(new Vector3(x, 0f, z0 - 4f)), z0 - z1 - 8f) * Mathf.Rad2Deg;
+            float ridge = site.SurfaceY(new Vector3(x, 0f, (z0 + z1) * 0.5f)) - 0.5f * (site.SurfaceY(new Vector3(x, 0f, (z0 + z1) * 0.5f + 3f)) + site.SurfaceY(new Vector3(x, 0f, (z0 + z1) * 0.5f - 3f)));
+            log.AppendLine($"INFO  ex road: {slopeDeg:0}° under loose fill, the windrow {ridge:0.00} m proud");
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                Vector3 st = new Vector3(x, 0f, z0 - 3f); st.y = site.SurfaceY(st) + 1.5f;
+                var ex = Instantiate(l.prefab, st, Quaternion.Euler(0f, 180f, 0f)).GetComponent<MiniExcavator>();
+                yield return null;
+                ex.fuel = ex.fuelCapacity;
+                for (int i = 0; i < 90; i++) { ex.TestControl(new MiniExcavator.Inputs { boom = 1f, blade = 1f }); yield return new WaitForFixedUpdate(); }
+                for (int i = 0; i < 30; i++) { ex.TestControl(new MiniExcavator.Inputs()); yield return new WaitForFixedUpdate(); }
+                Vector3 p0 = ex.transform.position; float t = 0f, slowest = 99f; int stuckFor = 0, worstStuck = 0;
+                Vector3 last = p0;
+                while (t < 40f && ex.transform.position.z > z1 + 5f)
+                {
+                    ex.TestControl(new MiniExcavator.Inputs { tracks = 1f });
+                    yield return new WaitForFixedUpdate(); t += Time.fixedDeltaTime;
+                    float v = Vector3.Dot(ex.GetComponent<Rigidbody>().linearVelocity, -Vector3.forward);
+                    if (t > 2f) slowest = Mathf.Min(slowest, v);
+                    if (v < 0.1f) { stuckFor++; worstStuck = Mathf.Max(worstStuck, stuckFor); } else stuckFor = 0;
+                    if (stuckFor == 50) log.AppendLine("INFO    stuck: " + StuckWhy(ex, ex.Pull, ex.suspension, site));
+                }
+                ex.TestControl(new MiniExcavator.Inputs());
+                float went = p0.z - ex.transform.position.z;
+                bool through = ex.transform.position.z <= z1 + 5f;
+                log.AppendLine($"INFO  {l.name}: up the dozed road {went:0.0} m in {t:0.0} s (asks {ex.driveSpeed:0.0} m/s; stopped at most {worstStuck * Time.fixedDeltaTime:0.0} s at a time)");
+                if (l.name.Contains("5 t")) yield return ShotAt(ex.transform.position + Vector3.right * 8f + Vector3.up * 3f, ex.transform.position, "Screenshots/exroad_5t.png");
+                Check(through && worstStuck * Time.fixedDeltaTime < 2f, $"{l.name} tracks up a freshly dozed {slopeDeg:0}° road over a windrow without hanging up ({went:0.0} m in {t:0.0} s)");
+                Destroy(ex.gameObject); yield return null;
+            }
+            // the dozers, blade up, the same way
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null) continue;
+                Vector3 st = new Vector3(x, 0f, z0 - 3f); st.y = site.SurfaceY(st) + 1.5f;
+                var dz = Instantiate(l.prefab, st, Quaternion.Euler(0f, 180f, 0f)).GetComponent<Bulldozer>();
+                yield return null;
+                dz.fuel = dz.fuelCapacity;
+                dz.SetBlade(dz.bladeRange.y);
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                Vector3 p0 = dz.transform.position; float t = 0f; int stuckFor = 0, worstStuck = 0;
+                dz.TestDrive(1f);
+                while (t < 40f && dz.transform.position.z > z1 + 5f)
+                {
+                    yield return new WaitForFixedUpdate(); t += Time.fixedDeltaTime;
+                    float v = Vector3.Dot(dz.GetComponent<Rigidbody>().linearVelocity, -Vector3.forward);
+                    if (v < 0.1f) { stuckFor++; worstStuck = Mathf.Max(worstStuck, stuckFor); } else stuckFor = 0;
+                    if (stuckFor == 50) log.AppendLine("INFO    stuck: " + StuckWhy(dz, dz.Pull, dz.Suspension, site));
+                }
+                dz.TestDrive(0f);
+                float went = p0.z - dz.transform.position.z;
+                bool through = dz.transform.position.z <= z1 + 5f;
+                log.AppendLine($"INFO  {l.name}: up the dozed road {went:0.0} m in {t:0.0} s (stopped at most {worstStuck * Time.fixedDeltaTime:0.0} s at a time)");
+                Check(through && worstStuck * Time.fixedDeltaTime < 2f, $"{l.name} drives up a freshly dozed {slopeDeg:0}° road over a windrow without hanging up ({went:0.0} m in {t:0.0} s)");
+                Destroy(dz.gameObject); yield return null;
+            }
+            site.wallCollapse = collapse;
+        }
+
+        /// <summary>(diagnosis) the 5 t on the dozed road with one thing at a time switched off: what holds it back.</summary>
+        IEnumerator ExRoadExperiment()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var pf = Prefab0(dealer, "Compact Excavator 5 t");
+            float x = 150f, z0 = -60f, z1 = -104f;
+            bool collapse = site.wallCollapse; site.wallCollapse = false;
+            for (int run = 0; run < 6; run++)
+            {
+                float cx = x - 12f * run;
+                bool loose = run != 5;
+                if (loose)
+                    for (float zz = z1; zz < z0; zz += 0.5f)
+                        for (float xx = cx - 4.75f; xx < cx + 5f; xx += 0.5f)
+                        {
+                            Vector3 at = new Vector3(xx, 0f, zz); at.y = site.SurfaceY(at);
+                            site.Deposit(at, MaterialLoad.Mix(0.075f, 0f, 0.1f, 0.1f, 0f), 0.5f);
+                        }
+                site.SettleNow();
+                for (int i = 0; i < 5; i++) yield return null;
+                float rut = site.rutScale, press = site.trackPressScale; bool pull = RealPull.On;
+                string what = run switch { 0 => "as it is", 1 => "no ruts", 2 => "no track press", 3 => "no real pull", 4 => "no ruts, press or pull", _ => "no loose fill" };
+                if (run == 1 || run == 4) site.rutScale = 0f;
+                if (run == 2 || run == 4) site.trackPressScale = 0f;
+                if (run == 3 || run == 4) RealPull.On = false;
+                Vector3 st = new Vector3(cx, 0f, z0 - 3f); st.y = site.SurfaceY(st) + 1.5f;
+                var ex = Instantiate(pf, st, Quaternion.Euler(0f, 180f, 0f)).GetComponent<MiniExcavator>();
+                yield return null;
+                ex.fuel = ex.fuelCapacity;
+                for (int i = 0; i < 90; i++) { ex.TestControl(new MiniExcavator.Inputs { boom = 1f, blade = 1f }); yield return new WaitForFixedUpdate(); }
+                for (int i = 0; i < 30; i++) { ex.TestControl(new MiniExcavator.Inputs()); yield return new WaitForFixedUpdate(); }
+                var rb = ex.GetComponent<Rigidbody>();
+                Vector3 p0 = ex.transform.position; string trace = "";
+                for (int i = 0; i < 50 * 12; i++)
+                {
+                    ex.TestControl(new MiniExcavator.Inputs { tracks = 1f });
+                    yield return new WaitForFixedUpdate();
+                    if (i % 50 == 25) trace += $" [{i / 50}s v {Vector3.Dot(rb.linearVelocity, -Vector3.forward):0.00} vy {rb.linearVelocity.y:0.00} pull {ex.Pull.pull:0}/{ex.Pull.cap:0} touch {ex.suspension.Touching}]";
+                }
+                ex.TestControl(new MiniExcavator.Inputs());
+                log.AppendLine($"INFO  5 t, {what}: {p0.z - ex.transform.position.z:0.0} m in 12 s;{trace}");
+                if (run == 0) log.AppendLine("INFO    " + StuckWhy(ex, ex.Pull, ex.suspension, site));
+                site.rutScale = rut; site.trackPressScale = press; RealPull.On = pull;
+                Destroy(ex.gameObject); yield return null;
+            }
+            site.wallCollapse = collapse;
+        }
+
+        /// <summary>Why a tracked machine has stopped: its pull, its springs, and which of its colliders are pressed into what.</summary>
+        static string StuckWhy(VehicleBase m, RealPull.Step ps, TrackSuspension su, DigSite site)
+        {
+            var sb = new System.Text.StringBuilder();
+            var rb = m.GetComponent<Rigidbody>();
+            sb.Append($"at z {m.transform.position.z:0.0}, pitch {Vector3.SignedAngle(Vector3.ProjectOnPlane(m.transform.forward, Vector3.up), m.transform.forward, m.transform.right):0}°, ");
+            sb.Append($"pull {ps.pull:0} cap {ps.cap:0} mu {ps.mu:0.00} rolling {ps.rolling:0.00} resist {ps.resist:0} limited {ps.limited} slipping {ps.slipping}; ");
+            sb.Append($"springs touching {su.Touching}/{su.Contacts}, clearance {su.Clearance:0.00}; mass {rb.mass:0}; hull:");
+            var near = Physics.OverlapSphere(m.transform.position, 12f, ~0, QueryTriggerInteraction.Ignore);
+            foreach (var c in m.GetComponentsInChildren<Collider>())
+            {
+                if (c.isTrigger || !c.enabled) continue;
+                foreach (var o in near)
+                {
+                    if (o.attachedRigidbody == rb || o.transform.IsChildOf(m.transform)) continue;
+                    if (Physics.ComputePenetration(c, c.transform.position, c.transform.rotation, o, o.transform.position, o.transform.rotation, out Vector3 dir, out float d) && d >= 0f)
+                        sb.Append($" {c.name}/{c.GetType().Name} into {o.name} {d:0.000} m (push {dir:0.0})");
+                }
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>From the driver's eye, every excavator's cab screen is in clear view with the boom right up (nothing of the arm in front of it).</summary>
+        IEnumerator CabView5Tests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                var ex = Instantiate(l.prefab, new Vector3(-300f + 40f * k++, 300f, -300f), Quaternion.identity).GetComponent<MiniExcavator>();
+                ex.GetComponent<Rigidbody>().isKinematic = true;
+                yield return null;
+                var s = CabScreen.For(ex);
+                for (int i = 0; i < 150; i++) { ex.TestControl(new MiniExcavator.Inputs { boom = 1f }); yield return null; }
+                ex.TestControl(new MiniExcavator.Inputs());
+                var cc = ex.GetComponentInChildren<CabControls>(true);
+                Vector3 eye = ex.vehicleCamera != null && ex.vehicleCamera.seat != null ? ex.vehicleCamera.seat.position : cc.transform.position;
+                // anything of the machine (not the screen itself) on the line from the eye to the screen's corners and middle
+                string hit = "";
+                var face = s.face;
+                foreach (var off in new[] { Vector2.zero, new Vector2(-0.45f, -0.45f), new Vector2(0.45f, 0.45f), new Vector2(-0.45f, 0.45f), new Vector2(0.45f, -0.45f) })
+                {
+                    Vector3 tgt = face.position + face.right * off.x * s.size.x + face.up * off.y * s.size.y;
+                    var ray = new Ray(eye, tgt - eye); float d = (tgt - eye).magnitude;
+                    foreach (var r in ex.GetComponentsInChildren<Renderer>())
+                    {
+                        if (r.transform.IsChildOf(s.transform) || r.name.Contains("Screen") || r.GetComponentInParent<Canvas>() != null) continue;
+                        if (r.bounds.IntersectRay(ray, out float t) && t < d - 0.03f && t > 0.05f)
+                        {
+                            // (bounds are loose: only count meshes whose triangles the ray really meets)
+                            var mf = r.GetComponent<MeshFilter>(); if (mf == null || mf.sharedMesh == null) continue;
+                            if (MeshHit(mf, ray, d - 0.03f)) { if (!hit.Contains(r.name)) hit += r.name + " "; }
+                        }
+                    }
+                }
+                if (l.name.Contains("5 t") || l.name.Contains("20 t"))
+                {
+                    yield return ShotAt(eye, eye + ex.vehicleCamera.seat.forward * 6f - ex.vehicleCamera.seat.up * 1.2f, $"Screenshots/cabview_{l.name.Replace(" ", "_")}_ahead.png");
+                    yield return ShotAt(eye + ex.transform.right * 3.5f + Vector3.up * 1.5f + ex.transform.forward * 2f, eye, $"Screenshots/cabview_{l.name.Replace(" ", "_")}_outside.png");
+                }
+                log.AppendLine($"INFO  {l.name}: boom's foot {s.BoomSide:0.00} m right of the seat; boom {ex.BoomAngle:0}°, screen at {cc.transform.InverseTransformPoint(face.position):0.00} from the eye; in the way: {(hit.Length > 0 ? hit : "nothing")}");
+                yield return ShotAt(eye, face.position, $"Screenshots/cabview_{l.name.Replace(" ", "_")}.png");
+                Check(hit.Length == 0, $"{l.name}: with the boom up, nothing of the machine is between the driver and the cab screen ({(hit.Length > 0 ? hit : "clear")})");
+                Destroy(ex.gameObject); yield return null;
+            }
+        }
+        static bool MeshHit(MeshFilter mf, Ray worldRay, float maxD)
+        {
+            var m = mf.sharedMesh; if (!m.isReadable) return true;
+            var tr = mf.transform; var v = m.vertices; var tris = m.triangles;
+            Vector3 o = worldRay.origin, dir = worldRay.direction.normalized;
+            for (int i = 0; i < tris.Length; i += 3)
+            {
+                Vector3 a = tr.TransformPoint(v[tris[i]]), b = tr.TransformPoint(v[tris[i + 1]]), c = tr.TransformPoint(v[tris[i + 2]]);
+                Vector3 e1 = b - a, e2 = c - a, pv = Vector3.Cross(dir, e2); float det = Vector3.Dot(e1, pv);
+                if (Mathf.Abs(det) < 1e-9f) continue;
+                float inv = 1f / det; Vector3 tv = o - a; float u = Vector3.Dot(tv, pv) * inv; if (u < 0f || u > 1f) continue;
+                Vector3 qv = Vector3.Cross(tv, e1); float w = Vector3.Dot(dir, qv) * inv; if (w < 0f || u + w > 1f) continue;
+                float t = Vector3.Dot(e2, qv) * inv; if (t > 0.05f && t < maxD) return true;
+            }
+            return false;
         }
 
         /// <summary>The GMT400 pulls a full bowser up an 18-degree ramp in 4-low, and the drive modes and diff lock behave.</summary>
@@ -7508,8 +7881,9 @@ namespace FPSBase.DebugTools
                 var vx = go.GetComponent<VehicleBase>();
                 var sx = CabScreen.For(vx);
                 var cc = go.GetComponentInChildren<CabControls>(true);
-                Vector3 l3 = cc.transform.InverseTransformPoint(sx.face.position);
-                Vector3 toEye = -l3.normalized, facing = cc.transform.InverseTransformDirection(-sx.face.forward);
+                var eyeT = vx.vehicleCamera != null && vx.vehicleCamera.seat != null ? vx.vehicleCamera.seat : cc.transform;
+                Vector3 l3 = eyeT.InverseTransformPoint(sx.face.position);
+                Vector3 toEye = -l3.normalized, facing = eyeT.InverseTransformDirection(-sx.face.forward);
                 bool ok = l3.magnitude < 0.8f && l3.z > 0.2f && l3.y < -0.1f && Vector3.Dot(toEye, facing) > 0.95f && sx.rearCam != null;
                 if (ok) good++; else bad += $"{l.name} (at {l3:0.00}, facing the eye {Vector3.Dot(toEye, facing):0.00}) ";
                 Destroy(go);

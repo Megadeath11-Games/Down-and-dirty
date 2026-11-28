@@ -103,11 +103,28 @@ namespace FPSBase.Vehicles
                 Destroy(go);
             }
             if (shoeMaterial != null)
-                mat = shoeMaterial.enableInstancing ? shoeMaterial : new Material(shoeMaterial) { enableInstancing = true };
+                mat = SteelShoes ? Steel(shoeMaterial) : shoeMaterial.enableInstancing ? shoeMaterial : new Material(shoeMaterial) { enableInstancing = true };
         }
 
         VehicleBase owner;
         bool ownerLooked;
+
+        /// <summary>(Nov 27 2026) the track shoes are bare silver-grey steel (off: the black shoes they were built with).</summary>
+        public static bool SteelShoes = true;
+        static Material steel;
+        /// <summary>One shared silver-grey steel for every machine's shoes, made from the shoe material (so it's the same shader).</summary>
+        static Material Steel(Material from)
+        {
+            if (steel != null) return steel;
+            steel = new Material(from) { name = "Track Shoe Steel", enableInstancing = true };
+            var c = new Color(0.58f, 0.59f, 0.61f);
+            steel.color = c;
+            if (steel.HasProperty("_BaseColor")) steel.SetColor("_BaseColor", c);
+            if (steel.HasProperty("_Metallic")) steel.SetFloat("_Metallic", 0.9f);
+            if (steel.HasProperty("_Smoothness")) steel.SetFloat("_Smoothness", 0.55f);
+            if (steel.HasProperty("_Glossiness")) steel.SetFloat("_Glossiness", 0.55f);
+            return steel;
+        }
 
         void LateUpdate()
         {

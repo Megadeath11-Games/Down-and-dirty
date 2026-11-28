@@ -302,6 +302,11 @@ namespace FPSBase.Mining
                     float take = Mathf.Min(Mathf.Min(0.015f, s - target), loose[z, x]);
                     var m = Remove(x, z, take, native[z, x]);
                     if (m.IsEmpty) continue;
+                    // (Nov 27 2026, "excavators and dozers get stuck on a freshly dozed road") what's left under the rut is pressed
+                    // firm: once it has sunk about `depth` it holds. Before, every frame each track roller spent over a square took
+                    // another bite, and the rut's spoil raised the berms the rut is measured from, so a machine on fresh fill dug
+                    // itself through all of it and sat on its belly on the strip between its tracks
+                    packed[z, x] = Mathf.Min(1f, packed[z, x] + take / depth * 0.75f);
                     float lat = rx * right.x + rz * right.z;
                     float sgn = lat >= 0f ? 1f : -1f;
                     Vector3 to = new Vector3(origin.x + x * cell, 0f, origin.z + z * cell) + right * (sgn * (radius - Mathf.Abs(lat) + cell));

@@ -152,6 +152,8 @@ namespace FPSBase.Vehicles
         {
             rb = GetComponent<Rigidbody>();
             rb.centerOfMass = new Vector3(0f, 0.35f, 0.2f);
+            baseMass = rb.mass; baseCom = rb.centerOfMass;
+            TuneSuspension();
             // the same fine wheel substeps at every speed: switching counts at 5 m/s made heavy-laden wheels lock up
             if (wheels != null && wheels.Length > 0 && wheels[0] != null) wheels[0].ConfigureVehicleSubsteps(5f, 12, 12);
             if (gooseneckBall != null) gooseneckBall.SetActive(gooseneckFitted);
@@ -177,6 +179,74 @@ namespace FPSBase.Vehicles
             UpdateContents();
             AddTyreBodies();
         }
+
+        // ------------------------------------------------------------------ suspension, the load's weight, the drive
+
+        /// <summary>Tests: off = the old short, stiff suspension (30 cm of travel), the load weighing nothing and rear drive only.</summary>
+        public static bool RideTuning = true;
+        /// <summary>A load's weight (kg per m3 of dirt in the box).</summary>
+        public static float LoadDensity = 1500f;
+        float baseMass; Vector3 baseCom; float[] springPerKg;
+
+        /// <summary>
+        /// (Nov 27 2026, "no suspension travel, stuck very easy") real travel: half a metre or more instead of 30 cm, a
+        /// quarter of it each way at rest, on softer springs (about 1 Hz) damped a little under half critical, so a wheel
+        /// follows the ground down into a dip instead of hanging in the air. The wheels rest where they did (the mounts move
+        /// up by the extra droop), so beds, decks and hitches line up as before.
+        /// </summary>
+        void TuneSuspension()
+        {
+            if (!RideTuning || wheels == null || wheels.Length == 0) return;
+            int n = 0; foreach (var w in wheels) if (w != null) n++;
+            if (n == 0) return;
+            float per = rb.mass / n;
+            float travel = Mathf.Lerp(0.5f, 0.66f, Mathf.InverseLerp(3000f, 48000f, rb.mass));
+            springPerKg = new float[wheels.Length];
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var w = wheels[i];
+                if (w == null || w.suspensionDistance >= travel - 1e-3f) continue;
+                float rest0 = w.suspensionDistance * (1f - w.suspensionSpring.targetPosition);
+                const float target = 0.5f;
+                float rest = travel * (1f - target);
+                w.center += Vector3.up * (rest - rest0);
+                w.suspensionDistance = travel;
+                float k = per * 9.81f * 4.5f;
+                w.suspensionSpring = new JointSpring { spring = k, damper = 2f * 0.45f * Mathf.Sqrt(k * per), targetPosition = target };
+                springPerKg[i] = 4.5f * 9.81f;
+            }
+        }
+
+        float massShown = -1f;
+        /// <summary>
+        /// The load weighs what it would (the box's dirt was weightless: a full truck drove and pulled like an empty one, and
+        /// had no more grip on its back wheels): the truck's mass is its own plus the load's, the centre of mass moves back over
+        /// the box with it, and the springs stiffen in step so a full truck sits at the same height.
+        /// </summary>
+        void LoadWeight()
+        {
+            if (!RideTuning || rb == null || rb.isKinematic || baseMass <= 0f) return;
+            float lm = Mathf.Max(0f, load.volume) * LoadDensity;
+            float m = baseMass + lm;
+            if (massShown >= 0f && Mathf.Abs(m - massShown) < baseMass * 0.01f) return;
+            massShown = m;
+            rb.mass = m;
+            Vector3 box = baseCom;
+            if (bedVolume != null) { box = transform.InverseTransformPoint(bedVolume.transform.TransformPoint(bedVolume.center)); box.x = 0f; }
+            rb.centerOfMass = Vector3.Lerp(baseCom, box, lm / m);
+            if (springPerKg == null) return;
+            int n = 0; foreach (var w in wheels) if (w != null) n++;
+            float per = m / Mathf.Max(1, n);
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var w = wheels[i];
+                if (w == null || i >= springPerKg.Length || springPerKg[i] <= 0f) continue;
+                float k = per * springPerKg[i];
+                var sp = w.suspensionSpring; sp.spring = k; sp.damper = 2f * 0.45f * Mathf.Sqrt(k * per); w.suspensionSpring = sp;
+            }
+        }
+        /// <summary>The truck's own mass, empty (kg).</summary>
+        public float EmptyMass => baseMass > 0f ? baseMass : (rb != null ? rb.mass : 0f);
 
         // ------------------------------------------------------------------ tyres you can stand on a ledge with
 
@@ -524,6 +594,7 @@ namespace FPSBase.Vehicles
         protected void ApplyDrive(float throttle, float steer, bool handbrake)
         {
             TreadStep();
+            LoadWeight();
             lastThrottle = throttle;
             float speed = Vector3.Dot(rb.linearVelocity, transform.forward);
             float kmh = Mathf.Abs(speed) * 3.6f;
@@ -567,12 +638,33 @@ namespace FPSBase.Vehicles
             float top = low ? lowRangeTopKmh : topSpeedKmh;
             float total = (!braking && kmh < top) ? throttle * motorTorque * 4f * (low ? lowRange : 1f) : 0f;
             total *= Mathf.Lerp(lowGearBoost, 1f, kmh / Mathf.Max(1f, top * 0.35f)); // low gears at a crawl
-            float front = mode == DriveMode.TwoHigh ? 0f : total * 0.5f, rear = total - front;
-            AxleTorque(0, 1, front, false);      // the front diff is always open
-            // the rear drive is shared over every rear axle (the 25 t hauler's tandem gets half each)
+            if (RideTuning)
+            {
+                // the engine and gearing are sized for the truck loaded: the pull goes up with the load's weight; and big
+                // tyres need more torque for the same push (the torque was set from the mass for a half-metre tyre)
+                total *= rb.mass / Mathf.Max(1f, EmptyMass);
+                if (wheels.Length > 0 && wheels[0] != null) total *= Mathf.Clamp(wheels[0].radius / 0.5f, 1f, 2f);
+            }
             if (axleOut.Length != wheels.Length) axleOut = new float[wheels.Length];
             int rearAxles = Mathf.Max(1, wheels.Length / 2 - 1);
-            for (int a = 1; a <= rearAxles; a++) AxleTorque(a * 2, a * 2 + 1, rear / rearAxles, rearLocked);
+            // an articulated hauler drives every axle, all of them locked at a crawl (6x6, like the real ones); a rigid dump truck's front
+            // axle drives too at a crawl (an off-road tipper's: rear drive alone couldn't back up a loose ramp at all); and a rigid dump
+            // truck's rear diff locks itself at a crawl (the driver would lock it): one tyre spinning on loose fill no longer
+            // takes the drive from the other
+            bool awd = RideTuning && (articulation != null || (!transferCase && kmh < 15f));
+            bool crawlLock = RideTuning && !transferCase && kmh < 12f;
+            if (awd)
+            {
+                int axles = wheels.Length / 2;
+                for (int a = 0; a < axles; a++) AxleTorque(a * 2, a * 2 + 1, total / axles, crawlLock || rearLocked);
+            }
+            else
+            {
+                float front = mode == DriveMode.TwoHigh ? 0f : total * 0.5f, rear = total - front;
+                AxleTorque(0, 1, front, false);      // the front diff is always open
+                // the rear drive is shared over every rear axle (the 25 t hauler's tandem gets half each)
+                for (int a = 1; a <= rearAxles; a++) AxleTorque(a * 2, a * 2 + 1, rear / rearAxles, rearLocked || crawlLock);
+            }
 
             if (articulation != null) articulation.SetAngle(steerAngle);
             for (int i = 0; i < wheels.Length; i++)
@@ -586,6 +678,9 @@ namespace FPSBase.Vehicles
                 // a tyre spinning on loose ground can't turn faster than the engine revs in the gear it's in: a few
                 // metres a second over the truck's own speed (less in low range)
                 float surf = Mathf.Abs(w.rpm) * w.radius * (Mathf.PI / 30f), lim = Mathf.Abs(speed) + (low ? 4f : 8f);
+                // (and at a crawl the tyres are kept near the slip they grip best at: spinning a metre or two a second past the
+                // truck's speed on loose fill they kept half their bite and dug in)
+                if (RideTuning && kmh < 15f) lim = Mathf.Abs(speed) * 1.25f + (low ? 0.9f : 1.3f);
                 if (surf > lim) mt *= Mathf.Clamp01(1f - (surf - lim) / 2f);
                 w.motorTorque = Mathf.Abs(mt) < 1e-3f ? 1e-4f : mt;
                 float b = 0f;

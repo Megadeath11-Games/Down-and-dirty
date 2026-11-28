@@ -47,6 +47,9 @@ namespace FPSBase.Vehicles
             // (tipped to dump, the steel is slicker still and the dirt in it no longer sticks together: a clump wedged between the
             // side plates hung in the bucket)
             gTool.friction = gTool.carry ? 0.3f : 0.08f; gTool.shed = true; gTool.hold = true;
+            // (Nov 27 2026, "swinging back to the hole the dirt clings to the bucket till I stop") tipped, the steel lets go: dirt touching it isn't
+            // held still against it (the rest damper), so it falls out of a bucket that's still swinging
+            gTool.letGo = !gTool.carry;
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
@@ -69,6 +72,7 @@ namespace FPSBase.Vehicles
             if (!sim.Covers(p, 0f)) return;
             gTool = sim.AddTool(); if (gTool == null) return;
             gTool.owner = this; gTool.hasOwner = true;
+            gTool.follow = bucketPivot; gTool.followPos = Vector3.zero; gTool.followRot = gFrame;
             GrainBoxes(); gTool.Set(p, q);
             gMode = true;
             // the clumps in the bucket are grains now: a load it already holds is poured into it as grains
@@ -110,6 +114,7 @@ namespace FPSBase.Vehicles
             Vector3 teeth = Vector3.ProjectOnPlane(tipL - midL, mouthL);
             if (teeth.sqrMagnitude < 1e-6f) teeth = Vector3.ProjectOnPlane(Vector3.forward, mouthL);
             gFrame = Quaternion.LookRotation(teeth.normalized, -mouthL);
+            if (gTool != null) gTool.followRot = gFrame;
             var inv = Quaternion.Inverse(gFrame);
             if (GrainPlates && GrainShapeBoxes(inv, out var plates, out var pMin, out var pMax))
             {

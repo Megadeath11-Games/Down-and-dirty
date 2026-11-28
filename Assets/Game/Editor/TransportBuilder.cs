@@ -27,7 +27,7 @@ namespace FPSBase.EditorTools
                 cabL = 3.15f, cabW = 2.50f, cabH = 2.25f, deckL = 6.4f, deckW = 3.40f, mass = 16400f, payload = 25f, fuel = 600f, burn = 42f, speed = 22f, accel = 1.8f },
             new SemiCfg { name = "Semi Truck 55 t + RGN Lowboy", id = "Semi55", paint = 0xdc2626, accent = 0x111827, driveAxles = 3, trailerAxles = 3,
                 cabL = 3.35f, cabW = 2.54f, cabH = 2.35f, deckL = 7.4f, deckW = 4.30f, mass = 23800f, payload = 55f, fuel = 900f, burn = 58f, speed = 20f, accel = 1.4f },
-            new SemiCfg { name = "Semi Truck 95 t + RGN Lowboy", id = "Semi95", paint = 0xf59e0b, accent = 0x0f172a, driveAxles = 4, trailerAxles = 3, booster = true,
+            new SemiCfg { name = "Semi Truck 95 t + RGN Lowboy", id = "Semi95", paint = 0xf59e0b, accent = 0x0f172a, driveAxles = 4, trailerAxles = 4, booster = true,
                 cabL = 3.45f, cabW = 2.58f, cabH = 2.40f, deckL = 8.2f, deckW = 5.20f, mass = 34500f, payload = 95f, fuel = 1200f, burn = 80f, speed = 18f, accel = 1.1f },
         };
 
@@ -269,58 +269,99 @@ namespace FPSBase.EditorTools
             float L = c.deckL, W = c.deckW;
             var tr = Node(tractor, "RGN Lowboy", hitchAt);
             var g = new Geo();
+            // (Nov 27 2026, "make it look more like a real low boy") a road trailer's width for the neck, the rear deck and the
+            // running gear; only the well is planked out past its main beams on outriggers to the width the big machines need
+            float Rw = Mathf.Min(W, 3.0f), wheelZ = Rw * 0.5f - 0.33f, beamZ = Rw * 0.5f - 0.42f;
 
             // --- removable gooseneck (rides on the fifth wheel; hydraulics hold the deck)
             var neck = Node(tr, "Gooseneck", Vector3.zero);
             var gn = new Geo();
-            gn.Box(accent, F(-1.15f, 0.22f, 0f), FS(2.65f, 0.26f, W * 0.48f));
-            gn.Box(accent, F(-2.55f, -0.22f, 0f), FS(1.15f, 0.92f, W * 0.48f), RZ(0.42f));
-            gn.Box(fm.dark, F(0f, 0.05f, 0f), FS(1.1f, 0.06f, W * 0.5f));
+            gn.Box(accent, F(-1.15f, 0.22f, 0f), FS(2.65f, 0.26f, Rw));
+            gn.Box(accent, F(-2.55f, -0.22f, 0f), FS(1.15f, 0.92f, Rw * 0.8f), RZ(0.42f));
+            gn.Box(fm.dark, F(0f, 0.05f, 0f), FS(1.1f, 0.06f, Rw * 0.8f));
+            gn.Box(tm.wood, F(-1.1f, 0.37f, 0f), FS(2.4f, 0.04f, Rw * 0.9f));                   // planked neck deck
+            gn.Box(accent, F(0.12f, 0.5f, 0f), FS(0.12f, 0.3f, Rw));                             // headboard
+            foreach (int s2 in new[] { -1, 1 })
+            {
+                gn.Box(fm.dark, F(-1.15f, 0.22f, s2 * Rw * 0.5f), FS(2.65f, 0.2f, 0.05f));        // neck rub rails
+                gn.Box(fm.amber, F(-0.3f, 0.22f, s2 * (Rw * 0.5f + 0.03f)), FS(0.12f, 0.06f, 0.02f));
+                gn.Box(fm.dark, F(-0.75f, -0.35f, s2 * 0.45f), FS(0.1f, 0.6f, 0.1f));              // landing legs
+                gn.Box(fm.dark, F(-0.75f, -0.66f, s2 * 0.45f), FS(0.28f, 0.03f, 0.22f));
+            }
             gn.Cyl(fm.pin, F(0f, -0.02f, 0f), Quaternion.identity, 0.045f, 0.045f, 0.1f, 8);
             foreach (int s in new[] { -1, 1 })
             {
                 // neck lift rams and the stub deck-lock arms
-                gn.Cyl(fm.dark, F(-1.9f, 0.05f, s * W * 0.2f), RZ(0.9f), 0.07f, 0.07f, 0.8f, 10);
-                gn.Cyl(fm.chrome, F(-2.2f, -0.2f, s * W * 0.2f), RZ(0.9f), 0.04f, 0.04f, 0.5f, 8);
-                gn.Box(fm.dark, F(-2.98f, -0.6f, s * W * 0.18f), FS(0.18f, 0.16f, 0.14f));
+                gn.Cyl(fm.dark, F(-1.9f, 0.05f, s * Rw * 0.3f), RZ(0.9f), 0.07f, 0.07f, 0.8f, 10);
+                gn.Cyl(fm.chrome, F(-2.2f, -0.2f, s * Rw * 0.3f), RZ(0.9f), 0.04f, 0.04f, 0.5f, 8);
+                gn.Box(fm.dark, F(-2.98f, -0.6f, s * Rw * 0.28f), FS(0.18f, 0.16f, 0.14f));
             }
             gn.Box(fm.amber, F(-0.2f, 0.37f, 0f), FS(0.1f, 0.04f, 0.3f));
             gn.Attach(neck, c.id + "_Gooseneck");
-            ColBox(neck, "Neck Top", F(-1.15f, 0.22f, 0f), FS(2.65f, 0.26f, W * 0.48f));
-            ColBox(neck, "Neck Drop", F(-2.55f, -0.22f, 0f), FS(1.15f, 0.92f, W * 0.48f), RZ(0.42f));
+            ColBox(neck, "Neck Top", F(-1.15f, 0.22f, 0f), FS(2.65f, 0.26f, Rw));
+            ColBox(neck, "Neck Drop", F(-2.55f, -0.22f, 0f), FS(1.15f, 0.92f, Rw * 0.8f), RZ(0.42f));
             var neckSocket = Marker(neck, "NeckSocket", F(-2.95f, -0.62f, 0f));
 
-            // --- well deck with oak planks and outrigger brackets
+            // --- well deck: two main beams, cross members, outriggers out to the full width, oak planks, a rub rail with stake pockets
             const float deckY = -0.62f;
             float dCx = -2.95f - L * 0.5f;
-            g.Box(accent, F(dCx, deckY, 0f), FS(L, 0.24f, W));
-            g.Box(tm.wood, F(dCx, deckY + 0.13f, 0f), FS(L * 0.96f, 0.04f, W * 0.84f));
-            int brackets = Mathf.RoundToInt(L / 0.8f);
+            g.Box(fm.dark, F(dCx, deckY + 0.07f, 0f), FS(L, 0.1f, W));                              // deck plate
+            g.Box(tm.wood, F(dCx, deckY + 0.13f, 0f), FS(L * 0.98f, 0.04f, W - 0.2f));              // oak planks
             foreach (int s in new[] { -1, 1 })
-                for (int i = 0; i <= brackets; i++)
-                    g.Box(fm.dark, F(-2.95f - 0.15f - i * (L - 0.3f) / brackets, deckY - 0.02f, s * W * 0.51f), FS(0.08f, 0.18f, 0.06f));
+            {
+                g.Box(accent, F(dCx, deckY - 0.06f, s * beamZ), FS(L, 0.28f, 0.14f));               // main beam web
+                g.Box(accent, F(dCx, deckY - 0.19f, s * beamZ), FS(L, 0.03f, 0.34f));               // its bottom flange
+                g.Box(accent, F(dCx, deckY + 0.03f, s * (W * 0.5f - 0.04f)), FS(L, 0.2f, 0.08f));   // rub rail
+            }
+            int bays = Mathf.Max(4, Mathf.RoundToInt(L / 0.6f));
+            for (int i = 0; i <= bays; i++)
+            {
+                float x = -2.95f - 0.1f - i * (L - 0.2f) / bays;
+                g.Box(fm.dark, F(x, deckY - 0.05f, 0f), FS(0.08f, 0.16f, beamZ * 2f));             // cross member
+                if (W > Rw + 0.1f)
+                    foreach (int s in new[] { -1, 1 })                                                // outrigger out to the rub rail
+                        g.Box(fm.dark, F(x, deckY - 0.03f, s * (beamZ + (W * 0.5f - beamZ) * 0.5f)), FS(0.08f, 0.12f, W * 0.5f - beamZ));
+                if (i % 2 == 0)
+                    foreach (int s in new[] { -1, 1 })                                                // stake pockets
+                        g.Box(fm.dark, F(x, deckY + 0.0f, s * W * 0.5f), FS(0.12f, 0.16f, 0.04f));
+            }
+            for (int i = 1; i < 4; i++)
+                foreach (int s in new[] { -1, 1 })                                                    // side marker lights
+                    g.Box(fm.amber, F(-2.95f - L * i / 4f, deckY + 0.03f, s * (W * 0.5f + 0.01f)), FS(0.1f, 0.05f, 0.02f));
             g.Box(fm.dark, F(-3.05f, deckY + 0.02f, 0f), FS(0.2f, 0.2f, W));
             ColBox(tr, "Deck", F(dCx, deckY, 0f), FS(L, 0.24f, W));
             var socket = Marker(tr, "DeckSocket", F(-2.95f, deckY, 0f));
             var deckArea = Marker(tr, "DeckArea", F(dCx, deckY + 0.15f, 0f));
 
-            // --- kick-up and rear bogie
+            // --- kick-up to the rear deck, which rides above the tyres (its underside 1.15 m off the ground)
             float bogieStart = -2.95f - L - 0.55f, bogieLen = c.trailerAxles * 1.35f + 0.4f;
-            g.Box(accent, F(-2.95f - L - 0.12f, -0.34f, 0f), FS(0.3f, 0.56f, W));
-            g.Box(accent, F(bogieStart - bogieLen * 0.5f + 0.4f, -0.02f, 0f), FS(bogieLen, 0.26f, W));
-            ColBox(tr, "Bogie", F(bogieStart - bogieLen * 0.5f + 0.4f, -0.02f, 0f), FS(bogieLen, 0.26f, W));
-            ColBox(tr, "Kick-up", F(-2.95f - L - 0.12f, -0.34f, 0f), FS(0.3f, 0.56f, W));
+            const float rearY = 0.25f, rearH = 0.24f;
+            float kickTop = rearY + rearH * 0.5f, kickBot = deckY - 0.12f;
+            float kickX = -2.95f - L - 0.2f, rearMid = (kickX + bogieStart - bogieLen + 0.35f) * 0.5f, rearLen = kickX - (bogieStart - bogieLen + 0.35f);
+            g.Box(accent, F(-2.95f - L - 0.05f, deckY, 0f), FS(0.2f, 0.24f, W));                     // the well's end beam
+            g.Box(accent, F(kickX, (kickTop + kickBot) * 0.5f, 0f), FS(0.3f, kickTop - kickBot, Rw));  // kick-up
+            foreach (int s in new[] { -1, 1 })                                                        // its gussets
+                g.Box(accent, F(kickX + 0.25f, (kickTop + kickBot) * 0.5f - 0.15f, s * beamZ), FS(0.5f, 0.12f, 0.12f), RZ(-0.9f));
+            g.Box(accent, F(rearMid, rearY, 0f), FS(rearLen, rearH, Rw));                              // rear deck
+            g.Box(tm.wood, F(rearMid, rearY + rearH * 0.5f + 0.02f, 0f), FS(rearLen - 0.2f, 0.04f, Rw - 0.2f));
+            foreach (int s in new[] { -1, 1 })
+                g.Box(fm.dark, F(rearMid, rearY, s * (Rw * 0.5f + 0.01f)), FS(rearLen, 0.18f, 0.03f));
+            ColBox(tr, "Bogie", F(rearMid, rearY, 0f), FS(rearLen, rearH, Rw));
+            ColBox(tr, "Kick-up", F(kickX, (kickTop + kickBot) * 0.5f, 0f), FS(0.3f, kickTop - kickBot, Rw));
             float rearTail = bogieStart - bogieLen + 0.35f;
-            g.Box(accent, F(rearTail, -0.14f, 0f), FS(0.16f, 0.22f, W));
+            // rear sill with the lights, and the under-ride bumper below it
+            g.Box(accent, F(rearTail, rearY, 0f), FS(0.16f, rearH + 0.06f, Rw));
+            g.Box(fm.dark, F(rearTail + 0.05f, -0.47f, 0f), FS(0.1f, 0.1f, Rw * 0.85f));
             foreach (int s in new[] { -1, 1 })
             {
-                g.Box(tm.tail, F(rearTail - 0.08f, -0.14f, s * W * 0.38f), FS(0.06f, 0.10f, 0.32f));
-                g.Box(tm.trim, F(rearTail + 0.12f, -0.5f, s * W * 0.44f), FS(0.03f, 0.5f, 0.55f));
+                g.Box(fm.dark, F(rearTail + 0.05f, -0.17f, s * Rw * 0.3f), FS(0.08f, 0.55f, 0.08f));
+                g.Box(tm.tail, F(rearTail - 0.08f, rearY, s * Rw * 0.36f), FS(0.06f, 0.1f, 0.3f));
+                g.Box(fm.amber, F(rearTail - 0.08f, rearY, s * Rw * 0.47f), FS(0.06f, 0.06f, 0.08f));
             }
 
             var wheels = new List<WheelCollider>(); var vis = new List<Transform>();
             float gross = (5000f + c.payload * 300f) + c.payload * 1000f;
-            int nWheels = c.trailerAxles * 2 + (c.booster ? 4 : 0);
+            int nWheels = c.trailerAxles * 2 + (c.booster ? 2 : 0);
             float perWheel = gross * 0.7f / nWheels;
             void Wheel(float x, float z, float w, float[] duals, string asset)
             {
@@ -337,24 +378,55 @@ namespace FPSBase.EditorTools
                 TruckWheel(v, asset, rT, w, duals, fm, fm.chrome);
                 vis.Add(v);
             }
+            // an axle of duals hung off the deck above: the tube, a hanger and spring beam each side, an air bag
+            void Axle(Geo q, float x, float deckBottom)
+            {
+                q.Cyl(fm.dark, F(x, -0.48f, 0f), AxisLat, 0.08f, 0.08f, wheelZ * 2f - 0.3f, 10);
+                foreach (int s in new[] { -1, 1 })
+                {
+                    float hz = s * (wheelZ - 0.5f);
+                    q.Box(fm.dark, F(x + 0.45f, (deckBottom - 0.48f) * 0.5f, hz), FS(0.12f, deckBottom + 0.48f, 0.1f));
+                    q.Box(fm.dark, F(x + 0.2f, -0.52f, hz), FS(0.7f, 0.09f, 0.1f));
+                    q.Cyl(fm.dark, F(x - 0.25f, (deckBottom - 0.48f) * 0.5f, hz), Quaternion.identity, 0.12f, 0.12f, deckBottom + 0.4f, 10);
+                }
+            }
             for (int a = 0; a < c.trailerAxles; a++)
             {
                 float x = bogieStart - a * 1.35f;
-                g.Cyl(fm.dark, F(x, -0.48f, 0f), AxisLat, 0.1f, 0.1f, W * 0.8f, 10);
-                foreach (int s in new[] { -1, 1 }) Wheel(x, s * W * 0.44f, 0.28f, new[] { -0.16f, 0.16f }, c.id + "_TrailerDual");
+                Axle(g, x, rearY - rearH * 0.5f);
+                foreach (int s in new[] { -1, 1 }) Wheel(x, s * wheelZ, 0.28f, new[] { -0.16f, 0.16f }, c.id + "_TrailerDual");
             }
+            foreach (int s in new[] { -1, 1 })                                                        // mud flaps behind the last axle
+                g.Box(tm.trim, F(bogieStart - (c.trailerAxles - 1) * 1.35f - 0.62f, -0.15f, s * wheelZ), FS(0.03f, 0.6f, 0.62f));
             if (c.booster)
             {
-                float bs = bogieStart - bogieLen - 0.6f;
-                g.Box(accent, F(bs - 1.2f, -0.02f, 0f), FS(3.2f, 0.24f, W * 0.85f));
-                g.Box(accent, F(bs + 0.25f, -0.02f, 0f), FS(1.0f, 0.18f, 0.5f));
-                g.Box(tm.tail, F(bs - 2.85f, -0.02f, 0f), FS(0.06f, 0.1f, W * 0.7f));
-                ColBox(tr, "Booster", F(bs - 1.2f, -0.02f, 0f), FS(3.2f, 0.24f, W * 0.85f));
-                foreach (float bx in new[] { bs - 1.1f, bs - 2.45f })
+                // a flip axle: a hinged A-frame off the rear sill carrying one more axle of duals behind the trailer, raised
+                // and lowered by a ram; it spreads the weight of the biggest machines on the road
+                float fx = rearTail - 3.3f, frameY = 0.2f, frameH = 0.2f;
+                g.Box(accent, F(fx, frameY, 0f), FS(1.5f, frameH, Rw * 0.9f));                        // its little deck
+                g.Box(accent, F(fx - 0.78f, frameY, 0f), FS(0.12f, frameH + 0.08f, Rw * 0.9f));        // its rear sill
+                foreach (int s in new[] { -1, 1 })
                 {
-                    g.Cyl(fm.dark, F(bx, -0.48f, 0f), AxisLat, 0.1f, 0.1f, W * 0.8f, 10);
-                    foreach (int s in new[] { -1, 1 }) Wheel(bx, s * W * 0.44f, 0.32f, new[] { 0f }, c.id + "_BoosterWheel");
+                    Vector2 a0 = new Vector2(rearTail - 0.05f, rearY - 0.02f), a1 = new Vector2(fx + 0.7f, frameY);
+                    Vector2 d = a1 - a0;
+                    float az = s * Rw * 0.18f, az1 = s * Rw * 0.36f;
+                    // the A-frame's legs, converging on the hinge
+                    Vector3 p0 = F(a0.x, a0.y, az), p1 = F(a1.x, a1.y, az1);
+                    g.Box(accent, (p0 + p1) * 0.5f, new Vector3(0.14f, 0.18f, (p1 - p0).magnitude), Quaternion.LookRotation(p1 - p0));
+                    g.Cyl(fm.pin, F(a0.x + 0.05f, a0.y, az), AxisLat, 0.06f, 0.06f, 0.22f, 8);            // hinge
+                    // the ram from the rear deck to the arm
+                    Vector2 r0 = new Vector2(rearTail + 0.35f, rearY + 0.25f), r1 = Vector2.Lerp(a0, a1, 0.45f) + new Vector2(0f, 0.1f);
+                    Vector2 rd = r1 - r0;
+                    float ang = Mathf.Atan2(-rd.x, rd.y);
+                    g.Cyl(fm.dark, F(Vector2.Lerp(r0, r1, 0.35f).x, Vector2.Lerp(r0, r1, 0.35f).y, s * Rw * 0.12f), RZ(ang), 0.07f, 0.07f, rd.magnitude * 0.6f, 10);
+                    g.Cyl(fm.chrome, F(Vector2.Lerp(r0, r1, 0.75f).x, Vector2.Lerp(r0, r1, 0.75f).y, s * Rw * 0.12f), RZ(ang), 0.04f, 0.04f, rd.magnitude * 0.45f, 8);
+                    g.Box(tm.tail, F(fx - 0.86f, frameY, s * Rw * 0.36f), FS(0.05f, 0.1f, 0.3f));
+                    g.Box(fm.amber, F(fx, frameY, s * (Rw * 0.45f + 0.01f)), FS(0.1f, 0.05f, 0.02f));
+                    g.Box(tm.trim, F(fx - 0.62f, -0.2f, s * wheelZ), FS(0.03f, 0.6f, 0.62f));            // mud flaps
                 }
+                ColBox(tr, "Booster", F(fx, frameY, 0f), FS(1.5f, frameH, Rw * 0.9f));
+                Axle(g, fx, frameY - frameH * 0.5f);
+                foreach (int s in new[] { -1, 1 }) Wheel(fx, s * wheelZ, 0.28f, new[] { -0.16f, 0.16f }, c.id + "_TrailerDual");
             }
             g.Attach(tr, c.id + "_LowboyDeck");
 

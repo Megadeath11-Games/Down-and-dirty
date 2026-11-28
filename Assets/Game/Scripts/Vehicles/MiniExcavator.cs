@@ -427,6 +427,13 @@ namespace FPSBase.Vehicles
         public float LastHeaped { get; private set; }
         bool pressIntent;
 
+        /// <summary>(tests) off: a bucket driven straight down scoops like one dragged through.</summary>
+        public static bool StabResist = true;
+        /// <summary>(tests) off: a bucket scoops when it's dragged mouth first, whether its cutting edge is in the ground or not.</summary>
+        public static bool EdgeMustCut = true;
+        /// <summary>(tests) how steeply the teeth went down last step (0 dragged through .. 1 stabbed straight in).</summary>
+        public float LastSteep { get; private set; }
+
         void Carve(bool room, float digInput, float dt)
         {
             LastSpread = 0f; LastScooped = 0f; LastHeaped = 0f; scoopedAt = null; Pressing = false; digPowerNow = 0f;
@@ -460,7 +467,15 @@ namespace FPSBase.Vehicles
             if (nt > 0) vTip /= nt;
             float tsp = vTip.magnitude;
             // (the rams that drag a bucket through the dirt are the stick and the curl: the boom alone only presses)
-            bool scooping = digInput > 0.05f && tsp > 0.01f && Vector3.Dot(vTip, mouthW) > 0.2f * tsp;
+            // (Nov 27 2026, "not enough resistance: boom and stick down and push, and it makes a bunch of clods") a bucket driven steeply down
+            // into the ground is stabbed in, not dragged through it: it doesn't scoop, the teeth only creep and the rest presses (so the
+            // ground pushes the machine up); a bit less steep, it cuts slower. Sweep it through at a shallower angle to fill it.
+            float steep = tsp > 0.01f && StabResist ? Mathf.Clamp01((-vTip.y / tsp - 0.55f) / 0.3f) : 0f;
+            // (Nov 27 2026, "dragged across the ground curled right in it fills, the dirt clips through the bottom and sides") only the cutting
+            // edge scoops: with the bucket curled in, its mouth faces back and up and the teeth are in the air, and what its back scraped was
+            // put in it through the steel. The edge has to be in the ground.
+            bool edgeIn = !EdgeMustCut || site.SurfaceY(bucketTip.position) > bucketTip.position.y - 0.03f * sizeScale;
+            bool scooping = digInput > 0.05f && tsp > 0.01f && Vector3.Dot(vTip, mouthW) > 0.2f * tsp && steep < 1f && edgeIn;
             bool teethIn = !scooping && tsp > 0.01f && Vector3.Dot(vTip, teethW) > 0.5f * tsp;
             float creep = 0.05f * sizeScale * dt;
             // Pressed straight down on its flat bottom (taking the weight off the tracks to turn): the steel doesn't
@@ -481,11 +496,11 @@ namespace FPSBase.Vehicles
                 shellScoop[i] = scooping;
                 shellLim[i] = shellScoop[i] ? 10f : (scooping || teethIn) && shellTooth[i] ? creep : scrape;
             }
-            LastScooping = scooping;
+            LastScooping = scooping; LastSteep = steep;
             // how much unbroken ground the hydraulics can cut this frame (clay is slower, sand quicker)
             site.GroundNameAt(bucketTip.position, out float ease);
             if (ease <= 0f) ease = 1f;
-            float budget = digRate * 2.5f * ease * dt;
+            float budget = digRate * 2.5f * ease * dt * Mathf.Lerp(1f, 0.3f, steep);
             // teeth that moved more than about a square since the last frame (a big bucket, or a slow frame) cut the
             // squares they passed through on the way as well, not just where they are now: else a stump of ground is
             // left standing in the middle of a bite

@@ -35,6 +35,13 @@ namespace FPSBase.Grains {
     /// <summary>Move what the sim banked from this tool into `store` (a machine's own per-soil count while its tool is away).</summary>
     public void TakeBanked(int[] store) { for (int k = 0; k < 4; k++) { store[k] += Banked[k]; Banked[k] = 0; } }
     public Vector3 pos, posPrev; public Quaternion rot = Quaternion.identity, rotPrev = Quaternion.identity;
+    /// <summary>(FPS-BaseBuilder) The steel's transform as it's drawn (the tool's pose is set on the physics step; a machine's parts are drawn
+    /// where the interpolated body puts them): the load in it is drawn moving with this, so it rides smoothly with the bucket instead of
+    /// jumping between physics steps. Pose = follow.TransformPoint(followPos), follow.rotation * followRot.</summary>
+    public Transform follow; public Vector3 followPos; public Quaternion followRot = Quaternion.identity;
+    public void DrawPose(out Vector3 p, out Quaternion q) {
+      if (follow != null) { p = follow.TransformPoint(followPos); q = follow.rotation * followRot; } else { p = pos; q = rot; }
+    }
     public bool active = true;
     /// <summary>The machine that owns the tool: when it is destroyed the tool is let go.</summary>
     public UnityEngine.Object owner; public bool hasOwner;
@@ -88,7 +95,9 @@ namespace FPSBase.Grains {
     // (Nov 24 2026, the reference's values: a grain rests after 4 ticks under 1 mm a tick = 0.06 m/s and wakes at 2 mm a tick; ours waited half a second under
     // 0.02 m/s, so a creeping pile never slept and took a long time to turn back into ground)
     public static float SleepMove = 0.04f, SleepWake = 0.12f, SleepSecs = 0.25f, SettleSecs = 0.5f;
-    public static float CarryShare = 0.5f, CarrySpeed = 1.5f, AnchorMax = 1.5f, RestThresh = 1.5f;
+    // (Nov 27 2026, "swinging a full bucket I lose way too much") CarrySpeed 3 (was 1.5) and CarryShare 0.65 (was 0.5): the dirt in a swinging
+    // bucket that had fallen 1.5 m/s behind the steel was let go and flung out
+    public static float CarryShare = 0.65f, CarrySpeed = 3f, AnchorMax = 1.5f, RestThresh = 1.5f;
     /// <summary>Rolling resistance: a grain in contact and slower than RestStop (m/s) loses speed at up to RestDamp per second.</summary>
     /// <summary>A grain touching the bucket leaves it no faster than this relative to the steel (m/s).</summary>
     public static float ToolRelMax = ArgF("-gtoolrel", 1.5f);
@@ -101,7 +110,9 @@ namespace FPSBase.Grains {
     /// <summary>How far a chip's lighting follows the pile's surface, not its own facets (0 = every chip lit by itself, grainy; 1 = one smooth surface).</summary>
     public static float Unify = ArgF("-gunify", 0.7f);
     public static float RestStop = ArgF("-greststop", 0.12f), RestDamp = ArgF("-grestdamp", 30f);
-    public static float CorrMaxSpeed = 1000f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
+    // (Nov 27 2026, "pulling out of a trench the clods explode out over my excavator") 4 m/s (was 1000: no limit): a grain the bucket pinched against the
+    // trench wall was pushed out of the overlap in one step and left at tens of metres a second
+    public static float CorrMaxSpeed = 4f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
     public static int SleepContacts = 1;
     public static bool SettleEnabled = true, ManualStepping = false;
     /// <summary>Per material (topsoil, clay, sand, gravel): static friction, dynamic friction, restitution, cohesion (m/s2).</summary>
@@ -1190,7 +1201,7 @@ namespace FPSBase.Grains {
     /// <summary>A grain's clod against its radius, and how much bigger the big clods are.</summary>
     public static float ClodSize = 1.3f, ClodBig = 1.6f;
     Matrix4x4[] baseM = new Matrix4x4[0]; int baseBuilt;
-    GrainTool[] moveT = new GrainTool[0]; Quaternion[] moveInv = new Quaternion[0], moveRot = new Quaternion[0]; Vector3[] moveFrom = new Vector3[0];
+    GrainTool[] moveT = new GrainTool[0]; Quaternion[] moveInv = new Quaternion[0], moveRot = new Quaternion[0]; Vector3[] moveFrom = new Vector3[0], moveTo = new Vector3[0];
     /// <summary>How far a chip is drawn below its grain's centre (m): the chips are flatter than the grain is round, so drawn at the centre they hovered over the steel and the ground.</summary>
     public static float DrawDrop = -0.15f;
     /// <summary>Draw the grains as the old flat chips (not clods).</summary>
@@ -1234,7 +1245,7 @@ namespace FPSBase.Grains {
       if (drawBusy || hw == 0) return;
       drawBusy = true; int n = hw; Vector3 so = origin; int pend = 2, got = 0, sn = stepNo;
       var pp = new Vector4[n]; var ss = new uint[n];
-      var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && t.carry && !t.first) ts.Add(new ToolSnap { t = t, p = t.pos, q = t.rot });
+      var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && t.carry && !t.first) { t.DrawPose(out var dp, out var dq); ts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
       void Done() { if (++got < pend) return; drawPos = pp; drawState = ss; drawN = n; drawTools = ts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
       AsyncGPUReadback.Request(bPos[cur], n * 16, 0, (r) => { if (!r.hasError && inited) { r.GetData<Vector4>().CopyTo(pp); for (int q = 0; q < n; q++) { pp[q].x += so.x; pp[q].y += so.y; pp[q].z += so.z; } } Done(); });
       AsyncGPUReadback.Request(bState, n * 4, 0, (r) => { if (!r.hasError && inited) r.GetData<uint>().CopyTo(ss); Done(); });
@@ -1301,11 +1312,12 @@ namespace FPSBase.Grains {
       // are looked at, with their turn worked out once a frame, not once a grain
       EnsureBase(drawN);
       int nm = 0;
-      if (moveT.Length < drawTools.Length) { moveT = new GrainTool[drawTools.Length]; moveInv = new Quaternion[drawTools.Length]; moveRot = new Quaternion[drawTools.Length]; moveFrom = new Vector3[drawTools.Length]; }
+      if (moveT.Length < drawTools.Length) { moveT = new GrainTool[drawTools.Length]; moveInv = new Quaternion[drawTools.Length]; moveRot = new Quaternion[drawTools.Length]; moveFrom = new Vector3[drawTools.Length]; moveTo = new Vector3[drawTools.Length]; }
       for (int t = 0; t < drawTools.Length; t++) {
         var ts = drawTools[t]; var tl = ts.t; if (!tl.active) continue;
-        if ((tl.pos - ts.p).sqrMagnitude < 1e-8f && Quaternion.Dot(tl.rot, ts.q) > 0.9999999f) continue;   // (still where it was read: nothing to move)
-        moveT[nm] = tl; moveInv[nm] = Quaternion.Inverse(ts.q); moveRot[nm] = tl.rot; moveFrom[nm] = ts.p; nm++;
+        tl.DrawPose(out var np, out var nq);
+        if ((np - ts.p).sqrMagnitude < 1e-8f && Mathf.Abs(Quaternion.Dot(nq, ts.q)) > 0.9999999f) continue;   // (still where it was read: nothing to move)
+        moveT[nm] = tl; moveInv[nm] = Quaternion.Inverse(ts.q); moveRot[nm] = nq; moveTo[nm] = np; moveFrom[nm] = ts.p; nm++;
       }
       int drawn = 0;
       for (int i = 0; i < drawN; i++) {
@@ -1316,7 +1328,7 @@ namespace FPSBase.Grains {
           var tl = moveT[t];
           Vector3 l = moveInv[t] * (p - moveFrom[t]);
           if (l.x < tl.capMin.x - 0.1f || l.x > tl.capMax.x + 0.1f || l.z < tl.capMin.z - 0.1f || l.z > tl.capMax.z + 0.1f || l.y < tl.capMin.y - tl.heapAbove - 0.1f || l.y > tl.capMax.y + 0.1f) continue;
-          p = tl.pos + moveRot[t] * l; break;
+          p = moveTo[t] + moveRot[t] * l; break;
         }
         int k = (int)((st >> 3) & 3u);
         int bi = batchN[k] / 1023, bj = batchN[k] % 1023;

@@ -13,6 +13,19 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 77  ·  Nov 27, 2026", title = "Trucks with suspension, machines that don't get stuck, steel tracks",
+                body =
+                "• Dump trucks and the 3/4-ton have real suspension travel now: softer springs that settle as you load them, so the wheels stay on the ground over bumps." + "\n" +
+                "• The trucks get heavier as you load them and drive all wheels with the diffs locked at a crawl, with traction control, so they back up loose dirt ramps loaded or empty." + "\n" +
+                "• Excavators and dozers no longer dig themselves in on a freshly dozed road: a track sinks a few centimetres into fresh fill and then the dirt under it holds." + "\n" +
+                "• The cab screen moves to the left of the boom in the excavators, so the arm doesn't block it when the boom is up." + "\n" +
+                "• The ground pushes back: stabbing the bucket straight down hardly cuts, and the bucket only scoops when its edge is in the dirt. Dragging it curled up across the ground no longer fills it." + "\n" +
+                "• The dirt in a swinging bucket moves with the bucket instead of jittering, less of it spills on the swing, and it falls out as soon as you dump instead of clinging to the side." + "\n" +
+                "• Pulling the bucket out of a hole or trench no longer throws the dirt out over the machine." + "\n" +
+                "• The tracks on every machine are silver-grey steel." + "\n" +
+                "• The lowboys look like real heavy-haul RGN trailers: a road-width neck and rear deck, the well planked out on outriggers so the big machines still fit, the rear deck riding above the tyres on hung axles with air bags, and on the 95 t four axles plus a hinged flip axle behind instead of the odd extra wheels." + "\n" +
+                "• The old base-builder pads, ramps, walls and demo base are gone from the map.",
+            },
             new Post { date = "Update 76  ·  Nov 27, 2026", title = "A new look for the menus",
                 body =
                 "• The main menu is a rail down the left: DOWN AND DIRTY at the top, Single Player in green, then Multiplayer, Options, Dev Blog and Quit. Point at one and it lights up with an amber bar. The machines working behind get the rest of the screen." + "\n" +
@@ -586,6 +599,17 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Back a loaded dump truck up a loose dirt ramp: it climbs, and the springs visibly squat with the load and move over bumps",
+            "Drive the 3/4-ton over rough ground: the wheels move up and down and stay on the ground",
+            "Doze a road through fresh dirt, then drive each excavator and the dozers up it: none of them get stuck on their belly",
+            "Sit in the 5 t excavator with the boom up: the cab screen is on the left and nothing blocks it",
+            "Excavator: push the bucket straight down into the ground; it hardly cuts. Drag the bucket curled up across the ground; it doesn't fill",
+            "Swing a full excavator bucket back and forth: the clods ride smoothly in it and only a little spills",
+            "Dump the bucket and swing straight back: the dirt falls out right away, not when you stop",
+            "Dig a trench and pull the bucket out of it: the dirt stays in the bucket instead of flying out over the machine",
+            "The tracks on the excavators and dozers are silver-grey steel",
+            "Look at each semi's lowboy, the 95 t especially: it looks like a real heavy-haul trailer, the flip axle trails behind, and the 90 t excavator still fits and hauls",
+            "The old pads, ramps, walls and little base near spawn are gone from the map",
             "Main menu: the rows down the left light up (amber bar) when you point at them, and Single Player, Multiplayer, Options, Dev Blog and Quit all work",
             "Multiplayer menu: host a new world, host a saved world, delete one (it asks again), and Invite / Join a friend",
             "Options: every switch, slider and choice on all four tabs changes its setting and keeps it after a restart; the X and Esc go back",

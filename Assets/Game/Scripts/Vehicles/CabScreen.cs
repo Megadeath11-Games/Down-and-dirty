@@ -188,6 +188,9 @@ namespace FPSBase.Vehicles
         // ------------------------------------------------------------------ where the screen goes
 
         /// <summary>The machine's screen (made the first time).</summary>
+        /// <summary>(tests) how far to the right of the seat the boom's foot is (m; excavators).</summary>
+        public float BoomSide { get; private set; }
+
         public static CabScreen For(VehicleBase v)
         {
             if (v == null) return null;
@@ -199,12 +202,23 @@ namespace FPSBase.Vehicles
         void Build()
         {
             var cc = vehicle.GetComponentInChildren<CabControls>(true);
-            Transform at = cc != null ? cc.transform : (vehicle.vehicleCamera != null && vehicle.vehicleCamera.seat != null ? vehicle.vehicleCamera.seat : vehicle.transform);
+            // (Nov 27 2026, "the 5 t's arm blocks the screen") from the driver's eye, the cab view's seat: the cab controls' origin isn't always
+            // where the driver sits (on the 5 t it's outside the cab beside the boom, and the screen hung out there)
+            Transform seat = vehicle.vehicleCamera != null ? vehicle.vehicleCamera.seat : null;
+            Transform at = seat != null ? seat : cc != null ? cc.transform : vehicle.transform;
             Vector3 pos; Quaternion rot; bool backing;
             if (cc != null && cc.leftLever != null) { pos = new Vector3(0.36f, -0.3f, 0.42f); rot = Quaternion.Euler(-15f, -25f, 0f); size = new Vector2(0.2f, 0.14f); backing = false; }      // the excavator's monitor on its post
             else if (cc != null && cc.leftPedal != null && cc.wheel == null) { pos = new Vector3(0f, -0.44f, 0.55f); rot = Quaternion.Euler(-20f, 0f, 0f); size = new Vector2(0.22f, 0.12f); backing = false; } // the dozer's / grader's dash screen
             else if (cc != null && cc.wheel != null) { pos = new Vector3(0.34f, -0.36f, 0.53f); rot = Quaternion.Euler(-18f, -20f, 0f); size = new Vector2(0.2f, 0.125f); backing = true; }  // a truck: on the dash, right of the wheel
             else { pos = new Vector3(0.28f, -0.34f, 0.36f); rot = Quaternion.Euler(-15f, -28f, 0f); size = new Vector2(0.18f, 0.115f); backing = true; }                            // a loader / skid steer: on the right-hand post
+            // (Nov 27 2026, "the 5 t's arm blocks the screen") on a machine whose boom comes up right beside the cab on the screen's side (the
+            // compacts: the boom's foot is within a metre or so of the seat), the screen goes on the front-left post instead, clear of the arm
+            if (vehicle is MiniExcavator mx && mx.boomPivot != null && at != null)
+            {
+                Vector3 bl = at.InverseTransformPoint(mx.boomPivot.position);
+                if (bl.x > -0.2f && bl.x < 1.4f) pos.x = -Mathf.Abs(pos.x) * 0.9f;
+                BoomSide = bl.x;
+            }
             var mount = new GameObject("Cab Screen").transform;
             mount.SetParent(at, false);
             // turned to face the driver's eye (the interior's origin), upright; in its own housing over the panel the cab came with

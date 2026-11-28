@@ -98,40 +98,7 @@ namespace FPSBase.EditorTools
             SetupLowPolyTerrain(terrain, tuftMesh, tuftMat);
             BuildEastTerrain();
 
-            var course = new GameObject("MovementCourse").transform;
-            course.position = new Vector3(0f, 0f, 0f);
-
-            // Spawn pad
-            Block(course, "SpawnPad", new Vector3(0, 0.25f, 0), new Vector3(12, 0.5f, 12), m.stone, 3f);
-
-            // Mantle boxes: 0.8 / 1.2 / 1.6 / 2.0 m
-            float[] heights = { 0.8f, 1.2f, 1.6f, 2.0f };
-            for (int i = 0; i < heights.Length; i++)
-                Block(course, $"Mantle_{heights[i]:0.0}m", new Vector3(-8 + i * 4, 0.5f + heights[i] * 0.5f, 14), new Vector3(2.5f, heights[i], 2.5f), m.stone, 2f);
-
-            // Wall-run corridor: two tall walls with a gap you must wall-run / wall-jump across
-            Block(course, "WallRun_L", new Vector3(-5, 3f, 45), new Vector3(1, 6, 30), m.stone, 3f);
-            Block(course, "WallRun_R", new Vector3(5, 3f, 45), new Vector3(1, 6, 30), m.stone, 3f);
-            Block(course, "WallRun_StartLedge", new Vector3(0, 0.75f, 27), new Vector3(9, 1.5f, 4), m.wood, 2f);
-            Block(course, "WallRun_EndLedge", new Vector3(0, 1.5f, 63), new Vector3(9, 3f, 4), m.wood, 2f);
-
-            // Bhop strip: small platforms with gaps
-            for (int i = 0; i < 10; i++)
-                Block(course, $"Bhop_{i}", new Vector3(25, 0.5f + i * 0.15f, 10 + i * 5.5f), new Vector3(3, 1f, 2.2f), m.wood, 1.5f);
-
-            // Slide ramp (shallow) and surf ramps (steep, > 45 degrees = surfable)
-            var slide = Block(course, "SlideRamp", new Vector3(-28, 2.5f, 20), new Vector3(8, 0.5f, 30), m.stone, 3f);
-            slide.transform.rotation = Quaternion.Euler(-12f, 0f, 0f);
-            Block(course, "SlideRamp_Top", new Vector3(-28, 5.3f, 38), new Vector3(8, 0.5f, 8), m.stone, 3f);
-            Block(course, "SlideRamp_Stairs", new Vector3(-28, 2.7f, 44), new Vector3(8, 5.4f, 4), m.stone, 3f);
-
-            var surfL = Block(course, "Surf_L", new Vector3(-48, 8f, 60), new Vector3(10, 0.6f, 80), m.metal, 4f);
-            surfL.transform.rotation = Quaternion.Euler(0f, 0f, 55f);
-            var surfR = Block(course, "Surf_R", new Vector3(-36, 8f, 60), new Vector3(10, 0.6f, 80), m.metal, 4f);
-            surfR.transform.rotation = Quaternion.Euler(0f, 0f, -55f);
-            Block(course, "Surf_StartTower", new Vector3(-42, 8f, 14), new Vector3(6, 16, 6), m.stone, 3f);
-
-            BuildDemoBase(m);
+            // (Nov 27 2026) the old base-builder movement course (pads, ramps, walls) and demo base are gone from the map
             ScatterNature(terrain);
             var player = BuildPlayer(new Vector3(56f, 0.3f, 8f));
             player.transform.rotation = Quaternion.Euler(0f, 150f, 0f);
@@ -169,30 +136,6 @@ namespace FPSBase.EditorTools
             t.basemapDistance = 400f;
             t.drawInstanced = true;
             return t;
-        }
-
-        /// <summary>A small Rust-style base (3 m foundation grid) showing the three building tiers.</summary>
-        static void BuildDemoBase(Mats m)
-        {
-            var root = new GameObject("DemoBase").transform;
-            root.position = new Vector3(30f, 0f, -25f);
-            const float s = 3f, wallH = 3f, t = 0.2f, foundH = 0.8f;
-            Material[] tiers = { m.wood, m.stone, m.metal };
-            for (int x = 0; x < 2; x++)
-                for (int z = 0; z < 2; z++)
-                    Block(root, $"Foundation_{x}{z}", root.position + new Vector3(x * s, foundH * 0.5f, z * s), new Vector3(s, foundH, s), m.stone, 1.5f);
-
-            float y = foundH + wallH * 0.5f;
-            // North / south walls (one per tier) with a doorway gap on the south side
-            Block(root, "Wall_Wood_N0", root.position + new Vector3(0, y, s * 1.5f), new Vector3(s, wallH, t), tiers[0], 1f);
-            Block(root, "Wall_Stone_N1", root.position + new Vector3(s, y, s * 1.5f), new Vector3(s, wallH, t), tiers[1], 1f);
-            Block(root, "Wall_Metal_S0", root.position + new Vector3(0, y, -s * 0.5f), new Vector3(s, wallH, t), tiers[2], 1f);
-            Block(root, "Doorway_S1_L", root.position + new Vector3(s - 1.1f, y, -s * 0.5f), new Vector3(0.8f, wallH, t), tiers[1], 1f);
-            Block(root, "Doorway_S1_R", root.position + new Vector3(s + 1.1f, y, -s * 0.5f), new Vector3(0.8f, wallH, t), tiers[1], 1f);
-            Block(root, "Doorway_S1_Top", root.position + new Vector3(s, foundH + wallH - 0.4f, -s * 0.5f), new Vector3(1.4f, 0.8f, t), tiers[1], 1f);
-            Block(root, "Wall_Wood_W", root.position + new Vector3(-s * 0.5f, y, s * 0.5f), new Vector3(t, wallH, s * 2), tiers[0], 1f);
-            Block(root, "Wall_Stone_E", root.position + new Vector3(s * 1.5f, y, s * 0.5f), new Vector3(t, wallH, s * 2), tiers[1], 1f);
-            Block(root, "Roof", root.position + new Vector3(s * 0.5f, foundH + wallH + t * 0.5f, s * 0.5f), new Vector3(s * 2 + t, t, s * 2 + t), tiers[0], 1f);
         }
 
         static GameObject BuildPlayer(Vector3 pos)

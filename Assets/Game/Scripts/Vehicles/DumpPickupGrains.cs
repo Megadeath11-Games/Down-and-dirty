@@ -75,6 +75,7 @@ namespace FPSBase.Vehicles
         void BedOn(GrainSim sim)
         {
             gBed = sim.AddTool(); if (gBed == null) return;
+            gBed.follow = bedVolume.transform; gBed.followPos = bedVolume.center; gBed.followRot = Quaternion.Euler(180f, 0f, 0f);
             gBed.owner = this; gBed.hasOwner = true; gBed.carry = true; gBed.hold = true; gBed.shed = false; gBed.friction = 0.35f;
             BedPose(out var p, out var q);
             gBed.Set(p, q);

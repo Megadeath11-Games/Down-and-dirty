@@ -32,7 +32,7 @@ namespace FPSBase.Core
         {
             if (Application.isEditor) return; // don't fight the editor's game view
             var cl = System.Environment.GetCommandLineArgs();
-            if (System.Array.IndexOf(cl, "-allocprobe") >= 0 || System.Array.IndexOf(cl, "-smoke") >= 0) return; // (a dev run in a small window)
+            if (System.Array.IndexOf(cl, "-allocprobe") >= 0 || System.Array.IndexOf(cl, "-smoke") >= 0 || System.Array.IndexOf(cl, "-menushot") >= 0) return; // (a dev run in a small window, or the menu photos at the size asked for)
             var mode = (FullScreenMode)GameSettings.WindowMode;
             int w = GameSettings.ResolutionW, h = GameSettings.ResolutionH;
             if (w <= 0 || h <= 0) { w = Display.main.systemWidth; h = Display.main.systemHeight; }

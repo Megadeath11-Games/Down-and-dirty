@@ -1381,21 +1381,7 @@ namespace FPSBase.Net
             GUILayout.Label("<b>Friends online</b>  (they need the game open; \"Join\" shows when they are hosting)", rich);
             friendScroll = GUILayout.BeginScrollView(friendScroll, GUILayout.Height(Mathf.Min(360f, Screen.height - 380f)));
             // friends with the game open go at the top (hosting first), then everyone else online, by name
-            if (Time.unscaledTime >= friendsSortedAt + 2f || friendOrder.Count == 0)
-            {
-                friendsSortedAt = Time.unscaledTime;
-                friendOrder.Clear();
-                int n = SteamFriends.GetFriendCount(EFriendFlags.k_EFriendFlagImmediate);
-                for (int i = 0; i < n; i++)
-                {
-                    var f = SteamFriends.GetFriendByIndex(i, EFriendFlags.k_EFriendFlagImmediate);
-                    if (SteamFriends.GetFriendPersonaState(f) == EPersonaState.k_EPersonaStateOffline) continue;
-                    bool inGame = SteamFriends.GetFriendGamePlayed(f, out FriendGameInfo_t gi) && gi.m_gameID.AppID().m_AppId == AppId;
-                    int rank = !inGame ? 2 : gi.m_steamIDLobby.IsValid() ? 0 : 1;
-                    friendOrder.Add((rank, NameOf(f), f));
-                }
-                friendOrder.Sort((a, b) => a.rank != b.rank ? a.rank.CompareTo(b.rank) : string.Compare(a.name, b.name, System.StringComparison.OrdinalIgnoreCase));
-            }
+            SortFriends();
             int shown = 0;
             foreach (var (_, _, f) in friendOrder)
             {
@@ -1412,6 +1398,100 @@ namespace FPSBase.Net
             GUILayout.Space(4);
             GUILayout.Label("Your friend accepts the invite in Steam chat while this game is running (or picks \"Join\" here). " +
                             "Each player has their own money; the ground, the machines and what's in them are shared.", rich);
+        }
+
+        /// <summary>Friends online, those with the game open at the top (hosting first), then everyone else, by name (sorted every couple of seconds).</summary>
+        void SortFriends()
+        {
+            if (Time.unscaledTime < friendsSortedAt + 2f && friendOrder.Count > 0) return;
+            friendsSortedAt = Time.unscaledTime;
+            friendOrder.Clear();
+            int n = SteamFriends.GetFriendCount(EFriendFlags.k_EFriendFlagImmediate);
+            for (int i = 0; i < n; i++)
+            {
+                var f = SteamFriends.GetFriendByIndex(i, EFriendFlags.k_EFriendFlagImmediate);
+                if (SteamFriends.GetFriendPersonaState(f) == EPersonaState.k_EPersonaStateOffline) continue;
+                bool inGame = SteamFriends.GetFriendGamePlayed(f, out FriendGameInfo_t gi) && gi.m_gameID.AppID().m_AppId == AppId;
+                int rank = !inGame ? 2 : gi.m_steamIDLobby.IsValid() ? 0 : 1;
+                friendOrder.Add((rank, NameOf(f), f));
+            }
+            friendOrder.Sort((a, b) => a.rank != b.rank ? a.rank.CompareTo(b.rank) : string.Compare(a.name, b.name, System.StringComparison.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// The main menu's multiplayer column: Steam's status, hosting a game straight away, and the friends online
+        /// with a light by each (green: in this game) and slim Join / Invite buttons. The same as <see cref="DrawPanel"/>
+        /// does in the game, in the menus' look.
+        /// </summary>
+        public void DrawMenuColumn()
+        {
+            float P(float v) => FPSBase.UI.MenuTheme.Px(v);
+            if (!SteamOk)
+            {
+                FPSBase.UI.MenuTheme.Banner(false, "Steam offline", Status);
+                GUILayout.Space(P(8));
+                FPSBase.UI.MenuTheme.HintLabel("Multiplayer goes through Steam. Start Steam, log in, then restart the game.");
+                return;
+            }
+            if (LanMode)
+            {
+                FPSBase.UI.MenuTheme.Banner(true, "Local test link", $"You are {(InSession ? MyName : lanRole)}  ·  {Status}");
+                GUILayout.Space(P(12));
+                if (!InSession && FPSBase.UI.MenuTheme.NeutralLayout(lanRole == "host" ? "HOST ON THIS PC" : "JOIN THE GAME ON THIS PC", P(40))) { if (lanRole == "host") Host(); else JoinLan(); }
+                if (InSession)
+                {
+                    string all = MyName + (IsHost ? " (host)" : "");
+                    foreach (var p in peers) all += ", " + NameOf(p) + (HostSteam == p ? " (host)" : "");
+                    FPSBase.UI.MenuTheme.HintLabel("Players: " + all);
+                    if (FPSBase.UI.MenuTheme.NeutralLayout(IsHost ? "CLOSE GAME" : "LEAVE GAME", P(36))) Leave();
+                }
+                return;
+            }
+            FPSBase.UI.MenuTheme.Banner(true, "Steam connected", $"Signed in as {SteamFriends.GetPersonaName()}  ·  Steam test app 480 \"Spacewar\"");
+            GUILayout.Space(P(12));
+            if (!InSession)
+            {
+                bool was = GUI.enabled;
+                GUI.enabled = was && !creating;
+                if (FPSBase.UI.MenuTheme.ButtonRow("Or start a fresh world and play straight away.", "HOST A GAME", FPSBase.UI.MenuTheme.Hint)) Host();
+                GUI.enabled = was;
+            }
+            else
+            {
+                GUILayout.BeginHorizontal();
+                if (FPSBase.UI.MenuTheme.NeutralLayout("INVITE WITH THE STEAM OVERLAY", P(36))) OverlayInvite();
+                if (FPSBase.UI.MenuTheme.NeutralLayout(IsHost ? "CLOSE GAME" : "LEAVE GAME", P(36), GUILayout.Width(P(130)))) Leave();
+                GUILayout.EndHorizontal();
+                string who = MyName + (IsHost ? " (host)" : "");
+                foreach (var p in peers) who += ", " + NameOf(p) + (HostSteam == p ? " (host)" : "");
+                FPSBase.UI.MenuTheme.HintLabel("Players: " + who);
+            }
+            GUILayout.Space(P(18));
+            SortFriends();
+            FPSBase.UI.MenuTheme.CapsLabel(friendOrder.Count == 0 ? "Friends online" : $"Friends online  ·  {friendOrder.Count}");
+            GUILayout.Space(P(4));
+            friendScroll = GUILayout.BeginScrollView(friendScroll, GUILayout.ExpandHeight(true));
+            foreach (var (_, name, f) in friendOrder)
+            {
+                bool playing = SteamFriends.GetFriendGamePlayed(f, out FriendGameInfo_t g) && g.m_gameID.AppID().m_AppId == AppId;
+                bool hosting = playing && g.m_steamIDLobby.IsValid() && g.m_steamIDLobby != lobby;
+                var r = GUILayoutUtility.GetRect(10f, P(50), GUILayout.ExpandWidth(true));
+                if (FPSBase.UI.MenuTheme.IsHover(r)) FPSBase.UI.MenuTheme.Fill(r, new Color(0.2f, 0.149f, 0.11f, 0.72f));
+                float d = P(9);
+                FPSBase.UI.MenuTheme.Dot(new Rect(r.x + P(10), r.center.y - d / 2f, d, d), playing ? FPSBase.UI.MenuTheme.EmeraldHover : new Color(0.43f, 0.62f, 0.78f, 1f));
+                float bw = P(70), bh = P(26), by = Mathf.Round(r.center.y - bh / 2f), bx = r.xMax - P(8);
+                bool invite = !peers.Contains(f), join = hosting;
+                float textRight = bx - (invite ? bw + P(6) : 0f) - (join ? bw + P(6) : 0f);
+                float tx = r.x + P(28);
+                GUI.Label(new Rect(tx, r.y + P(6), textRight - tx - P(6), P(22)), name, FPSBase.UI.MenuTheme.Label);
+                GUI.Label(new Rect(tx, r.y + P(26), textRight - tx - P(6), P(18)), hosting ? "Hosting a game" : playing ? "In Down and Dirty" : "Online", FPSBase.UI.MenuTheme.Note);
+                if (invite) { bx -= bw; if (FPSBase.UI.MenuTheme.Pill(new Rect(bx, by, bw, bh), "INVITE")) Invite(f); bx -= P(6); }
+                if (join) { bx -= bw; if (FPSBase.UI.MenuTheme.Pill(new Rect(bx, by, bw, bh), "JOIN")) Join(g.m_steamIDLobby); }
+            }
+            if (friendOrder.Count == 0) FPSBase.UI.MenuTheme.HintLabel("No friends online right now.");
+            GUILayout.EndScrollView();
+            GUILayout.Space(P(6));
+            FPSBase.UI.MenuTheme.HintLabel("Your friend accepts the invite in Steam chat while this game is running (or picks Join here). Each player has their own money; the ground, the machines and what's in them are shared.");
         }
     }
 }

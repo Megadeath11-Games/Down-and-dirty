@@ -1,6 +1,7 @@
 using System;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using MT = FPSBase.UI.MenuTheme;
 
 namespace FPSBase.Core
 {
@@ -305,6 +306,7 @@ namespace FPSBase.Core
         {
             GUI.skin = FPSBase.UI.ShopTheme.Skin; // (every menu and box in the dealer's colours)
             Styles();
+            MT.Begin();
             if (menuOpen) { if (!menuBare) { DrawMainMenu(); DrawTestList(true); } return; }
             var eco = Economy.Instance;
 
@@ -814,45 +816,49 @@ namespace FPSBase.Core
 
         void DrawControlsMenu()
         {
-            float w = 860, h = Mathf.Min(780, Screen.height - 40);
-            var r = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            GUI.Box(r, GUIContent.none, menuPanel);
-            GUILayout.BeginArea(new Rect(r.x + 20, r.y + 14, w - 40, h - 28));
-            GUILayout.Label("Controls", header);
-            GUILayout.Label("Click a key, then press the new key (Esc cancels). Keys in different groups can share a key — e.g. W drives and walks. Orange = clash with another action used at the same time.", hudSmall);
-            GUILayout.Label("Controller: click the controller column, then press a button, trigger, D-pad direction or push a stick (Esc or Menu cancels, Delete clears it).", hudSmall);
-            GUILayout.Space(6);
+            GUI.skin = MT.Skin;
+            float P(float v) => MT.Px(v);
+            MT.Dim(menuOpen ? (MenuBackdropShowing ? 0.42f : 0.94f) : 0.35f);
+            var c = MenuWindow(940, 900);
+            MT.Panel(c, true);
+            void Back() { controlsOpen = false; capturing = null; capturingPad = null; }
+            if (MT.Header(c, "KEY BINDINGS", "KEYBOARD  •  CONTROLLER", null)) { Back(); return; }
+            float pad = P(30), footH = P(64);
+            var body = new Rect(c.x + pad - P(10), c.y + MT.HeaderH + P(12), c.width - 2f * pad + P(20), c.height - MT.HeaderH - P(12) - footH);
+            GUILayout.BeginArea(body);
+            MT.HintLabel("Click a key, then press the new key (Esc cancels). Keys in different groups can share a key — e.g. W drives and walks. Red = clash with another action used at the same time.");
+            MT.HintLabel("Controller: click the controller column, then press a button, trigger, D-pad direction or push a stick (Esc or Menu cancels, Delete clears it).");
+            GUILayout.Space(P(4));
             controlsScroll = GUILayout.BeginScrollView(controlsScroll);
             string lastCat = null;
-            var warn = new GUIStyle(hudSmall) { fontSize = 12 };
-            warn.normal.textColor = new Color(1f, 0.6f, 0.15f);
             foreach (var b in Controls.Defaults)
             {
                 if (b.category != lastCat)
                 {
-                    GUILayout.Space(lastCat == null ? 0 : 10);
-                    GUILayout.Label(b.category, hudBig);
+                    MT.SectionTitle(b.category, lastCat == null);
                     lastCat = b.category;
                 }
-                GUILayout.BeginHorizontal();
-                GUILayout.Label(b.label, hudSmall, GUILayout.Width(280));
+                var r = GUILayoutUtility.GetRect(10f, P(36), GUILayout.ExpandWidth(true));
+                if (MT.IsHover(r)) MT.Fill(r, new Color(0.2f, 0.149f, 0.11f, 0.72f));
+                float lw = Mathf.Round(r.width * 0.44f), kw = P(124), pw = P(144), kh = P(28), ky = Mathf.Round(r.center.y - kh / 2f);
+                GUI.Label(new Rect(r.x + P(10), r.y, lw - P(10), r.height), b.label, MT.Label);
                 bool waiting = capturing == b.action;
-                string keyText = waiting ? "Press a key…" : Controls.N(b.action);
-                if (GUILayout.Button(keyText, GUILayout.Width(130), GUILayout.Height(26))) { capturing = b.action; capturingPad = null; }
+                if (MT.Keycap(new Rect(r.x + lw + P(8), ky, kw, kh), waiting ? "Press a key…" : Controls.N(b.action), waiting)) { capturing = b.action; capturingPad = null; }
                 bool padWait = capturingPad == b.action;
-                string padText = padWait ? "Press a button…" : Controls.PadName(b.action) ?? "—";
-                if (GUILayout.Button(padText, GUILayout.Width(130), GUILayout.Height(26))) { capturingPad = b.action; capturing = null; }
+                if (MT.Keycap(new Rect(r.x + lw + P(16) + kw, ky, pw, kh), padWait ? "Press a button…" : Controls.PadName(b.action) ?? "—", padWait)) { capturingPad = b.action; capturing = null; }
                 string clash = Controls.Conflicts(b.action);
-                GUILayout.Label(clash ?? (Controls.Get(b.action) != b.key ? $"(default {Controls.KeyName(b.key)})" : ""), clash != null ? warn : hudSmall);
-                GUILayout.EndHorizontal();
+                float nx = r.x + lw + P(30) + kw + pw;
+                MT.Text(new Rect(nx, r.y, r.xMax - P(10) - nx, r.height), clash ?? (Controls.Get(b.action) != b.key ? $"(default {Controls.KeyName(b.key)})" : ""), MT.Note, clash != null ? MT.DangerText : MT.Sand);
             }
+            GUILayout.Space(P(8));
             GUILayout.EndScrollView();
-            GUILayout.Space(8);
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Reset all to defaults", GUILayout.Height(32))) { Controls.ResetAll(); capturing = null; capturingPad = null; }
-            if (GUILayout.Button("Back", GUILayout.Height(32))) { controlsOpen = false; capturing = null; capturingPad = null; }
-            GUILayout.EndHorizontal();
             GUILayout.EndArea();
+            // footer: reset, and back
+            var foot = new Rect(c.x + pad, c.yMax - footH, c.width - 2f * pad, footH);
+            MT.HairLine(c.x + 1f, foot.y, c.width - 2f);
+            if (MT.Neutral(new Rect(foot.x, foot.center.y - P(17), P(220), P(34)), "RESET ALL TO DEFAULTS")) { Controls.ResetAll(); capturing = null; capturingPad = null; }
+            var ks = MT.KeyHintSize("ESC", "Back");
+            if (MT.KeyHint(new Rect(foot.xMax - ks.x, foot.center.y - ks.y / 2f, ks.x, ks.y), "ESC", "Back", true)) Back();
         }
 
         int pauseTab;
@@ -860,19 +866,29 @@ namespace FPSBase.Core
         static readonly string[] PauseTabs = { "Game", "Audio", "Graphics", "Controls" };
         float fpsSmooth, applyTimer;
 
-        void DrawPauseMenu()
+        /// <summary>
+        /// The settings window (the main menu's Options and the pause menu): its title, `above` (the pause menu's save
+        /// row), the GAME / AUDIO / GRAPHICS / CONTROLS tabs, the tab's settings (scrolling), and `footer` along the bottom.
+        /// </summary>
+        void SettingsWindow(string title, string backLabel, System.Action above, System.Action back, System.Action<Rect> footer)
         {
-            float w = 620, h = Mathf.Min(720, Screen.height - 40);
-            var r = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            FPSBase.UI.ShopTheme.Fill(new Rect(0, 0, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.35f));
-            GUI.Box(r, GUIContent.none, menuPanel);
-            GUILayout.BeginArea(new Rect(r.x + 20, r.y + 14, w - 40, h - 28));
-            GUILayout.Label("Paused", header);
-            DrawSaveRow();
-            GUILayout.Space(6);
-            int tab = GUILayout.Toolbar(pauseTab, PauseTabs, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(34));
+            float P(float v) => MT.Px(v);
+            var c = MenuWindow(760, 880);
+            MT.Panel(c, true);
+            if (MT.Header(c, title, null, backLabel)) { back(); return; }
+            float pad = P(30), y = c.y + MT.HeaderH + P(14), footH = P(68);
+            if (above != null)
+            {
+                float ah = P(62);
+                GUILayout.BeginArea(new Rect(c.x + pad, y, c.width - 2f * pad, ah));
+                above();
+                GUILayout.EndArea();
+                y += ah;
+            }
+            int tab = MT.Tabs(new Rect(c.x + pad - P(16), y, c.width - 2f * pad + P(16), P(44)), pauseTab, PauseTabs);
             if (tab != pauseTab) { pauseTab = tab; pauseScroll = Vector2.zero; }
-            GUILayout.Space(10);
+            y += P(44) + P(10);
+            GUILayout.BeginArea(new Rect(c.x + pad - P(10), y, c.width - 2f * pad + P(20), c.yMax - footH - y));
             pauseScroll = GUILayout.BeginScrollView(pauseScroll);
             switch (pauseTab)
             {
@@ -881,41 +897,59 @@ namespace FPSBase.Core
                 case 2: GraphicsTab(); break;
                 default: ControlsTab(); break;
             }
+            GUILayout.Space(P(10));
             GUILayout.EndScrollView();
-            GUILayout.Space(8);
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Resume  (Esc)", GUILayout.Height(36))) paused = false;
-            if (GUILayout.Button($"Multiplayer ({Controls.N(GameAction.Invite)})", GUILayout.Height(36), GUILayout.Width(170))) { paused = false; OpenMultiplayer(); }
-            QuitToMenuButton();
-            if (GUILayout.Button("Quit Game", GUILayout.Height(36), GUILayout.Width(120))) QuitGame();
-            GUILayout.EndHorizontal();
             GUILayout.EndArea();
+            MT.HairLine(c.x + 1f, c.yMax - footH, c.width - 2f);
+            footer(new Rect(c.x + pad, c.yMax - footH, c.width - 2f * pad, footH));
         }
 
-        float Slider(string label, float value, float min, float max, string format)
+        void DrawPauseMenu()
+        {
+            GUI.skin = MT.Skin;
+            float P(float v) => MT.Px(v);
+            MT.Dim(0.35f);
+            SettingsWindow("PAUSED", "Resume", DrawSaveRow, () => paused = false, foot =>
+            {
+                float h = P(40), y = Mathf.Round(foot.center.y - h / 2f), x = foot.x;
+                if (MT.Primary(new Rect(x, y, P(150), h), "RESUME", MT.ButtonSmall)) paused = false;
+                float qw = P(116), mw = confirmQuitToMenu ? P(210) : P(120), nw = P(170);
+                float rx = foot.xMax - qw;
+                if (MT.Neutral(new Rect(rx, y, qw, h), "QUIT GAME")) QuitGame();
+                rx -= P(10) + mw;
+                QuitToMenuButton(new Rect(rx, y, mw, h));
+                rx -= P(10) + nw;
+                if (MT.Neutral(new Rect(rx, y, nw, h), $"MULTIPLAYER ({Controls.N(GameAction.Invite)})")) { paused = false; OpenMultiplayer(); }
+            });
+        }
+
+        float Slider(string label, float value, float min, float max, string format) => MT.SliderRow(label, value, min, max, format);
+
+        bool Toggle(string label, bool value) => MT.ToggleRow(label, value);
+
+        /// <summary>A line of explanation under a setting.</summary>
+        static void Note(string text) => MT.HintLabel(text);
+
+        static void Padded(System.Action draw)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, hudSmall, GUILayout.Width(200));
-            float v = GUILayout.HorizontalSlider(value, min, max, GUILayout.Width(250));
-            GUILayout.Space(10);
-            GUILayout.Label(string.Format(format, v), hudSmall, GUILayout.Width(90));
+            GUILayout.Space(MT.Px(10));
+            GUILayout.BeginVertical();
+            draw();
+            GUILayout.EndVertical();
+            GUILayout.Space(MT.Px(10));
             GUILayout.EndHorizontal();
-            GUILayout.Space(4);
-            return v;
         }
-
-        bool Toggle(string label, bool value) => GUILayout.Toggle(value, "  " + label);
 
         void GameTab()
         {
-            GUILayout.Label("Camera", hudBig);
+            MT.SectionTitle("Camera", true);
             bool tp = Toggle($"Third-person camera on foot  (toggle any time with {Controls.N(GameAction.CabView)})", GameSettings.ThirdPerson);
             if (tp != GameSettings.ThirdPerson) GameSettings.ThirdPerson = tp;
             float d = Slider("Third-person distance", GameSettings.ThirdPersonDistance, 1.5f, 8f, "{0:0.0} m");
             if (Mathf.Abs(d - GameSettings.ThirdPersonDistance) > 0.01f) GameSettings.ThirdPersonDistance = d;
 
-            GUILayout.Space(8);
-            GUILayout.Label("Mouse", hudBig);
+            MT.SectionTitle("Mouse");
             float sens = Slider("Sensitivity", GameSettings.MouseSensitivity, 0.2f, 6f, "{0:0.00}");
             if (Mathf.Abs(sens - GameSettings.MouseSensitivity) > 0.001f) GameSettings.MouseSensitivity = Mathf.Round(sens * 20f) / 20f;
             bool inv = Toggle("Invert mouse Y", GameSettings.InvertY);
@@ -925,39 +959,39 @@ namespace FPSBase.Core
             bool auto = Toggle($"Auto bunny hop (hold {Controls.N(GameAction.Jump)} to keep hopping)", GameSettings.AutoBhop);
             if (auto != GameSettings.AutoBhop) GameSettings.AutoBhop = auto;
 
-            GUILayout.Space(8);
-            GUILayout.Label("Labels", hudBig);
+            MT.SectionTitle("Labels");
             float lo = Slider("Name tags and site labels: opacity", GameSettings.LabelOpacity, 0.15f, 1f, "{0:P0}");
             if (Mathf.Abs(lo - GameSettings.LabelOpacity) > 0.005f) GameSettings.LabelOpacity = Mathf.Round(lo * 20f) / 20f;
-            GUILayout.Label("They also get smaller the further away they are.", hudSmall);
+            Note("They also get smaller the further away they are.");
 
-            GUILayout.Space(8);
-            GUILayout.Label("Excavator controls", hudBig);
+            MT.SectionTitle("Excavator controls");
             int mode = (int)GameSettings.ExcavatorControls;
-            int newMode = GUILayout.Toolbar(mode, new[] { "Realistic (ISO joysticks)", "Simplified (mouse)" }, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(30));
+            int newMode = mode;
+            GUILayout.Space(MT.Px(4));
+            Padded(() => newMode = MT.SegmentedLayout(mode, new[] { "REALISTIC  ·  ISO JOYSTICKS", "SIMPLIFIED  ·  MOUSE" }, 40f));
             if (newMode != mode) GameSettings.ExcavatorControls = (ExcavatorControlMode)newMode;
-            GUILayout.Label("Sensitivity of each function (how fast it moves for a full push):", hudSmall);
-            float ss = Slider("  Swing", GameSettings.ExSwingSens, 0.25f, 2f, "{0:P0}");
-            if (Mathf.Abs(ss - GameSettings.ExSwingSens) > 0.005f) GameSettings.ExSwingSens = Mathf.Round(ss * 20f) / 20f;
-            float sb = Slider("  Boom up / down", GameSettings.ExBoomSens, 0.25f, 2f, "{0:P0}");
-            if (Mathf.Abs(sb - GameSettings.ExBoomSens) > 0.005f) GameSettings.ExBoomSens = Mathf.Round(sb * 20f) / 20f;
-            float sk = Slider("  Stick in / out", GameSettings.ExStickSens, 0.25f, 2f, "{0:P0}");
-            if (Mathf.Abs(sk - GameSettings.ExStickSens) > 0.005f) GameSettings.ExStickSens = Mathf.Round(sk * 20f) / 20f;
-            float sc = Slider("  Bucket curl / dump", GameSettings.ExBucketSens, 0.25f, 2f, "{0:P0}");
-            if (Mathf.Abs(sc - GameSettings.ExBucketSens) > 0.005f) GameSettings.ExBucketSens = Mathf.Round(sc * 20f) / 20f;
-            GUILayout.Label(newMode == 0
+            Note(newMode == 0
                 ? "ISO joysticks on the keyboard: stick, swing, boom, bucket and tracks each have their own keys (see Controls)."
-                : "Drive with the Driving keys.  Mouse X swing, mouse Y boom, scroll wheel stick.  Hold left click to curl/dig, right click to dump.", hudSmall);
+                : "Drive with the Driving keys.  Mouse X swing, mouse Y boom, scroll wheel stick.  Hold left click to curl/dig, right click to dump.");
+            GUILayout.Space(MT.Px(6));
+            Note("Sensitivity of each function (how fast it moves for a full push):");
+            float ss = Slider("Swing", GameSettings.ExSwingSens, 0.25f, 2f, "{0:P0}");
+            if (Mathf.Abs(ss - GameSettings.ExSwingSens) > 0.005f) GameSettings.ExSwingSens = Mathf.Round(ss * 20f) / 20f;
+            float sb = Slider("Boom up / down", GameSettings.ExBoomSens, 0.25f, 2f, "{0:P0}");
+            if (Mathf.Abs(sb - GameSettings.ExBoomSens) > 0.005f) GameSettings.ExBoomSens = Mathf.Round(sb * 20f) / 20f;
+            float sk = Slider("Stick in / out", GameSettings.ExStickSens, 0.25f, 2f, "{0:P0}");
+            if (Mathf.Abs(sk - GameSettings.ExStickSens) > 0.005f) GameSettings.ExStickSens = Mathf.Round(sk * 20f) / 20f;
+            float sc = Slider("Bucket curl / dump", GameSettings.ExBucketSens, 0.25f, 2f, "{0:P0}");
+            if (Mathf.Abs(sc - GameSettings.ExBucketSens) > 0.005f) GameSettings.ExBucketSens = Mathf.Round(sc * 20f) / 20f;
 
-            GUILayout.Space(8);
-            GUILayout.Label("Testing", hudBig);
+            MT.SectionTitle("Testing");
             bool unl = Toggle("Unlimited money (everything is free)", GameSettings.UnlimitedMoney);
             if (unl != GameSettings.UnlimitedMoney) GameSettings.UnlimitedMoney = unl;
         }
 
         void AudioTab()
         {
-            GUILayout.Label("Volume", hudBig);
+            MT.SectionTitle("Volume", true);
             float m = Slider("Master", GameSettings.MasterVolume, 0f, 1f, "{0:P0}");
             if (Mathf.Abs(m - GameSettings.MasterVolume) > 0.001f) GameSettings.MasterVolume = m;
             float e = Slider("Engines", GameSettings.EngineVolume, 0f, 1f, "{0:P0}");
@@ -968,66 +1002,53 @@ namespace FPSBase.Core
             if (Mathf.Abs(dt - GameSettings.DetectorVolume) > 0.001f) GameSettings.DetectorVolume = dt;
             float fx = Slider("Other effects", GameSettings.EffectsVolume, 0f, 1f, "{0:P0}");
             if (Mathf.Abs(fx - GameSettings.EffectsVolume) > 0.001f) GameSettings.EffectsVolume = fx;
-            GUILayout.Space(8);
-            GUILayout.Label("Music", hudBig);
+            MT.SectionTitle("Music");
             float mu = Slider("Music", GameSettings.MusicVolume, 0f, 1f, "{0:P0}");
             if (Mathf.Abs(mu - GameSettings.MusicVolume) > 0.001f) GameSettings.MusicVolume = mu;
             bool mig = Toggle("Music while playing (off: only in the menus)", GameSettings.MusicInGame);
             if (mig != GameSettings.MusicInGame) GameSettings.MusicInGame = mig;
-            GUILayout.BeginHorizontal();
-            GUILayout.Label(MusicPlayer.NowPlaying != null ? $"Now playing: {MusicPlayer.NowPlaying}" : "No music playing", hudSmall, GUILayout.Width(330));
-            if (GUILayout.Button("Next song", FPSBase.UI.ShopTheme.PlainButton, GUILayout.Width(120), GUILayout.Height(26))) MusicPlayer.Next();
-            GUILayout.EndHorizontal();
-            GUILayout.Label("Original lofi tracks made for the game.", hudSmall);
-            GUILayout.Space(6);
-            GUILayout.Label("Volumes change straight away and are saved.", hudSmall);
+            if (MT.ButtonRow(MusicPlayer.NowPlaying != null ? $"Now playing: {MusicPlayer.NowPlaying}" : "No music playing", "NEXT SONG")) MusicPlayer.Next();
+            Note("Original lofi tracks made for the game.");
+            GUILayout.Space(MT.Px(4));
+            Note("Volumes change straight away and are saved.");
         }
 
         void GraphicsTab()
         {
             bool changed = false;
-            GUILayout.Label("Display", hudBig);
+            MT.SectionTitle("Display", true);
             if (!Application.isEditor)
             {
                 var res = GraphicsApply.Resolutions();
                 int cur = res.FindIndex(v => v.x == Screen.width && v.y == Screen.height);
-                GUILayout.BeginHorizontal();
-                GUILayout.Label("Resolution", hudSmall, GUILayout.Width(200));
-                if (GUILayout.Button("<", GUILayout.Width(36))) { cur = Mathf.Clamp(cur + 1, 0, res.Count - 1); GameSettings.ResolutionW = res[cur].x; GameSettings.ResolutionH = res[cur].y; changed = true; }
-                GUILayout.Label($"{Screen.width} x {Screen.height}", prompt, GUILayout.Width(170));
-                if (GUILayout.Button(">", GUILayout.Width(36))) { cur = Mathf.Clamp(cur - 1, 0, res.Count - 1); GameSettings.ResolutionW = res[cur].x; GameSettings.ResolutionH = res[cur].y; changed = true; }
-                GUILayout.EndHorizontal();
-                GUILayout.Space(4);
-                string[] modes = { "Fullscreen", "Borderless", "Windowed" };
+                // (biggest first: < goes smaller)
+                int step = MT.StepperRow("Resolution", $"{Screen.width} x {Screen.height}");
+                if (step != 0) { cur = Mathf.Clamp(cur - step, 0, res.Count - 1); GameSettings.ResolutionW = res[cur].x; GameSettings.ResolutionH = res[cur].y; changed = true; }
+                string[] modes = { "FULLSCREEN", "BORDERLESS", "WINDOWED" };
                 FullScreenMode[] modeVals = { FullScreenMode.ExclusiveFullScreen, FullScreenMode.FullScreenWindow, FullScreenMode.Windowed };
                 int wm = System.Array.IndexOf(modeVals, (FullScreenMode)GameSettings.WindowMode);
-                int nwm = GUILayout.Toolbar(Mathf.Max(0, wm), modes, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(28));
+                int nwm = MT.SegmentedRow("Window mode", Mathf.Max(0, wm), modes);
                 if (nwm != wm) { GameSettings.WindowMode = (int)modeVals[nwm]; changed = true; }
             }
-            else GUILayout.Label("(Resolution and window mode apply in the built game.)", hudSmall);
-            GUILayout.Space(4);
+            else Note("(Resolution and window mode apply in the built game.)");
             bool vs = Toggle("V-Sync", GameSettings.VSync);
             if (vs != GameSettings.VSync) { GameSettings.VSync = vs; changed = true; }
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Frame rate limit", hudSmall, GUILayout.Width(200));
             var fps = GraphicsApply.FpsChoices;
             int fi = Mathf.Max(0, System.Array.IndexOf(fps, GameSettings.FpsLimit));
-            string[] fpsNames = System.Array.ConvertAll(fps, f => f == 0 ? "None" : f.ToString());
-            int nfi = GUILayout.Toolbar(fi, fpsNames, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(26));
+            string[] fpsNames = System.Array.ConvertAll(fps, f => f == 0 ? "NONE" : f.ToString());
+            int nfi = MT.SegmentedRow("Frame rate limit", fi, fpsNames);
             if (nfi != fi) { GameSettings.FpsLimit = fps[nfi]; changed = true; }
-            GUILayout.EndHorizontal();
-            bool showTests = Toggle("Show the \"what to test\" list (left of the screen)", GameSettings.ShowTestList);
+            bool showTests = Toggle("Show the \"what to test\" list (at the side of the screen)", GameSettings.ShowTestList);
             if (showTests != GameSettings.ShowTestList) GameSettings.ShowTestList = showTests;
             bool showFps = Toggle("Show FPS counter", GameSettings.ShowFps);
             if (showFps != GameSettings.ShowFps) GameSettings.ShowFps = showFps;
 
-            GUILayout.Space(8);
-            GUILayout.Label("Quality", hudBig);
+            MT.SectionTitle("Quality");
             var names = QualitySettings.names;
             if (names.Length > 1)
             {
                 int q = QualitySettings.GetQualityLevel();
-                int nq = GUILayout.Toolbar(q, names, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(28));
+                int nq = MT.SegmentedRow("Preset", q, System.Array.ConvertAll(names, n => n.ToUpperInvariant()));
                 if (nq != q) { GameSettings.Quality = nq; changed = true; }
             }
             float fov = Slider("Field of view", GameSettings.Fov, 55f, 100f, "{0:0}°");
@@ -1036,11 +1057,8 @@ namespace FPSBase.Core
             if (Mathf.Abs(sd - GameSettings.ShadowDistance) > 1f) { GameSettings.ShadowDistance = Mathf.Round(sd / 10f) * 10f; changed = true; }
             float gd = Slider("Grass distance", GameSettings.GrassDistance, 30f, 250f, "{0:0} m");
             if (Mathf.Abs(gd - GameSettings.GrassDistance) > 1f) { GameSettings.GrassDistance = Mathf.Round(gd / 5f) * 5f; changed = true; }
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("Anti-aliasing", hudSmall, GUILayout.Width(200));
-            int aa = GUILayout.Toolbar(GameSettings.AntiAliasing, GraphicsApply.AaNames, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(26));
+            int aa = MT.SegmentedRow("Anti-aliasing", GameSettings.AntiAliasing, System.Array.ConvertAll(GraphicsApply.AaNames, n => n.ToUpperInvariant()));
             if (aa != GameSettings.AntiAliasing) { GameSettings.AntiAliasing = aa; changed = true; }
-            GUILayout.EndHorizontal();
             bool mb = Toggle("Motion blur", GameSettings.MotionBlur);
             if (mb != GameSettings.MotionBlur) { GameSettings.MotionBlur = mb; changed = true; }
             if (changed) GraphicsApply.All();
@@ -1048,13 +1066,13 @@ namespace FPSBase.Core
 
         void ControlsTab()
         {
-            GUILayout.Label("Key bindings", hudBig);
-            GUILayout.Label("Every action can be rebound. Keys in different groups can share a key (W drives and walks).", hudSmall);
-            if (GUILayout.Button("Change key bindings…", GUILayout.Height(34))) { controlsOpen = true; controlsScroll = Vector2.zero; }
-            GUILayout.Space(8);
-            GUILayout.Label($"Camera: {Controls.N(GameAction.CabView)} switches first / third person on foot, and cab view in machines.", hudSmall);
-            GUILayout.Label("Cab screen: Tab (controller: hold R3) looks at the screen in the cab: the gauges, each function's sensitivity and the work mode. Driving, it shows the rear camera.", hudSmall);
-            GUILayout.Label($"Map {Controls.N(GameAction.Map)}  ·  Help {Controls.N(GameAction.Help)}  ·  Flip machine {Controls.N(GameAction.Recover)}  ·  Use / get in {Controls.N(GameAction.Interact)}", hudSmall);
+            MT.SectionTitle("Key bindings", true);
+            if (MT.ButtonRow("Every action can be rebound, on the keyboard and the controller.", "CHANGE KEY BINDINGS…")) { controlsOpen = true; controlsScroll = Vector2.zero; }
+            Note("Keys in different groups can share a key (W drives and walks).");
+            MT.SectionTitle("Good to know");
+            Note($"Camera: {Controls.N(GameAction.CabView)} switches first / third person on foot, and cab view in machines.");
+            Note("Cab screen: Tab (controller: hold R3) looks at the screen in the cab: the gauges, each function's sensitivity and the work mode. Driving, it shows the rear camera.");
+            Note($"Map {Controls.N(GameAction.Map)}  ·  Help {Controls.N(GameAction.Help)}  ·  Flip machine {Controls.N(GameAction.Recover)}  ·  Use / get in {Controls.N(GameAction.Interact)}");
         }
     }
 }

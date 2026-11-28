@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 76  ·  Nov 27, 2026", title = "A new look for the menus",
+                body =
+                "• The main menu is a rail down the left: DOWN AND DIRTY at the top, Single Player in green, then Multiplayer, Options, Dev Blog and Quit. Point at one and it lights up with an amber bar. The machines working behind get the rest of the screen." + "\n" +
+                "• Multiplayer is one window in two columns. On the left, name and host a new world, or host a saved one: each is a card with when it was saved and its cash (Delete still asks again). On the right, Steam's status and your friends online, with a light by each and Join / Invite buttons." + "\n" +
+                "• Single Player and the Dev Blog got the same windows." + "\n" +
+                "• Options: GAME / AUDIO / GRAPHICS / CONTROLS tabs, the settings in groups, switches instead of tick boxes, slim sliders with their numbers on the right, and the excavator's Realistic / Simplified choice as one control. The pause menu and the key bindings look the same." + "\n" +
+                "• Esc goes back everywhere, and so does the X at the top right. In the menus the \"what to test\" list sits on the right.",
+            },
             new Post { date = "Update 75  ·  Nov 27, 2026", title = "No more BUCKET FULL",
                 body =
                 "• The bucket bar and its BUCKET FULL message are gone from the excavators and loaders. A bucket is full when it's heaped up and the dirt spills over the sides, so keep digging until it overflows and judge it by eye." + "\n" +
@@ -578,6 +586,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Main menu: the rows down the left light up (amber bar) when you point at them, and Single Player, Multiplayer, Options, Dev Blog and Quit all work",
+            "Multiplayer menu: host a new world, host a saved world, delete one (it asks again), and Invite / Join a friend",
+            "Options: every switch, slider and choice on all four tabs changes its setting and keeps it after a restart; the X and Esc go back",
+            "Pause menu and key bindings: the new look; save, resume, main menu and rebinding a key still work",
             "Excavator and loader: no bucket bar or BUCKET FULL message; keep digging and the bucket heaps up until dirt spills over the sides",
             "Dig with any excavator: the dirt looks like lumpy clods (not flat chips), and the bucket still cuts in and scoops it up",
             "Dump an excavator bucket of grains into a truck: they stay grains in the box (not clods)",

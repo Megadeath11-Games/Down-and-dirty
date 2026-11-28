@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using MT = FPSBase.UI.MenuTheme;
 
 namespace FPSBase.Core
 {
@@ -30,8 +31,6 @@ namespace FPSBase.Core
         string saveMessage;
         float saveMessageUntil;
         bool confirmQuitToMenu;
-
-        GUIStyle menuTitle, menuSub, menuButton, menuButton2, menuRich;
 
         // ------------------------------------------------------------------ autosave
 
@@ -271,7 +270,8 @@ namespace FPSBase.Core
             menuBare = false;
             yield return Shot("menu_main.png");
             Debug.Log($"[Music] now playing: {MusicPlayer.NowPlaying ?? "(nothing)"}");
-            screen = MenuScreen.Options; pauseTab = 1; yield return Shot("menu_options_audio.png");
+            screen = MenuScreen.Options; pauseTab = 0; yield return Shot("menu_options_game.png");
+            pauseTab = 1; yield return Shot("menu_options_audio.png");
             pauseTab = 2; yield return Shot("menu_options_graphics.png");
             pauseTab = 3; controlsOpen = true; yield return Shot("menu_options_keys.png");
             controlsOpen = false; pauseTab = 0;
@@ -530,35 +530,6 @@ namespace FPSBase.Core
             paused = false;
         }
 
-        void MenuStyles()
-        {
-            if (menuTitle != null) return;
-            menuTitle = new GUIStyle(GUI.skin.label) { fontSize = 54, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            menuTitle.normal.textColor = FPSBase.UI.ShopTheme.Gold;
-            menuSub = new GUIStyle(GUI.skin.label) { fontSize = 18, alignment = TextAnchor.MiddleCenter, wordWrap = true };
-            menuButton = new GUIStyle(GUI.skin.button) { fontSize = 20, fontStyle = FontStyle.Bold };
-            menuButton2 = new GUIStyle(FPSBase.UI.ShopTheme.PlainButton) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            menuRich = new GUIStyle(GUI.skin.label) { fontSize = 15, richText = true, wordWrap = true };
-        }
-
-        void BlogScreen()
-        {
-            GUILayout.Label("<b><size=22>Dev Blog</size></b>", menuRich);
-            GUILayout.Space(4);
-            menuScroll = GUILayout.BeginScrollView(menuScroll, GUILayout.Height(Mathf.Max(200f, Mathf.Min(720f, Screen.height - 40f) - 250f)));
-            foreach (var p in DevNotes.Blog)
-            {
-                GUILayout.BeginVertical(GUI.skin.box);
-                GUILayout.Label($"<color=#f5c84c><b><size=18>{p.title}</size></b></color>   <color=#b9a685>{p.date}</color>", menuRich);
-                GUILayout.Label(p.body, menuRich);
-                GUILayout.EndVertical();
-                GUILayout.Space(8);
-            }
-            GUILayout.EndScrollView();
-            GUILayout.Space(8);
-            if (GUILayout.Button("Back", GUILayout.Height(34))) { screen = MenuScreen.Main; menuScroll = Vector2.zero; }
-        }
-
         GUIStyle testStyle, testHead;
         int lastTicked = -1;
 
@@ -587,7 +558,7 @@ namespace FPSBase.Core
                 testTitle = $"What to test  <color=#aaa>({testLeft.Count} left)</color>";
             }
             var left = testLeft; var heights = testHeights;
-            float x = 10f, y = menuOpen ? 40f : 84f; // in the game: under the key hints
+            float x = menuOpen ? Screen.width - w - 10f : 10f, y = menuOpen ? 40f : 84f; // in the menus: on the right (the menu's rail is on the left); in the game: under the key hints
             float maxH = Screen.height - y - (ActiveVehicle != null && !menuOpen ? 230f : 20f);
             // measure
             float h = 46f;
@@ -622,158 +593,241 @@ namespace FPSBase.Core
 
         void DrawMainMenu()
         {
-            MenuStyles();
+            GUI.skin = MT.Skin;
             if (screen == MenuScreen.Options && !loading) { if (controlsOpen) DrawControlsMenu(); else DrawOptionsMenu(); return; }
-            // behind: the machines at work (MenuScene), darkened at the edges; or plain dark earth if there's none
+            // behind: the machines at work (MenuScene); or plain dark earth if there's none
             bool scene = MenuBackdropShowing;
-            FPSBase.UI.ShopTheme.Fill(new Rect(0, 0, Screen.width, Screen.height), new Color(0.06f, 0.042f, 0.026f, scene ? 0.18f : 0.94f));
-            float w = Mathf.Min(600f, Screen.width - 40f), h = Mathf.Min(760f, Screen.height - 40f);
-            // over to the right when the machines are working behind (they're in the middle), else in the middle
-            float x = scene && Screen.width > 1100f ? Screen.width - w - Mathf.Min(80f, Screen.width * 0.04f) : (Screen.width - w) / 2f;
-            var area = new Rect(x, (Screen.height - h) / 2f, w, h);
-            GUILayout.BeginArea(area);
-            GUILayout.FlexibleSpace();
-            GUILayout.BeginVertical(menuPanel);
-            GUILayout.Label("DOWN AND DIRTY", menuTitle, GUILayout.Height(80));
-            GUILayout.Label("dig it, wash it, get rich", menuSub);
-            GUILayout.Space(24);
-            if (loading) { GUILayout.Label("Loading the world…", menuSub); GUILayout.EndVertical(); GUILayout.FlexibleSpace(); GUILayout.EndArea(); return; }
+            if (!scene) MT.Dim(0.94f);
+            if (loading || screen == MenuScreen.Main) { MainRail(); return; }
+            if (scene) MT.Dim(0.42f);
             switch (screen)
             {
-                case MenuScreen.Main: MainScreen(); break;
                 case MenuScreen.Single: SingleScreen(); break;
                 case MenuScreen.Blog: BlogScreen(); break;
                 default: MultiScreen(); break;
             }
-            if (!string.IsNullOrEmpty(menuMessage)) { GUILayout.Space(10); GUILayout.Label($"<color=#f99>{menuMessage}</color>", menuRich); }
-            GUILayout.EndVertical();
-            GUILayout.FlexibleSpace();
-            GUILayout.EndArea();
         }
 
-        void MainScreen()
+        /// <summary>"DIG IT" → "D I G   I T": tracked-out caps (IMGUI has no letter spacing).</summary>
+        static string Tracked(string s)
         {
-            if (GUILayout.Button("Single Player", menuButton, GUILayout.Height(58))) { screen = MenuScreen.Single; RefreshSaves(SaveGame.Mode.SinglePlayer); menuMessage = null; }
-            GUILayout.Space(8);
-            if (GUILayout.Button("Multiplayer", menuButton, GUILayout.Height(58))) { screen = MenuScreen.Multi; RefreshSaves(SaveGame.Mode.Multiplayer); menuMessage = null; }
-            GUILayout.Space(8);
-            if (GUILayout.Button("Options", menuButton2, GUILayout.Height(48))) { screen = MenuScreen.Options; pauseScroll = Vector2.zero; menuMessage = null; }
-            GUILayout.Space(8);
-            if (GUILayout.Button("Dev Blog: what's new", menuButton2, GUILayout.Height(48))) { screen = MenuScreen.Blog; menuScroll = Vector2.zero; menuMessage = null; }
-            GUILayout.Space(8);
-            if (GUILayout.Button("Quit", menuButton2, GUILayout.Height(48))) QuitGame();
-            GUILayout.Space(20);
-            GUILayout.Label("Esc in the game opens the pause menu: save your world there.", menuSub);
-        }
-
-        /// <summary>The settings before you load in: the same tabs as the pause menu (game, audio, graphics, key bindings).</summary>
-        void DrawOptionsMenu()
-        {
-            FPSBase.UI.ShopTheme.Fill(new Rect(0, 0, Screen.width, Screen.height), new Color(0.06f, 0.042f, 0.026f, MenuBackdropShowing ? 0.3f : 0.94f));
-            float w = Mathf.Min(620f, Screen.width - 40f), h = Mathf.Min(720f, Screen.height - 40f);
-            var r = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            GUI.Box(r, GUIContent.none, menuPanel);
-            GUILayout.BeginArea(new Rect(r.x + 20, r.y + 14, w - 40, h - 28));
-            GUILayout.Label("Options", header);
-            GUILayout.Space(6);
-            int tab = GUILayout.Toolbar(pauseTab, PauseTabs, FPSBase.UI.ShopTheme.Toolbar, GUILayout.Height(34));
-            if (tab != pauseTab) { pauseTab = tab; pauseScroll = Vector2.zero; }
-            GUILayout.Space(10);
-            pauseScroll = GUILayout.BeginScrollView(pauseScroll);
-            switch (pauseTab)
+            var sb = new System.Text.StringBuilder(s.Length * 2);
+            for (int i = 0; i < s.Length; i++)
             {
-                case 0: GameTab(); break;
-                case 1: AudioTab(); break;
-                case 2: GraphicsTab(); break;
-                default: ControlsTab(); break;
+                sb.Append(s[i]);
+                if (i < s.Length - 1 && s[i + 1] != ',') sb.Append(' ');
             }
+            return sb.ToString();
+        }
+
+        /// <summary>
+        /// The main menu: the title top left and a rail of choices down the left over a dark gradient, leaving the
+        /// middle and right of the screen to the machines at work behind.
+        /// </summary>
+        void MainRail()
+        {
+            float P(float v) => MT.Px(v);
+            MT.RailGradient();
+            float left = Mathf.Clamp(Screen.width * 0.05f, P(40), P(96)), top = P(88);
+            float tw = Mathf.Min(P(900), Screen.width - left - P(20));
+            MT.TwoTone(new Rect(left, top, tw, P(100)), "DOWN AND ", "DIRTY", MT.Title, MT.TextCol, MT.Amber);
+            GUI.Label(new Rect(left + P(4), top + P(108), tw, P(24)), Tracked("DIG IT, WASH IT, GET RICH"), MT.Tagline);
+            float railW = Mathf.Min(P(400), Screen.width - left - P(20));
+            float y = Mathf.Max(top + P(200), Mathf.Round(Screen.height * 0.40f));
+            if (loading)
+            {
+                MT.Text(new Rect(left, y, railW, P(40)), "LOADING THE WORLD…", MT.Rail, MT.Sand);
+                return;
+            }
+            if (MT.Primary(new Rect(left, y, railW, P(62)), "SINGLE PLAYER")) { screen = MenuScreen.Single; RefreshSaves(SaveGame.Mode.SinglePlayer); menuMessage = null; menuScroll = Vector2.zero; }
+            y += P(62) + P(20);
+            float rh = P(52);
+            if (MT.RailRow(new Rect(left, y, railW, rh), "MULTIPLAYER")) { screen = MenuScreen.Multi; RefreshSaves(SaveGame.Mode.Multiplayer); menuMessage = null; menuScroll = Vector2.zero; }
+            y += rh;
+            if (MT.RailRow(new Rect(left, y, railW, rh), "OPTIONS")) { screen = MenuScreen.Options; pauseScroll = Vector2.zero; menuMessage = null; }
+            y += rh;
+            if (MT.RailRow(new Rect(left, y, railW, rh), "DEV BLOG", "NEW")) { screen = MenuScreen.Blog; menuScroll = Vector2.zero; menuMessage = null; }
+            y += rh;
+            if (MT.RailRow(new Rect(left, y, railW, rh), "QUIT")) QuitGame();
+            y += rh;
+            if (!string.IsNullOrEmpty(menuMessage))
+            {
+                y += P(16);
+                float mh = MT.Body.CalcHeight(new GUIContent(menuMessage), railW) + P(4);
+                MT.Text(new Rect(left, y, railW, mh), menuMessage, MT.Body, MT.DangerText);
+            }
+            // bottom left: where saving is
+            const string how = "Open pause menu in-game to save your world";
+            var ks = MT.KeyHintSize("ESC", how);
+            MT.KeyHint(new Rect(left, Screen.height - P(52) - ks.y, ks.x, ks.y), "ESC", how, false);
+        }
+
+        /// <summary>A centred menu window, at most `maxW` x `maxH` (at 1080 p).</summary>
+        static Rect MenuWindow(float maxW, float maxH)
+        {
+            float w = Mathf.Min(MT.Px(maxW), Screen.width - MT.Px(64)), h = Mathf.Min(MT.Px(maxH), Screen.height - MT.Px(64));
+            return new Rect(Mathf.Round((Screen.width - w) / 2f), Mathf.Round((Screen.height - h) / 2f), w, h);
+        }
+
+        /// <summary>Inside a menu window, under its header.</summary>
+        static Rect MenuBody(Rect c) => new(c.x + MT.Px(30), c.y + MT.HeaderH + MT.Px(22), c.width - MT.Px(60), c.height - MT.HeaderH - MT.Px(44));
+
+        void MenuBack() { screen = MenuScreen.Main; menuMessage = null; menuScroll = Vector2.zero; }
+
+        /// <summary>What went wrong (couldn't load, the game closed), across the top of `body`; moves its top down.</summary>
+        void MenuMessageBar(ref Rect body)
+        {
+            if (string.IsNullOrEmpty(menuMessage)) return;
+            float mh = MT.Body.CalcHeight(new GUIContent(menuMessage), body.width) + MT.Px(4);
+            MT.Text(new Rect(body.x, body.y, body.width, mh), menuMessage, MT.Body, MT.DangerText);
+            body.yMin += mh + MT.Px(14);
+        }
+
+        void BlogScreen()
+        {
+            float P(float v) => MT.Px(v);
+            var c = MenuWindow(880, 860);
+            MT.Panel(c);
+            if (MT.Header(c, "DEV BLOG", "WHAT'S NEW")) { MenuBack(); return; }
+            var body = MenuBody(c);
+            body.yMin -= P(8); body.yMax += P(10);
+            GUILayout.BeginArea(body);
+            menuScroll = GUILayout.BeginScrollView(menuScroll);
+            bool first = true;
+            foreach (var p in DevNotes.Blog)
+            {
+                if (!first)
+                {
+                    GUILayout.Space(P(16));
+                    var hr = GUILayoutUtility.GetRect(10f, 1f, GUILayout.ExpandWidth(true));
+                    MT.HairLine(hr.x, hr.y, hr.width);
+                    GUILayout.Space(P(16));
+                }
+                first = false;
+                GUILayout.Label(p.title, MT.Subhead);
+                GUILayout.Label(p.date, MT.MonoSmall);
+                GUILayout.Space(P(6));
+                GUILayout.Label(p.body, MT.Body);
+            }
+            GUILayout.Space(P(10));
             GUILayout.EndScrollView();
-            GUILayout.Space(8);
-            if (GUILayout.Button("Back  (Esc)", GUILayout.Height(36))) { screen = MenuScreen.Main; capturing = null; }
             GUILayout.EndArea();
         }
 
-        void NewWorldRow(string button, System.Action start)
+        /// <summary>The world's name and the green button that starts it.</summary>
+        void NewWorldBlock(string button, System.Action start)
         {
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("World name", menuRich, GUILayout.Width(100));
-            newWorldName = GUILayout.TextField(newWorldName ?? "", 40, GUILayout.Height(30));
-            GUI.enabled = !string.IsNullOrWhiteSpace(newWorldName);
-            if (GUILayout.Button(button, GUILayout.Height(30), GUILayout.Width(170))) start();
-            GUI.enabled = true;
-            GUILayout.EndHorizontal();
+            float P(float v) => MT.Px(v);
+            MT.CapsLabel("World name");
+            GUILayout.Space(P(4));
+            newWorldName = GUILayout.TextField(newWorldName ?? "", 40, GUILayout.Height(P(44)));
+            GUILayout.Space(P(14));
+            bool was = GUI.enabled;
+            GUI.enabled = was && !string.IsNullOrWhiteSpace(newWorldName);
+            if (MT.PrimaryLayout(button, P(54))) start();
+            GUI.enabled = was;
         }
 
         void SingleScreen()
         {
-            GUILayout.Label("<b><size=22>Single Player</size></b>", menuRich);
-            GUILayout.Space(6);
-            NewWorldRow("Start new world", () =>
+            var c = MenuWindow(760, 760);
+            MT.Panel(c);
+            if (MT.Header(c, "SINGLE PLAYER", null)) { MenuBack(); return; }
+            var body = MenuBody(c);
+            MenuMessageBar(ref body);
+            GUILayout.BeginArea(body);
+            NewWorldBlock("START NEW WORLD", () =>
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.SinglePlayer;
                 CloseMenu();
                 Toast($"New world \"{SaveGame.CurrentName}\". Save it from the pause menu (Esc)");
             });
-            GUILayout.Space(12);
-            SaveList(info => LoadWorld(info, false));
-            GUILayout.Space(10);
-            if (GUILayout.Button("Back", GUILayout.Height(34))) { screen = MenuScreen.Main; menuMessage = null; }
+            GUILayout.Space(MT.Px(28));
+            SaveCards(info => LoadWorld(info, false));
+            GUILayout.EndArea();
         }
 
         void MultiScreen()
         {
+            float P(float v) => MT.Px(v);
             var net = FPSBase.Net.NetSession.Instance;
-            GUILayout.Label("<b><size=22>Multiplayer</size></b>  (over Steam: up to 4 players)", menuRich);
             bool steam = net != null && net.SteamOk;
-            if (!steam)
-            {
-                GUILayout.Label(net == null ? "Multiplayer isn't available in this build." : $"<color=#fc6>{net.Status}</color>", menuRich);
-                GUILayout.Label("Start Steam, log in, then restart the game.", menuRich);
-            }
-            GUILayout.Space(6);
+            var c = MenuWindow(960, 780);
+            MT.Panel(c);
+            if (MT.Header(c, "MULTIPLAYER", "STEAM  •  UP TO 4 PLAYERS")) { MenuBack(); return; }
+            var body = MenuBody(c);
+            MenuMessageBar(ref body);
+            float gap = P(36), colW = Mathf.Floor((body.width - gap) / 2f);
+            var leftR = new Rect(body.x, body.y, colW, body.height);
+            var rightR = new Rect(body.x + colW + gap, body.y, body.width - colW - gap, body.height);
+            MT.HairDown(Mathf.Round(body.x + colW + gap / 2f), body.y, body.height);
+            // left: a new world or a saved one, hosted
+            GUILayout.BeginArea(leftR);
+            bool was = GUI.enabled;
             GUI.enabled = steam;
-            NewWorldRow("Host new world", () =>
+            NewWorldBlock("HOST NEW WORLD", () =>
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.Multiplayer;
                 net.Host();
                 CloseMenu();
                 Toast("Starting the game: invite friends with F2");
             });
-            GUILayout.Space(12);
-            GUILayout.Label("<b>Host a saved multiplayer world</b>", menuRich);
-            SaveList(info => LoadWorld(info, true));
-            GUI.enabled = true;
-            GUILayout.Space(10);
-            if (steam)
-            {
-                GUILayout.Label("<b>Join a friend</b>  (they host from their main menu, then \"Join\" shows next to their name)", menuRich);
-                GUILayout.BeginVertical(GUI.skin.box);
-                net.DrawPanel();
-                GUILayout.EndVertical();
-            }
-            GUILayout.Space(10);
-            if (GUILayout.Button("Back", GUILayout.Height(34))) { screen = MenuScreen.Main; menuMessage = null; }
+            GUILayout.Space(P(28));
+            SaveCards(info => LoadWorld(info, true));
+            GUI.enabled = was;
+            GUILayout.EndArea();
+            // right: Steam, and joining or inviting friends
+            GUILayout.BeginArea(rightR);
+            if (net == null) MT.Banner(false, "Multiplayer unavailable", "Multiplayer isn't available in this build.");
+            else net.DrawMenuColumn();
+            GUILayout.EndArea();
         }
 
-        void SaveList(System.Action<SaveGame.Info> load)
+        /// <summary>The saved worlds as cards: the name, when it was saved and its cash, a green Load / Host and a Delete (asks again).</summary>
+        void SaveCards(System.Action<SaveGame.Info> load)
         {
+            float P(float v) => MT.Px(v);
             if (saves == null) RefreshSaves(savesMode);
-            if (saves.Count == 0) { GUILayout.Label("No saved worlds yet.", menuRich); return; }
-            menuScroll = GUILayout.BeginScrollView(menuScroll, GUILayout.Height(Mathf.Min(220f, 44f * saves.Count + 8f)));
+            MT.CapsLabel(saves.Count == 0 ? "Saved worlds" : $"Saved worlds  ·  {saves.Count}");
+            GUILayout.Space(P(6));
+            if (saves.Count == 0) { MT.HintLabel("No saved worlds yet."); return; }
+            string act = savesMode == SaveGame.Mode.Multiplayer ? "HOST" : "LOAD";
+            menuScroll = GUILayout.BeginScrollView(menuScroll, GUILayout.ExpandHeight(true));
             foreach (var s in saves)
             {
-                GUILayout.BeginHorizontal(GUI.skin.box);
-                GUILayout.Label($"<b>{s.name}</b>   <color=#bbb>{s.saved:g}   ${s.money:N0}</color>", menuRich, GUILayout.Height(30));
-                if (GUILayout.Button(savesMode == SaveGame.Mode.Multiplayer ? "Host" : "Load", GUILayout.Width(80), GUILayout.Height(30))) load(s);
-                if (confirmDelete == s.path)
+                var r = GUILayoutUtility.GetRect(10f, P(68), GUILayout.ExpandWidth(true));
+                MT.Card(r, MT.IsHover(r));
+                float bh = P(30), by = Mathf.Round(r.center.y - bh / 2f);
+                bool confirm = confirmDelete == s.path;
+                float dw = confirm ? P(118) : P(78), hw = P(72);
+                var dr = new Rect(r.xMax - P(14) - dw, by, dw, bh);
+                var hr = new Rect(dr.x - P(8) - hw, by, hw, bh);
+                float tx = r.x + P(16), tw = hr.x - P(12) - tx;
+                GUI.Label(new Rect(tx, r.y + P(10), tw, P(26)), s.name, MT.LabelBold);
+                GUI.Label(new Rect(tx, r.y + P(37), tw, P(20)), $"{s.saved:yyyy-MM-dd  HH:mm}   ·   ${s.money:N0}", MT.MonoSmall);
+                if (MT.SmallGreen(hr, act)) load(s);
+                if (confirm)
                 {
-                    if (GUILayout.Button("Really delete", GUILayout.Width(110), GUILayout.Height(30))) { SaveGame.Delete(s); RefreshSaves(savesMode); GUIUtility.ExitGUI(); }
+                    if (MT.DangerSolid(dr, "REALLY DELETE")) { SaveGame.Delete(s); RefreshSaves(savesMode); GUIUtility.ExitGUI(); }
                 }
-                else if (GUILayout.Button("Delete", GUILayout.Width(110), GUILayout.Height(30))) confirmDelete = s.path;
-                GUILayout.EndHorizontal();
+                else if (MT.DangerOnHover(dr, "DELETE")) confirmDelete = s.path;
+                GUILayout.Space(P(8));
             }
             GUILayout.EndScrollView();
         }
+
+        /// <summary>The settings before you load in: the same tabs as the pause menu (game, audio, graphics, controls).</summary>
+        void DrawOptionsMenu()
+        {
+            MT.Dim(MenuBackdropShowing ? 0.42f : 0.94f);
+            SettingsWindow("OPTIONS", null, null, OptionsBack, foot =>
+            {
+                var ks = MT.KeyHintSize("ESC", "Back");
+                if (MT.KeyHint(new Rect(foot.xMax - ks.x, foot.center.y - ks.y / 2f, ks.x, ks.y), "ESC", "Back", true)) OptionsBack();
+            });
+        }
+
+        void OptionsBack() { screen = MenuScreen.Main; capturing = null; }
 
         void LoadWorld(SaveGame.Info info, bool host)
         {
@@ -803,19 +857,21 @@ namespace FPSBase.Core
 
         void DrawSaveRow()
         {
+            float P(float v) => MT.Px(v);
             var net = FPSBase.Net.NetSession.Instance;
             bool inSession = FPSBase.Net.NetSession.InSession;
             bool client = inSession && net != null && !net.IsHost;
             var mode = inSession ? SaveGame.Mode.Multiplayer : SaveGame.Mode.SinglePlayer;
             saveName ??= SaveGame.CurrentName ?? "My claim";
             GUILayout.BeginHorizontal();
-            if (client) GUILayout.Label("Playing in your friend's world: only the host can save it.", hudSmall);
+            if (client) GUILayout.Label("Playing in your friend's world: only the host can save it.", MT.Hint);
             else
             {
-                GUILayout.Label("World", hudSmall, GUILayout.Width(50));
-                saveName = GUILayout.TextField(saveName, 40, GUILayout.Height(30));
+                GUILayout.Label("WORLD", MT.Caps, GUILayout.Width(P(60)), GUILayout.Height(P(40)));
+                saveName = GUILayout.TextField(saveName, 40, GUILayout.Height(P(40)));
+                GUILayout.Space(P(8));
                 GUI.enabled = !string.IsNullOrWhiteSpace(saveName);
-                if (GUILayout.Button(mode == SaveGame.Mode.Multiplayer ? "Save (multiplayer)" : "Save (single player)", GUILayout.Height(30), GUILayout.Width(180)))
+                if (MT.NeutralLayout(mode == SaveGame.Mode.Multiplayer ? "SAVE (MULTIPLAYER)" : "SAVE (SINGLE PLAYER)", P(40), GUILayout.Width(P(200))))
                 {
                     string err = SaveGame.Save(saveName, mode);
                     saveMessage = err == null ? $"Saved \"{saveName.Trim()}\"" : "Couldn't save: " + err;
@@ -824,12 +880,12 @@ namespace FPSBase.Core
                 GUI.enabled = true;
             }
             GUILayout.EndHorizontal();
-            if (saveMessage != null && Time.unscaledTime < saveMessageUntil) GUILayout.Label(saveMessage, hudSmall);
+            if (saveMessage != null && Time.unscaledTime < saveMessageUntil) GUILayout.Label(saveMessage, MT.Note);
         }
 
-        void QuitToMenuButton()
+        void QuitToMenuButton(Rect r)
         {
-            if (GUILayout.Button(confirmQuitToMenu ? "Save and leave: sure?" : "Main Menu", GUILayout.Height(36), GUILayout.Width(confirmQuitToMenu ? 200 : 120)))
+            if (confirmQuitToMenu ? MT.DangerSolid(r, "SAVE AND LEAVE: SURE?") : MT.Neutral(r, "MAIN MENU"))
             {
                 if (!confirmQuitToMenu) { confirmQuitToMenu = true; return; }
                 confirmQuitToMenu = false;

@@ -66,6 +66,7 @@ namespace FPSBase.DebugTools
                         case "grainhopper": yield return GrainHopperTests(); break;
                         case "grainpush": yield return GrainPushTests(); break;
                         case "grainbeds": yield return GrainBedTests(); break;
+                        case "graindrive": yield return GrainDriveTests(); break;
                         case "cabscreen": yield return CabScreenTests(); break;
                         case "grainperf": grainPerf = true; yield return GrainDigTests(false, "Mining Shovel 150 t", 5); grainPerf = false; break;
                         case "dirtcompare":
@@ -115,6 +116,7 @@ namespace FPSBase.DebugTools
                         case "dozercut": yield return DozerCutTests(); break;
                         case "dozerperf": yield return DozerPerfTests(); break;
                         case "sidehill": yield return SideHillClodTests(); break;
+                        case "bladehill": yield return BladeHillTests(); break;
                         case "blocks": yield return BlockTests(); break;
                         case "grade": yield return GradeTests(); break;
                         case "fine": yield return FineGroundTests(); break;
@@ -639,6 +641,50 @@ namespace FPSBase.DebugTools
         /// </summary>
         /// <summary>Clods that come off a blade onto a steep side hill (38°) dig in where they land: they don't skate
         /// metres down it.</summary>
+        /// <summary>(Nov 28 2026) "With the excavator's blade down it slowly rotates to the left on a hill": parked across a slope with its
+        /// blade pressed down, it stays pointing the way it was.</summary>
+        IEnumerator BladeHillTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            const float slope = 14f;
+            float tan = Mathf.Tan(slope * Mathf.Deg2Rad);
+            Vector3 c = new Vector3(110f, 0f, -85f); c.y = site.SurfaceY(c);
+            if (!site.Contains(c)) { log.AppendLine("INFO  blade hill: the spot isn't in the dig field"); yield break; }
+            float top = c.y;
+            bool collapse = site.wallCollapse; site.wallCollapse = false;
+            // the ground falls away to +x at 14 degrees across 16 m
+            site.TestCut(c, 8f, 8f, (wx, wz) => top - tan * Mathf.Clamp(wx - (c.x - 8f), 0f, 16f));
+            for (int i = 0; i < 5; i++) yield return null;
+            var pf = Prefab0(dealer, "Compact Excavator 5 t");
+            if (pf == null) { Check(false, "the 5 t compact excavator is at the dealer"); site.wallCollapse = collapse; yield break; }
+            foreach (bool down in new[] { false, true })
+            {
+                Vector3 at = c; at.y = site.SurfaceY(at) + 1.2f;
+                var e = Instantiate(pf, at, Quaternion.identity).GetComponent<MiniExcavator>();
+                e.fuel = e.fuelCapacity;
+                for (int i = 0; i < 150; i++) yield return new WaitForFixedUpdate();
+                if (down) for (float t = 0f; t < 2.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { blade = -1f }); yield return null; }
+                e.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                float yaw0 = e.transform.eulerAngles.y; Vector3 p0 = e.transform.position;
+                var erb = e.GetComponent<Rigidbody>();
+                for (float t = 0f; t < 15f; t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs());
+                    if (down && Mathf.FloorToInt(t / 1.5f) != Mathf.FloorToInt((t - Time.deltaTime) / 1.5f))
+                        log.AppendLine($"INFO    {t:0.0} s: yaw {Mathf.DeltaAngle(yaw0, e.transform.eulerAngles.y):0.0}, spin {erb.angularVelocity:0.000}, swing {e.SwingAngle:0.0}, blade push {e.Overload:0.00}, tilt {Vector3.Angle(e.transform.up, Vector3.up):0.0}, last inputs turn {e.LastInputs.turn:0.00} tracks {e.LastInputs.tracks:0.00} swing {e.LastInputs.swing:0.00}");
+                    yield return null;
+                }
+                float turn = Mathf.DeltaAngle(yaw0, e.transform.eulerAngles.y), slid = Vector3.Distance(p0, e.transform.position);
+                log.AppendLine($"INFO  blade {(down ? "down" : "up")} across a {slope:0} deg slope: turned {turn:0.0} deg and moved {slid:0.00} m in 15 s (blade push {e.Overload:0.00} of its weight)");
+                Check(Mathf.Abs(turn) < 1.5f && slid < 0.3f, $"5 t excavator, blade {(down ? "pressed down" : "up")}, parked across a {slope:0} deg slope: it stays put ({turn:0.0} deg, {slid:0.00} m in 15 s)");
+                Destroy(e.gameObject);
+                yield return null;
+            }
+            site.wallCollapse = collapse;
+        }
+
         IEnumerator SideHillClodTests()
         {
             var site = DigSite.Instance;
@@ -7536,10 +7582,42 @@ namespace FPSBase.DebugTools
             yield return Watch(To(44f, -40f, -145f, e.SwingAngle, 2.5f), "raise");
             log.AppendLine($"INFO  speed while digging and lifting: {frameN} frames, {frameSum / Mathf.Max(1, frameN):0.0} ms a frame on average, slowest {frameWorst:0} ms, {slowN} over 40 ms; the grain step {stepSum / Mathf.Max(1, frameN):0.00} ms a frame (CPU); up to {sim.AliveCount} grains");
             log.AppendLine($"INFO  before the swing: {e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg:0.00} m³ in, steel {e.GrainBoxCount} plates");
-            yield return To(44f, -40f, -145f, 90f, 4f);
+            float preSwing = e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : 0f;
+            int awakeMax = 0, awakeSum = 0, awakeN = 0;
+            IEnumerator Count(IEnumerator move)
+            {
+                int f = 0; Vector3[] prevL = null; float prevT = 0f;
+                while (move.MoveNext())
+                {
+                    int a = sim.AwakeCount; awakeMax = Mathf.Max(awakeMax, a); awakeSum += a; awakeN++;
+                    if (f++ % 30 == 0 && e.GrainToolNow != null)
+                    {
+                        var gt = e.GrainToolNow; sim.Snapshot(out var gp, out var gs);
+                        var curL = new Vector3[gp.Length];
+                        int inC = 0, sl = 0, sup = 0; float relSum = 0f, relMax = 0f; int relN = 0, fastN = 0;
+                        for (int i = 0; i < sim.HighWater; i++)
+                        {
+                            if ((gs[i] & 1u) == 0u) continue;
+                            Vector3 l = Quaternion.Inverse(gt.rot) * ((Vector3)gp[i] - gt.pos);
+                            if (l.x < gt.capMin.x || l.x > gt.capMax.x || l.z < gt.capMin.z || l.z > gt.capMax.z || l.y < gt.capMin.y || l.y > gt.capMax.y) continue;
+                            inC++; if ((gs[i] & 2u) != 0u) sl++; if ((gs[i] & 128u) != 0u) sup++;
+                            curL[i] = l + Vector3.one * 1000f; // (+1000: set)
+                            if (prevL != null && prevL[i].x > 500f) { float rv = (l - (prevL[i] - Vector3.one * 1000f)).magnitude / Mathf.Max(1e-3f, Time.time - prevT); relSum += rv; relMax = Mathf.Max(relMax, rv); relN++; if (rv > 0.35f) fastN++; }
+                        }
+                        log.AppendLine($"INFO    swing {e.SwingAngle:0}: {inC} in the cavity, {sl} asleep, {sup} supported; moving in the bucket {relSum / Mathf.Max(1, relN):0.00} m/s on average (most {relMax:0.00}, {fastN} over 0.35); awake {a}");
+                        prevL = curL; prevT = Time.time;
+                    }
+                    yield return move.Current;
+                }
+            }
+            // round, back and round again quicker (the way a player swings to the truck and back)
+            yield return Count(To(44f, -40f, -145f, 90f, 4f));
+            yield return Count(To(44f, -40f, -145f, 0f, 2.5f));
+            yield return Count(To(44f, -40f, -145f, 90f, 2.5f));
             float carried = e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : 0f;
-            // (a heap over the rim can spill on the swing; what the bucket holds level stays)
-            Check(carried > Mathf.Min(inBucket, cap) * 0.7f, $"it carries the load round the swing ({carried:0.00} of {inBucket:0.00} m³ still in, a {cap:0.00} m³ bucket)");
+            log.AppendLine($"INFO  swinging: up to {awakeMax} grains awake ({awakeSum / Mathf.Max(1, awakeN)} on average) of {sim.AliveCount}; {preSwing:0.00} m³ in before, {carried:0.00} after");
+            // (the load rides in the bucket: it doesn't come awake and tumble out on the swing)
+            Check(carried > preSwing * 0.9f, $"it carries the load round the swing and back ({carried:0.00} of {preSwing:0.00} m³ still in, a {cap:0.00} m³ bucket)");
             DumpPickup tk = null;
             if (intoTruck)
             {
@@ -7872,6 +7950,79 @@ namespace FPSBase.DebugTools
         /// box only stay there level, then the box goes up and the load lets go, slides down the floor gathering speed, pushes
         /// the tailgate open and shoots out of the back.
         /// </summary>
+        /// <summary>(Nov 28 2026) "Driving with a full load of dirt in the 10 t truck, at speed I lose a bunch of my load": a loaded box driven
+        /// hard across the field keeps its load, and keeps it as it leaves the grain window (kept as a count and shown as a heap).</summary>
+        IEnumerator GrainDriveTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            FPSBase.Grains.GrainGround.Site = site;
+            var sim = FPSBase.Grains.GrainSim.Ensure();
+            Check(sim != null, "grain dirt starts");
+            if (sim == null) { FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            GameObject pf = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<DumpPickup>() != null && (l.name.Contains("Dump Truck 10 t") || l.prefab.name.Contains("Dump Truck 10 t"))) pf = l.prefab;
+            if (pf == null) { Check(false, "the 10 t dump truck is at the dealer"); yield break; }
+            Vector3 at = new Vector3(20f, 0f, -70f); at.y = site.SurfaceY(at) + 1.2f;
+            var tk = Instantiate(pf, at, Quaternion.identity).GetComponent<DumpPickup>();
+            tk.fuel = tk.fuelCapacity;
+            for (int i = 0; i < 120; i++) yield return new WaitForFixedUpdate();
+            tk.load = default;
+            var vol = tk.bedVolume; var vt = vol.transform;
+            sim.Center(vol.bounds.center + Vector3.forward * 20f);
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            Check(tk.GrainBed, $"10 t truck: its box is grain steel ({tk.GrainBed})");
+            if (!tk.GrainBed) { Destroy(tk.gameObject); yield break; }
+            // three quarters of a load, dropped in over the whole box
+            Vector3 c = vol.center, sz = vol.size;
+            int want = Mathf.Min(9000, Mathf.RoundToInt(tk.capacity * 0.75f / FPSBase.Grains.GrainSim.Vg)), made = 0;
+            for (int f = 0; made < want && f < 600; f++)
+            {
+                for (int j = 0; j < 160 && made < want; j++)
+                {
+                    Vector3 l = new Vector3(c.x + Random.Range(-0.42f, 0.42f) * sz.x, c.y + sz.y * 0.5f + Random.Range(0.1f, 0.6f), c.z + Random.Range(-0.42f, 0.42f) * sz.z);
+                    if (sim.SpawnRaw(vt.TransformPoint(l), Vector3.down, (made & 1) == 0 ? FPSBase.Grains.GrainSoil.Topsoil : FPSBase.Grains.GrainSoil.Clay, false, 0.2f) >= 0) made++;
+                }
+                yield return new WaitForFixedUpdate();
+            }
+            for (int i = 0; i < 200; i++) yield return new WaitForFixedUpdate();
+            float v0 = tk.load.volume;
+            log.AppendLine($"INFO  loaded: {v0:0.00} m³ of grains in the box ({made} dropped)");
+            // flat out across the field, then hard on the brakes, all inside the grain window
+            var rb = tk.GetComponent<Rigidbody>();
+            float top = 0f, least = v0; int awakeMax = 0;
+            Vector3 start = tk.transform.position;
+            for (float t = 0f; t < 12f && sim.Covers(vol.bounds.center, 6f); t += Time.deltaTime)
+            {
+                tk.TestDrive(1f);
+                top = Mathf.Max(top, rb.linearVelocity.magnitude); least = Mathf.Min(least, tk.load.volume); awakeMax = Mathf.Max(awakeMax, sim.AwakeCount);
+                if ((tk.transform.position - start).magnitude > 22f) break;
+                yield return null;
+            }
+            for (float t = 0f; t < 4f; t += Time.deltaTime) { tk.TestDrive(-1f); least = Mathf.Min(least, tk.load.volume); awakeMax = Mathf.Max(awakeMax, sim.AwakeCount); if (rb.linearVelocity.magnitude < 0.3f) break; yield return null; }
+            tk.TestDrive(0f);
+            for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+            float v1 = tk.load.volume;
+            log.AppendLine($"INFO  drove {(tk.transform.position - start).magnitude:0} m, up to {top * 3.6f:0} km/h, then braked: {v1:0.00} m³ in (least {least:0.00}), up to {awakeMax} grains awake");
+            Check(v1 > v0 * 0.95f, $"10 t truck: driven hard and braked, the box keeps its load ({v1:0.00} of {v0:0.00} m³, up to {top * 3.6f:0} km/h)");
+            // and on out of the window at speed: the load is kept as a count, all of it
+            start = tk.transform.position;
+            bool banked = false;
+            for (float t = 0f; t < 20f; t += Time.deltaTime)
+            {
+                tk.TestDrive(1f);
+                if (tk.GrainBanked) { banked = true; break; }
+                yield return null;
+            }
+            float v2 = tk.load.volume;
+            tk.TestDrive(0f);
+            log.AppendLine($"INFO  out of the window at {rb.linearVelocity.magnitude * 3.6f:0} km/h after {(tk.transform.position - start).magnitude:0} m: banked {banked}, {v2:0.00} m³");
+            Check(banked && v2 > v1 * 0.97f, $"10 t truck: leaving the grain window at speed, the load's kept as a heap ({v2:0.00} of {v1:0.00} m³)");
+            Destroy(tk.gameObject);
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
         IEnumerator GrainBedTests()
         {
             var site = DigSite.Instance;

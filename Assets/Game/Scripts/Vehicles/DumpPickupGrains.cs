@@ -195,7 +195,8 @@ namespace FPSBase.Vehicles
             gBed.capMin = new Vector3(-hv.x, hv.y - gRimH, -hv.z);
             gBed.capMax = new Vector3(hv.x, hv.y, hv.z);
             // (tipped, what's above the floor reaches out behind the box, over the pile it pours: only what's in the box is its load then)
-            gBed.heapAbove = tilt < 6f ? 0.6f * gRimH : 0f;
+            // (Nov 28 2026: until it breaks loose: a heaped load held in place as the box starts up is still all in it; the load read 20 % less at 6 deg)
+            gBed.heapAbove = tilt < BreakLoose ? 0.6f * gRimH : 0f;
         }
 
         /// <summary>Dirt arriving from anything else (a loader's clods, a chute): grains on top of what's in the box, where it came in.</summary>

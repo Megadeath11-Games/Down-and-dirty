@@ -39,7 +39,7 @@ namespace FPSBase.Vehicles
         /// <summary>(tests) how far apart the thumb's tines and the bucket's teeth are round the pin (deg; 0 = meeting).</summary>
         public float JawGap => thumb == null || float.IsNaN(tipRest) ? 999f : TipAng(bucket) - JawAng(thumbAngle);
         /// <summary>The biggest rock it can get hold of (radius, m).</summary>
-        public float ThumbMaxRock => thumbReach * 0.5f;
+        public float ThumbMaxRock => thumbReach * 0.6f;
 
         const float StowFree = 6f, TeethGap = 3f;
         Boulder gripRock; KnockTree gripTree;
@@ -84,8 +84,15 @@ namespace FPSBase.Vehicles
                 float reachR = thumbReach, wide = Mathf.Max(thumbHalfWidth, BucketHalfWidth());
                 foreach (var r in Boulder.All)
                 {
-                    if (r == null || r.embedded || r.Held || r.NetBusy) continue;
+                    if (r == null || r.Held || r.NetBusy) continue;
                     Vector3 c = r.transform.position;
+                    // (Nov 28 2026, "the thumb will not pinch a rock and lift it") one still bedded in the ground counts if most of it is
+                    // out (the ground below its middle): pinched, the jaws pull it free. It used to have to be dug right out first
+                    if (r.embedded)
+                    {
+                        var rs = DigSite.At(c);
+                        if (rs != null && rs.Contains(c) && rs.SurfaceY(c) > c.y + r.radius * 0.25f) continue;
+                    }
                     if ((c - bucketPivot.position).sqrMagnitude > (reachR + r.radius) * (reachR + r.radius) * 1.2f) continue;
                     if (Jaws(c, r.radius, wide, jaw0, tip0, t0, bucket0, ref t, ref b) && r.radius <= ThumbMaxRock && bestRock == null && bestTree == null) { bestRock = r; bestAt = c; }
                 }
@@ -129,7 +136,7 @@ namespace FPSBase.Vehicles
                 over = psi + w - TipAng(b);
                 if (over > 0f && b < bucket0) b = Mathf.Min(bucket0, b + over);
             }
-            bool thumbOn = JawAng(t) >= psi - w - 1.5f, bucketOn = TipAng(b) <= psi + w + 1.5f;
+            bool thumbOn = JawAng(t) >= psi - w - 3f, bucketOn = TipAng(b) <= psi + w + 3f;
             if (thumbOn) ThumbPressing = true;
             return thumbOn && bucketOn;
         }
@@ -140,6 +147,7 @@ namespace FPSBase.Vehicles
             Transform it;
             if (r != null)
             {
+                if (r.embedded) r.Free();
                 r.Claim(); r.Hold(); gripRock = r; it = r.transform;
             }
             else

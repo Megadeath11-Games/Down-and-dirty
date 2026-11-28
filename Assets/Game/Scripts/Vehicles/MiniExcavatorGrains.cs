@@ -50,6 +50,10 @@ namespace FPSBase.Vehicles
             // (Nov 27 2026, "swinging back to the hole the dirt clings to the bucket till I stop") tipped, the steel lets go: dirt touching it isn't
             // held still against it (the rest damper), so it falls out of a bucket that's still swinging
             gTool.letGo = !gTool.carry;
+            // (Nov 28 2026, "the clods jitter in the bucket and constantly fall out when swinging") lifted clear of the ground, the load is packed
+            // in and rides with the bucket; in the ground (digging, filling) the grains move as before
+            var tipSite = DigSite.At(bucketTip.position);
+            gTool.packed = gTool.carry && PackedLoads && (tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
@@ -197,6 +201,8 @@ namespace FPSBase.Vehicles
         public static System.Action<string> GrainPlateCheck;
         /// <summary>(tests) how far past the rim the carry reaches, a share of the bucket's depth.</summary>
         public static float GrainCarryBeyond = 0.45f;
+        /// <summary>(tests) false: a lifted bucket's grains are held only once they're still (the old rule).</summary>
+        public static bool PackedLoads = true;
         public int GrainBoxCount { get; private set; }
 
         /// <summary>

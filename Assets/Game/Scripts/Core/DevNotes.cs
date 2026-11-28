@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 80  ·  Nov 28, 2026", title = "Clods stay in the bucket, loads stay in the truck",
+                body =
+                "• Dirt in the excavator's bucket no longer jitters about or spills out as you swing. A load that's settled in the bucket rides with it as one, round and back again, until you curl it out to dump." + "\n" +
+                "• Other machines nearby (the thumb, a truck box) no longer shake a bucket's load loose." + "\n" +
+                "• The 10 t dump truck keeps its load at speed: no more dirt going solid, falling out and turning back to clods. Driven flat out and braked hard it keeps it all, and it's all still there when you drive out of the dirt's range." + "\n" +
+                "• The thumb grips rocks: close it on a rock against the bucket and it pinches and lifts it, even one still half in the ground (it pulls it out). It closes a little further onto a rock and takes slightly bigger ones." + "\n" +
+                "• An excavator parked across a hill with its blade pushed down stays put. It used to turn slowly downhill round the blade.",
+            },
             new Post { date = "Update 79  ·  Nov 27, 2026", title = "The shops move into town",
                 body =
                 "• The grey concrete yard with the gold buyer, the pumps and the dealer is gone. They're real buildings now, spread around Pine Hollow." + "\n" +
@@ -618,6 +626,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig a full bucket with the excavator and swing it round fast, then back: the dirt sits still in the bucket and none falls out until you dump it",
+            "Load the 10 t dump truck full and drive it flat out, brake hard, and drive on far away: the load stays in the box the whole time",
+            "With the thumb, pinch a rock against the bucket and lift it, including one that's half buried",
+            "Park an excavator across a hill and push the blade down: it doesn't turn or slide",
             "Drive into town: the fuel station is at the edge of town where the road comes in, and you can refuel at either pump under the canopy",
             "Sell gold at the brick assay office at the south end of East Ave",
             "Buy a small machine: it waits on the dealer's lot at the north end of East Ave; a big one still goes to the heavy yard",

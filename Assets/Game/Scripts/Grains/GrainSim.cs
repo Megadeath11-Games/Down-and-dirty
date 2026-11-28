@@ -15,6 +15,9 @@ namespace FPSBase.Grains {
     public bool hold;
     /// <summary>(Nov 26 2026) A container tipped to pour: no other tool carries or holds what's inside its cavity (and heap).</summary>
     public bool letGo;
+    /// <summary>(Nov 28 2026) A carrying container clear of the ground (a lifted bucket): its load is packed in, every supported grain in its cavity
+    /// settles at once and rides with the steel (a swing or a jolt doesn't shake it loose and tumble it about). Needs carry and hold.</summary>
+    public bool packed;
     /// <summary>(agent exc3) Dirt next to this tool but outside its cavity box and the heap above the rim has no cohesion, so what clings to the outside of a lifted bucket falls (the tool's own load keeps its cohesion).</summary>
     public bool shed;
     /// <summary>(exc5) A curved container: the cavity box's upper (+y) face is a parabolic roof, y <= lid.x + lid.y z + lid.z z^2 in the tool frame, so the carry assist, hold, shed and load count do not reach the steel's outside under the belly. Off = the plain box.</summary>
@@ -95,6 +98,8 @@ namespace FPSBase.Grains {
     // (Nov 24 2026, the reference's values: a grain rests after 4 ticks under 1 mm a tick = 0.06 m/s and wakes at 2 mm a tick; ours waited half a second under
     // 0.02 m/s, so a creeping pile never slept and took a long time to turn back into ground)
     public static float SleepMove = 0.04f, SleepWake = 0.12f, SleepSecs = 0.25f, SettleSecs = 0.5f;
+    /// <summary>(Nov 28 2026) A supported grain in a carrying container moving slower than this relative to the steel (m/s) settles at once and rides held (-gholdv; 0 = off, the old rule).</summary>
+    public static float HoldSleepV = 0.35f;
     // (Nov 27 2026, "swinging a full bucket I lose way too much") CarrySpeed 3 (was 1.5) and CarryShare 0.65 (was 0.5): the dirt in a swinging
     // bucket that had fallen 1.5 m/s behind the steel was let go and flung out
     public static float CarryShare = 0.65f, CarrySpeed = 3f, AnchorMax = 1.5f, RestThresh = 1.5f;
@@ -180,7 +185,7 @@ namespace FPSBase.Grains {
       float m = ArgF("-gmus", -1f); if (m > 0f) for (int i = 0; i < 4; i++) Mat0[i].x = m;
       float d = ArgF("-gmud", -1f); if (d > 0f) for (int i = 0; i < 4; i++) Mat0[i].y = d;
       float r = ArgF("-groll", -1f); if (r >= 0f) for (int i = 0; i < 4; i++) Mat1[i].y = r;
-      GrainR = ArgF("-gradius", GrainR); SleepContacts = (int)ArgF("-gsleepc", SleepContacts); ContactDamp = ArgF("-gdamp", ContactDamp); CapCum = ArgF("-gcum", CapCum); PlateRule = ArgF("-gplate", PlateRule); SteelWins = ArgF("-gsteel", SteelWins); GroundWins = ArgF("-gground", GroundWins); SleepWake = ArgF("-gwake", SleepWake); Warm = ArgF("-gwarm", Warm); RestThresh = ArgF("-grestth", RestThresh); CorrMaxSpeed = ArgF("-gcorr", CorrMaxSpeed);
+      GrainR = ArgF("-gradius", GrainR); SleepContacts = (int)ArgF("-gsleepc", SleepContacts); ContactDamp = ArgF("-gdamp", ContactDamp); CapCum = ArgF("-gcum", CapCum); PlateRule = ArgF("-gplate", PlateRule); SteelWins = ArgF("-gsteel", SteelWins); GroundWins = ArgF("-gground", GroundWins); SleepWake = ArgF("-gwake", SleepWake); HoldSleepV = ArgF("-gholdv", HoldSleepV); Warm = ArgF("-gwarm", Warm); RestThresh = ArgF("-grestth", RestThresh); CorrMaxSpeed = ArgF("-gcorr", CorrMaxSpeed);
       ApplyMatArgs();
     }
     /// <summary>Test: speed, height and a sanity count of every live grain (reads the GPU back, blocks).</summary>
@@ -757,7 +762,7 @@ namespace FPSBase.Grains {
         ti[t] = new TI {
           capMin = new Vector4(tool.capMin.x, tool.capMin.y, tool.capMin.z, tool.friction),
           capMax = new Vector4(tool.capMax.x, tool.capMax.y, tool.capMax.z, tool.heapAbove),
-          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f)),
+          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f)),
           lid = tool.lid
         };
         Vector3 pp = tool.posPrev - origin, pc = tool.pos - origin; Quaternion qp = tool.rotPrev, qc = tool.rot;
@@ -778,7 +783,7 @@ namespace FPSBase.Grains {
       cs.SetFloat("dt", dt); cs.SetFloat("invDt", 1f / dt); cs.SetFloat("rad", GrainR); cs.SetFloat("grav", 9.81f);
       cs.SetFloat("relaxK", Relax); cs.SetFloat("compliance", Compliance); cs.SetFloat("warm", Warm); cs.SetFloat("margin", Margin);
       cs.SetFloat("maxCorr", MaxCorr); cs.SetFloat("wallCorr", WallCorr); cs.SetFloat("maxSpeed", MaxSpeed);
-      cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake);
+      cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake); cs.SetFloat("holdSleepV", HoldSleepV);
       cs.SetInt("sleepSteps", Mathf.Max(2, Mathf.RoundToInt(SleepSecs / dt))); cs.SetInt("sleepContacts", SleepContacts);
       cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0);
       cs.SetFloat("anchorMax", AnchorMax); cs.SetFloat("grainMass", GrainMass); cs.SetFloat("restThresh", RestThresh); cs.SetFloat("rollV", RollV); cs.SetFloat("sleepW", SleepW);

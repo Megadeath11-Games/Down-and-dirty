@@ -122,7 +122,7 @@ namespace FPSBase.World
                 {
                     float x = Mathf.Lerp(r.xMin, r.xMax, i / 6f), z = Mathf.Lerp(r.yMin, r.yMax, j / 6f);
                     float y = WorldGen.GroundY(x, z); sum += y; sum2 += y * y; k++;
-                    if (WorldGen.RiverDistance(x, z) < 8f) { creek = true; wet += 1f; }
+                    if (WorldGen.WaterEdge(x, z) < 3f) { creek = true; wet += 1f; }
                 }
             if (wet > 12f) return; // (mostly river)
             float mean = sum / k, sd = Mathf.Sqrt(Mathf.Max(0f, sum2 / k - mean * mean));

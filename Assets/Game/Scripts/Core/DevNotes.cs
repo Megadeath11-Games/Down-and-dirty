@@ -13,6 +13,15 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 84  ·  Nov 28, 2026", title = "Rivers that run",
+                body =
+                "• Rivers and creeks really flow now. Near you the water runs downhill over the ground as it actually is, and little flecks on top show which way it's going." + "\n" +
+                "• Block a river (push dirt across it with a dozer, or dump loads in it) and it stops: the water backs up and rises behind the dam, spills round or over it if it gets high enough, and below the dam the river runs dry, right on down the map." + "\n" +
+                "• Dig a ditch out from a river or creek, below the water, and the water runs into it. Dig a pond and fill it from the river." + "\n" +
+                "• Water you've changed stays the way you left it when you go away, and it's in your save." + "\n" +
+                "• River beds are stony: gravel and rocks under the water instead of grass, and gravel when you dig into them. The water's a little see-through, so you can see the bed in the shallows." + "\n" +
+                "• New creeks run down from the mountains and hills, along the valleys, into the rivers.",
+            },
             new Post { date = "Update 83  ·  Nov 28, 2026", title = "Bigger maps",
                 body =
                 "• Generated maps are much bigger: 1.8 km by 1.8 km, about four and a half times the old 1.2 by 0.6 km. The mine, the stores and the town sit in the middle." + "\n" +
@@ -651,6 +660,13 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Stand by a river on a generated map: the water's moving downstream (the flecks on top drift that way)",
+            "Push a dirt dam right across a river: over a few minutes the water rises behind it and the river below goes dry",
+            "Dig a ditch out from a river, deeper than the water: water runs into the ditch",
+            "Dam a river, drive far away, come back: still dammed and high; save, load: still the same",
+            "Look at a river bed in the shallows: stones and gravel, not grass; dig into it: gravel",
+            "Find a creek coming down a hill or mountain valley and follow it down: it runs into a river",
+            "Drive along beside a river for a while: no stutter, no gaps or steps in the water as you go",
             "Start a new generated world (Size 1.8 x 1.8 km): open the map (M); it's the big square with the mine in the middle",
             "Drive the highway all the way north and all the way south: no gaps or steps in the road, a bridge over each river",
             "Drive out to a far corner of the big map: hills, trees and grass all the way, no holes or lines where the land pieces join",

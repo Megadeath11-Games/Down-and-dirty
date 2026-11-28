@@ -114,6 +114,7 @@ namespace FPSBase.Core
                     WriteGauges(w);
                     WriteLots(w);
                     FPSBase.World.CountryGround.Write(w); // (the worked country dig ground)
+                    FPSBase.World.RiverWater.Write(w); // (water left changed: a river dammed, a ditch filled)
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -559,6 +560,7 @@ namespace FPSBase.Core
                 ReadGauges(r, machines);
                 ReadLots(r);
                 FPSBase.World.CountryGround.Read(r);
+                FPSBase.World.RiverWater.Read(r);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

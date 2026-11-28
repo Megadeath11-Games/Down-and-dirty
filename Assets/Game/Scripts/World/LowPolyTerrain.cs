@@ -294,6 +294,7 @@ namespace FPSBase.World
                 Vector3 n = Vector3.Cross(b - a, c - a).normalized;
                 int cat;
                 if (n.y < 0.78f) cat = 3; // rock on steep slopes
+                else if (WorldGen.Generated && WorldGen.WaterEdge(pos.x + (a.x + b.x + c.x) / 3f, pos.z + (a.z + b.z + c.z) / 3f) < 0.8f) cat = 3; // (and the stony bed of a river or creek)
                 else
                 {
                     float noise = Mathf.PerlinNoise(x * 0.07f + 11.3f, z * 0.07f + 4.1f) + ((x * 13 + z * 7 + half) % 5 - 2) * 0.05f;
@@ -344,7 +345,7 @@ namespace FPSBase.World
                 // a few bare patches (as on the field: about one in eight)
                 if (Mathf.PerlinNoise(x * 0.06f + 3f, z * 0.06f + 9f) < 0.2f) continue;
                 if (data.GetInterpolatedNormal(u, v).y < 0.8f) continue; // rock
-                if (gen && (WorldGen.OnHighway(x, z, 1f) || WorldGen.RiverDistance(x, z) < 8f)) continue;
+                if (gen && (WorldGen.OnHighway(x, z, 1f) || WorldGen.WaterEdge(x, z) < 1.5f)) continue;
                 float y = terrain.SampleHeight(new Vector3(x, 0f, z)) + tp.y;
                 // something else on the ground here (a road, a building, a pad)
                 if (Physics.Raycast(new Vector3(x, y + 6f, z), Vector3.down, out var hit, 7f, ~0, QueryTriggerInteraction.Ignore) && !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > y - 0.2f) continue;

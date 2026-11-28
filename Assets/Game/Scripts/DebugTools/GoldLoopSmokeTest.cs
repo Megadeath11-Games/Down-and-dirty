@@ -137,6 +137,7 @@ namespace FPSBase.DebugTools
                         case "shops": yield return ShopShots(); break;
                         case "seam": yield return SeamShots(); break;
                         case "country": yield return CountryTests(); break;
+                        case "rivers": yield return RiverTests(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -9783,6 +9784,176 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO  a frame out there: {t0 / 120f * 1000f:0.0} ms with {FPSBase.World.CountryGround.AliveCount} pieces of country dig ground round you, {t1 / 120f * 1000f:0.0} ms with them off");
             }
             log.AppendLine($"INFO  took {sw.Elapsed.TotalSeconds:0.0} s");
+        }
+
+        /// <summary>(Nov 28 2026) "work on the rivers now and if i block off the river it should actually stop flow and start to rise etc
+        /// also the bed of the rivers should be rocky like a real river bed, also add small creeks coming down the mountains": the
+        /// water runs downstream, a dam across it holds it back (it rises behind, below goes dry), a ditch from it fills, water left
+        /// changed is kept, the beds are stony, and creeks run down from the high ground.</summary>
+        IEnumerator RiverTests()
+        {
+            var WG = typeof(FPSBase.World.WorldGen);
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 4242; ms.hills = 0.7f; ms.cliffs = 0.4f; ms.mountains = 0.8f; ms.rivers = 3;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var rivers = FPSBase.World.WorldGen.Rivers;
+            int nCreeks = FPSBase.World.WorldGen.CreekCount, nRivers = rivers.Count - nCreeks;
+            log.AppendLine($"INFO  {nRivers} rivers, {nCreeks} creeks");
+            Check(nRivers >= 2, $"rivers run across the map ({nRivers})");
+            Check(nCreeks >= 6, $"creeks run down from the high ground ({nCreeks})");
+            {
+                int downhill = 0, high = 0, endsWet = 0; float worstRise = 0f;
+                foreach (var rv in rivers)
+                {
+                    if (!rv.creek) continue;
+                    bool ok = true;
+                    for (int i = 1; i < rv.path.Count; i++) { float rise = rv.path[i].y - rv.path[i - 1].y; if (rise > 0f) { ok = false; worstRise = Mathf.Max(worstRise, rise); } }
+                    if (ok) downhill++;
+                    var a = rv.path[0]; var b = rv.path[rv.path.Count - 1];
+                    if (FPSBase.World.WorldGen.GroundY(a.x, a.z) - FPSBase.World.WorldGen.GroundY(b.x, b.z) > 6f) high++;
+                    if (FPSBase.World.WorldGen.WaterEdge(b.x + 3f, b.z) < 6f || FPSBase.World.WorldGen.WaterEdge(b.x - 3f, b.z) < 6f) endsWet++;
+                }
+                Check(downhill == nCreeks, $"each creek's bed runs downhill all the way ({downhill} of {nCreeks}; worst rise {worstRise:0.000} m)");
+                Check(high == nCreeks, $"each starts up high and comes down ({high} of {nCreeks} drop more than 6 m)");
+                log.AppendLine($"INFO  {endsWet} of {nCreeks} creeks end in a river or another creek");
+            }
+            // a stretch of river out in the country, away from the highway and the edges
+            int ri = -1, pj = -1; float bestScore = float.MaxValue;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            for (int r = 0; r < rivers.Count; r++)
+            {
+                if (rivers[r].creek) continue;
+                var path = rivers[r].path;
+                for (int j = 20; j < path.Count - 120; j += 4)
+                {
+                    var q = path[j];
+                    if (FPSBase.World.WorldGen.Protected(q.x, q.z) > 0.01f || Mathf.Abs(q.x - FPSBase.World.WorldGen.HighwayX(q.z)) < 90f) continue;
+                    if (q.x < gb.xMin + 90f || q.x > gb.xMax - 90f || q.z < gb.yMin + 90f || q.z > gb.yMax - 90f) continue;
+                    float fall = path[j - 10].y - path[j + 10].y;
+                    float sc = Mathf.Abs(fall - 0.4f) + Vector2.Distance(new Vector2(q.x, q.z), new Vector2(100f, 0f)) * 0.001f;
+                    if (sc < bestScore) { bestScore = sc; ri = r; pj = j; }
+                }
+            }
+            Check(ri >= 0, "a stretch of river out in the country to test on");
+            if (ri < 0) yield break;
+            var rp = rivers[ri].path;
+            Vector3 p = rp[pj]; p.y = FPSBase.World.WorldGen.GroundY(p.x, p.z);
+            Vector3 dir = rp[pj + 3] - rp[pj - 3]; dir.y = 0f; dir.Normalize();
+            Vector3 side = new Vector3(dir.z, 0f, -dir.x);
+            log.AppendLine($"INFO  testing river {ri} at {p} (half width {rivers[ri].halfWidth:0.0} m, bed falling {rp[pj - 10].y - rp[pj + 10].y:0.00} m over 60 m)");
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            IEnumerator Stand(Vector3 at, int steps)
+            {
+                for (int i = 0; i < steps; i++)
+                {
+                    if (cam != null) cam.transform.SetPositionAndRotation(at + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f)));
+                    FPSBase.World.CountryGround.Step(at);
+                    yield return null;
+                }
+            }
+            yield return Stand(p, 90);
+            FPSBase.World.RiverWater.Place(p);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            FPSBase.World.RiverWater.Run(60f);
+            log.AppendLine($"INFO  a minute of the river run in {sw.Elapsed.TotalSeconds:0.0} s ({FPSBase.World.RiverWater.ActiveBlocks} blocks of water running)");
+            float Top(Vector3 q) { FPSBase.World.RiverWater.DepthAt(q, out _, out float t); return t; }
+            float Depth(Vector3 q) { FPSBase.World.RiverWater.DepthAt(q, out float d, out _); return d; }
+            float d0 = Depth(p); var v0 = FPSBase.World.RiverWater.FlowAt(p);
+            Check(d0 > 0.6f, $"the river has water in it ({d0:0.00} m deep in the middle)");
+            Check(Vector3.Dot(v0.normalized, dir) > 0.6f && v0.magnitude > 0.15f && v0.magnitude < 5f, $"it runs downstream ({v0.magnitude:0.00} m/s, {Mathf.Acos(Mathf.Clamp(Vector3.Dot(v0.normalized, dir), -1f, 1f)) * Mathf.Rad2Deg:0} deg off the river's line)");
+            Check(!FPSBase.World.RiverWater.FarShownAt(ri, p), "near you it's the running water that's drawn, not the far-off one");
+            {
+                Vector3 farDown = rp[Mathf.Min(rp.Count - 1, pj + 110)];
+                Check(FPSBase.World.RiverWater.FarShownAt(ri, farDown), "further down the river its water is drawn as it runs");
+            }
+            // the bed: stony
+            var site = DigSite.At(p);
+            bool onTile = site != null && site.countryTile && site.Contains(p);
+            Check(onTile && site.IsRiverBed(p), "the river's bed is dig ground, and stony");
+            if (onTile)
+            {
+                string what = site.GroundNameAt(new Vector3(p.x, site.SurfaceY(p) - 0.25f, p.z), out _);
+                Check(what.Contains("Gravel"), $"dig into the bed and it's gravel ({what})");
+            }
+            yield return Stand(p, 20);
+            yield return ShotAt(p + side * 14f + new Vector3(0f, 5f, 0f) - dir * 8f, p + dir * 6f, "Screenshots/river_running.png");
+            // a dam across it: it backs up and rises behind, and below goes dry
+            Vector3 up = rp[pj - 6], down = rp[pj + 6];
+            up.y = 0f; down.y = 0f;
+            float top0 = Top(up), dDown0 = Depth(down);
+            float crest = Top(p) + 2.5f, halfAcross = rivers[ri].halfWidth + 12f;
+            float Dam(float x, float z) { var l = new Vector3(x - p.x, 0f, z - p.z); return Mathf.Abs(Vector3.Dot(l, dir)) < 2.2f && Mathf.Abs(Vector3.Dot(l, side)) < halfAcross ? crest : -1e6f; }
+            foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.TestFill(p, halfAcross + 3f, halfAcross + 3f, Dam);
+            FPSBase.World.RiverWater.Run(1f);
+            float onDam = FPSBase.World.RiverWater.Ground(p.x, p.z);
+            log.AppendLine($"INFO  dam: crest {crest:0.00}, ground on it now {onDam:0.00}; before: top {top0:0.00} upstream, {dDown0:0.00} m deep downstream");
+            FPSBase.World.RiverWater.Run(200f);
+            float top1 = Top(up), dDown1 = Depth(down);
+            Check(top1 > top0 + 0.4f, $"dammed, the water backs up and rises behind it ({top0:0.00} to {top1:0.00})");
+            Check(dDown1 < Mathf.Max(0.08f, dDown0 * 0.3f), $"and below the dam it runs dry ({dDown0:0.00} to {dDown1:0.00} m deep)");
+            Check(FPSBase.World.RiverWater.Passing(ri) < 0.3f, $"no water gets on down the river ({FPSBase.World.RiverWater.Passing(ri) * 100f:0} % of it)");
+            {
+                Vector3 farDown = rp[Mathf.Min(rp.Count - 1, pj + 110)];
+                Check(!FPSBase.World.RiverWater.FarShownAt(ri, farDown), "and further down the river is dry too");
+            }
+            yield return Stand(p, 20);
+            yield return ShotAt(p + side * 16f + new Vector3(0f, 7f, 0f) - dir * 14f, p - dir * 4f, "Screenshots/river_dammed.png");
+            // a ditch dug out from it fills
+            Vector3 dStart = up + side * (rivers[ri].halfWidth + 1f), dEnd = up + side * (rivers[ri].halfWidth + 16f);
+            float floor = Top(up) - 1f;
+            float Ditch(float x, float z)
+            {
+                var l = new Vector3(x - dStart.x, 0f, z - dStart.z);
+                float u = Vector3.Dot(l, side), w = Vector3.Dot(l, dir);
+                return u > -2f && u < 15.5f && Mathf.Abs(w) < 0.8f ? floor : 1e6f;
+            }
+            Vector3 dMid = (dStart + dEnd) * 0.5f;
+            foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.TestCut(dMid, 12f, 12f, Ditch);
+            FPSBase.World.RiverWater.Run(45f);
+            Vector3 dTip = up + side * (rivers[ri].halfWidth + 14.5f);
+            float dd = Depth(dTip);
+            Check(dd > 0.3f, $"a ditch dug out from it fills with water ({dd:0.00} m deep at its far end)");
+            yield return Stand(dTip, 10);
+            yield return ShotAt(dTip + side * 6f + new Vector3(0f, 5f, 0f) - dir * 8f, dStart, "Screenshots/river_ditch.png");
+            // away and back: kept as it was left
+            float topKept = Top(up);
+            Vector3 away = p + new Vector3(0f, 0f, 400f); if (away.z > gb.yMax - 70f) away = p - new Vector3(0f, 0f, 400f);
+            FPSBase.World.RiverWater.Place(away);
+            Check(FPSBase.World.RiverWater.KeptPieces >= 1, $"gone away, the changed water is kept as it was left ({FPSBase.World.RiverWater.KeptPieces} pieces)");
+            var mem = new System.IO.MemoryStream(); var bw = new System.IO.BinaryWriter(mem);
+            FPSBase.World.RiverWater.Write(bw); bw.Flush();
+            long bytes = mem.Length;
+            mem.Position = 0; FPSBase.World.RiverWater.Read(new System.IO.BinaryReader(mem));
+            FPSBase.World.RiverWater.Place(p);
+            float topBack = Top(up);
+            Check(bytes > 0 && Mathf.Abs(topBack - topKept) < 0.15f, $"back again (and through the save, {bytes / 1024} KB) the water's as it was left ({topKept:0.00}, now {topBack:0.00})");
+            // a creek
+            int ci = -1; for (int r = 0; r < rivers.Count; r++) if (rivers[r].creek && (ci < 0 || rivers[r].path.Count > rivers[ci].path.Count)) ci = r;
+            Check(ci >= 0 && rivers[ci].path.Count >= 15, $"there's a creek to look at ({(ci >= 0 ? rivers[ci].path.Count * 4 : 0)} m long)");
+            if (ci >= 0 && rivers[ci].path.Count >= 15)
+            {
+                var cp = rivers[ci].path;
+                Vector3 c = cp[cp.Count / 3]; c.y = FPSBase.World.WorldGen.GroundY(c.x, c.z);
+                Vector3 cdir = cp[cp.Count / 3 + 2] - cp[cp.Count / 3 - 2]; cdir.y = 0f; cdir.Normalize();
+                yield return Stand(c, 90);
+                FPSBase.World.RiverWater.Place(c);
+                FPSBase.World.RiverWater.Run(40f);
+                float cd = 0f; Vector3 cv = Vector3.zero;
+                for (float o = -1.5f; o <= 1.5f; o += 0.5f) { var q = c + new Vector3(cdir.z, 0f, -cdir.x) * o; float d = Depth(q); if (d > cd) { cd = d; cv = FPSBase.World.RiverWater.FlowAt(q); } }
+                Check(cd > 0.08f && Vector3.Dot(cv.normalized, cdir) > 0.4f, $"a creek runs down its valley ({cd:0.00} m deep, {cv.magnitude:0.00} m/s, {Mathf.Acos(Mathf.Clamp(Vector3.Dot(cv.normalized, cdir), -1f, 1f)) * Mathf.Rad2Deg:0} deg off its line)");
+                yield return Stand(c, 20);
+                Vector3 cc = c - cdir * 9f + new Vector3(cdir.z, 0f, -cdir.x) * 3f; cc.y = Mathf.Max(FPSBase.World.RiverWater.Ground(cc.x, cc.z), c.y) + 3.5f;
+                yield return ShotAt(cc, c + cdir * 8f, "Screenshots/river_creek.png");
+            }
+            // how long it takes a frame, by a river
+            yield return Stand(p, 5);
+            double ms0 = 0; int nf = 0;
+            for (int i = 0; i < 90; i++) { yield return Stand(p, 1); ms0 += FPSBase.World.RiverWater.StepMs; nf++; }
+            log.AppendLine($"INFO  the water takes {ms0 / nf:0.00} ms a frame by the river ({FPSBase.World.RiverWater.ActiveBlocks} blocks running)");
+            Check(ms0 / nf < 6.0, $"running the water near you is quick ({ms0 / nf:0.00} ms a frame)");
         }
 
         /// <summary>Freeze the player and put the camera at an exact spot looking at a point.</summary>

@@ -238,8 +238,30 @@ namespace FPSBase.Mining
         }
 
         /// <summary>A country piece: what's under roads and buildings can't be dug, and only its own square is drawn and solid.</summary>
+        // (Nov 28 2026, "the bed of the rivers should be rocky like a real river bed") a river's or creek's bed here: gravel and stones
+        bool[,] bed;
+        bool BedWorld(float wx, float wz)
+        {
+            if (bed == null) return false;
+            int x = Mathf.Clamp(Mathf.RoundToInt((wx - origin.x) / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt((wz - origin.z) / cell), 0, res - 1);
+            return bed[z, x];
+        }
+        /// <summary>Has its ground (not torn down).</summary>
+        public bool Live => data != null;
+        /// <summary>(tests) is this point the stony bed of a river or creek?</summary>
+        public bool IsRiverBed(Vector3 p) => BedWorld(p.x, p.z);
+
         void SetUpCountryTile()
         {
+            if (FPSBase.World.WorldGen.Generated)
+            {
+                bool any = false;
+                var b = new bool[res, res];
+                for (int z = 0; z < res; z++)
+                    for (int x = 0; x < res; x++)
+                        if (FPSBase.World.WorldGen.WaterEdge(origin.x + x * cell, origin.z + z * cell) < 0.4f) { b[z, x] = true; any = true; }
+                bed = any ? b : null;
+            }
             if (hardAt != null)
                 for (int z = 0; z < res; z++)
                     for (int x = 0; x < res; x++)
@@ -1067,6 +1089,7 @@ namespace FPSBase.Mining
             {
                 score = 2;
                 if (native[z, x] <= Floor(x, z) + 0.05f && InClaim(origin.x + x * cell, origin.z + z * cell)) return Bedrock;
+                if (bed != null && bed[z, x] && cut < 0.7f) return GravelCat;
                 if (cut < overburdenDepth) return Topsoil;
                 switch (LayerAt(origin.x + x * cell, origin.z + z * cell, cut - 0.05f).kind)
                 {
@@ -1080,6 +1103,7 @@ namespace FPSBase.Mining
             if (trampled[z, x] || loose[z, x] > 0.005f) { score = 1; return LooseB; }
             score = 0;
             int gx = x / detail, gz = z / detail;
+            if (bed != null && bed[z, x]) return Mathf.PerlinNoise(gx * 0.6f + 5.3f, gz * 0.6f + 1.7f) > 0.62f ? Bedrock : GravelCat; // (a stony river bed)
             float n = Mathf.PerlinNoise(gx * 0.09f + 3.1f, gz * 0.09f + 7.7f) + (((gx * 31 + gz * 17) % 5) - 2) * 0.06f;
             return n > 0.55f ? GrassB : GrassA;
         }
@@ -1565,7 +1589,7 @@ namespace FPSBase.Mining
             TuftRenderer.Shuffle(list, ci * 7919 + cj * 104729 + seed);
         }
 
-        bool IsGrass(int x, int z) => (hidden == null || !hidden[Mathf.Min(z, res - 2), Mathf.Min(x, res - 2)]) && !trampled[z, x] && !hard[z, x] && loose[z, x] <= 0.005f && orig[z, x] - native[z, x] <= 0.03f;
+        bool IsGrass(int x, int z) => (bed == null || !bed[z, x]) && (hidden == null || !hidden[Mathf.Min(z, res - 2), Mathf.Min(x, res - 2)]) && !trampled[z, x] && !hard[z, x] && loose[z, x] <= 0.005f && orig[z, x] - native[z, x] <= 0.03f;
 
         void DrawGrass()
         {

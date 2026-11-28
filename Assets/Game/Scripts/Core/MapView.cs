@@ -142,7 +142,7 @@ namespace FPSBase.Core
                 if (slope > 0.25f) c = Color.Lerp(c, new Color(0.52f, 0.47f, 0.4f), Mathf.Clamp01((slope - 0.25f) / 0.2f));
                 if (FPSBase.World.WorldGen.Generated)
                 {
-                    if (FPSBase.World.WorldGen.RiverDistance(wx, wz) < 6f) c = new Color(0.2f, 0.42f, 0.58f);
+                    if (FPSBase.World.WorldGen.WaterEdge(wx, wz) < 0.3f) c = new Color(0.2f, 0.42f, 0.58f);
                     if (FPSBase.World.WorldGen.OnHighway(wx, wz, 0f)) c = new Color(0.22f, 0.22f, 0.24f);
                 }
             }

@@ -130,6 +130,7 @@ namespace FPSBase.World
             t = new Tile { key = k, go = go, site = site };
             tiles[k] = t;
             if (stored != null) site.ReadCells(new BinaryReader(new MemoryStream(stored)), storedCount);
+            RiverWater.GroundChanged(OwnRect(k)); // (the water there runs on this ground now)
             MakeMs += sw.Elapsed.TotalMilliseconds; Made++;
             sw.Restart();
             LowPolyTerrain.TilesChanged(OwnRect(k));

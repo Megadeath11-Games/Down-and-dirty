@@ -75,7 +75,11 @@ namespace FPSBase.World
         static float[,] riverD;        // distance to the nearest river's middle
         static float[] hwX, hwY;       // the highway's middle and road height every metre of z (index z - Z0)
         static int NZ => Mathf.RoundToInt(H) + 1;
-        public struct River { public List<Vector3> path; public float halfWidth; }
+        /// <summary>A river or a creek: its middle from the top end down (the bed's height), how wide and deep its water is, and
+        /// how much flows down it (m3/s).</summary>
+        public struct River { public List<Vector3> path; public float halfWidth, depth, flow; public bool creek; }
+        public static int CreekCount { get { int n = 0; foreach (var r in Rivers) if (r.creek) n++; return n; } }
+        static float[,] waterLevel, waterHalf; // the water's top at the nearest river or creek, and its half width
         public static readonly List<River> Rivers = new();
         public static readonly List<Vector2> BridgeSpans = new(); // z from..to
 
@@ -89,6 +93,21 @@ namespace FPSBase.World
             float fx = Mathf.Clamp((x - X0) / Cell, 0f, ResX - 1.001f), fz = Mathf.Clamp((z - Z0) / Cell, 0f, ResZ - 1.001f);
             int ix = (int)fx, iz = (int)fz; float tx = fx - ix, tz = fz - iz;
             return Mathf.Lerp(Mathf.Lerp(height[iz, ix], height[iz, ix + 1], tx), Mathf.Lerp(height[iz + 1, ix], height[iz + 1, ix + 1], tx), tz);
+        }
+        /// <summary>How far to the edge of the nearest river's or creek's water (less than 0 in it; a big number with none near).</summary>
+        public static float WaterEdge(float x, float z)
+        {
+            if (riverD == null || waterHalf == null) return 1e6f;
+            int ix = Mathf.Clamp(Mathf.RoundToInt((x - X0) / Cell), 0, ResX - 1), iz = Mathf.Clamp(Mathf.RoundToInt((z - Z0) / Cell), 0, ResZ - 1);
+            return riverD[iz, ix] - waterHalf[iz, ix];
+        }
+        /// <summary>The top of the water of the nearest river or creek as it runs untouched (very low with none near).</summary>
+        public static float WaterLevel(float x, float z)
+        {
+            if (waterLevel == null) return -1e6f;
+            float fx = Mathf.Clamp((x - X0) / Cell, 0f, ResX - 1.001f), fz = Mathf.Clamp((z - Z0) / Cell, 0f, ResZ - 1.001f);
+            int ix = Mathf.RoundToInt(fx), iz = Mathf.RoundToInt(fz);
+            return riverD[iz, ix] > 60f ? -1e6f : waterLevel[iz, ix];
         }
         /// <summary>How far to the nearest river's middle (a big number with no river near).</summary>
         public static float RiverDistance(float x, float z)
@@ -212,7 +231,14 @@ namespace FPSBase.World
             BuildHighwayLine(s, rng, orig);
             CarveHighway();
             PlanRivers(s, rng, prot);
-            CarveRivers(prot);
+            waterLevel = new float[ResZ, ResX]; waterHalf = new float[ResZ, ResX];
+            CarveRivers(prot, Rivers, false);
+            // (Nov 28 2026, "add small creeks coming down the mountains in the valleys or hills") creeks: from high up, down the
+            // valleys the way water would run, into a river or out to a pond where the land hollows
+            var creeks = PlanCreeks(s, rng, prot);
+            CarveRivers(prot, creeks, true);
+            Rivers.AddRange(creeks);
+            FindBridges();
 
             // into the terrains (on a big map the seven more round them made first, or kept from the last big map)
             var made = TilesFor(s);
@@ -227,7 +253,7 @@ namespace FPSBase.World
                     if (t == null) continue;
                     Vector3 p = t.position;
                     float ny = GroundY(p.x, p.z);
-                    bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && RiverDistance(p.x, p.z) > 9f && Slope(p.x, p.z) < 0.9f;
+                    bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && WaterEdge(p.x, p.z) > 3f && Slope(p.x, p.z) < 0.9f;
                     if (Protected(p.x, p.z) > 0.999f) keep = true;
                     if (!keep) { t.gameObject.SetActive(false); continue; }
                     t.position = new Vector3(p.x, p.y + (ny - y0), p.z);
@@ -241,6 +267,7 @@ namespace FPSBase.World
                 if (!made.Contains(lp.GetComponent<Terrain>())) lp.Rebuild();
 
             BuildRoadAndPower(s);
+            RiverWater.MapMade(); // (the rivers' and creeks' water: drawn, and run near you)
             FPSBase.Core.MapView.Instance?.Rebake();
             Debug.Log($"[WorldGen] map {s.seed}, {W:0} x {H:0} m (hills {s.hills:0.00}, cliffs {s.cliffs:0.00}, mountains {s.mountains:0.00}, {Rivers.Count} rivers) in {Time.realtimeSinceStartup - t0:0.0} s");
             OnGenerated?.Invoke();
@@ -356,7 +383,7 @@ namespace FPSBase.World
                     float x = o.x + R(1f, Span - 1f), z = o.z + R(1f, Span - 1f);
                     var (tpl, lift) = kinds[rng.Next(kinds.Count)];
                     float yaw = R(0f, 360f), sc = R(0.85f, 1.2f);
-                    if (OnHighway(x, z, CorridorHalf - HighwayHalf + 6f) || RiverDistance(x, z) < 9f || Slope(x, z) > 0.9f) continue;
+                    if (OnHighway(x, z, CorridorHalf - HighwayHalf + 6f) || WaterEdge(x, z) < 3f || Slope(x, z) > 0.9f) continue;
                     var g = Object.Instantiate(tpl.gameObject, root);
                     g.name = tpl.name;
                     g.transform.SetPositionAndRotation(new Vector3(x, GroundY(x, z) + lift * sc, z), Quaternion.Euler(0f, yaw, 0f) * tpl.rotation);
@@ -509,7 +536,7 @@ namespace FPSBase.World
                     float bed = path[0].y - 3f;
                     for (int i = 0; i < path.Count; i++)
                     {
-                        bed = Mathf.Min(bed, path[i].y - 3f);
+                        bed = Mathf.Min(bed - 0.006f, path[i].y - 3f); // (always falling a little: the water has somewhere to run)
                         cost += Mathf.Max(0f, path[i].y - 3f - bed);
                         path[i] = new Vector3(path[i].x, bed, path[i].z);
                     }
@@ -518,7 +545,7 @@ namespace FPSBase.World
                 }
                 if (best != null && bestCost < 30f)
                 {
-                    Rivers.Add(new River { path = best, halfWidth = bestHalf });
+                    Rivers.Add(new River { path = best, halfWidth = bestHalf, depth = RiverDepth, flow = RiverSpeed * RiverDepth * 2f * bestHalf });
                     var cells = new HashSet<long>();
                     foreach (var q in best)
                     {
@@ -542,40 +569,115 @@ namespace FPSBase.World
             }
         }
 
-        static void CarveRivers(float[,] prot)
+        public const float RiverDepth = 1.6f, RiverSpeed = 0.8f, CreekSpeed = 1f;
+
+        /// <summary>Cut the channels of these rivers (or creeks) into the land, and note where their water is.</summary>
+        static void CarveRivers(float[,] prot, List<River> list, bool creek)
         {
-            BridgeSpans.Clear();
+            if (list.Count == 0) return;
+            float far = creek ? 14f : 60f;
+            var dN = new float[ResZ, ResX];
             var bedAt = new float[ResZ, ResX];
             var halfAt = new float[ResZ, ResX];
-            foreach (var rv in Rivers)
+            var depthAt = new float[ResZ, ResX];
+            for (int z = 0; z < ResZ; z++) for (int x = 0; x < ResX; x++) dN[z, x] = 1e6f;
+            foreach (var rv in list)
                 foreach (var p in rv.path)
                 {
-                    float reach = rv.halfWidth + 30f;
+                    float reach = rv.halfWidth + (creek ? 14f : 30f);
                     int xa = Mathf.Max(0, Mathf.FloorToInt((p.x - reach - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((p.x + reach - X0) / Cell));
                     int za = Mathf.Max(0, Mathf.FloorToInt((p.z - reach - Z0) / Cell)), zb = Mathf.Min(ResZ - 1, Mathf.CeilToInt((p.z + reach - Z0) / Cell));
                     for (int z = za; z <= zb; z++)
                         for (int x = xa; x <= xb; x++)
                         {
                             float dx = X0 + x * Cell - p.x, dz = Z0 + z * Cell - p.z, d = Mathf.Sqrt(dx * dx + dz * dz);
-                            if (d >= riverD[z, x]) continue;
-                            riverD[z, x] = d; bedAt[z, x] = p.y; halfAt[z, x] = rv.halfWidth;
+                            if (d >= dN[z, x]) continue;
+                            dN[z, x] = d; bedAt[z, x] = p.y; halfAt[z, x] = rv.halfWidth; depthAt[z, x] = rv.depth;
                         }
                 }
             for (int z = 0; z < ResZ; z++)
                 for (int x = 0; x < ResX; x++)
                 {
-                    float d = riverD[z, x];
-                    if (d > 60f || prot[z, x] > 0.5f) continue;
+                    float d = dN[z, x];
+                    if (d > far) continue;
+                    if (d < riverD[z, x]) { riverD[z, x] = d; waterLevel[z, x] = bedAt[z, x] + depthAt[z, x]; waterHalf[z, x] = halfAt[z, x]; }
+                    if (prot[z, x] > 0.5f) continue;
                     float h = height[z, x], bed = bedAt[z, x], half = halfAt[z, x];
                     // (the highway's embankment stays where it isn't on a bridge: the banks aren't cut away under the road)
                     float wz = Z0 + z * Cell;
                     if (d > half + 4f && Mathf.Abs(X0 + x * Cell - HighwayX(wz)) < CorridorHalf + 1f && wz >= Z0 && wz <= Z0 + H) continue;
                     float cut = Mathf.Max(0f, h - bed);
-                    float bank = 6f + cut * 0.9f;
+                    float bank = (creek ? 1.5f : 6f) + cut * 0.9f;
                     float target = d <= half ? bed : Mathf.Lerp(bed, h, Mathf.SmoothStep(0f, 1f, (d - half) / bank));
                     if (target < h) height[z, x] = target;
                 }
-            // where the highway crosses a river: a bridge
+        }
+
+        /// <summary>Creeks: from high ground down the way water runs (the lowest way on, not turning back), into a river or another
+        /// creek, or to where the land hollows; a little channel cut along them.</summary>
+        static List<River> PlanCreeks(MapSettings s, System.Random rng, float[,] prot)
+        {
+            var list = new List<River>();
+            int want = Mathf.RoundToInt((3f + 9f * s.mountains + 4f * s.hills) * (s.Big ? 1f : 0.35f));
+            var taken = new HashSet<long>();
+            long Sq(Vector2 p) => ((long)Mathf.FloorToInt(p.x / 10f) << 32) ^ (uint)Mathf.FloorToInt(p.y / 10f);
+            for (int tries = 0; tries < want * 200 && list.Count < want; tries++)
+            {
+                var p = new Vector2(X0 + 20f + (float)rng.NextDouble() * (W - 40f), Z0 + 20f + (float)rng.NextDouble() * (H - 40f));
+                float y0 = GroundY(p.x, p.y);
+                if (y0 < 12f || Protected(p.x, p.y) > 0.01f || WaterEdge(p.x, p.y) < 35f || OnHighway(p.x, p.y, 40f)) continue;
+                var pts = new List<Vector2> { p };
+                Vector2 dir = Vector2.zero; float yPrev = y0; bool bad = false, joined = false, edge = false;
+                for (int step = 0; step < 500; step++)
+                {
+                    Vector2 bd = Vector2.zero; float by = float.MaxValue;
+                    for (int k = 0; k < 16; k++)
+                    {
+                        float a = k * Mathf.PI / 8f;
+                        var d = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                        float turn = dir == Vector2.zero ? 0f : Vector2.Dot(d, dir);
+                        if (dir != Vector2.zero && turn < 0.2f) continue; // (no doubling back)
+                        var q = p + d * 4f;
+                        float qy = GroundY(q.x, q.y) + (1f - turn) * 0.12f;
+                        if (qy < by) { by = qy; bd = d; }
+                    }
+                    if (bd == Vector2.zero || by > yPrev + 0.25f) break; // (a hollow: it ends in a pond)
+                    p += bd * 4f;
+                    dir = dir == Vector2.zero ? bd : (dir * 0.55f + bd * 0.45f).normalized;
+                    yPrev = Mathf.Min(yPrev, GroundY(p.x, p.y));
+                    if (p.x < X0 + 4f || p.x > X0 + W - 4f || p.y < Z0 + 4f || p.y > Z0 + H - 4f) { edge = true; break; }
+                    // (never down the highway's cutting or onto the road: water there would run along it)
+                    if (Protected(p.x, p.y) > 0.05f || OnHighway(p.x, p.y, CorridorHalf - HighwayHalf + CorridorBlend + 4f)) { bad = true; break; }
+                    pts.Add(p);
+                    if (WaterEdge(p.x, p.y) < 0.5f || taken.Contains(Sq(p))) { joined = true; break; } // (into a river or another creek)
+                }
+                float fall = y0 - GroundY(pts[pts.Count - 1].x, pts[pts.Count - 1].y);
+                // (only ones that get somewhere: into a river or creek, or off the map; one ending in a hollow would fill it and flood)
+                if (bad || !(joined || edge) || pts.Count * 4f < 60f || fall < 6f) continue;
+                // smoothed a little, then the bed: below the land, always falling
+                var path = new List<Vector3>();
+                float depth = 0.3f + (float)rng.NextDouble() * 0.15f, half = 0.9f + (float)rng.NextDouble() * 0.6f;
+                float bed = float.MaxValue;
+                for (int i = 0; i < pts.Count; i++)
+                {
+                    Vector2 m = pts[i];
+                    if (i > 0 && i < pts.Count - 1) m = (pts[i - 1] + pts[i] * 2f + pts[i + 1]) * 0.25f;
+                    float gy = GroundY(m.x, m.y);
+                    bed = Mathf.Min(bed - 0.01f, gy - depth - 0.25f);
+                    if (gy - bed > 5f) break; // (it would cut too deep: it stops here)
+                    path.Add(new Vector3(m.x, bed, m.y));
+                }
+                if (path.Count < 15) continue;
+                foreach (var q in path) taken.Add(Sq(new Vector2(q.x, q.z)));
+                list.Add(new River { path = path, halfWidth = half, depth = depth, flow = CreekSpeed * depth * 2f * half, creek = true });
+            }
+            return list;
+        }
+
+        static void FindBridges()
+        {
+            BridgeSpans.Clear();
+            // where the highway crosses a river or a creek: a bridge
             float spanStart = float.NaN;
             for (int i = 0; i < NZ; i++)
             {
@@ -617,7 +719,6 @@ namespace FPSBase.World
             var concrete = Mat("Bridge concrete", new Color(0.55f, 0.55f, 0.53f), 0.2f);
             var wood = Mat("Pole wood", new Color(0.32f, 0.24f, 0.16f), 0.15f);
             var wire = Mat("Power wire", new Color(0.08f, 0.08f, 0.08f), 0.4f, 0.6f);
-            var water = Mat("River water", new Color(0.12f, 0.28f, 0.33f), 0.95f);
 
             // the highway: asphalt, a dashed yellow middle line and white edge lines
             var road = new MeshKit();
@@ -679,15 +780,8 @@ namespace FPSBase.World
                     }
                 }
             PowerPoles.Clear(); PowerPoles.AddRange(poles);
-            // the rivers' water
-            foreach (var rv in Rivers)
-                for (int i = 0; i + 1 < rv.path.Count; i++)
-                {
-                    Vector3 a = rv.path[i], b = rv.path[i + 1];
-                    a.y += 1.6f; b.y += 1.6f;
-                    road.Strip(water, a, b, rv.halfWidth + 1.5f, 0f, true);
-                }
-            road.Build(built.transform, "Highway, bridges, power line and rivers");
+            // (the rivers' and creeks' water is RiverWater's: drawn far off, run near you)
+            road.Build(built.transform, "Highway, bridges and power line");
         }
 
         /// <summary>Where the power line's poles stand (for running power to a lot later).</summary>
@@ -781,6 +875,8 @@ namespace FPSBase.World
         /// <summary>The hand-made map again (the scene reloads for the main menu, so this is only for tests).</summary>
         public static void Forget()
         {
+            RiverWater.Clear();
+            waterLevel = waterHalf = null;
             foreach (var g in natureAdded) if (g != null) Object.Destroy(g);
             natureAdded.Clear();
             DropTiles();

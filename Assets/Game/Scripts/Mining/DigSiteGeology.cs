@@ -63,6 +63,7 @@ namespace FPSBase.Mining
         /// <summary>The native layer at a world x/z and depth below the original surface.</summary>
         public SoilLayer LayerAt(float wx, float wz, float depth)
         {
+            if (bed != null && depth < 0.7f && BedWorld(wx, wz)) return LGravel; // (a river's bed: gravel and stones)
             if (depth < overburdenDepth) return LTopsoil;
             if (depth < overburdenDepth + ClayThickness(wx, wz)) return LClay;
             float sandN = Mathf.PerlinNoise(wx * 0.045f + 11f, wz * 0.045f - 3f + seed * 0.05f);

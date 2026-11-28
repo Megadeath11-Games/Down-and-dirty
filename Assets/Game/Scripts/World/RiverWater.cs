@@ -1,0 +1,954 @@
+using System.Collections.Generic;
+using System.IO;
+using FPSBase.Mining;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FPSBase.World
+{
+    /// <summary>
+    /// (Nov 28 2026, "work on the rivers now and if i block off the river it should actually stop flow and start to rise")
+    /// The rivers' and creeks' water. Round you (a 120 m square that follows you in 24 m steps) it's run for real on the ground as
+    /// it is now, dug or filled: shallow water in half-metre squares, pushed by the slope of its top and held back by the ground's
+    /// roughness, so it runs downhill, fills hollows, backs up and rises behind anything in its way, spills over the top, and runs
+    /// into a ditch dug from it. It comes into the square where each river or creek runs in, at the river's own flow. Further off
+    /// it's drawn as it runs untouched, except below a river you've blocked (dry there), and where water you changed was left
+    /// (kept as you left it, and in the save). Flecks on the top show which way it's going; stones lie in the beds.
+    /// </summary>
+    public class RiverWater : MonoBehaviour
+    {
+        public const float C = 0.5f;                 // a square's side (m)
+        public const int ChunkCells = 48;            // squares a side of one piece of the window
+        public const float ChunkM = C * ChunkCells;  // 24 m
+        const int NC = 5;                            // pieces a side in the window
+        const int N = NC * ChunkCells;               // squares a side in the window
+        const int S = N + 2;                         // with a ring of squares round it (just outside: where water leaves)
+        const int Blk = 16, NB = N / Blk;            // the window in blocks: only those with water in or next to them are run
+        const float G = 9.81f, Cf = 0.05f, StepDt = 1f / 30f, Wet = 0.004f;
+        public static bool Enabled = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-nowater") < 0;
+        public static RiverWater Instance { get; private set; }
+
+        // the window
+        readonly float[] g = new float[S * S], h = new float[S * S], fx = new float[S * S], fz = new float[S * S], k = new float[S * S];
+        readonly bool[] active = new bool[NB * NB], wet = new bool[NB * NB];
+        readonly bool[] ready = new bool[NC * NC];
+        readonly float[] edgeOut = new float[S * S];   // water gone out of the window over each edge square this step (m3)
+        Vector2Int origin;                              // the window's bottom-left piece
+        bool placed;
+        float acc, hMax = 2f;
+
+        // the pieces: drawn water, and what was left as it was where it was changed
+        class Piece { public Vector2Int key; public GameObject go; public Mesh mesh; public float[] stored; public bool kept; public float changed = 1f; }
+        static readonly Dictionary<Vector2Int, Piece> pieces = new();
+
+        // the far-off water, drawn as it runs untouched: per river, per piece of ground
+        class Far { public int river, first; public GameObject go; public Vector2Int key; }
+        static readonly List<Far> far = new();
+        static readonly Dictionary<Vector2Int, List<Far>> farAt = new();
+
+        // where each river and creek comes into the window and goes out of it
+        struct Inlet { public int river; public List<int> cells; public float flow; }
+        readonly List<Inlet> inlets = new();
+        struct Outlet { public int river, index; public Vector2 at; public float radius; }
+        readonly List<Outlet> outlets = new();
+        static float[] passing = new float[0];        // how much of each river gets past the window (1 = all of it), smoothed
+        static int[] belowFrom = new int[0];          // the river's far-off water from this point on is below the window
+
+        static Material waterMat, fleckMat;
+        static Mesh fleckMesh, stoneMesh; static Material stoneMat;
+
+        /// <summary>For the tests and the readout.</summary>
+        public static double StepMs; public static int ActiveBlocks, Steps;
+
+        public static void EnsureRunning()
+        {
+            if (Instance != null || !Enabled) return;
+            Instance = new GameObject("River Water").AddComponent<RiverWater>();
+        }
+
+        void Awake()
+        {
+            FPSBase.Grains.GrainGround.OnFineCell -= GroundCell;
+            FPSBase.Grains.GrainGround.OnFineCell += GroundCell;
+        }
+
+        void OnDestroy()
+        {
+            FPSBase.Grains.GrainGround.OnFineCell -= GroundCell;
+            if (Instance == this) Instance = null;
+        }
+
+        /// <summary>A new generated map: its water from scratch.</summary>
+        public static void MapMade()
+        {
+            Clear();
+            if (!Enabled || !WorldGen.Generated) return;
+            EnsureRunning();
+            BuildFar();
+        }
+
+        /// <summary>All the water gone (a new map, or the hand-made one).</summary>
+        public static void Clear()
+        {
+            foreach (var p in pieces.Values) if (p.go != null) { Destroy(p.mesh); Destroy(p.go); }
+            pieces.Clear();
+            foreach (var f in far) if (f.go != null) { var mf = f.go.GetComponent<MeshFilter>(); if (mf != null) Destroy(mf.sharedMesh); Destroy(f.go); }
+            far.Clear(); farAt.Clear();
+            stones.Clear();
+            if (Instance != null) Instance.placed = false;
+        }
+
+        // ------------------------------------------------------------------ the ground
+
+        static DigSite lastSite;
+        /// <summary>The ground's top at a point, dug or filled: the dig ground there, or the hills as drawn.</summary>
+        public static float Ground(float x, float z)
+        {
+            var p = new Vector3(x, 0f, z);
+            if (lastSite != null && lastSite.Live && lastSite.Contains(p)) return lastSite.SurfaceY(p);
+            for (int i = 0; i < DigSite.All.Count; i++)
+            {
+                var s = DigSite.All[i];
+                if (s != null && s.Live && s.Contains(p)) { lastSite = s; return s.SurfaceY(p); }
+            }
+            return LowPolyTerrain.DrawnHeightAt(x, z, out float y) ? y : 1e4f;
+        }
+
+        float CellX(int x) => origin.x * ChunkM + (x + 0.5f) * C;
+        float CellZ(int z) => origin.y * ChunkM + (z + 0.5f) * C;
+        static int I(int x, int z) => (z + 1) * S + (x + 1);
+
+        /// <summary>How deep the water would be here if the river ran untouched.</summary>
+        static float Natural(float x, float z, float ground)
+        {
+            if (WorldGen.WaterEdge(x, z) > 2.5f) return 0f;
+            float l = WorldGen.WaterLevel(x, z);
+            return l > ground ? l - ground : 0f;
+        }
+
+        readonly Queue<int> dirty = new();
+        readonly bool[] dirtyMark = new bool[S * S];
+
+        void GroundCell(float x, float z)
+        {
+            StonesChanged(x, z);
+            if (!placed) return;
+            int cx = Mathf.FloorToInt((x - origin.x * ChunkM) / C), cz = Mathf.FloorToInt((z - origin.y * ChunkM) / C);
+            if (cx < -1 || cz < -1 || cx > N || cz > N) return;
+            int i = I(cx, cz);
+            if (dirtyMark[i]) return;
+            dirtyMark[i] = true; dirty.Enqueue(i);
+        }
+
+        /// <summary>The ground over this rectangle came or changed all at once (a piece of country ground was made there).</summary>
+        public static void GroundChanged(Rect r)
+        {
+            var w = Instance;
+            if (w == null || !w.placed) return;
+            for (float z = r.yMin; z <= r.yMax; z += C)
+                for (float x = r.xMin; x <= r.xMax; x += C) w.GroundCell(x, z);
+        }
+
+        void Resample(int budget)
+        {
+            while (budget-- > 0 && dirty.Count > 0)
+            {
+                int i = dirty.Dequeue();
+                dirtyMark[i] = false;
+                int x = i % S - 1, z = i / S - 1;
+                if (!ReadyAt(x, z)) continue;
+                float ng = Ground(CellX(x), CellZ(z)), dg = ng - g[i];
+                g[i] = ng;
+                if (dg > 0f) h[i] = Mathf.Max(0f, h[i] - dg); // (filled: the water there is pushed out of it)
+                Activate(x, z);
+            }
+        }
+
+        bool ReadyAt(int x, int z)
+        {
+            int cx = Mathf.Clamp(x, 0, N - 1) / ChunkCells, cz = Mathf.Clamp(z, 0, N - 1) / ChunkCells;
+            return ready[cz * NC + cx];
+        }
+
+        void Activate(int x, int z)
+        {
+            int bx = Mathf.Clamp(x, 0, N - 1) / Blk, bz = Mathf.Clamp(z, 0, N - 1) / Blk;
+            for (int j = Mathf.Max(0, bz - 1); j <= Mathf.Min(NB - 1, bz + 1); j++)
+                for (int i = Mathf.Max(0, bx - 1); i <= Mathf.Min(NB - 1, bx + 1); i++) active[j * NB + i] = true;
+        }
+
+        // ------------------------------------------------------------------ the window following you
+
+        void Update()
+        {
+            if (!WorldGen.Generated || far.Count == 0) return;
+            var cam = TuftRenderer.ActiveCamera();
+            if (cam == null) return;
+            Vector3 eye = cam.transform.position;
+            Follow(eye);
+            Resample(3000);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            acc = Mathf.Min(acc + Time.deltaTime, 0.2f);
+            while (acc >= StepDt)
+            {
+                acc -= StepDt;
+                int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(hMax, 0.1f)) / (0.45f * C)), 1, 8);
+                for (int s = 0; s < n; s++) Step(StepDt / n);
+                Steps++;
+            }
+            StepMs = sw.Elapsed.TotalMilliseconds;
+            Measure();
+            Draw(eye);
+            Flecks(eye, Time.deltaTime);
+            Stones(eye);
+        }
+
+        /// <summary>(tests) put the window round a point now, everything in it read in.</summary>
+        public static void Place(Vector3 at)
+        {
+            var w = Instance;
+            if (w == null) return;
+            w.Follow(at);
+            for (int i = 0; i < NC * NC; i++) w.ReadyOne();
+            w.Resample(1 << 20);
+        }
+
+        /// <summary>(tests) run the water on for a while (seconds of it).</summary>
+        public static void Run(float seconds)
+        {
+            var w = Instance;
+            if (w == null) return;
+            for (float t = 0f; t < seconds; t += StepDt)
+            {
+                if (t < seconds - 5f && t + StepDt >= seconds - 5f) System.Array.Clear(w.edgeOut, 0, w.edgeOut.Length); // (how much gets past: over the last few seconds)
+                int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(w.hMax, 0.1f)) / (0.45f * C)), 1, 8);
+                for (int s = 0; s < n; s++) w.Step(StepDt / n);
+                w.Resample(1 << 20);
+            }
+            w.Measure(Mathf.Min(5f, seconds), true);
+        }
+
+        void Follow(Vector3 eye)
+        {
+            var c = new Vector2Int(Mathf.FloorToInt(eye.x / ChunkM), Mathf.FloorToInt(eye.z / ChunkM));
+            var o = c - new Vector2Int(NC / 2, NC / 2);
+            if (!placed || o != origin) Move(o);
+            ReadyOne();
+        }
+
+        /// <summary>The window moves: what's still in it kept, what's left behind put away (kept as it is where it was changed).</summary>
+        void Move(Vector2Int o)
+        {
+            var oldG = (float[])g.Clone(); var oldH = (float[])h.Clone(); var oldFx = (float[])fx.Clone(); var oldFz = (float[])fz.Clone();
+            var oldReady = (bool[])ready.Clone();
+            var oldO = origin; bool was = placed;
+            // the pieces leaving
+            if (was)
+                for (int cj = 0; cj < NC; cj++)
+                    for (int ci = 0; ci < NC; ci++)
+                    {
+                        var key = oldO + new Vector2Int(ci, cj);
+                        if (InWindow(key, o) || !oldReady[cj * NC + ci]) continue;
+                        PutAway(key, ci, cj, oldG, oldH);
+                    }
+            System.Array.Clear(h, 0, h.Length); System.Array.Clear(fx, 0, fx.Length); System.Array.Clear(fz, 0, fz.Length);
+            for (int i = 0; i < g.Length; i++) g[i] = 1e4f;
+            System.Array.Clear(ready, 0, ready.Length); System.Array.Clear(active, 0, active.Length);
+            origin = o; placed = true;
+            dirty.Clear(); System.Array.Clear(dirtyMark, 0, dirtyMark.Length);
+            // the pieces staying: their water and ground just as they were
+            if (was)
+                for (int cj = 0; cj < NC; cj++)
+                    for (int ci = 0; ci < NC; ci++)
+                    {
+                        var key = o + new Vector2Int(ci, cj);
+                        int oi = key.x - oldO.x, oj = key.y - oldO.y;
+                        if (oi < 0 || oj < 0 || oi >= NC || oj >= NC || !oldReady[oj * NC + oi]) continue;
+                        int dx = (oi - ci) * ChunkCells, dz = (oj - cj) * ChunkCells;
+                        for (int z = cj * ChunkCells; z < (cj + 1) * ChunkCells; z++)
+                            for (int x = ci * ChunkCells; x < (ci + 1) * ChunkCells; x++)
+                            {
+                                int a = I(x, z), b = I(x + dx, z + dz);
+                                g[a] = oldG[b]; h[a] = oldH[b]; fx[a] = oldFx[b]; fz[a] = oldFz[b];
+                            }
+                        ready[cj * NC + ci] = true;
+                    }
+            for (int z = 0; z < N; z++) for (int x = 0; x < N; x++) if (h[I(x, z)] > Wet) Activate(x, z);
+            FindInlets();
+            RingGround();
+            FarShown();
+        }
+
+        static bool InWindow(Vector2Int key, Vector2Int o) => key.x >= o.x && key.y >= o.y && key.x < o.x + NC && key.y < o.y + NC;
+
+        /// <summary>One piece of the window not read in yet: its ground, and its water (as it was left, or as the river runs).</summary>
+        void ReadyOne()
+        {
+            int best = -1; float bd = float.MaxValue;
+            var cam = TuftRenderer.ActiveCamera();
+            Vector2 eye = cam != null ? new Vector2(cam.transform.position.x, cam.transform.position.z) : new Vector2((origin.x + NC / 2f) * ChunkM, (origin.y + NC / 2f) * ChunkM);
+            for (int i = 0; i < NC * NC; i++)
+            {
+                if (ready[i]) continue;
+                var c = new Vector2((origin.x + i % NC + 0.5f) * ChunkM, (origin.y + i / NC + 0.5f) * ChunkM);
+                float d = (c - eye).sqrMagnitude;
+                if (d < bd) { bd = d; best = i; }
+            }
+            if (best < 0) return;
+            int ci = best % NC, cj = best / NC;
+            var key = origin + new Vector2Int(ci, cj);
+            pieces.TryGetValue(key, out var pc);
+            for (int z = cj * ChunkCells; z < (cj + 1) * ChunkCells; z++)
+                for (int x = ci * ChunkCells; x < (ci + 1) * ChunkCells; x++)
+                {
+                    int i = I(x, z);
+                    float wx = CellX(x), wz = CellZ(z);
+                    g[i] = Ground(wx, wz);
+                    h[i] = pc != null && pc.stored != null ? pc.stored[(z - cj * ChunkCells) * ChunkCells + (x - ci * ChunkCells)] : Natural(wx, wz, g[i]);
+                    fx[i] = fz[i] = 0f;
+                    if (h[i] > Wet) Activate(x, z);
+                }
+            if (pc != null) { pc.stored = null; pc.kept = false; pc.changed = 1f; }
+            ready[best] = true;
+            RingGround();
+            FindInlets();
+            FarShown();
+        }
+
+        /// <summary>The ground just outside the window (where water runs out of it).</summary>
+        void RingGround()
+        {
+            for (int t = -1; t <= N; t++)
+            {
+                SetRing(t, -1, t, 0); SetRing(t, N, t, N - 1); SetRing(-1, t, 0, t); SetRing(N, t, N - 1, t);
+            }
+        }
+
+        void SetRing(int x, int z, int ix, int iz)
+        {
+            if (ix < 0 || iz < 0 || ix >= N || iz >= N) return;
+            int i = I(x, z);
+            g[i] = ReadyAt(ix, iz) ? Ground(CellX(x), CellZ(z)) : 1e4f;
+        }
+
+        /// <summary>A piece left behind: kept as it is if its water was changed from how the river runs, else let go.</summary>
+        void PutAway(Vector2Int key, int ci, int cj, float[] gg, float[] hh)
+        {
+            int changedCells = 0;
+            var st = new float[ChunkCells * ChunkCells];
+            for (int z = 0; z < ChunkCells; z++)
+                for (int x = 0; x < ChunkCells; x++)
+                {
+                    int i = I(ci * ChunkCells + x, cj * ChunkCells + z);
+                    float d = hh[i];
+                    st[z * ChunkCells + x] = d;
+                    float n = Natural(CellX(ci * ChunkCells + x), CellZ(cj * ChunkCells + z), gg[i]);
+                    if (Mathf.Abs(d - n) > 0.2f || (d > 0.05f) != (n > 0.05f)) changedCells++;
+                }
+            pieces.TryGetValue(key, out var pc);
+            if (changedCells > 30)
+            {
+                pc ??= pieces[key] = new Piece { key = key };
+                pc.stored = st; pc.kept = true;
+            }
+            else if (pc != null)
+            {
+                if (pc.go != null) { Destroy(pc.mesh); Destroy(pc.go); }
+                pieces.Remove(key);
+            }
+        }
+
+        void FindInlets()
+        {
+            inlets.Clear(); outlets.Clear();
+            var rivers = WorldGen.Rivers;
+            if (passing.Length != rivers.Count) { passing = new float[rivers.Count]; for (int r = 0; r < passing.Length; r++) passing[r] = 1f; belowFrom = new int[rivers.Count]; }
+            float x0 = origin.x * ChunkM + 1f, z0 = origin.y * ChunkM + 1f, x1 = x0 + N * C - 2f, z1 = z0 + N * C - 2f;
+            bool Inside(Vector3 p)
+            {
+                if (p.x < x0 || p.z < z0 || p.x > x1 || p.z > z1) return false;
+                return ReadyAt(Mathf.FloorToInt((p.x - origin.x * ChunkM) / C), Mathf.FloorToInt((p.z - origin.y * ChunkM) / C));
+            }
+            for (int r = 0; r < rivers.Count; r++)
+            {
+                var path = rivers[r].path;
+                bool inPrev = false; int lastOut = -1;
+                for (int j = 0; j < path.Count; j++)
+                {
+                    bool inNow = Inside(path[j]);
+                    if (inNow && !inPrev)
+                    {
+                        // comes in here (or starts here: a creek's spring)
+                        var cells = new List<int>();
+                        float rad = Mathf.Max(rivers[r].halfWidth * 0.8f, 0.8f);
+                        int cx = Mathf.FloorToInt((path[j].x - origin.x * ChunkM) / C), cz = Mathf.FloorToInt((path[j].z - origin.y * ChunkM) / C);
+                        int rc = Mathf.CeilToInt(rad / C);
+                        for (int z = cz - rc; z <= cz + rc; z++)
+                            for (int x = cx - rc; x <= cx + rc; x++)
+                            {
+                                if (x < 0 || z < 0 || x >= N || z >= N || !ReadyAt(x, z)) continue;
+                                float dx = CellX(x) - path[j].x, dz = CellZ(z) - path[j].z;
+                                if (dx * dx + dz * dz <= rad * rad) cells.Add(I(x, z));
+                            }
+                        if (cells.Count == 0) { inPrev = inNow; continue; }
+                        inlets.Add(new Inlet { river = r, cells = cells, flow = rivers[r].flow });
+                        foreach (int c in cells) Activate(c % S - 1, c / S - 1);
+                    }
+                    if (!inNow && inPrev) lastOut = j;
+                    inPrev = inNow;
+                }
+                if (lastOut >= 0)
+                {
+                    outlets.Add(new Outlet { river = r, index = lastOut, at = new Vector2(path[lastOut].x, path[lastOut].z), radius = rivers[r].halfWidth + 10f });
+                    belowFrom[r] = lastOut;
+                }
+                else belowFrom[r] = int.MaxValue;
+            }
+        }
+
+        // ------------------------------------------------------------------ the water running
+
+        void Step(float dt)
+        {
+            int nActive = 0;
+            float c2 = C * C;
+            // water coming in where the rivers and creeks run into the window
+            foreach (var inl in inlets)
+            {
+                float add = inl.flow * dt / (inl.cells.Count * c2);
+                foreach (int i in inl.cells) h[i] += add;
+            }
+            // the edge squares just outside: as deep as the square inside them (water runs out over the edge, never in)
+            for (int t = 0; t < N; t++)
+            {
+                h[I(t, -1)] = h[I(t, 0)]; h[I(t, N)] = h[I(t, N - 1)]; h[I(-1, t)] = h[I(0, t)]; h[I(N, t)] = h[I(N - 1, t)];
+            }
+            // 1: the flow across each side of each square (pushed by the slope of the water's top, held back by the ground)
+            for (int bz = 0; bz < NB; bz++)
+                for (int bx = 0; bx < NB; bx++)
+                {
+                    int b = bz * NB + bx;
+                    if (!active[b]) continue;
+                    nActive++;
+                    for (int z = bz * Blk; z < bz * Blk + Blk; z++)
+                    {
+                        int row = (z + 1) * S + 1;
+                        for (int x = bx * Blk; x < bx * Blk + Blk; x++)
+                        {
+                            int i = row + x;
+                            fx[i] = Face(i, i + 1, fx[i], dt);
+                            fz[i] = Face(i, i + S, fz[i], dt);
+                            if (x == N - 1 && fx[i] < 0f) fx[i] = 0f;   // (never in from outside)
+                            if (z == N - 1 && fz[i] < 0f) fz[i] = 0f;
+                            if (x == 0) { float f = Face(i - 1, i, fx[i - 1], dt); fx[i - 1] = Mathf.Min(0f, f); }
+                            if (z == 0) { float f = Face(i - S, i, fz[i - S], dt); fz[i - S] = Mathf.Min(0f, f); }
+                        }
+                    }
+                }
+            ActiveBlocks = nActive;
+            // 2: no square gives more water than it has
+            for (int bz = 0; bz < NB; bz++)
+                for (int bx = 0; bx < NB; bx++)
+                {
+                    if (!active[bz * NB + bx]) continue;
+                    for (int z = bz * Blk; z < bz * Blk + Blk; z++)
+                    {
+                        int row = (z + 1) * S + 1;
+                        for (int x = bx * Blk; x < bx * Blk + Blk; x++)
+                        {
+                            int i = row + x;
+                            float o = Mathf.Max(0f, fx[i]) + Mathf.Max(0f, -fx[i - 1]) + Mathf.Max(0f, fz[i]) + Mathf.Max(0f, -fz[i - S]);
+                            float v = h[i] * c2;
+                            k[i] = o * dt > v ? v / (o * dt) : 1f;
+                        }
+                    }
+                }
+            for (int bz = 0; bz < NB; bz++)
+                for (int bx = 0; bx < NB; bx++)
+                {
+                    if (!active[bz * NB + bx]) continue;
+                    for (int z = bz * Blk; z < bz * Blk + Blk; z++)
+                    {
+                        int row = (z + 1) * S + 1;
+                        for (int x = bx * Blk; x < bx * Blk + Blk; x++)
+                        {
+                            int i = row + x;
+                            float f = fx[i]; fx[i] = f * (f > 0f ? k[i] : (x == N - 1 ? 1f : k[i + 1]));
+                            f = fz[i]; fz[i] = f * (f > 0f ? k[i] : (z == N - 1 ? 1f : k[i + S]));
+                            if (x == 0) fx[i - 1] *= k[i];
+                            if (z == 0) fz[i - S] *= k[i];
+                        }
+                    }
+                }
+            // 3: the water in each square, and which blocks have any
+            float hm = 0f;
+            for (int bz = 0; bz < NB; bz++)
+                for (int bx = 0; bx < NB; bx++)
+                {
+                    int b = bz * NB + bx;
+                    if (!active[b]) { wet[b] = false; continue; }
+                    bool any = false;
+                    for (int z = bz * Blk; z < bz * Blk + Blk; z++)
+                    {
+                        int row = (z + 1) * S + 1;
+                        for (int x = bx * Blk; x < bx * Blk + Blk; x++)
+                        {
+                            int i = row + x;
+                            float d = h[i] + dt * (fx[i - 1] - fx[i] + fz[i - S] - fz[i]) / c2;
+                            if (d < 1e-4f) d = 0f;
+                            h[i] = d;
+                            if (d > Wet) any = true;
+                            if (d > hm) hm = d;
+                            if (x == 0) edgeOut[i - 1] += -fx[i - 1] * dt;
+                            if (z == 0) edgeOut[i - S] += -fz[i - S] * dt;
+                            if (x == N - 1) edgeOut[i + 1] += fx[i] * dt;
+                            if (z == N - 1) edgeOut[i + S] += fz[i] * dt;
+                        }
+                    }
+                    wet[b] = any;
+                }
+            hMax = hm;
+            // a block runs while it or one next to it has water; one that dries out and has none round it stops (still)
+            for (int bz = 0; bz < NB; bz++)
+                for (int bx = 0; bx < NB; bx++)
+                {
+                    bool on = false;
+                    for (int j = Mathf.Max(0, bz - 1); j <= Mathf.Min(NB - 1, bz + 1) && !on; j++)
+                        for (int i = Mathf.Max(0, bx - 1); i <= Mathf.Min(NB - 1, bx + 1); i++) if (wet[j * NB + i]) { on = true; break; }
+                    int b = bz * NB + bx;
+                    if (active[b] && !on)
+                        for (int z = bz * Blk; z < bz * Blk + Blk; z++)
+                            for (int x = bx * Blk; x < bx * Blk + Blk; x++) { int i = I(x, z); fx[i] = fz[i] = 0f; }
+                    active[b] = on;
+                }
+            foreach (var inl in inlets) foreach (int i in inl.cells) Activate(i % S - 1, i / S - 1);
+        }
+
+        float Face(int a, int b, float f, float dt)
+        {
+            float ga = g[a], gb = g[b], ea = ga + h[a], eb = gb + h[b];
+            float hf = (ea > eb ? ea : eb) - (ga > gb ? ga : gb);
+            if (hf <= 1e-3f) return 0f;
+            f += dt * G * hf * (ea - eb);
+            float v = (f < 0f ? -f : f) / (hf * C);
+            return f / (1f + dt * Cf * v / hf);
+        }
+
+        /// <summary>How much of each river gets out of the window below you (a blocked river: little; below it, dry).</summary>
+        void Measure(float dtOverride = -1f, bool nowOnly = false)
+        {
+            float dt = dtOverride > 0f ? dtOverride : Time.deltaTime;
+            if (dt <= 0f) return;
+            foreach (var o in outlets)
+            {
+                float sum = 0f;
+                for (int t = -1; t <= N; t++)
+                {
+                    sum += Near(t, -1, o) + Near(t, N, o);
+                    if (t >= 0 && t < N) sum += Near(-1, t, o) + Near(N, t, o);
+                }
+                float q = WorldGen.Rivers[o.river].flow;
+                float frac = Mathf.Clamp01(sum / Mathf.Max(1e-3f, q * dt));
+                passing[o.river] = nowOnly ? frac : Mathf.Lerp(passing[o.river], frac, 1f - Mathf.Exp(-dt / 4f));
+            }
+            System.Array.Clear(edgeOut, 0, edgeOut.Length);
+            FarShown();
+        }
+
+        float Near(int x, int z, Outlet o)
+        {
+            float dx = CellX(x) - o.at.x, dz = CellZ(z) - o.at.y;
+            return dx * dx + dz * dz <= o.radius * o.radius ? edgeOut[I(x, z)] : 0f;
+        }
+
+        // ------------------------------------------------------------------ the water far off
+
+        static void BuildFar()
+        {
+            if (waterMat == null)
+            {
+                // (see-through a little: the stony bed shows in the shallows)
+                waterMat = new Material(Shader.Find("HDRP/Lit")) { name = "River water" };
+                waterMat.SetColor("_BaseColor", new Color(0.13f, 0.3f, 0.34f, 0.72f)); waterMat.SetFloat("_Smoothness", 0.95f);
+                waterMat.SetFloat("_SurfaceType", 1f); waterMat.SetFloat("_BlendMode", 0f); waterMat.SetFloat("_ZWrite", 0f);
+                try { UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(waterMat); } catch { }
+            }
+            var root = GameObject.Find("Generated Map");
+            var rivers = WorldGen.Rivers;
+            for (int r = 0; r < rivers.Count; r++)
+            {
+                var rv = rivers[r];
+                var parts = new Dictionary<Vector2Int, (List<Vector3> v, List<Vector2> uv, List<int> t, int first)>();
+                float along = 0f;
+                for (int i = 0; i + 1 < rv.path.Count; i++)
+                {
+                    Vector3 a = rv.path[i], b = rv.path[i + 1];
+                    a.y += rv.depth; b.y += rv.depth;
+                    Vector3 d = b - a; d.y = 0f;
+                    float len = d.magnitude;
+                    if (len < 1e-3f) continue;
+                    var key = new Vector2Int(Mathf.FloorToInt((a.x + b.x) * 0.5f / ChunkM), Mathf.FloorToInt((a.z + b.z) * 0.5f / ChunkM));
+                    if (!parts.TryGetValue(key, out var p)) parts[key] = p = (new List<Vector3>(), new List<Vector2>(), new List<int>(), i);
+                    float half = rv.halfWidth + (rv.creek ? 0.5f : 1.5f);
+                    Vector3 side = new Vector3(d.z, 0f, -d.x) / len * half;
+                    // (a little past each end so the pieces overlap: no gaps where it bends)
+                    Vector3 ext = d / len * 0.6f;
+                    int n0 = p.v.Count;
+                    p.v.Add(a - ext - side); p.v.Add(a - ext + side); p.v.Add(b + ext + side); p.v.Add(b + ext - side);
+                    p.uv.Add(new Vector2(0f, along)); p.uv.Add(new Vector2(1f, along)); p.uv.Add(new Vector2(1f, along + len)); p.uv.Add(new Vector2(0f, along + len));
+                    p.t.AddRange(new[] { n0, n0 + 2, n0 + 1, n0, n0 + 3, n0 + 2 });
+                    along += len;
+                }
+                foreach (var kv in parts)
+                {
+                    var mesh = new Mesh { name = $"River water {r} {kv.Key.x},{kv.Key.y}" };
+                    mesh.SetVertices(kv.Value.v); mesh.SetUVs(0, kv.Value.uv); mesh.SetTriangles(kv.Value.t, 0);
+                    mesh.RecalculateNormals(); mesh.RecalculateBounds();
+                    var go = new GameObject(mesh.name);
+                    if (root != null) go.transform.SetParent(root.transform, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterial = waterMat; mr.shadowCastingMode = ShadowCastingMode.Off;
+                    var f = new Far { river = r, first = kv.Value.first, go = go, key = kv.Key };
+                    far.Add(f);
+                    if (!farAt.TryGetValue(kv.Key, out var l)) farAt[kv.Key] = l = new List<Far>();
+                    l.Add(f);
+                }
+            }
+            passing = new float[rivers.Count]; for (int r = 0; r < passing.Length; r++) passing[r] = 1f;
+            belowFrom = new int[rivers.Count]; for (int r = 0; r < belowFrom.Length; r++) belowFrom[r] = int.MaxValue;
+        }
+
+        /// <summary>Far-off water shows except in the window (run there), where water was left changed, and below a blocked river.</summary>
+        void FarShown()
+        {
+            foreach (var f in far)
+            {
+                if (f.go == null) continue;
+                bool hide = false;
+                if (placed && InWindow(f.key, origin) && ready[(f.key.y - origin.y) * NC + (f.key.x - origin.x)]) hide = true;
+                else if (pieces.TryGetValue(f.key, out var pc) && pc.kept && pc.go != null && pc.go.activeSelf) hide = true;
+                else if (f.river < passing.Length && passing[f.river] < 0.3f && f.first >= belowFrom[f.river]) hide = true;
+                if (f.go.activeSelf == hide) f.go.SetActive(!hide);
+            }
+        }
+
+        // ------------------------------------------------------------------ drawing the water that's run
+
+        readonly List<Vector3> mv = new(); readonly List<int> mt = new();
+        readonly int[] vIndex = new int[(ChunkCells + 1) * (ChunkCells + 1)];
+        int drawNext;
+
+        void Draw(Vector3 eye)
+        {
+            // a few pieces a frame, the most changed and the nearest first
+            for (int n = 0; n < 3; n++)
+            {
+                int best = -1; float bs = 0f;
+                for (int q = 0; q < NC * NC; q++)
+                {
+                    int i = (drawNext + q) % (NC * NC);
+                    if (!ready[i]) continue;
+                    var key = origin + new Vector2Int(i % NC, i / NC);
+                    pieces.TryGetValue(key, out var pc);
+                    float ch = pc != null ? pc.changed : 1f;
+                    if (ch > bs) { bs = ch; best = i; }
+                }
+                if (best < 0 || bs <= 0.004f) break;
+                Build(best);
+                drawNext = (best + 1) % (NC * NC);
+            }
+            // how much each piece has changed since it was last drawn
+            for (int q = 0; q < NC * NC; q++)
+            {
+                if (!ready[q]) continue;
+                var key = origin + new Vector2Int(q % NC, q / NC);
+                if (!pieces.TryGetValue(key, out var pc)) { pieces[key] = pc = new Piece { key = key }; }
+                pc.changed += ChangeIn(q);
+            }
+        }
+
+        readonly float[] drawnH = new float[S * S];
+        float ChangeIn(int q)
+        {
+            int ci = q % NC, cj = q / NC;
+            float m = 0f;
+            for (int z = cj * ChunkCells; z < (cj + 1) * ChunkCells; z += 3)
+                for (int x = ci * ChunkCells; x < (ci + 1) * ChunkCells; x += 3)
+                {
+                    int i = I(x, z);
+                    float d = Mathf.Abs(h[i] - drawnH[i]);
+                    if (d > m) m = d;
+                }
+            return m * 0.5f;
+        }
+
+        void Build(int q)
+        {
+            int ci = q % NC, cj = q / NC;
+            var key = origin + new Vector2Int(ci, cj);
+            if (!pieces.TryGetValue(key, out var pc)) pieces[key] = pc = new Piece { key = key };
+            pc.changed = 0f;
+            mv.Clear(); mt.Clear();
+            for (int i = 0; i < vIndex.Length; i++) vIndex[i] = -1;
+            int x0 = ci * ChunkCells, z0 = cj * ChunkCells;
+            float ox = origin.x * ChunkM + x0 * C, oz = origin.y * ChunkM + z0 * C;
+            int V(int vx, int vz)
+            {
+                int vi = vz * (ChunkCells + 1) + vx;
+                if (vIndex[vi] >= 0) return vIndex[vi];
+                // the water's top at a corner: the wet squares round it
+                float sum = 0f; int n = 0;
+                for (int dz = -1; dz <= 0; dz++)
+                    for (int dx = -1; dx <= 0; dx++)
+                    {
+                        int x = x0 + vx + dx, z = z0 + vz + dz;
+                        if (x < -1 || z < -1 || x > N || z > N) continue;
+                        int i = I(x, z);
+                        if (h[i] > 0.01f) { sum += g[i] + h[i]; n++; }
+                    }
+                vIndex[vi] = mv.Count;
+                mv.Add(new Vector3(ox + vx * C, n > 0 ? sum / n : 0f, oz + vz * C));
+                return vIndex[vi];
+            }
+            for (int z = 0; z < ChunkCells; z++)
+                for (int x = 0; x < ChunkCells; x++)
+                {
+                    int i = I(x0 + x, z0 + z);
+                    drawnH[i] = h[i];
+                    if (h[i] <= 0.01f) continue;
+                    int a = V(x, z), b = V(x + 1, z), c = V(x, z + 1), d = V(x + 1, z + 1);
+                    mt.Add(a); mt.Add(c); mt.Add(d); mt.Add(a); mt.Add(d); mt.Add(b);
+                }
+            if (mt.Count == 0)
+            {
+                if (pc.go != null) pc.go.SetActive(false);
+                return;
+            }
+            if (pc.go == null)
+            {
+                pc.go = new GameObject($"River water (running) {key.x},{key.y}");
+                pc.mesh = new Mesh { name = pc.go.name };
+                pc.go.AddComponent<MeshFilter>().sharedMesh = pc.mesh;
+                var mr = pc.go.AddComponent<MeshRenderer>(); mr.sharedMaterial = waterMat; mr.shadowCastingMode = ShadowCastingMode.Off;
+            }
+            pc.go.SetActive(true);
+            pc.mesh.Clear();
+            pc.mesh.SetVertices(mv); pc.mesh.SetTriangles(mt, 0);
+            pc.mesh.RecalculateNormals(); pc.mesh.RecalculateBounds();
+        }
+
+        // ------------------------------------------------------------------ flecks on the top: which way it runs
+
+        const int MaxFlecks = 600;
+        readonly Vector3[] fp = new Vector3[MaxFlecks]; readonly float[] fl = new float[MaxFlecks]; int nFlecks;
+        readonly Matrix4x4[] fm = new Matrix4x4[MaxFlecks];
+        readonly System.Random frng = new System.Random(7);
+
+        /// <summary>Which way and how fast the water runs at a point in the window (zero outside it or where it's dry).</summary>
+        public static Vector3 FlowAt(Vector3 p)
+        {
+            var w = Instance;
+            if (w == null || !w.placed) return Vector3.zero;
+            int x = Mathf.FloorToInt((p.x - w.origin.x * ChunkM) / C), z = Mathf.FloorToInt((p.z - w.origin.y * ChunkM) / C);
+            if (x < 0 || z < 0 || x >= N || z >= N) return Vector3.zero;
+            return w.Vel(I(x, z));
+        }
+        /// <summary>How deep the water is at a point in the window, and its top (false outside the window).</summary>
+        public static bool DepthAt(Vector3 p, out float depth, out float top)
+        {
+            depth = 0f; top = 0f;
+            var w = Instance;
+            if (w == null || !w.placed) return false;
+            int x = Mathf.FloorToInt((p.x - w.origin.x * ChunkM) / C), z = Mathf.FloorToInt((p.z - w.origin.y * ChunkM) / C);
+            if (x < 0 || z < 0 || x >= N || z >= N || !w.ReadyAt(x, z)) return false;
+            int i = I(x, z);
+            depth = w.h[i]; top = w.g[i] + w.h[i];
+            return true;
+        }
+        /// <summary>(tests) how much of a river gets past the window below you (1 all, 0 none).</summary>
+        public static float Passing(int river) => river >= 0 && river < passing.Length ? passing[river] : 1f;
+        /// <summary>(tests) is the far-off water of this river drawn at this point?</summary>
+        public static bool FarShownAt(int river, Vector3 p)
+        {
+            var key = new Vector2Int(Mathf.FloorToInt(p.x / ChunkM), Mathf.FloorToInt(p.z / ChunkM));
+            if (!farAt.TryGetValue(key, out var l)) return false;
+            foreach (var f in l) if (f.river == river && f.go != null && f.go.activeSelf) return true;
+            return false;
+        }
+        /// <summary>(tests) pieces of water kept as they were left.</summary>
+        public static int KeptPieces { get { int n = 0; foreach (var p in pieces.Values) if (p.kept) n++; return n; } }
+
+        Vector3 Vel(int i)
+        {
+            float d = h[i];
+            if (d < 0.02f) return Vector3.zero;
+            float vx = 0.5f * (fx[i - 1] + fx[i]) / (d * C), vz = 0.5f * (fz[i - S] + fz[i]) / (d * C);
+            return new Vector3(Mathf.Clamp(vx, -6f, 6f), 0f, Mathf.Clamp(vz, -6f, 6f));
+        }
+
+        void Flecks(Vector3 eye, float dt)
+        {
+            if (fleckMesh == null)
+            {
+                fleckMesh = new Mesh { name = "Water fleck" };
+                fleckMesh.SetVertices(new[] { new Vector3(-0.06f, 0f, -0.03f), new Vector3(0.05f, 0f, -0.04f), new Vector3(0.06f, 0f, 0.035f), new Vector3(-0.045f, 0f, 0.04f) });
+                fleckMesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2 }, 0);
+                fleckMesh.RecalculateNormals(); fleckMesh.RecalculateBounds();
+                fleckMat = new Material(Shader.Find("HDRP/Lit")) { name = "Water fleck", enableInstancing = true };
+                fleckMat.SetColor("_BaseColor", new Color(0.62f, 0.68f, 0.64f)); fleckMat.SetFloat("_Smoothness", 0.3f);
+            }
+            // new ones on running water near you
+            for (int t = 0; t < 40 && nFlecks < MaxFlecks; t++)
+            {
+                float a = (float)frng.NextDouble() * 6.283f, r = 2f + (float)frng.NextDouble() * 38f;
+                var p = new Vector3(eye.x + Mathf.Cos(a) * r, 0f, eye.z + Mathf.Sin(a) * r);
+                if (!DepthAt(p, out float d, out float top) || d < 0.08f) continue;
+                if (FlowAt(p).sqrMagnitude < 0.02f) continue;
+                fp[nFlecks] = new Vector3(p.x, top, p.z); fl[nFlecks] = 4f + (float)frng.NextDouble() * 6f; nFlecks++;
+                if (t > 4) break;
+            }
+            int n = 0;
+            for (int i = 0; i < nFlecks; i++)
+            {
+                var v = FlowAt(fp[i]);
+                fl[i] -= dt;
+                if (fl[i] <= 0f || v.sqrMagnitude < 0.0004f || !DepthAt(fp[i], out float d, out float top) || d < 0.03f) { fp[i] = fp[nFlecks - 1]; fl[i] = fl[nFlecks - 1]; nFlecks--; i--; continue; }
+                fp[i] += v * dt;
+                fp[i].y = top + 0.015f;
+                fm[n++] = Matrix4x4.TRS(fp[i], Quaternion.LookRotation(v.normalized == Vector3.zero ? Vector3.forward : v.normalized) * Quaternion.Euler(0f, 90f, 0f), Vector3.one * Mathf.Clamp01(fl[i]));
+            }
+            if (n > 0) Graphics.RenderMeshInstanced(new RenderParams(fleckMat) { shadowCastingMode = ShadowCastingMode.Off }, fleckMesh, 0, fm, n);
+        }
+
+        // ------------------------------------------------------------------ stones in the beds
+
+        static readonly Dictionary<Vector2Int, List<Matrix4x4>> stones = new();
+        static readonly List<Vector2Int> stoneDrop = new();
+        float stoneTick;
+
+        void Stones(Vector3 eye)
+        {
+            if (stoneMesh == null)
+            {
+                var nature = GameObject.Find("Nature");
+                if (nature != null)
+                    foreach (var mr in nature.GetComponentsInChildren<MeshRenderer>(true))
+                        if (mr.name == "Boulder") { var mf = mr.GetComponent<MeshFilter>(); if (mf != null && mf.sharedMesh != null) { stoneMesh = mf.sharedMesh; stoneMat = new Material(mr.sharedMaterial) { enableInstancing = true }; break; } }
+                if (stoneMesh == null) return;
+            }
+            if ((stoneTick -= Time.deltaTime) <= 0f)
+            {
+                stoneTick = 0.25f;
+                var c = new Vector2Int(Mathf.FloorToInt(eye.x / ChunkM), Mathf.FloorToInt(eye.z / ChunkM));
+                int made = 0;
+                for (int j = c.y - 4; j <= c.y + 4 && made < 2; j++)
+                    for (int i = c.x - 4; i <= c.x + 4 && made < 2; i++)
+                    {
+                        var k = new Vector2Int(i, j);
+                        if (stones.ContainsKey(k)) continue;
+                        stones[k] = MakeStones(k); made++;
+                    }
+                stoneDrop.Clear();
+                foreach (var k in stones.Keys) if (Mathf.Abs(k.x - c.x) > 6 || Mathf.Abs(k.y - c.y) > 6) stoneDrop.Add(k);
+                foreach (var k in stoneDrop) stones.Remove(k);
+            }
+            var rp = new RenderParams(stoneMat) { shadowCastingMode = ShadowCastingMode.Off };
+            foreach (var l in stones.Values)
+                for (int s = 0; s < l.Count; s += 1023)
+                    Graphics.RenderMeshInstanced(rp, stoneMesh, 0, l, Mathf.Min(1023, l.Count - s), s);
+        }
+
+        static List<Matrix4x4> MakeStones(Vector2Int k)
+        {
+            var l = new List<Matrix4x4>();
+            float x0 = k.x * ChunkM, z0 = k.y * ChunkM;
+            var rng = new System.Random(k.x * 92821 ^ k.y * 68917 ^ 31);
+            for (float z = z0; z < z0 + ChunkM; z += 1f)
+                for (float x = x0; x < x0 + ChunkM; x += 1f)
+                {
+                    float e = WorldGen.WaterEdge(x, z);
+                    if (e > 0.6f) continue;
+                    int n = rng.Next(3);
+                    for (int s = 0; s < n; s++)
+                    {
+                        float px = x + (float)rng.NextDouble(), pz = z + (float)rng.NextDouble();
+                        float size = 0.12f + (float)(rng.NextDouble() * rng.NextDouble()) * 0.5f;
+                        float gy = Ground(px, pz);
+                        if (gy > 1e3f) continue;
+                        // (none where the bed's been dug out or filled in)
+                        if (LowPolyTerrain.DrawnHeightAt(px, pz, out float dy) && Mathf.Abs(gy - dy) > 0.2f) continue;
+                        var rot = Quaternion.Euler((float)rng.NextDouble() * 30f, (float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 30f);
+                        l.Add(Matrix4x4.TRS(new Vector3(px, gy - size * 0.35f, pz), rot, new Vector3(size, size * 0.6f, size)));
+                    }
+                }
+            return l;
+        }
+
+        /// <summary>The ground changed: the stones there are laid again.</summary>
+        void LateUpdate()
+        {
+            // (cheap: a piece's stones are made again a while after the ground in it last changed)
+            if (dirtyStones.Count == 0) return;
+            stoneDrop.Clear();
+            foreach (var kv in dirtyStones) if (Time.time > kv.Value) stoneDrop.Add(kv.Key);
+            foreach (var key in stoneDrop) { dirtyStones.Remove(key); stones.Remove(key); }
+        }
+        static readonly Dictionary<Vector2Int, float> dirtyStones = new();
+        public static void StonesChanged(float x, float z) => dirtyStones[new Vector2Int(Mathf.FloorToInt(x / ChunkM), Mathf.FloorToInt(z / ChunkM))] = Time.time + 1f;
+
+        // ------------------------------------------------------------------ the save
+
+        const int Tag = 0x52544157; // "WATR"
+
+        public static void Write(BinaryWriter w)
+        {
+            var w0 = Instance;
+            var list = new List<(Vector2Int key, float[] d)>();
+            foreach (var p in pieces.Values) if (p.kept && p.stored != null) list.Add((p.key, p.stored));
+            if (w0 != null && w0.placed)
+                for (int cj = 0; cj < NC; cj++)
+                    for (int ci = 0; ci < NC; ci++)
+                    {
+                        if (!w0.ready[cj * NC + ci]) continue;
+                        var key = w0.origin + new Vector2Int(ci, cj);
+                        int changedCells = 0;
+                        var st = new float[ChunkCells * ChunkCells];
+                        for (int z = 0; z < ChunkCells; z++)
+                            for (int x = 0; x < ChunkCells; x++)
+                            {
+                                int i = I(ci * ChunkCells + x, cj * ChunkCells + z);
+                                st[z * ChunkCells + x] = w0.h[i];
+                                float n = Natural(w0.CellX(ci * ChunkCells + x), w0.CellZ(cj * ChunkCells + z), w0.g[i]);
+                                if (Mathf.Abs(w0.h[i] - n) > 0.2f || (w0.h[i] > 0.05f) != (n > 0.05f)) changedCells++;
+                            }
+                        if (changedCells > 30) list.Add((key, st));
+                    }
+            if (list.Count == 0) return;
+            w.Write(Tag);
+            w.Write(list.Count);
+            foreach (var (key, d) in list)
+            {
+                w.Write(key.x); w.Write(key.y);
+                foreach (float v in d) w.Write((ushort)Mathf.Clamp(Mathf.RoundToInt(v * 1000f), 0, 65535));
+            }
+        }
+
+        public static void Read(BinaryReader r)
+        {
+            if (r.BaseStream.Position >= r.BaseStream.Length) return;
+            long at = r.BaseStream.Position;
+            if (r.ReadInt32() != Tag) { r.BaseStream.Position = at; return; }
+            int n = r.ReadInt32();
+            EnsureRunning();
+            for (int k = 0; k < n; k++)
+            {
+                var key = new Vector2Int(r.ReadInt32(), r.ReadInt32());
+                var d = new float[ChunkCells * ChunkCells];
+                for (int i = 0; i < d.Length; i++) d[i] = r.ReadUInt16() / 1000f;
+                if (!pieces.TryGetValue(key, out var pc)) pieces[key] = pc = new Piece { key = key };
+                pc.stored = d; pc.kept = true; pc.changed = 1f;
+            }
+            if (Instance != null) Instance.placed = false; // (the window is read in again round you, from these)
+        }
+    }
+}

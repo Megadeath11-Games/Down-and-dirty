@@ -31,6 +31,20 @@ namespace FPSBase.Mining
             AfterGroundMoved(center, Mathf.Max(halfX, halfZ) * 1.5f, center);
         }
 
+        /// <summary>(tests) heap loose dirt in a rectangle up to `heightAt(world x, world z)` (only ever higher).</summary>
+        public void TestFill(Vector3 center, float halfX, float halfZ, System.Func<float, float, float> heightAt)
+        {
+            Range(center, Mathf.Max(halfX, halfZ) * 1.42f, out int x0, out int z0, out int x1, out int z1);
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float wx = origin.x + x * cell, wz = origin.z + z * cell;
+                    if (Mathf.Abs(wx - center.x) > halfX || Mathf.Abs(wz - center.z) > halfZ) continue;
+                    float y = heightAt(wx, wz), s = Surf(x, z);
+                    if (y > s) { loose[z, x] += y - s; Touch(x, z); }
+                }
+        }
+
         /// <summary>Under a street or a house (can't be dug).</summary>
         public bool CellHard(int x, int z) => hard != null && hard[z, x];
 

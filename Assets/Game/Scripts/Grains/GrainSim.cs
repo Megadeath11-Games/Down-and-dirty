@@ -1203,6 +1203,9 @@ namespace FPSBase.Grains {
       for (int k = 0; k < 4; k++) batches[k] = new List<Matrix4x4[]>();
     }
     Material[] mats;
+    readonly Vector3[] bMin = new Vector3[4], bMax = new Vector3[4];
+    /// <summary>(tests) false: the grains drawn with no bounds given, the old way.</summary>
+    public static bool DrawBounds = System.Environment.GetEnvironmentVariable("GRAIN_BOUNDS") != "0";
     /// <summary>A grain's clod against its radius, and how much bigger the big clods are.</summary>
     public static float ClodSize = 1.3f, ClodBig = 1.6f;
     Matrix4x4[] baseM = new Matrix4x4[0]; int baseBuilt;
@@ -1325,6 +1328,7 @@ namespace FPSBase.Grains {
         moveT[nm] = tl; moveInv[nm] = Quaternion.Inverse(ts.q); moveRot[nm] = nq; moveTo[nm] = np; moveFrom[nm] = ts.p; nm++;
       }
       int drawn = 0;
+      for (int k = 0; k < 4; k++) { bMin[k] = new Vector3(1e9f, 1e9f, 1e9f); bMax[k] = -bMin[k]; }
       for (int i = 0; i < drawN; i++) {
         uint st = drawState[i]; if ((st & 1u) == 0u || !alive[i]) continue;
         Vector3 p = drawPos[i];
@@ -1340,11 +1344,14 @@ namespace FPSBase.Grains {
         if (bi >= batches[k].Count) batches[k].Add(new Matrix4x4[1023]);
         Matrix4x4 m = baseM[i]; m.m03 = p.x; m.m13 = p.y + drawDrop; m.m23 = p.z;
         batches[k][bi][bj] = m;
+        bMin[k] = Vector3.Min(bMin[k], p); bMax[k] = Vector3.Max(bMax[k], p);
         batchN[k]++; drawn++;
       }
       for (int k = 0; k < 4; k++) {
         if (batchN[k] == 0) continue;
         var rp = new RenderParams(mats[k]) { shadowCastingMode = GrainPerf.NoChipShadow ? ShadowCastingMode.Off : ShadowCastingMode.On, receiveShadows = true };
+        // (where they are: without it the draw has no bounds and goes into every shadow map there is)
+        if (DrawBounds) { var bb = new Bounds(); bb.SetMinMax(bMin[k] - Vector3.one * 0.5f, bMax[k] + Vector3.one * 0.5f); rp.worldBounds = bb; }
         for (int b = 0; b * 1023 < batchN[k]; b++) Graphics.RenderMeshInstanced(rp, mesh, 0, batches[k][b], Mathf.Min(1023, batchN[k] - b * 1023));
       }
       DrawnLast = drawn;

@@ -12,7 +12,7 @@ namespace FPSBase.Vehicles
     public class EngineAudio : MonoBehaviour
     {
         public float basePitch = 1f;
-        float rpm, hyd, strain, scrape;
+        float rpm, hyd, strain, scrape, rpmWas;
         bool tracked;
         AudioSource src, high, whine, groan, scraper, clank;
         static AudioClip clip, idleC, highC, whineC, strainC, scrapeC, clankC;
@@ -94,6 +94,9 @@ namespace FPSBase.Vehicles
             float pw = UsingSynth && pIn > 0f ? pIn : 0f;
             float target = running ? Mathf.Clamp01(Mathf.Max(Mathf.Max(work, speed / 10f), pw)) : 0f;
             rpm = Mathf.MoveTowards(rpm, target, dt * (target > rpm ? 1.6f : 0.9f));
+            // (a stab of the throttle: the revs climbing fast, a black puff out of the stack)
+            if (dt > 0f) Kick = Mathf.Max(Kick - dt * 1.5f, Mathf.Clamp01((rpm - rpmWas) / dt * 0.35f));
+            rpmWas = rpm;
             hyd = Mathf.MoveTowards(hyd, running ? Mathf.Clamp01(hydraulic) : 0f, dt * (hydraulic > hyd ? 6f : 3f));
             strain = Mathf.MoveTowards(strain, running ? Mathf.Clamp01(push) : 0f, dt * (push > strain ? 5f : 2f));
             scrape = Mathf.MoveTowards(scrape, running ? Mathf.Clamp01(blade) : 0f, dt * (blade > scrape ? 6f : 3f));
@@ -109,6 +112,9 @@ namespace FPSBase.Vehicles
                 Set(clank, running, trs * 0.32f * vol, Mathf.Lerp(0.55f, 1.6f, Mathf.Clamp01(speed / 4.5f)) * Mathf.Lerp(0.85f, 1.1f, basePitch - 0.6f));
                 return;
             }
+            // (the recorded engines: loaded by the revs and the push, for the smoke and the gauges)
+            demandNow = running ? Mathf.Clamp01(rpm * 0.55f + strain * 0.6f + scrape * 0.15f) : 0f;
+            load += (demandNow - load) * Mathf.Min(1f, dt * 4f);
             if (synth != null) { pIn = -1f; rIn = 0f; Set(synth.Source, false, 0f, 1f); }
             if (high != null)
             {
@@ -140,6 +146,9 @@ namespace FPSBase.Vehicles
         /// <summary>The engine's revs (rpm) and how hard it's loaded (0..1): the smoke follows the load.</summary>
         public float Rpm => rpmNow;
         public float EngineLoad => load;
+        /// <summary>The revs from idle (0) to flat out (1), and how sharply they're climbing just now (0..1).</summary>
+        public float Revs01 => rpm;
+        public float Kick { get; private set; }
         /// <summary>0..1: the hydraulic pressure the sound is at (the pump whine climbs with it).</summary>
         public float Pressure => pressure;
         public bool Running { get; private set; }

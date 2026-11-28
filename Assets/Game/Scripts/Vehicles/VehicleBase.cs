@@ -31,6 +31,7 @@ namespace FPSBase.Vehicles
         protected virtual void OnDisable() { all.Remove(this); ParkRelease(); }
 
         EngineAudio engine;
+        bool smokeFitted;
         /// <summary>The engine and hydraulic gauges and the hour meter (the cab screen shows them).</summary>
         public readonly MachineGauges Gauges = new MachineGauges();
         bool gaugesSeeded;
@@ -584,11 +585,13 @@ namespace FPSBase.Vehicles
                 if (Controls.Pressed(GameAction.Recover)) Recover();
                 DriveUpdate(Time.deltaTime);
             }
-            else IdleUpdate(Time.deltaTime);
+            else { IdleUpdate(Time.deltaTime); workAmount = Mathf.Max(workAmount, TestWork); }
             if (Controls3D != null) Controls3D.Set(cab);
 
             if ((trampleTimer -= Time.deltaTime) <= 0f) { trampleTimer = 0.1f; TrampleGround(); }
             if (engine == null) engine = EngineAudio.Attach(this);
+            // (every machine smokes: the excavators mark their own stacks, the rest get one fitted)
+            if (!smokeFitted) { smokeFitted = true; if (GetComponent<ExhaustSmoke>() == null) ExhaustSmoke.Fit(this); }
             if (body == null) body = GetComponent<Rigidbody>();
             engine.Hydraulics(pressureAmount, reliefAmount);
             engine.Drive(Occupied && fuel > 0f, workAmount, body != null && !body.isKinematic ? body.linearVelocity.magnitude : 0f, hydraulicAmount, strainAmount, scrapeAmount);
@@ -682,6 +685,8 @@ namespace FPSBase.Vehicles
         protected virtual void OnExitVehicle() { }
         protected abstract void DriveUpdate(float dt);
         protected virtual void IdleUpdate(float dt) { }
+        /// <summary>(tests) driven with nobody in the seat: the throttle the test holds, revving the engine as a driver's would.</summary>
+        protected virtual float TestWork => 0f;
 
         public string HudTitle => displayName;
         public virtual string HudBody => $"Fuel {fuel:0.0} / {fuelCapacity:0} L";

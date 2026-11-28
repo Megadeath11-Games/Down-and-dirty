@@ -75,6 +75,7 @@ namespace FPSBase.World
 
         void OnDestroy()
         {
+            Join();
             FPSBase.Grains.GrainGround.OnFineCell -= GroundCell;
             if (Instance == this) Instance = null;
         }
@@ -91,6 +92,7 @@ namespace FPSBase.World
         /// <summary>All the water gone (a new map, or the hand-made one).</summary>
         public static void Clear()
         {
+            Settle();
             foreach (var p in pieces.Values) if (p.go != null) { Destroy(p.mesh); Destroy(p.go); }
             pieces.Clear();
             foreach (var f in far) if (f.go != null) { var mf = f.go.GetComponent<MeshFilter>(); if (mf != null) Destroy(mf.sharedMesh); Destroy(f.go); }
@@ -180,6 +182,37 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ the window following you
 
+        static readonly Unity.Profiling.ProfilerMarker mFollow = new("RiverWater.Follow"), mStep = new("RiverWater.Step"), mMeasure = new("RiverWater.Measure"),
+            mDraw = new("RiverWater.Draw"), mFlecks = new("RiverWater.Flecks");
+
+        /// <summary>(tests) false: the water's steps run on the main thread in the frame, the old way.</summary>
+        public static bool Threaded = true;
+        System.Threading.Tasks.Task stepping;
+
+        void RunSteps(int due)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int d = 0; d < due; d++)
+            {
+                int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(hMax, 0.1f)) / (0.45f * C)), 1, 8);
+                for (int s = 0; s < n; s++) Step(StepDt / n);
+                Steps++;
+            }
+            StepMs = sw.Elapsed.TotalMilliseconds;
+        }
+
+        /// <summary>Wait for the steps running on the other core (before the water's read or changed here).</summary>
+        void Join()
+        {
+            if (stepping == null) return;
+            try { stepping.Wait(); }
+            catch (System.Exception e) { Debug.LogException(e); }
+            stepping = null;
+        }
+
+        /// <summary>The water still, no steps running (before it's saved, moved or cleared).</summary>
+        public static void Settle() { if (Instance != null) Instance.Join(); }
+
         void Update()
         {
             if (!WorldGen.Generated || far.Count == 0) return;
@@ -187,27 +220,26 @@ namespace FPSBase.World
             if (cam == null) return;
             Vector3 eye = cam.transform.position;
             var all = System.Diagnostics.Stopwatch.StartNew();
-            Follow(eye);
-            Resample(3000);
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            acc = Mathf.Min(acc + Time.deltaTime, 0.2f);
-            while (acc >= StepDt)
-            {
-                acc -= StepDt;
-                int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(hMax, 0.1f)) / (0.45f * C)), 1, 8);
-                for (int s = 0; s < n; s++) Step(StepDt / n);
-                Steps++;
-            }
-            StepMs = sw.Elapsed.TotalMilliseconds;
-            Measure();
-            Draw(eye);
-            Flecks(eye, Time.deltaTime);
-            Stones(eye);
+            // (the last frame's steps, run alongside it on another core, done before anything here reads the water)
+            mStep.Begin(); Join(); mStep.End();
+            mFollow.Begin(); Follow(eye); Resample(3000); mFollow.End();
+            mMeasure.Begin(); Measure(); mMeasure.End();
+            mDraw.Begin(); Draw(eye); mDraw.End();
+            mFlecks.Begin(); Flecks(eye, Time.deltaTime); Stones(eye); mFlecks.End();
             if ((drownTick -= Time.deltaTime) <= 0f)
             {
                 drownTick = 1f;
                 foreach (var s in DigSite.All)
                     if (s != null && s.countryTile && s.Live && (s.transform.position - eye).sqrMagnitude < 150f * 150f) s.DrownTufts();
+            }
+            // (last: from here to the next frame's start the water's being stepped on the other core)
+            acc = Mathf.Min(acc + Time.deltaTime, 0.2f);
+            int due = 0;
+            while (acc >= StepDt) { acc -= StepDt; due++; }
+            if (due > 0)
+            {
+                if (Threaded) stepping = System.Threading.Tasks.Task.Run(() => RunSteps(due));
+                else RunSteps(due);
             }
             FPSBase.Core.LagParts.WaterMs += all.Elapsed.TotalMilliseconds;
         }
@@ -217,6 +249,7 @@ namespace FPSBase.World
         {
             var w = Instance;
             if (w == null) return;
+            w.Join();
             w.Follow(at);
             for (int i = 0; i < NC * NC; i++) w.ReadyOne();
             w.Resample(1 << 20);
@@ -227,6 +260,7 @@ namespace FPSBase.World
         {
             var w = Instance;
             if (w == null) return;
+            w.Join();
             for (float t = 0f; t < seconds; t += StepDt)
             {
                 if (t < seconds - 5f && t + StepDt >= seconds - 5f) System.Array.Clear(w.edgeOut, 0, w.edgeOut.Length); // (how much gets past: over the last few seconds)
@@ -913,6 +947,7 @@ namespace FPSBase.World
 
         public static void Write(BinaryWriter w)
         {
+            Settle();
             var w0 = Instance;
             var list = new List<(Vector2Int key, float[] d)>();
             foreach (var p in pieces.Values) if (p.kept && p.stored != null) list.Add((p.key, p.stored));
@@ -949,6 +984,7 @@ namespace FPSBase.World
             if (r.BaseStream.Position >= r.BaseStream.Length) return;
             long at = r.BaseStream.Position;
             if (r.ReadInt32() != Tag) { r.BaseStream.Position = at; return; }
+            Settle();
             int n = r.ReadInt32();
             EnsureRunning();
             for (int k = 0; k < n; k++)

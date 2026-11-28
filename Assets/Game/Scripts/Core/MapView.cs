@@ -32,6 +32,9 @@ namespace FPSBase.Core
         readonly Dictionary<Collider, bool> skip = new();
 
         void Awake() => Instance = this;
+        int bigFrame = -100;
+        /// <summary>The big map (M) is up: the dug ground on it is kept freshest then.</summary>
+        public bool BigOpen => Time.frameCount - bigFrame < 5;
 
         void Update()
         {
@@ -73,12 +76,14 @@ namespace FPSBase.Core
             {
                 // baked: the dig grounds are what changes (dug, filled, built on), so they're kept fresh; the rest of the
                 // world (hills, town, trees) is only gone over slowly. Was 2500 rays a frame over the whole world, always.
-                for (int k = 0; k < 500 && live != null && live.Length > 0 && ((k & 63) != 0 || sw.Elapsed.TotalMilliseconds < 1.5); k++)
+                // (only the minimap showing: a quarter as many a frame, it's a few metres a pixel there anyway)
+                int liveN = BigOpen ? 500 : 128, worldN = BigOpen ? 60 : 20;
+                for (int k = 0; k < liveN && live != null && live.Length > 0 && ((k & 63) != 0 || sw.Elapsed.TotalMilliseconds < 1.5); k++)
                 {
                     int i = live[liveCursor]; if (++liveCursor >= live.Length) liveCursor = 0;
                     Sample(i % Res, i / Res);
                 }
-                for (int k = 0; k < 60; k++)
+                for (int k = 0; k < worldN; k++)
                 {
                     Sample(cursor % Res, cursor / Res);
                     if (++cursor >= Res * Res) cursor = 0;
@@ -242,6 +247,7 @@ namespace FPSBase.Core
         public void Draw(Rect screen, Rect v, bool big, Vector3 me, float myYaw)
         {
             scr = screen; view = v; ppm = screen.width / v.width;
+            if (big) bigFrame = Time.frameCount;
             placed.Clear();
             label ??= new GUIStyle(GUI.skin.label) { fontSize = 12, fontStyle = FontStyle.Bold, normal = { textColor = Color.white }, wordWrap = false, clipping = TextClipping.Overflow };
             small ??= new GUIStyle(label) { fontSize = 11, fontStyle = FontStyle.Normal, alignment = TextAnchor.MiddleCenter };

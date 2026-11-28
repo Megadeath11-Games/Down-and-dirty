@@ -52,6 +52,11 @@ namespace FPSBase.DebugTools
             }
             // SMOKE_ONLY=dig,machines,... runs just those parts (fast iteration); unset runs everything
             string only = System.Environment.GetEnvironmentVariable("SMOKE_ONLY");
+            // (timing experiments: GRAIN_MASK=kernels left out, GRAIN_NODRAW=1, GRAIN_NOSHADOW=1)
+            if (int.TryParse(System.Environment.GetEnvironmentVariable("GRAIN_MASK") ?? "", out int gmask)) { FPSBase.Grains.GrainPerf.SkipMask = gmask; log.AppendLine($"INFO  grain kernels left out: {gmask}"); }
+            if (System.Environment.GetEnvironmentVariable("GRAIN_NODRAW") == "1") { FPSBase.Grains.GrainPerf.SkipDraw = true; log.AppendLine("INFO  grains not drawn"); }
+            if (System.Environment.GetEnvironmentVariable("GRAIN_NOSOLVE") == "1") { FPSBase.Grains.GrainPerf.SkipSolve = true; log.AppendLine("INFO  grain solver off"); }
+            if (System.Environment.GetEnvironmentVariable("GRAIN_NOSHADOW") == "1") { FPSBase.Grains.GrainPerf.NoChipShadow = true; log.AppendLine("INFO  grains cast no shadows"); }
             if (!string.IsNullOrEmpty(only))
             {
                 for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
@@ -142,6 +147,8 @@ namespace FPSBase.DebugTools
                         case "countrydig": yield return CountryDigTests(); break;
                         case "land": yield return LandTests(); break;
                         case "waterfx": yield return WaterFxTests(); break;
+                        case "perf": yield return PerfTests(); break;
+                        case "exhaust": yield return ExhaustTests(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -10099,7 +10106,9 @@ namespace FPSBase.DebugTools
             Check(FPSBase.World.WaterSplash.DropsMade - k0 >= 5, $"dropped in, it throws up a splash ({FPSBase.World.WaterSplash.DropsMade - k0} drops)");
             drb.linearVelocity = Vector3.zero; drb.MovePosition(p + Vector3.up * 30f);
             yield return null;
-            // no grass under the water
+            // no grass under the water (once the water's had its second to clear what it's spread over)
+            for (float t = 0f; t < 1.3f; t += Time.deltaTime) yield return null;
+            FPSBase.World.RiverWater.Settle();
             {
                 var site = DigSite.At(p);
                 int under = 0, tufts = 0;
@@ -10147,6 +10156,221 @@ namespace FPSBase.DebugTools
                 }
             }
             drb.isKinematic = false;
+        }
+
+        /// <summary>(Nov 28 2026) "the dozens and front loader etc dont have exhausts etc make sure they have exhausts similer to the
+        /// excavator that change when you rev and etc"</summary>
+        IEnumerator ExhaustTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            EngineAudio.TestRunning = true;
+            // every machine with an engine smokes, out of a stack on it (a pickup out of its tailpipe)
+            int with = 0, all = 0; string missing = "", odd = "";
+            int slot = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.prefab.GetComponent<VehicleBase>() == null || l.prefab.GetComponent<MiniExcavator>() != null) continue;
+                var vb0 = l.prefab.GetComponent<VehicleBase>();
+                if (!(vb0 is EarthmoverBase) && !(vb0 is DumpPickup)) continue;
+                all++;
+                var v = Instantiate(l.prefab, new Vector3(0f, -80f - (slot++) * 12f, 0f), Quaternion.identity).GetComponent<VehicleBase>();
+                v.GetComponent<Rigidbody>().isKinematic = true;
+                yield return null; yield return null; yield return null;
+                var sm = v.GetComponent<ExhaustSmoke>();
+                if (sm == null || sm.Stacks == null || sm.Stacks.Length == 0) { missing += l.name + "; "; Destroy(v.gameObject); continue; }
+                with++;
+                // (the stack's top over the machine, not off to one side or under it)
+                Bounds b = default; bool any = false;
+                foreach (var r in v.GetComponentsInChildren<MeshRenderer>()) { if (r.name == "Exhaust pipe") continue; if (!any) { b = r.bounds; any = true; } else b.Encapsulate(r.bounds); }
+                foreach (var st in sm.Stacks)
+                {
+                    Vector3 p = st.position;
+                    bool inside = p.x > b.min.x - 0.1f && p.x < b.max.x + 0.1f && p.z > b.min.z - 0.3f && p.z < b.max.z + 0.1f;
+                    bool high = sm.Tailpipe ? p.y < b.min.y + 1f : p.y > b.min.y + b.size.y * 0.45f && p.y < b.max.y + 2.5f;
+                    if (!inside || !high) odd += $"{l.name} ({p.x - b.center.x:0.0}, {p.y - b.min.y:0.0}, {p.z - b.center.z:0.0} of a {b.size.x:0.0} x {b.size.y:0.0} x {b.size.z:0.0} machine); ";
+                }
+                log.AppendLine($"INFO  {l.name}: {sm.Stacks.Length} {(sm.Tailpipe ? "tailpipe" : "stack")}{(sm.Stacks.Length > 1 ? "s" : "")}, top {sm.Stacks[0].position.y - b.min.y:0.00} m up");
+                Destroy(v.gameObject);
+            }
+            Check(all > 0 && with == all, $"every dozer, loader, grader and truck has an exhaust ({with} of {all}{(missing.Length > 0 ? ": not " + missing : "")})");
+            Check(odd.Length == 0, $"each stack stands up out of the machine{(odd.Length > 0 ? ": not " + odd : "")}");
+            // a dozer revved: from a grey haze to dark, bigger, faster puffs
+            foreach (var name in new[] { "Medium Dozer", "Wheel Loader 15" })
+            {
+                var pf = Prefab0(dealer, name);
+                if (pf == null) { Check(false, $"a {name} to rev"); continue; }
+                Vector3 at = new Vector3(20f, 0f, -40f); at.y = site.SurfaceY(at) + 0.6f;
+                var v = Instantiate(pf, at, Quaternion.identity).GetComponent<EarthmoverBase>();
+                v.fuel = v.fuelCapacity;
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                var sm = v.GetComponent<ExhaustSmoke>();
+                if (sm == null) { Check(false, $"the {name} smokes"); Destroy(v.gameObject); continue; }
+                int p0 = sm.Puffs; float t0 = Time.time, greyIdle = 0f, sizeIdle = 0f; int n0 = 0;
+                while (Time.time - t0 < 2f) { yield return null; greyIdle += sm.LastGrey; sizeIdle += sm.LastSize; n0++; }
+                float idleRate = (sm.Puffs - p0) / 2f; greyIdle /= Mathf.Max(1, n0); sizeIdle /= Mathf.Max(1, n0);
+                int p1 = sm.Puffs; float t1 = Time.time, darkest = 1f, biggest = 0f;
+                var eng = v.Engine;
+                bool shot = false;
+                while (Time.time - t1 < 2.5f)
+                {
+                    v.TestDrive(1f);
+                    yield return null;
+                    darkest = Mathf.Min(darkest, sm.LastGrey); biggest = Mathf.Max(biggest, sm.LastSize);
+                    if (!shot && Time.time - t1 > 0.8f && sm.Stacks[0] != null)
+                    {
+                        shot = true;
+                        Vector3 st = sm.Stacks[0].position;
+                        yield return ShotAt(st + v.transform.right * 6f - v.transform.forward * 4f + Vector3.up * 1f, st + Vector3.up * 1f, $"Screenshots/exhaust_{(name.Contains("Dozer") ? "dozer" : "loader")}.png");
+                    }
+                }
+                float revRate = (sm.Puffs - p1) / 2.5f;
+                v.TestDrive(0f);
+                log.AppendLine($"INFO  {name}: idle {idleRate:0.0} puffs/s grey {greyIdle:0.00} size {sizeIdle:0.00}; revved {revRate:0.0} puffs/s, darkest {darkest:0.00}, biggest {biggest:0.00} (revs {eng.Revs01:0.00}, load {eng.EngineLoad:0.00})");
+                Check(idleRate > 3f, $"the {name} idles with a thin haze out of its stack ({idleRate:0.0} puffs a second)");
+                Check(darkest < greyIdle - 0.1f && biggest > sizeIdle * 1.3f && revRate > idleRate * 1.3f, $"revved, the {name}'s smoke goes darker, bigger and faster (grey {greyIdle:0.00} -> {darkest:0.00}, size {sizeIdle:0.00} -> {biggest:0.00}, {idleRate:0.0} -> {revRate:0.0} a second)");
+                Destroy(v.gameObject);
+                yield return null;
+            }
+            EngineAudio.TestRunning = false;
+        }
+
+        static readonly FrameTiming[] perfFt = new FrameTiming[1];
+
+        /// <summary>Over `frames` frames: [0] frame ms, [1] main thread, [2] render thread, [3] graphics card, [4] scripts,
+        /// [5] physics, [6] batches, [7] set-pass calls, [8] triangles (k), [9] draw calls, [10] main thread waiting to present.</summary>
+        IEnumerator PerfMeasure(int frames, double[] o, System.Action each = null)
+        {
+            var rb = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Batches Count");
+            var rs = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "SetPass Calls Count");
+            var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Triangles Count");
+            var rd = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Draw Calls Count");
+            var s = new double[11]; int ng = 0;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < frames; i++)
+            {
+                each?.Invoke();
+                yield return null;
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, perfFt) > 0)
+                { s[1] += perfFt[0].cpuMainThreadFrameTime; s[2] += perfFt[0].cpuRenderThreadFrameTime; s[3] += perfFt[0].gpuFrameTime; s[10] += perfFt[0].cpuMainThreadPresentWaitTime; ng++; }
+                s[4] += FPSBase.Core.LagTiming.LastUpdate + FPSBase.Core.LagTiming.LastFixedScripts; s[5] += FPSBase.Core.LagTiming.LastPhysics;
+                s[6] += rb.LastValue; s[7] += rs.LastValue; s[8] += rt.LastValue / 1000.0; s[9] += rd.LastValue;
+            }
+            o[0] = sw.Elapsed.TotalMilliseconds / frames;
+            for (int k = 1; k < 11; k++) o[k] = (k <= 3 || k == 10) ? (ng > 0 ? s[k] / ng : -1) : s[k] / frames;
+            rb.Dispose(); rs.Dispose(); rt.Dispose(); rd.Dispose();
+        }
+
+        static string PerfLine(double[] r) => $"{r[0]:0.0} ms a frame ({1000.0 / System.Math.Max(0.01, r[0]):0} fps): main thread {r[1]:0.0} (waiting to show {r[10]:0.0}), render thread {r[2]:0.0}, graphics card {r[3]:0.0}; scripts {r[4]:0.0}, physics {r[5]:0.0}; {r[6]:0} batches, {r[7]:0} set-passes, {r[9]:0} draw calls, {r[8]:0}k triangles";
+
+        /// <summary>(Nov 28 2026) "Can you continue to optimize the game improving frame rates": on the big map, where each frame's
+        /// time goes place by place, and what each kind of script and each kind of drawn thing costs (each switched off in turn).</summary>
+        IEnumerator PerfTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            int vs0 = QualitySettings.vSyncCount, fl0 = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; // (the real cost of a frame, not the screen's rate)
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            Check(cam != null, "a camera to look through");
+            if (cam == null) yield break;
+            var player = cam.GetComponentInParent<FPSBase.Player.SourceMovement>();
+            Vector3 start = player != null ? player.transform.position : cam.transform.position;
+            Vector3 fwd = cam.transform.forward; fwd.y = 0f; if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward; fwd.Normalize();
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam.GetComponent<VehicleCamera>(); if (vcam != null) vcam.enabled = false;
+            log.AppendLine($"INFO  {Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}, {SystemInfo.graphicsDeviceName}, {SystemInfo.processorType}");
+            var gb = FPSBase.World.WorldGen.Bounds;
+            var spots = new System.Collections.Generic.List<(string name, Vector3 at, Vector3 look)>();
+            spots.Add(("where you start", start + Vector3.up * 1.6f, start + Vector3.up * 1.6f + fwd * 50f));
+            spots.Add(("over the town and the mine", start + Vector3.up * 35f - fwd * 60f, start + fwd * 40f));
+            {
+                Vector3 hill = start; float best = -1e9f; var rng = new System.Random(3);
+                for (int t = 0; t < 600; t++)
+                {
+                    float x = gb.xMin + 60f + (float)rng.NextDouble() * (gb.width - 120f), z = gb.yMin + 60f + (float)rng.NextDouble() * (gb.height - 120f);
+                    float y = FPSBase.World.WorldGen.GroundY(x, z);
+                    if (y > best && FPSBase.World.WorldGen.Protected(x, z) < 0.01f) { best = y; hill = new Vector3(x, y, z); }
+                }
+                Vector3 mid = new Vector3(gb.center.x, hill.y - 20f, gb.center.y);
+                spots.Add(("on the highest hill, looking over the map", hill + Vector3.up * 2f, mid));
+            }
+            {
+                float z = gb.center.y; float x = FPSBase.World.WorldGen.HighwayX(z);
+                Vector3 at = new Vector3(x, FPSBase.World.WorldGen.GroundY(x, z) + 1.8f, z);
+                Vector3 ahead = new Vector3(FPSBase.World.WorldGen.HighwayX(z + 80f), at.y, z + 80f);
+                spots.Add(("on the highway", at, ahead));
+            }
+            foreach (var rv in FPSBase.World.WorldGen.Rivers)
+            {
+                if (rv.creek || rv.path.Count < 30) continue;
+                var q = rv.path[rv.path.Count / 2];
+                Vector3 d = rv.path[rv.path.Count / 2 + 3] - rv.path[rv.path.Count / 2 - 3]; d.y = 0f; d.Normalize();
+                Vector3 at = q + new Vector3(d.z, 0f, -d.x) * (rv.halfWidth + 6f); at.y = FPSBase.World.WorldGen.GroundY(at.x, at.z) + 1.7f;
+                spots.Add(("by a river", at, q + d * 30f));
+                break;
+            }
+            var r = new double[11];
+            System.Action<Vector3, Vector3> place = (at, look) =>
+            {
+                cam.transform.SetPositionAndRotation(at, Quaternion.LookRotation(look - at));
+                FPSBase.World.CountryGround.Step(at);
+            };
+            double worstMs = 0; int worstSpot = 0;
+            for (int s = 0; s < spots.Count; s++)
+            {
+                var sp = spots[s];
+                for (int i = 0; i < 240; i++) { place(sp.at, sp.look); yield return null; }
+                // (a development build: Unity's own profiler records these frames, to be read back in the editor)
+                if (Debug.isDebugBuild)
+                {
+                    UnityEngine.Profiling.Profiler.logFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(reportPath)), $"perf_spot{s}");
+                    UnityEngine.Profiling.Profiler.enableBinaryLog = true;
+                    UnityEngine.Profiling.Profiler.enabled = true;
+                }
+                yield return PerfMeasure(180, r, () => place(sp.at, sp.look));
+                if (Debug.isDebugBuild) { UnityEngine.Profiling.Profiler.enabled = false; UnityEngine.Profiling.Profiler.enableBinaryLog = false; UnityEngine.Profiling.Profiler.logFile = ""; }
+                log.AppendLine($"INFO  {sp.name}: {PerfLine(r)}");
+                if (s != 1 && r[0] > worstMs) { worstMs = r[0]; worstSpot = s; }
+            }
+            yield return ShotAt(spots[0].at, spots[0].look, "Screenshots/perf_start.png");
+
+            // what's in the world
+            {
+                int rends = 0, shadow = 0, skinned = 0, parts = 0, lights = 0, shLights = 0, cams = 0;
+                foreach (var rr in FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                {
+                    if (!rr.enabled || !rr.gameObject.activeInHierarchy) continue;
+                    rends++; if (rr.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) shadow++;
+                    if (rr is SkinnedMeshRenderer) skinned++; if (rr is ParticleSystemRenderer) parts++;
+                }
+                foreach (var l in FindObjectsByType<Light>(FindObjectsSortMode.None)) if (l.isActiveAndEnabled) { lights++; if (l.shadows != LightShadows.None) shLights++; }
+                var camList = new StringBuilder();
+                foreach (var c in FindObjectsByType<Camera>(FindObjectsSortMode.None)) if (c.isActiveAndEnabled) { cams++; camList.Append($" {c.name}{(c.targetTexture != null ? $"(to a {c.targetTexture.width}x{c.targetTexture.height} picture)" : "")}"); }
+                log.AppendLine($"INFO  in the world: {rends} things drawn ({shadow} casting shadows, {skinned} skinned, {parts} particle systems), {lights} lights ({shLights} with shadows), {cams} cameras:{camList}");
+            }
+
+            // the depth pre-pass: with it (HDRP's default) and without (ours)
+            foreach (int si in new[] { 2, 0 })
+            {
+                var sp = spots[si];
+                var rOn = new double[11]; var rOff = new double[11];
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    FPSBase.Core.GraphicsApply.NoPrepass = pass == 1;
+                    FPSBase.Core.GraphicsApply.Cameras();
+                    for (int i = 0; i < 60; i++) { place(sp.at, sp.look); yield return null; }
+                    yield return PerfMeasure(150, pass == 0 ? rOn : rOff, () => place(sp.at, sp.look));
+                }
+                log.AppendLine($"INFO  {sp.name}, HDRP's depth pre-pass: {PerfLine(rOn)}");
+                log.AppendLine($"INFO  {sp.name}, no depth pre-pass: {PerfLine(rOff)}");
+                Check(rOff[2] < rOn[2] && rOff[0] < rOn[0] * 1.02f, $"{sp.name}: without the depth pre-pass the frame's quicker ({rOn[0]:0.0} -> {rOff[0]:0.0} ms, render thread {rOn[2]:0.0} -> {rOff[2]:0.0}, graphics card {rOn[3]:0.0} -> {rOff[3]:0.0})");
+            }
+            FPSBase.Core.GraphicsApply.NoPrepass = true; FPSBase.Core.GraphicsApply.Cameras();
+            QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+            Check(true, "measured");
         }
 
         IEnumerator UserMapTests()

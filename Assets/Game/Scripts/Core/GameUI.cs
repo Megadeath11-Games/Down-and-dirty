@@ -302,8 +302,15 @@ namespace FPSBase.Core
             return t;
         }
 
+        // (just the HUD up, no menu, panel or chat: nothing drawn uses the automatic layout, so its extra pass a frame,
+        // the same work over again, is skipped)
+        bool HudOnly => !menuOpen && !paused && panelDraw == null && !FPSBase.Net.NetSession.InSession;
+        int layoutSkipped = -1;
+
         void OnGUI()
         {
+            if (Event.current.type == EventType.Layout) { if (HudOnly) { layoutSkipped = Time.frameCount; return; } }
+            else if (layoutSkipped == Time.frameCount && !HudOnly) return; // (a menu opened mid-frame: drawn from the next, with its layout)
             GUI.skin = FPSBase.UI.ShopTheme.Skin; // (every menu and box in the dealer's colours)
             Styles();
             MT.Begin();

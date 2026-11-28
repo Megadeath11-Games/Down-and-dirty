@@ -105,10 +105,16 @@ namespace FPSBase.Core
             DynamicResolutionHandler.SetDynamicResScaler(() => Tier.renderPercent, DynamicResScalePolicyType.ReturnsPercentage);
         }
 
+        /// <summary>(tests) false: the depth pre-pass and decals as HDRP has them by default.</summary>
+        public static bool NoPrepass = true;
+
         static readonly FrameSettingsField[] TierFields =
         {
             FrameSettingsField.SSAO, FrameSettingsField.ContactShadows, FrameSettingsField.Volumetrics,
             FrameSettingsField.VolumetricClouds, FrameSettingsField.SubsurfaceScattering, FrameSettingsField.Transmission,
+            // (never wanted: the ground and everything solid drawn twice a frame, once just for its depth; nothing uses decals,
+            // and having them on makes that whole extra pass happen)
+            FrameSettingsField.DepthPrepassWithDeferredRendering, FrameSettingsField.Decals,
         };
         static bool TierWants(FrameSettingsField f)
         {
@@ -119,6 +125,8 @@ namespace FPSBase.Core
                 FrameSettingsField.ContactShadows => t.contactShadows,
                 FrameSettingsField.Volumetrics => t.volumetrics,
                 FrameSettingsField.VolumetricClouds => t.clouds,
+                FrameSettingsField.DepthPrepassWithDeferredRendering => !NoPrepass,
+                FrameSettingsField.Decals => !NoPrepass,
                 _ => t.subsurface,
             };
         }

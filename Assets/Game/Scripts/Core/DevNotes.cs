@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 86  ·  Nov 28, 2026", title = "Faster frames, exhausts on every machine",
+                body =
+                "• Quicker drawing: the ground and everything solid was being drawn twice every frame (once just for its depth, a pass nothing in the game needs). That's gone: about a quarter less work for the graphics card and nearly half as many draws, a good 15 to 25 more frames a second on a laptop like the one it was timed on." + "\n" +
+                "• By the rivers: the running water is worked out on another core of your processor alongside each frame, instead of in it (it was up to 5 ms a frame there). From 64 to about 128 frames a second by a river on the timing run." + "\n" +
+                "• The map picture keeps itself up to date more gently while only the minimap is showing (it's still kept freshest with the big map open), and the on-screen readouts take about half the time to draw." + "\n" +
+                "• The dug dirt's grains are drawn with their real size and place given, so they're only put into the shadows where they are." + "\n" +
+                "• Every dozer, loader, skid steer, grader and truck has an exhaust now, like the excavators: a stack on the hood or the engine (two up the back of a semi's cab, a tailpipe under the pickup). A thin grey haze at idle; rev it or work it hard and the smoke comes faster, bigger and darker, with a black puff when you stab the throttle. The excavators' smoke follows the revs the same way.",
+            },
             new Post { date = "Update 85  ·  Nov 28, 2026", title = "Land in acres, crown land, splashes",
                 body =
                 "• Smoother after a new map: the map picture (M) is drawn a little each frame instead of all at once, the grass round you comes in a bit at a time, and new dig ground out in the country is made far quicker. The lag log now says how long each of these takes." + "\n" +
@@ -673,6 +681,15 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Play on a big generated map for a while with the FPS showing (Options): it should be noticeably higher than before this update",
+            "Walk along a river: the frame rate stays up, and the water still runs, backs up behind a dam and fills a ditch",
+            "Save by a river and load it again: the water's as you left it",
+            "Get in a dozer: a stack on its hood smokes a thin grey haze at idle; rev it and drive: bigger, darker puffs, faster",
+            "Get in a wheel loader, a skid steer and the grader: each has an exhaust pipe and smoke that follows the revs",
+            "Look at a semi truck: two stacks up the back of the cab, both smoking",
+            "Look at the back of the pickup with the engine running: a little smoke out of the tailpipe",
+            "Dig with the 20 t excavator: smoke still goes black when it digs hard, and the frame rate holds while digging",
+            "Open the map (M) after digging somewhere: the dug ground shows on it within a few seconds",
             "Start a new generated map and press M straight away: the map fills in over a few seconds and the game doesn't stutter",
             "Drive round a new big map for a few minutes: no floating trees or rocks anywhere",
             "Drive along the highway round its bends: no thin green lines or gaps across the road",

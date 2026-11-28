@@ -13,6 +13,9 @@ namespace FPSBase.Vehicles
         public static bool On = true;
         VehicleBase v;
         Transform stack;
+        Transform[] stacks;
+        int next;
+        bool tail; // (a tailpipe out the back, not a stack)
         float lift, size = 1f, timer;
         ParticleSystem ps;
         Rigidbody rb;
@@ -30,12 +33,128 @@ namespace FPSBase.Vehicles
         {
             if (v == null || stackTop == null) return null;
             var s = v.gameObject.GetComponent<ExhaustSmoke>() ?? v.gameObject.AddComponent<ExhaustSmoke>();
-            s.v = v; s.stack = stackTop; s.size = Mathf.Max(0.3f, scale);
+            s.v = v; s.stack = stackTop; s.stacks = new[] { stackTop }; s.size = Mathf.Max(0.3f, scale);
             s.rb = v.GetComponent<Rigidbody>();
             var r = stackTop.GetComponent<Renderer>();
             // (a visible pipe: out of its top end)
             s.lift = r != null ? Mathf.Abs(stackTop.lossyScale.y) * 0.5f : 0f;
             return s;
+        }
+
+        /// <summary>The stacks' tops (tests).</summary>
+        public Transform[] Stacks => stacks;
+        public bool Tailpipe => tail;
+        static Material pipeMat;
+
+        /// <summary>
+        /// A machine whose model has no stack marked gets one: a dozer's on the hood ahead of the cab, a loader's and a
+        /// grader's on the engine behind it (a skid steer's low at the back), a truck's up the back of the cab to the roof
+        /// (a semi's both sides), a pickup's tailpipe out under the back.
+        /// </summary>
+        public static ExhaustSmoke Fit(VehicleBase v)
+        {
+            if (v == null || v is MiniExcavator) return null;
+            var rb = v.GetComponent<Rigidbody>();
+            float mass = rb != null ? rb.mass : 10000f;
+            float k = Mathf.Pow(Mathf.Max(800f, mass) / 20000f, 1f / 3f);
+            foreach (var t in v.GetComponentsInChildren<Transform>(true)) if (t.name == "Exhaust") return Attach(v, t, k);
+            if (!(v is EarthmoverBase) && !(v is DumpPickup)) return null;
+            Transform root = v.transform;
+            // its size in its own frame
+            bool any = false; Bounds b = default;
+            foreach (var r in v.GetComponentsInChildren<MeshRenderer>(false))
+            {
+                var wb = r.bounds;
+                for (int c = 0; c < 8; c++)
+                {
+                    Vector3 p = root.InverseTransformPoint(new Vector3((c & 1) == 0 ? wb.min.x : wb.max.x, (c & 2) == 0 ? wb.min.y : wb.max.y, (c & 4) == 0 ? wb.min.z : wb.max.z));
+                    if (!any) { b = new Bounds(p, Vector3.zero); any = true; } else b.Encapsulate(p);
+                }
+            }
+            if (!any) return null;
+            var eye = v.CabEye;
+            Vector3 cab = eye != null ? root.InverseTransformPoint(eye.position) : new Vector3(0f, b.max.y - 0.8f, b.center.z);
+            float halfW = b.extents.x;
+            float kt = Mathf.Clamp(k, 0.75f, 1.3f);
+            var want = new System.Collections.Generic.List<(Vector3 at, float h, bool roof)>();
+            bool tailpipe = false;
+            if (v is Bulldozer) want.Add((new Vector3(halfW * 0.18f, 0f, cab.z + (b.max.z - cab.z) * 0.38f), 0.6f * k, false));
+            else if (v is FrontLoader)
+            {
+                if (mass < 6500f) want.Add((new Vector3(halfW * 0.45f, 0f, b.min.z + b.size.z * 0.12f), 0.35f * k, false));
+                else want.Add((new Vector3(halfW * 0.3f, 0f, cab.z - (cab.z - b.min.z) * 0.55f), 0.6f * k, false));
+            }
+            else if (v is MotorGrader) want.Add((new Vector3(halfW * 0.3f, 0f, cab.z - (cab.z - b.min.z) * 0.55f), 0.6f * k, false));
+            else if (v is SemiTruck)
+            {
+                float x = Mathf.Min(halfW, 1.25f) * 0.9f;
+                want.Add((new Vector3(x, 0f, cab.z - 1.3f), 0f, true));
+                want.Add((new Vector3(-x, 0f, cab.z - 1.3f), 0f, true));
+            }
+            else if (v is DumpPickup)
+            {
+                if (mass < 4500f && !(v is MixerTruck)) tailpipe = true;
+                else want.Add((new Vector3(Mathf.Min(halfW, 1.3f) * 0.85f, 0f, cab.z - 0.9f * kt), 0f, true));
+            }
+            else return null;
+            if (pipeMat == null)
+            {
+                var sh = Shader.Find("HDRP/Lit");
+                pipeMat = new Material(sh != null ? sh : Shader.Find("Standard")) { name = "Exhaust pipe" };
+                pipeMat.SetColor("_BaseColor", new Color(0.1f, 0.095f, 0.09f)); pipeMat.SetFloat("_Metallic", 0.55f); pipeMat.SetFloat("_Smoothness", 0.35f);
+            }
+            var tops = new System.Collections.Generic.List<Transform>();
+            var cols = v.GetComponentsInChildren<Collider>();
+            if (tailpipe)
+            {
+                Vector3 local = new Vector3(halfW * 0.5f, b.min.y + 0.42f, b.min.z + 0.12f);
+                float d = 0.07f;
+                var top = Pipe(root, root, root.TransformPoint(local + Vector3.forward * 0.3f), root.TransformPoint(local), d);
+                tops.Add(top);
+            }
+            else
+                foreach (var (at, h, roof) in want)
+                {
+                    // the machine's own top under it (its body's colliders), and the part it's on (a loader's rear frame swings)
+                    Vector3 from = root.TransformPoint(new Vector3(at.x, b.max.y + 1f, at.z));
+                    var ray = new Ray(from, -root.up);
+                    float best = float.MaxValue; Transform on = root;
+                    foreach (var c in cols)
+                    {
+                        if (c == null || c.isTrigger || c is WheelCollider || !c.enabled) continue;
+                        if (c.Raycast(ray, out var hit, b.size.y + 2f) && hit.distance < best) { best = hit.distance; on = c.transform; }
+                    }
+                    Vector3 baseW = best < float.MaxValue ? from - root.up * best : root.TransformPoint(new Vector3(at.x, cab.y - 0.8f, at.z));
+                    float baseY = root.InverseTransformPoint(baseW).y;
+                    float height = roof ? Mathf.Max(0.5f, cab.y + 0.55f * kt - baseY) : Mathf.Max(0.25f, h);
+                    float d = roof ? 0.13f * kt : Mathf.Clamp(0.12f * k, 0.06f, 0.3f);
+                    tops.Add(Pipe(root, on, baseW - root.up * 0.05f, baseW + root.up * height, d));
+                }
+            if (tops.Count == 0) return null;
+            var s = Attach(v, tops[0], tailpipe ? 0.5f : k);
+            if (s == null) return null;
+            s.stacks = tops.ToArray(); s.tail = tailpipe; s.lift = 0f;
+            return s;
+        }
+
+        // a dark steel pipe from `from` to `to`, on `parent`; returns its open end
+        static Transform Pipe(Transform root, Transform parent, Vector3 from, Vector3 to, float d)
+        {
+            var go = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            DestroyImmediate(go.GetComponent<Collider>()); // (not part of the machine's body)
+            go.name = "Exhaust pipe";
+            go.layer = root.gameObject.layer;
+            float len = Vector3.Distance(from, to);
+            go.transform.SetPositionAndRotation((from + to) * 0.5f, Quaternion.FromToRotation(Vector3.up, (to - from).normalized) );
+            go.transform.localScale = new Vector3(d, len * 0.5f, d);
+            go.transform.SetParent(parent, true);
+            var mr = go.GetComponent<MeshRenderer>();
+            mr.sharedMaterial = pipeMat;
+            mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            var top = new GameObject("Exhaust").transform;
+            top.SetPositionAndRotation(to, Quaternion.FromToRotation(Vector3.up, (to - from).normalized));
+            top.SetParent(parent, true);
+            return top;
         }
 
         ParticleSystem Make()
@@ -115,7 +234,7 @@ namespace FPSBase.Vehicles
         void LateUpdate()
         {
             var e = v != null ? v.Engine : null;
-            if (!On || e == null || !e.Running || stack == null) return;
+            if (!On || e == null || !e.Running || stack == null || stacks == null) return;
             if (ps == null) ps = Make();
             Daylight();
             timer -= Time.deltaTime;
@@ -125,18 +244,23 @@ namespace FPSBase.Vehicles
 
         void Puff(EngineAudio e)
         {
-            float load = Mathf.Clamp01(e.EngineLoad);
+            // (revved: a stab of the throttle throws a big dark puff, high revs blow it out faster)
+            float kick = e.Kick, revs = e.Revs01;
+            float load = Mathf.Clamp01(Mathf.Max(e.EngineLoad, kick));
             timer += 0.12f - load * 0.08f;
             if (timer < -0.2f) timer = 0f;
-            Vector3 at = stack.position + stack.up * lift;
+            var st = stacks[next++ % stacks.Length];
+            if (st == null) return;
+            Vector3 dir = tail ? (st.up * 0.85f + Vector3.up * 0.3f).normalized : Vector3.up;
+            Vector3 at = st.position + st.up * lift;
             Vector3 carry = rb != null && !rb.isKinematic ? rb.GetPointVelocity(at) * 0.6f : Vector3.zero;
             float k = Mathf.Sqrt(size);
-            float grey = 0.12f + (1f - load) * 0.35f;
-            float s = (0.25f + load * 0.5f) * k;
+            float grey = Mathf.Max(0.05f, 0.12f + (1f - load) * 0.35f - kick * 0.04f);
+            float s = (0.25f + load * 0.5f + kick * 0.1f) * k;
             var ep = new ParticleSystem.EmitParams
             {
                 position = at + Random.insideUnitSphere * 0.03f * k,
-                velocity = carry + Vector3.up * (1.5f + Random.value) * k + new Vector3(Random.value - 0.5f, 0f, Random.value - 0.5f) * 0.3f * k + new Vector3(0.4f, 0f, 0f),
+                velocity = carry + dir * (1.5f + Random.value + revs * 1.0f + kick * 0.8f) * k + new Vector3(Random.value - 0.5f, 0f, Random.value - 0.5f) * 0.3f * k + new Vector3(0.4f, 0f, 0f),
                 startLifetime = (1.2f + load) * Mathf.Lerp(1f, k, 0.5f),
                 startSize = s,
                 startColor = new Color(grey, grey, grey, 0.32f + 0.5f * load),

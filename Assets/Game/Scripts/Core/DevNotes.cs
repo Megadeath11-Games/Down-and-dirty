@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 74  ·  Nov 27, 2026", title = "The grain dirt looks like clods",
+                body =
+                "• The grains are drawn as lumpy clods in the dig site's own dirt, sand, clay and gravel, instead of small flat chips. Sizes are mixed, with a big chunk here and there, so a bucketful looks like a scoop of dug dirt." + "\n" +
+                "• It's only the look: the bucket still cuts into the ground and scoops the dirt up as it did, the heaps still slide and settle, and nothing jumps into the bucket.",
+            },
             new Post { date = "Update 73  ·  Nov 26, 2026", title = "Grains stay grains in the trucks, every truck has a tailgate, and a screen in every cab",
                 body =
                 "• Dirt poured into a truck stays grains: it heaps in the box, rides along and settles there instead of turning into clods." + "\n" +
@@ -567,6 +572,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with any excavator: the dirt looks like lumpy clods (not flat chips), and the bucket still cuts in and scoops it up",
             "Dump an excavator bucket of grains into a truck: they stay grains in the box (not clods)",
             "Tip a truck with dirt only in the front of the box: it holds, then breaks loose, slides back fast and shoots out past the tailgate",
             "25 t and 50 t articulated haulers: the tailgate lifts clear as the box tips, and the box empties",

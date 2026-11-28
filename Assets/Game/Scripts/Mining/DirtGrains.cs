@@ -1160,6 +1160,11 @@ namespace FPSBase.Mining
             }
         }
 
+        /// <summary>The clods' lumpy mesh (unit radius), for the grains to be drawn with.</summary>
+        public static Mesh ClodMesh => mesh != null ? mesh : (mesh = BuildMesh());
+        /// <summary>The clods' material for a category (0 dirt, 1 sand, 2 clay, 3 gravel), for the grains to be drawn with.</summary>
+        public static Material ClodMaterial(int cat) { if (mats == null) BuildMaterials(); return mats[Mathf.Clamp(cat, 0, 3)]; }
+
         /// <summary>A material category for one clod, picked at random by the load's make-up.</summary>
         public static byte PickCategory(in MaterialLoad l)
         {

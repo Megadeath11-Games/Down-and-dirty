@@ -1170,11 +1170,16 @@ namespace FPSBase.Grains {
       T(mid, bot[0], bot[1], bot[2]); T(mid, bot[0], bot[2], bot[3]); T(mid, bot[0], bot[3], bot[4]);
       mesh = new Mesh { name = "grainChip" };
       mesh.SetVertices(verts); mesh.SetTriangles(tris, 0); mesh.RecalculateNormals(); mesh.RecalculateBounds();
+      // (Nov 27 2026, "the grains look weird, more like clods") drawn as the clods were: the clods' lumpy mesh in the dig site's own dirt materials
+      if (!ChipLook) { var cm = Mining.DirtGrains.ClodMesh; if (cm != null) mesh = cm; }
       // (FPS-BaseBuilder) this game draws with HDRP, which Nakusp's built-in-pipeline chip shader can't run in: the chips are drawn with the
       // game's own lit material, one per soil, from a copy of the grains read back from the graphics card (see DrawNow)
       mats = new Material[4];
       var lit = Shader.Find("HDRP/Lit") ?? Shader.Find("Standard");
+      int[] clodCat = { 0, 2, 1, 3 };   // topsoil, clay, sand, gravel -> the clods' dirt, clay, sand, gravel
       for (int i = 0; i < 4; i++) {
+        var cmat = ChipLook ? null : Mining.DirtGrains.ClodMaterial(clodCat[i]);
+        if (cmat != null) { mats[i] = new Material(cmat) { name = cmat.name + " (grain " + GrainSoil.Names[i] + ")", enableInstancing = true }; continue; }
         var m = new Material(lit) { name = "Grain " + GrainSoil.Names[i], enableInstancing = true };
         var c = GrainSoil.Tint[i]; m.color = c; if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c); if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", 0.05f);
         mats[i] = m;
@@ -1182,22 +1187,39 @@ namespace FPSBase.Grains {
       for (int k = 0; k < 4; k++) batches[k] = new List<Matrix4x4[]>();
     }
     Material[] mats;
+    /// <summary>A grain's clod against its radius, and how much bigger the big clods are.</summary>
+    public static float ClodSize = 1.3f, ClodBig = 1.6f;
     Matrix4x4[] baseM = new Matrix4x4[0]; int baseBuilt;
     GrainTool[] moveT = new GrainTool[0]; Quaternion[] moveInv = new Quaternion[0], moveRot = new Quaternion[0]; Vector3[] moveFrom = new Vector3[0];
     /// <summary>How far a chip is drawn below its grain's centre (m): the chips are flatter than the grain is round, so drawn at the centre they hovered over the steel and the ground.</summary>
-    public static float DrawDrop = -0.35f;
+    public static float DrawDrop = -0.15f;
+    /// <summary>Draw the grains as the old flat chips (not clods).</summary>
+    public static bool ChipLook = false;
     float drawDrop => DrawDrop * GrainR;
     /// <summary>Each slot's chip turn and size (its matrix with no position), from the slot's number.</summary>
     void EnsureBase(int n) {
       if (n <= baseBuilt) return;
       if (baseM.Length < n) { var nb = new Matrix4x4[Mathf.Max(n, Mathf.Min(Capacity, baseM.Length * 2 + 1024))]; System.Array.Copy(baseM, nb, baseBuilt); baseM = nb; }
-      float sxz = GrainR * 1.25f, sy = GrainR * 2.0f;   // (thicker than the old 1.5: a pile of flat chips showed daylight between its layers)
-      var scale = new Vector3(sxz, sy, sxz);
-      for (int i = baseBuilt; i < baseM.Length; i++) {
-        uint h = Hash((uint)i * 2654435761u + 17u);
-        var rot = Quaternion.Euler((h & 31u) - 15f, (h >> 5) % 360u, ((h >> 14) & 31u) - 15f);
-        float sz = 0.85f + 0.3f * ((h >> 20) & 255u) / 255f;
-        baseM[i] = Matrix4x4.TRS(Vector3.zero, rot, scale * sz);
+      if (ChipLook) {
+        float sxz = GrainR * 1.25f, sy = GrainR * 2.0f;   // (thicker than the old 1.5: a pile of flat chips showed daylight between its layers)
+        var scale = new Vector3(sxz, sy, sxz);
+        for (int i = baseBuilt; i < baseM.Length; i++) {
+          uint h = Hash((uint)i * 2654435761u + 17u);
+          var rot = Quaternion.Euler((h & 31u) - 15f, (h >> 5) % 360u, ((h >> 14) & 31u) - 15f);
+          float sz = 0.85f + 0.3f * ((h >> 20) & 255u) / 255f;
+          baseM[i] = Matrix4x4.TRS(Vector3.zero, rot, scale * sz);
+        }
+      } else {
+        // clods: round lumps a little bigger than the grain (so a heap reads as lumps of dirt, not a pile of chips), turned every which way,
+        // sizes mixed, and about one in six a big clod that swallows its neighbours (the chunks in a scoop of dug dirt)
+        for (int i = baseBuilt; i < baseM.Length; i++) {
+          uint h = Hash((uint)i * 2654435761u + 17u), h2 = Hash(h ^ 0x9e3779b9u);
+          var rot = Quaternion.Euler((h & 511u) * (360f / 512f), ((h >> 9) & 511u) * (360f / 512f), ((h >> 18) & 511u) * (360f / 512f));
+          float sz = 0.8f + 0.45f * (h2 & 255u) / 255f;
+          if (((h2 >> 8) % 6u) == 0u) sz *= ClodBig;
+          float r = GrainR * ClodSize * sz;
+          baseM[i] = Matrix4x4.TRS(Vector3.zero, rot, new Vector3(r * 1.1f, r * 0.85f, r));
+        }
       }
       baseBuilt = baseM.Length;
     }

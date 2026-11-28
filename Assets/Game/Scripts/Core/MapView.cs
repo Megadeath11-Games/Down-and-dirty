@@ -106,7 +106,7 @@ namespace FPSBase.Core
             foreach (var m in MapMarker.All) Add(m.transform.position, 40f);
             foreach (var v in VehicleBase.All) Add(v.transform.position, 30f);
             w = Rect.MinMaxRect(w.xMin - 40f, w.yMin - 40f, w.xMax + 40f, w.yMax + 40f);
-            if (FPSBase.World.WorldGen.Generated) w = Rect.MinMaxRect(Mathf.Min(w.xMin, -300f), Mathf.Min(w.yMin, -300f), Mathf.Max(w.xMax, 900f), Mathf.Max(w.yMax, 300f)); // (the whole generated map: its highway, rivers and lots)
+            if (FPSBase.World.WorldGen.Generated) { var gb = FPSBase.World.WorldGen.Bounds; w = Rect.MinMaxRect(Mathf.Min(w.xMin, gb.xMin), Mathf.Min(w.yMin, gb.yMin), Mathf.Max(w.xMax, gb.xMax), Mathf.Max(w.yMax, gb.yMax)); } // (the whole generated map: its highway, rivers and lots)
             float s = Mathf.Max(w.width, w.height);
             World = new Rect(w.center.x - s / 2f, w.center.y - s / 2f, s, s);
             tex = new Texture2D(Res, Res, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "Map" };
@@ -143,7 +143,7 @@ namespace FPSBase.Core
                 if (FPSBase.World.WorldGen.Generated)
                 {
                     if (FPSBase.World.WorldGen.RiverDistance(wx, wz) < 6f) c = new Color(0.2f, 0.42f, 0.58f);
-                    if (Mathf.Abs(wx - FPSBase.World.WorldGen.HighwayX(wz)) < FPSBase.World.WorldGen.HighwayHalf && wz > -300f && wz < 300f) c = new Color(0.22f, 0.22f, 0.24f);
+                    if (FPSBase.World.WorldGen.OnHighway(wx, wz, 0f)) c = new Color(0.22f, 0.22f, 0.24f);
                 }
             }
             else if (DigSite.IsSiteCollider(h.collider))

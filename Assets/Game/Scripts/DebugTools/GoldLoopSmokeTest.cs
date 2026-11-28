@@ -1252,6 +1252,38 @@ namespace FPSBase.DebugTools
             float took = Time.realtimeSinceStartup - t0;
             yield return null; yield return null;
             Check(FPSBase.World.WorldGen.Generated, $"a map generates from seed {ms.seed} ({took:0.0} s)");
+            // (Nov 28 2026, "make the proc gen maps 4x bigger") a new map is 1.8 x 1.8 km, the start area in the middle
+            var gb = FPSBase.World.WorldGen.Bounds;
+            Check(ms.size == 2 && gb.width >= 1799f && gb.height >= 1799f && gb.Contains(new Vector2(40f, -40f)) && Mathf.Abs(gb.center.x) < 1f && Mathf.Abs(gb.center.y) < 1f,
+                $"a new generated map is the big one, 1.8 x 1.8 km round the start area ({gb.width:0} x {gb.height:0} m from {gb.xMin:0}, {gb.yMin:0})");
+            Check(FPSBase.World.WorldGen.ExtraTiles == 7, $"the land is made out to the edges: seven more tiles round the scene's two ({FPSBase.World.WorldGen.ExtraTiles})");
+            {
+                int ground = 0, drawn = 0, k = 0;
+                foreach (var c in new[] { new Vector2(-850f, -850f), new Vector2(-850f, 850f), new Vector2(850f, 850f), new Vector2(850f, -850f), new Vector2(-600f, 0f), new Vector2(0f, 600f), new Vector2(0f, -600f) })
+                {
+                    k++;
+                    if (Physics.Raycast(new Vector3(c.x, 500f, c.y), Vector3.down, out var gh, 1000f, ~0, QueryTriggerInteraction.Ignore) && gh.point.y > -15f) ground++;
+                    if (FPSBase.World.LowPolyTerrain.DrawnHeightAt(c.x, c.y, out float dy) && Mathf.Abs(dy - Land(new Vector3(c.x, 0f, c.y))) < 0.6f) drawn++;
+                }
+                Check(ground == k && drawn == k, $"out to the corners there's ground to stand on, drawn where it is ({ground} solid, {drawn} drawn of {k})");
+                // where the tiles meet each side is the generated land (so they meet: no step, whatever the slope there)
+                float worstStep = 0f;
+                foreach (float e in new[] { -300f, 300f })
+                    for (float u = -880f; u <= 880f; u += 40f)
+                        foreach (var q in new[] { new Vector3(e - 0.05f, 0f, u), new Vector3(e + 0.05f, 0f, u), new Vector3(u, 0f, e - 0.05f), new Vector3(u, 0f, e + 0.05f) })
+                            worstStep = Mathf.Max(worstStep, Mathf.Abs(Land(q) - FPSBase.World.WorldGen.GroundY(q.x, q.z)));
+                Check(worstStep < 0.3f, $"no steps where the tiles meet (each side off the land by at most {worstStep:0.00} m)");
+            }
+            log.AppendLine($"INFO  big map: {FPSBase.World.WorldGen.NatureAdded} trees, bushes and rocks added on the new tiles");
+            Check(FPSBase.World.WorldGen.NatureAdded > 500, $"trees, bushes and rocks out on the new land ({FPSBase.World.WorldGen.NatureAdded})");
+            {
+                var mw = new System.IO.MemoryStream(); var bw = new System.IO.BinaryWriter(mw); ms.Write(bw); bw.Flush(); mw.Position = 0;
+                var back = FPSBase.World.MapSettings.Read(new System.IO.BinaryReader(mw));
+                var old = new System.IO.MemoryStream(); var ow = new System.IO.BinaryWriter(old);
+                ow.Write(true); ow.Write(7); ow.Write(0.5f); ow.Write(0.2f); ow.Write(0.3f); ow.Write(2); ow.Flush(); old.Position = 0;
+                var was = FPSBase.World.MapSettings.Read(new System.IO.BinaryReader(old), false);
+                Check(back.size == 2 && back.seed == ms.seed && was.size == 1 && was.seed == 7, "the map's size is in the save and sent to friends; an older save's map stays the small size");
+            }
             float moved = 0f;
             for (int i = 0; i < probes.Length; i++) moved = Mathf.Max(moved, Mathf.Abs(Land(probes[i]) - before[i]));
             Check(moved < 0.05f, $"the start area, the stores, the town road and the town stay as they were (moved at most {moved:0.000} m)");
@@ -1263,7 +1295,7 @@ namespace FPSBase.DebugTools
             Check(FPSBase.World.WorldGen.Rivers.Count >= 1, $"rivers run across it ({FPSBase.World.WorldGen.Rivers.Count} of the 3 asked for)");
             // the highway: end to end, gentle, its road on the ground, and the power line along it
             float steep = 0f, off = 0f, steepZ = 0f, offZ = 0f;
-            for (float z = -298f; z < 298f; z += 1f)
+            for (float z = gb.yMin + 2f; z < gb.yMax - 2f; z += 1f)
             {
                 { float g = Mathf.Abs(FPSBase.World.WorldGen.HighwayY(z + 1f) - FPSBase.World.WorldGen.HighwayY(z)); if (g > steep) { steep = g; steepZ = z; } }
                 bool bridge = false; foreach (var b in FPSBase.World.WorldGen.BridgeSpans) if (z > b.x && z < b.y) bridge = true;
@@ -1271,8 +1303,9 @@ namespace FPSBase.DebugTools
             }
             { var sb = new System.Text.StringBuilder("INFO  highway near the steepest:"); for (float z = steepZ - 6f; z <= steepZ + 6f; z += 1f) sb.Append($" {z:0}:{FPSBase.World.WorldGen.HighwayY(z):0.00}/{FPSBase.World.WorldGen.Protected(FPSBase.World.WorldGen.HighwayX(z), z):0.00}"); log.AppendLine(sb.ToString()); }
             Check(steep <= 0.071f, $"the highway runs the length of the map no steeper than 7 % (steepest {steep * 100f:0.0} % at z {steepZ:0})");
+            log.AppendLine($"INFO  highway at z {offZ:0}: river {FPSBase.World.WorldGen.RiverDistance(FPSBase.World.WorldGen.HighwayX(offZ), offZ):0.0} m away, protected {FPSBase.World.WorldGen.Protected(FPSBase.World.WorldGen.HighwayX(offZ), offZ):0.00}");
             Check(off < 0.3f, $"the ground under the highway is the road's height (off by at most {off:0.00} m at z {offZ:0})");
-            Check(FPSBase.World.WorldGen.PowerPoles.Count >= 10, $"a power line runs along the highway ({FPSBase.World.WorldGen.PowerPoles.Count} poles)");
+            Check(FPSBase.World.WorldGen.PowerPoles.Count >= 36, $"a power line runs along the highway ({FPSBase.World.WorldGen.PowerPoles.Count} poles)");
             // the same seed makes the same map
             float a1 = Land(new Vector3(-200f, 0f, -200f));
             // the lots

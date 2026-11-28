@@ -739,6 +739,7 @@ namespace FPSBase.Core
                 newMap.cliffs = MT.SliderRow("Cliffs", newMap.cliffs, 0f, 1f, "{0:P0}");
                 newMap.mountains = MT.SliderRow("Mountains", newMap.mountains, 0f, 1f, "{0:P0}");
                 newMap.rivers = MT.SegmentedRow("Rivers", Mathf.Clamp(newMap.rivers, 0, 4), new[] { "0", "1", "2", "3", "4" });
+                newMap.size = 1 + MT.SegmentedRow("Size", Mathf.Clamp(newMap.size - 1, 0, 1), new[] { "1.2 x 0.6 km", "1.8 x 1.8 km" });
             }
             GUILayout.Space(P(14));
             bool was = GUI.enabled;
@@ -749,7 +750,7 @@ namespace FPSBase.Core
 
         void SingleScreen()
         {
-            var c = MenuWindow(760, 760);
+            var c = MenuWindow(760, 810);
             MT.Panel(c);
             if (MT.Header(c, "SINGLE PLAYER", null)) { MenuBack(); return; }
             var body = MenuBody(c);
@@ -772,7 +773,7 @@ namespace FPSBase.Core
             float P(float v) => MT.Px(v);
             var net = FPSBase.Net.NetSession.Instance;
             bool steam = net != null && net.SteamOk;
-            var c = MenuWindow(960, 780);
+            var c = MenuWindow(960, 830);
             MT.Panel(c);
             if (MT.Header(c, "MULTIPLAYER", "STEAM  •  UP TO 4 PLAYERS")) { MenuBack(); return; }
             var body = MenuBody(c);

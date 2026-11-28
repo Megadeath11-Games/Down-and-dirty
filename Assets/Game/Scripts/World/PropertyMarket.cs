@@ -68,8 +68,9 @@ namespace FPSBase.World
             foreach (var l in Lots) { if (l.sign != null) Destroy(l.sign); if (l.stakes != null) Destroy(l.stakes); if (roadRoot != null) Destroy(roadRoot); }
             Lots.Clear();
             var rng = new System.Random(WorldGen.Current.seed * 31 + 7);
+            var b = WorldGen.Bounds;
             // along the highway, both sides
-            for (float z = -285f; z + 60f <= 290f; z += 72f)
+            for (float z = b.yMin + 15f; z + 60f <= b.yMax - 10f; z += 72f)
             {
                 float zc = z + 30f;
                 foreach (int side in new[] { -1, 1 })
@@ -81,8 +82,8 @@ namespace FPSBase.World
                 }
             }
             // out in the country
-            for (float x = -290f; x + 80f <= 890f; x += 90f)
-                for (float z = -290f; z + 80f <= 290f; z += 90f)
+            for (float x = b.xMin + 10f; x + 80f <= b.xMax - 10f; x += 90f)
+                for (float z = b.yMin + 10f; z + 80f <= b.yMax - 10f; z += 90f)
                 {
                     float w = 60f + (float)rng.NextDouble() * 25f, h = 60f + (float)rng.NextDouble() * 25f;
                     TryAdd(new Rect(x + (float)rng.NextDouble() * (85f - w), z + (float)rng.NextDouble() * (85f - h), w, h), false);
@@ -102,7 +103,8 @@ namespace FPSBase.World
 
         void TryAdd(Rect r, bool frontage)
         {
-            if (r.xMin < -298f || r.xMax > 898f || r.yMin < -298f || r.yMax > 298f) return;
+            var b = WorldGen.Bounds;
+            if (r.xMin < b.xMin + 2f || r.xMax > b.xMax - 2f || r.yMin < b.yMin + 2f || r.yMax > b.yMax - 2f) return;
             // clear of the start area, the town and their roads, the highway and the other lots
             for (int i = 0; i <= 4; i++)
                 for (int j = 0; j <= 4; j++)

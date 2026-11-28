@@ -30,7 +30,7 @@ namespace FPSBase.Core
         }
 
         const int Magic = 0x44445356; // "DDSV"
-        const int Version = 4; // 4: a generated map's settings after the gold (and its lots at the end).  3: concrete blocks.  2: the town ground fixed (older saves' dug town cells are moved onto it)
+        const int Version = 5; // 5: a generated map's size (older ones are all the small size).  4: a generated map's settings after the gold (and its lots at the end).  3: concrete blocks.  2: the town ground fixed (older saves' dug town cells are moved onto it)
 
         public static string Folder => Path.Combine(Application.persistentDataPath, "Saves");
         /// <summary>The world being played (loaded or last saved): saving again overwrites it.</summary>
@@ -442,7 +442,7 @@ namespace FPSBase.Core
                 info = ReadHeader(r, path);
                 if (info == null) { done?.Invoke("Not a save from this game (or from a newer version)"); yield break; }
                 money = info.money; gold = r.ReadSingle();
-                if (info.version >= 4) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); // (the land first: everything stands on it)
+                if (info.version >= 4) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r, info.version >= 5)); // (the land first: everything stands on it)
                 havePlayer = r.ReadBoolean(); playerAt = RV3(r); yaw = r.ReadSingle();
                 FPSBase.Grains.GrainSim.I?.ClearAll(); // (grain dirt in play belongs to the world being left: the saved ground has its own)
                 ReadGround(r);

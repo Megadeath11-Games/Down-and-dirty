@@ -237,7 +237,7 @@ namespace FPSBase.World
                 {
                     float wx = o.x + x * hc, wz = o.y + z * hc;
                     float gy = baseY + hs[Mathf.Min(res - 1, Mathf.RoundToInt(z * hc / cell)), Mathf.Min(res - 1, Mathf.RoundToInt(x * hc / cell))] * sizeY;
-                    bool h = gen && Mathf.Abs(wx - WorldGen.HighwayX(wz)) < WorldGen.HighwayHalf + 0.5f;
+                    bool h = gen && WorldGen.OnHighway(wx, wz, 0.5f);
                     if (!h && Physics.Raycast(new Vector3(wx, gy + 40f, wz), Vector3.down, out var hit, 41f, ~0, QueryTriggerInteraction.Ignore))
                         h = !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > gy - 0.3f;
                     hard[z, x] = h;

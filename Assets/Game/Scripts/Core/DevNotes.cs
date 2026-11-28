@@ -13,6 +13,15 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 83  ·  Nov 28, 2026", title = "Bigger maps",
+                body =
+                "• Generated maps are much bigger: 1.8 km by 1.8 km, about four and a half times the old 1.2 by 0.6 km. The mine, the stores and the town sit in the middle." + "\n" +
+                "• The highway runs the full length, north to south, with its power line and a bridge wherever it crosses a river." + "\n" +
+                "• You get twice the rivers you pick (there's twice as much room for them), plus hills, cliffs and mountain ranges out toward the edges." + "\n" +
+                "• The new land has trees, bushes and rocks as thick as round the start, grass all over, and it's all dig ground like the rest." + "\n" +
+                "• There are about four times as many lots for sale, along the highway and out in the country." + "\n" +
+                "• There's a new Size option when you make a world. The old 1.2 x 0.6 km size is still there, and worlds saved before this load at the size they were made.",
+            },
             new Post { date = "Update 82  ·  Nov 28, 2026", title = "Dig anywhere",
                 body =
                 "• The whole map is dig ground now, not just the mine and the town. Out on the hills, in the valleys, along the highway: dig a ditch, a pond or a cut for a road, push it with a dozer, rut it with a truck." + "\n" +
@@ -642,6 +651,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Start a new generated world (Size 1.8 x 1.8 km): open the map (M); it's the big square with the mine in the middle",
+            "Drive the highway all the way north and all the way south: no gaps or steps in the road, a bridge over each river",
+            "Drive out to a far corner of the big map: hills, trees and grass all the way, no holes or lines where the land pieces join",
+            "On the big map, look for land for sale far from town and buy a lot",
+            "Load a world saved before this update: same map as before, the small size",
+            "Host a big map and have a friend join: they get the same big map",
             "Drive an excavator out onto the hills away from the mine and dig a long ditch: it digs like the mine's dirt, and the ditch has no steps or lines in it",
             "Dig out in the country, drive far away, come back: the hole's still there; save and load: still there",
             "Out in the country, try to dig under a road, a tree or a rock: you can't",

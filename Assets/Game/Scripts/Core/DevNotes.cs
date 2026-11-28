@@ -13,6 +13,15 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 78  ·  Nov 27, 2026", title = "Generated maps, a highway, and land for sale",
+                body =
+                "• New worlds can be generated: turn on \"Generate the map\" when you start or host one, type a seed (or press Random) and set how hilly, how cliffy and how mountainous it is, and how many rivers (0 to 4). The same seed and settings always make the same map." + "\n" +
+                "• Your starting claim with its gold, the stores, the road east and the town stay as they were; the country round them changes with the seed: rolling hills, terraced cliffs, mountain ranges toward the edges, rivers in carved channels." + "\n" +
+                "• Every generated map has a main highway north to south past the start area, never steeper than 7 %, with a bridge wherever it crosses a river and a power line of wooden poles along it." + "\n" +
+                "• Land for sale: red For Sale signs on lots along the highway and out in the country, on the map too. The phone's new Property tab lists them with size, price, highway frontage and creeks. Buy one and orange stakes mark its corners." + "\n" +
+                "• What you do with your land puts its value up: a road in from the highway (+35 %; drive a dozer or the grader in with the blade on the ground), power (+30 %; the power truck to run poles in is coming) and a house (the most)." + "\n" +
+                "• Generated maps save and load, and friends who join get the same map and see who owns what.",
+            },
             new Post { date = "Update 77  ·  Nov 27, 2026", title = "Trucks with suspension, machines that don't get stuck, steel tracks",
                 body =
                 "• Dump trucks and the 3/4-ton have real suspension travel now: softer springs that settle as you load them, so the wheels stay on the ground over bumps." + "\n" +
@@ -599,6 +608,13 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Start a new world with Generate the map on: try a few seeds and the Hills, Cliffs, Mountains and Rivers settings; each looks different and the same seed comes out the same",
+            "On a generated map your claim, the stores, the road east and the town are just as before, with nothing buried or floating",
+            "Drive the highway end to end: it's smooth, crosses rivers on bridges, and the power line runs along it",
+            "Phone, Property tab: lots for sale with their prices; buy one and its sign turns green with orange stakes at the corners",
+            "On land you own, drive a dozer or the grader in from the highway with the blade down: a dirt road appears and the lot's value goes up",
+            "Save and load a generated world: same map, your land and its road are still yours",
+            "Host a generated world: a friend who joins gets the same map and sees the lots you bought",
             "Back a loaded dump truck up a loose dirt ramp: it climbs, and the springs visibly squat with the load and move over bumps",
             "Drive the 3/4-ton over rough ground: the wheels move up and down and stay on the ground",
             "Doze a road through fresh dirt, then drive each excavator and the dozers up it: none of them get stuck on their belly",

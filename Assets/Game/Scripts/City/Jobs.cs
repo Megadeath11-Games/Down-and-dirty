@@ -721,7 +721,7 @@ namespace FPSBase.City
         bool scrollToEnd;
 
         /// <summary>Switch the phone to a tab (0 messages, 1 jobs, 2 building houses, 3 clean up).</summary>
-        public void ShowTab(int tab) => phoneTab = Mathf.Clamp(tab, 0, 3);
+        public void ShowTab(int tab) => phoneTab = Mathf.Clamp(tab, 0, 4);
 
         public void OpenPhone(House h)
         {
@@ -756,6 +756,10 @@ namespace FPSBase.City
             }
             int loose = LooseBlocks().Count;
             if (GUI.Button(new Rect(area.x + listW + gap + 228, area.y, 190, 36), loose > 0 ? $"Clean up  ({loose})" : "Clean up", phoneTab == 3 ? ShopTheme.TabOn : ShopTheme.Tab)) { phoneTab = 3; confirmCollect = false; }
+            var market = FPSBase.World.PropertyMarket.Instance;
+            if (market != null && GUI.Button(new Rect(area.x + listW + gap + 426, area.y, 170, 36), "Property", phoneTab == 4 ? ShopTheme.TabOn : ShopTheme.Tab)) phoneTab = 4;
+            if (phoneTab == 4 && market != null) { market.DrawPage(new Rect(area.x, area.y + 46, area.width, area.height - 46)); return; }
+            if (phoneTab == 4) phoneTab = 0;
             if (phoneTab == 2 && con != null) { con.DrawPhone(new Rect(area.x, area.y + 46, area.width, area.height - 46)); return; }
             if (phoneTab == 3) { DrawCleanup(new Rect(area.x, area.y + 46, area.width, area.height - 46)); return; }
 

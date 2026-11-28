@@ -30,7 +30,7 @@ namespace FPSBase.Core
         }
 
         const int Magic = 0x44445356; // "DDSV"
-        const int Version = 3; // 3: concrete blocks.  2: the town ground fixed (older saves' dug town cells are moved onto it)
+        const int Version = 4; // 4: a generated map's settings after the gold (and its lots at the end).  3: concrete blocks.  2: the town ground fixed (older saves' dug town cells are moved onto it)
 
         public static string Folder => Path.Combine(Application.persistentDataPath, "Saves");
         /// <summary>The world being played (loaded or last saved): saving again overwrites it.</summary>
@@ -99,6 +99,7 @@ namespace FPSBase.Core
                     w.Write(Magic); w.Write(Version); w.Write((byte)mode); w.Write(name.Trim()); w.Write(DateTime.Now.Ticks);
                     w.Write(eco != null ? eco.Money : 0f);
                     w.Write(eco != null ? eco.GoldGrams : 0f);
+                    FPSBase.World.WorldGen.Current.Write(w);
                     WritePlayer(w);
                     FPSBase.Grains.GrainSim.I?.SettleLoose(); // (grain dirt: loose grains are ground again first, or the save would miss them)
                     WriteGround(w);
@@ -111,6 +112,7 @@ namespace FPSBase.Core
                     WritePoses(w);
                     WriteTrees(w);
                     WriteGauges(w);
+                    WriteLots(w);
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -355,6 +357,24 @@ namespace FPSBase.Core
             }
         }
 
+        const int LotsTag = 0x4C4F5453; // "LOTS": the land for sale on a generated map, who owns it, the roads on it
+
+        static void WriteLots(BinaryWriter w)
+        {
+            var m = FPSBase.World.PropertyMarket.Instance;
+            if (m == null || m.Lots.Count == 0) return;
+            w.Write(LotsTag);
+            m.Write(w);
+        }
+
+        static void ReadLots(BinaryReader r)
+        {
+            long at = r.BaseStream.Position;
+            if (r.BaseStream.Length - at < 8 || r.ReadInt32() != LotsTag) { r.BaseStream.Position = at; return; }
+            var m = FPSBase.World.PropertyMarket.Instance;
+            if (m != null) m.Read(r);
+        }
+
         const int SitesTag = 0x53495445; // "SITE": the houses being built (which plan, where, the pad height, the stage). Older saves end before it.
 
         static void WriteSites(BinaryWriter w)
@@ -421,6 +441,7 @@ namespace FPSBase.Core
                 info = ReadHeader(r, path);
                 if (info == null) { done?.Invoke("Not a save from this game (or from a newer version)"); yield break; }
                 money = info.money; gold = r.ReadSingle();
+                if (info.version >= 4) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); // (the land first: everything stands on it)
                 havePlayer = r.ReadBoolean(); playerAt = RV3(r); yaw = r.ReadSingle();
                 FPSBase.Grains.GrainSim.I?.ClearAll(); // (grain dirt in play belongs to the world being left: the saved ground has its own)
                 ReadGround(r);
@@ -535,6 +556,7 @@ namespace FPSBase.Core
                 for (int i = 0; i < poses.Count && i < machines.Count; i++) if (machines[i] != null && poses[i] != null) machines[i].LoadPose(poses[i]);
                 ReadTrees(r);
                 ReadGauges(r, machines);
+                ReadLots(r);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

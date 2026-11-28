@@ -29,6 +29,17 @@ namespace FPSBase.World
         class Group { public readonly List<CombineInstance> parts = new(); public int verts; public bool shadows; }
 
         readonly List<(MeshRenderer r, Vector3 c)> tiles = new();
+        readonly List<MeshRenderer> mergedFrom = new();
+
+        /// <summary>Merge again (a generated map moved the trees onto its ground, and took some away).</summary>
+        public void Rebuild()
+        {
+            foreach (var (r, _) in tiles) if (r != null) Destroy(r.gameObject);
+            tiles.Clear();
+            foreach (var mr in mergedFrom) if (mr != null) mr.enabled = true;
+            mergedFrom.Clear();
+            Merge();
+        }
 
         void Merge()
         {
@@ -62,6 +73,7 @@ namespace FPSBase.World
                     g.verts += mesh.vertexCount;
                 }
                 mr.enabled = false;
+                mergedFrom.Add(mr);
                 merged++;
             }
             foreach (var k in keyOrder)

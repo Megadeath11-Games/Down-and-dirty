@@ -1,0 +1,631 @@
+using System.Collections.Generic;
+using System.IO;
+using FPSBase.Mining;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace FPSBase.World
+{
+    /// <summary>The settings a generated map is made from: the same seed and settings always make the same map.</summary>
+    [System.Serializable]
+    public struct MapSettings
+    {
+        public bool generated;          // false: the hand-made map
+        public int seed;
+        [Range(0f, 1f)] public float hills, cliffs, mountains;
+        public int rivers;              // 0..4
+
+        public static MapSettings Default => new MapSettings { generated = true, seed = 12345, hills = 0.5f, cliffs = 0.25f, mountains = 0.4f, rivers = 2 };
+
+        public void Write(BinaryWriter w) { w.Write(generated); w.Write(seed); w.Write(hills); w.Write(cliffs); w.Write(mountains); w.Write(rivers); }
+        public static MapSettings Read(BinaryReader r) => new MapSettings
+        { generated = r.ReadBoolean(), seed = r.ReadInt32(), hills = r.ReadSingle(), cliffs = r.ReadSingle(), mountains = r.ReadSingle(), rivers = r.ReadInt32() };
+    }
+
+    /// <summary>
+    /// Procedural maps (Nov 27 2026): the two big landscape terrains are reshaped from a seed: hills, cliffs (terraced
+    /// faces), mountain ranges toward the edges, rivers in carved channels with water. The starting area (the claim
+    /// with its gold, the outpost's stores, the road east to town and the town itself) stays exactly as it is. Every
+    /// generated map has a main highway north to south past the start area, with bridges over the rivers and a power
+    /// line along it. Runs in the live scene when a new world starts, a saved one loads, or a friend joins one.
+    /// </summary>
+    public static class WorldGen
+    {
+        /// <summary>The settings of the map in play (generated = false for the hand-made one).</summary>
+        public static MapSettings Current;
+        public static bool Generated => Current.generated;
+        /// <summary>Fired once a map has been generated (the property market lays out its lots).</summary>
+        public static event System.Action OnGenerated;
+
+        // the world the two big terrains cover: x -300..900, z -300..300, a sample every 600/512 m
+        const float X0 = -300f, Z0 = -300f, Span = 600f;
+        const int Res = 513, ResX = 1025;
+        const float Cell = Span / (Res - 1);
+        const float BaseY = -12f, SizeY = 200f; // the reshaped terrains reach from 12 m below the start area to 188 m above
+
+        // what stays as it is (from the map builder)
+        static readonly Rect Field = new Rect(-40f, -196f, 256f, 256f);
+        static readonly Vector2 Outpost = new Vector2(60f, 88f);
+        static readonly Vector2 RoadA = new Vector2(216.5f, 22f), RoadB = new Vector2(366f, 10f);
+        static readonly Vector2 Town = new Vector2(470f, 10f);
+        static readonly Rect TownField = new Rect(358f, -102f, 224f, 224f);
+
+        public const float HighwayHalf = 6.5f;   // two lanes and shoulders
+        const float CorridorHalf = 9f, CorridorBlend = 22f;
+
+        // ---------------------------------------------------------------- what the map is like (for the lots)
+
+        static float[,] height;        // world y, [z, x] over the whole map
+        static float[,] riverD;        // distance to the nearest river's middle
+        static float[] hwX, hwY;       // the highway's middle and road height every metre of z (index z + 300)
+        public struct River { public List<Vector3> path; public float halfWidth; }
+        public static readonly List<River> Rivers = new();
+        public static readonly List<Vector2> BridgeSpans = new(); // z from..to
+
+        /// <summary>The highway's middle (x) at this z.</summary>
+        public static float HighwayX(float z) => hwX == null ? 0f : hwX[Mathf.Clamp(Mathf.RoundToInt(z + 300f), 0, 600)];
+        public static float HighwayY(float z) => hwY == null ? 0f : hwY[Mathf.Clamp(Mathf.RoundToInt(z + 300f), 0, 600)];
+        /// <summary>The ground height on the generated map (world y).</summary>
+        public static float GroundY(float x, float z)
+        {
+            if (height == null) return 0f;
+            float fx = Mathf.Clamp((x - X0) / Cell, 0f, ResX - 1.001f), fz = Mathf.Clamp((z - Z0) / Cell, 0f, Res - 1.001f);
+            int ix = (int)fx, iz = (int)fz; float tx = fx - ix, tz = fz - iz;
+            return Mathf.Lerp(Mathf.Lerp(height[iz, ix], height[iz, ix + 1], tx), Mathf.Lerp(height[iz + 1, ix], height[iz + 1, ix + 1], tx), tz);
+        }
+        /// <summary>How far to the nearest river's middle (a big number with no river near).</summary>
+        public static float RiverDistance(float x, float z)
+        {
+            if (riverD == null) return 1e6f;
+            int ix = Mathf.Clamp(Mathf.RoundToInt((x - X0) / Cell), 0, ResX - 1), iz = Mathf.Clamp(Mathf.RoundToInt((z - Z0) / Cell), 0, Res - 1);
+            return riverD[iz, ix];
+        }
+
+        /// <summary>0 out in the country, 1 where the hand-made map must stay as it is (start area, stores, road to town, town).</summary>
+        public static float Protected(float x, float z)
+        {
+            var p = new Vector2(x, z);
+            float m = 0f;
+            m = Mathf.Max(m, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 70f, OutsideRect(p, Field))));
+            m = Mathf.Max(m, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, 90f, Vector2.Distance(p, Outpost))));
+            m = Mathf.Max(m, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(120f, 180f, Vector2.Distance(p, new Vector2(40f, -40f)))));
+            m = Mathf.Max(m, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(10f, 45f, SegDist(p, RoadA, RoadB))));
+            m = Mathf.Max(m, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(128f, 198f, Vector2.Distance(p, Town))));
+            m = Mathf.Max(m, 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 60f, OutsideRect(p, TownField))));
+            return m;
+        }
+
+        static float OutsideRect(Vector2 p, Rect r)
+        {
+            float dx = Mathf.Max(r.xMin - p.x, 0f, p.x - r.xMax), dz = Mathf.Max(r.yMin - p.y, 0f, p.y - r.yMax);
+            return Mathf.Sqrt(dx * dx + dz * dz);
+        }
+        static float SegDist(Vector2 p, Vector2 a, Vector2 b)
+        {
+            Vector2 ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
+            return Vector2.Distance(p, a + ab * t);
+        }
+
+        // ---------------------------------------------------------------- the shape of the land
+
+        static float ox1, oz1, ox2, oz2, ox3, oz3, ox4, oz4;
+
+        static float Fbm(float x, float z, float ox, float oz, int oct)
+        {
+            float s = 0f, a = 1f, f = 1f, n = 0f;
+            for (int i = 0; i < oct; i++) { s += a * Mathf.PerlinNoise(x * f + ox, z * f + oz); n += a; a *= 0.5f; f *= 2.03f; }
+            return s / n;
+        }
+
+        /// <summary>The generated land (world y) before the highway and rivers.</summary>
+        static float Land(MapSettings s, float x, float z)
+        {
+            float hills = (Fbm(x / 230f, z / 230f, ox1, oz1, 4) - 0.3f) * 1.6f;
+            float h = Mathf.Max(0f, hills) * 30f * s.hills + Fbm(x / 60f, z / 60f, ox2, oz2, 2) * 2.5f * s.hills;
+            // mountain ranges: ridged noise, highest toward the map's edges, in bands where a range runs
+            float far = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(200f, 430f, Vector2.Distance(new Vector2(x, z), new Vector2(150f, -20f))));
+            float band = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.35f, 0.65f, Fbm(x / 700f, z / 700f, ox3, oz3, 2)));
+            float ridge = 0f, a = 1f, f = 1f / 260f, n = 0f;
+            for (int i = 0; i < 4; i++)
+            {
+                float r = 1f - Mathf.Abs(Mathf.PerlinNoise(x * f + ox4 + i * 7.1f, z * f + oz4 - i * 3.3f) * 2f - 1f);
+                ridge += r * r * a; n += a; a *= 0.5f; f *= 2.1f;
+            }
+            ridge /= n;
+            h += ridge * ridge * 150f * s.mountains * far * (0.35f + 0.65f * band);
+            // cliffs: in some places the land steps up in terraces with steep faces
+            if (s.cliffs > 0.01f)
+            {
+                float where = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.42f, 0.58f, Fbm(x / 300f, z / 300f, oz2, ox1, 2)));
+                const float step = 7f;
+                float t = h / step, fl = Mathf.Floor(t), k = t - fl;
+                float terr = (fl + Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.4f, 0.6f, k))) * step;
+                h = Mathf.Lerp(h, terr, s.cliffs * where);
+            }
+            return h;
+        }
+
+        // ---------------------------------------------------------------- generate
+
+        static Terrain main, east;
+        static GameObject built;
+
+        /// <summary>Make the map for these settings in the running scene (does nothing for the hand-made map).</summary>
+        public static void Generate(MapSettings s)
+        {
+            if (!s.generated) return;
+            if (Current.generated && Current.seed == s.seed && Current.hills == s.hills && Current.cliffs == s.cliffs &&
+                Current.mountains == s.mountains && Current.rivers == s.rivers && built != null) return; // (already this map)
+            var t0 = Time.realtimeSinceStartup;
+            FindTerrains();
+            if (main == null || east == null) { Debug.LogWarning("[WorldGen] the landscape terrains weren't found"); return; }
+            Current = s;
+            var rng = new System.Random(s.seed);
+            float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+            ox1 = R(0f, 900f); oz1 = R(0f, 900f); ox2 = R(0f, 900f); oz2 = R(0f, 900f);
+            ox3 = R(0f, 900f); oz3 = R(0f, 900f); ox4 = R(0f, 900f); oz4 = R(0f, 900f);
+
+            // the ground as it was (the start area keeps it), and where the nature stood on it
+            var orig = new float[Res, ResX];
+            for (int z = 0; z < Res; z++)
+                for (int x = 0; x < ResX; x++) orig[z, x] = OldY(X0 + x * Cell, Z0 + z * Cell);
+            var nature = GameObject.Find("Nature");
+            var natureOld = new List<(Transform t, float y)>();
+            if (nature != null)
+                foreach (Transform c in nature.transform) natureOld.Add((c, OldY(c.position.x, c.position.z)));
+
+            // the new land, blended into what stays
+            height = new float[Res, ResX];
+            var prot = new float[Res, ResX];
+            for (int z = 0; z < Res; z++)
+                for (int x = 0; x < ResX; x++)
+                {
+                    float wx = X0 + x * Cell, wz = Z0 + z * Cell;
+                    float m = Protected(wx, wz);
+                    prot[z, x] = m;
+                    height[z, x] = m >= 0.999f ? orig[z, x] : Mathf.Lerp(Land(s, wx, wz), orig[z, x], m);
+                }
+
+            BuildHighwayLine(s, rng, orig);
+            CarveHighway();
+            PlanRivers(s, rng, prot);
+            CarveRivers(prot);
+
+            // into the terrains
+            Apply(main, 0);
+            Apply(east, Res - 1);
+            // the nature: on the new ground, none in the rivers, on the road or on a cliff face
+            if (nature != null)
+            {
+                foreach (var (t, y0) in natureOld)
+                {
+                    if (t == null) continue;
+                    Vector3 p = t.position;
+                    float ny = GroundY(p.x, p.z);
+                    bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && RiverDistance(p.x, p.z) > 9f && Slope(p.x, p.z) < 0.9f;
+                    if (Protected(p.x, p.z) > 0.999f) keep = true;
+                    if (!keep) { t.gameObject.SetActive(false); continue; }
+                    t.position = new Vector3(p.x, p.y + (ny - y0), p.z);
+                }
+                var nb = nature.GetComponent<NatureBatcher>();
+                if (nb != null) nb.Rebuild();
+            }
+            foreach (var lp in Object.FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None)) lp.Rebuild();
+
+            BuildRoadAndPower(s);
+            FPSBase.Core.MapView.Instance?.Rebake();
+            Debug.Log($"[WorldGen] map {s.seed} (hills {s.hills:0.00}, cliffs {s.cliffs:0.00}, mountains {s.mountains:0.00}, {Rivers.Count} rivers) in {Time.realtimeSinceStartup - t0:0.0} s");
+            OnGenerated?.Invoke();
+        }
+
+        static void FindTerrains()
+        {
+            main = east = null;
+            foreach (var t in Terrain.activeTerrains)
+            {
+                if (t == null || t.GetComponent<DigSite>() != null || t.terrainData == null || t.terrainData.size.x < 500f) continue;
+                float px = t.transform.position.x;
+                if (Mathf.Abs(px + 300f) < 1f) main = t;
+                else if (Mathf.Abs(px - 300f) < 1f) east = t;
+            }
+        }
+
+        static float OldY(float x, float z)
+        {
+            var t = x >= 300f && east != null ? east : main;
+            return t.SampleHeight(new Vector3(x, 0f, z)) + t.transform.position.y;
+        }
+
+        static float Slope(float x, float z)
+        {
+            float a = GroundY(x - 1.5f, z), b = GroundY(x + 1.5f, z), c = GroundY(x, z - 1.5f), d = GroundY(x, z + 1.5f);
+            return new Vector2(b - a, d - c).magnitude / 3f;
+        }
+
+        static void Apply(Terrain t, int col0)
+        {
+            var data = Object.Instantiate(t.terrainData); // (never the saved asset)
+            data.heightmapResolution = Res;
+            data.size = new Vector3(Span, SizeY, Span);
+            var hs = new float[Res, Res];
+            for (int z = 0; z < Res; z++)
+                for (int x = 0; x < Res; x++) hs[z, x] = Mathf.Clamp01((height[z, col0 + x] - BaseY) / SizeY);
+            data.SetHeights(0, 0, hs);
+            t.terrainData = data;
+            var tc = t.GetComponent<TerrainCollider>();
+            if (tc != null) tc.terrainData = data;
+            var p = t.transform.position; t.transform.position = new Vector3(p.x, BaseY, p.z);
+            t.Flush();
+        }
+
+        // ---------------------------------------------------------------- the highway
+
+        static void BuildHighwayLine(MapSettings s, System.Random rng, float[,] orig)
+        {
+            hwX = new float[601]; hwY = new float[601];
+            float x0 = 262f + (float)(rng.NextDouble() * 10.0 - 5.0);
+            float amp = 10f + (float)rng.NextDouble() * 12f, per = 380f + (float)rng.NextDouble() * 320f, ph = (float)rng.NextDouble() * 6.28f;
+            float amp2 = 3f + (float)rng.NextDouble() * 4f, per2 = 140f + (float)rng.NextDouble() * 80f;
+            for (int i = 0; i <= 600; i++)
+            {
+                float z = i - 300f;
+                hwX[i] = Mathf.Clamp(x0 + amp * Mathf.Sin(z / per * 6.283f + ph) + amp2 * Mathf.Sin(z / per2 * 6.283f + ph * 2f), 236f, 284f);
+            }
+            // the road's height: the land along it, smoothed, no steeper than 7 %, level with the town road where they meet
+            var raw = new float[601];
+            for (int i = 0; i <= 600; i++) raw[i] = GroundY(hwX[i], i - 300f);
+            for (int pass = 0; pass < 3; pass++)
+            {
+                var sm = new float[601];
+                for (int i = 0; i <= 600; i++)
+                {
+                    float sum = 0f; int n = 0;
+                    for (int k = -45; k <= 45; k += 3) { int j = Mathf.Clamp(i + k, 0, 600); sum += raw[j]; n++; }
+                    sm[i] = sum / n;
+                }
+                raw = sm;
+            }
+            // where it crosses the town road (z where the road's line passes the highway)
+            float zj = RoadA.y;
+            for (int i = 0; i <= 600; i++)
+            {
+                float z = i - 300f;
+                float t = Mathf.InverseLerp(RoadA.x, RoadB.x, hwX[i]);
+                float rz = Mathf.Lerp(RoadA.y, RoadB.y, t);
+                if (Mathf.Abs(rz - z) < 0.6f) { zj = z; break; }
+            }
+            var pinned = new bool[601];
+            for (int i = 0; i <= 600; i++)
+            {
+                float z = i - 300f, m = Protected(hwX[i], z);
+                // (level with the town road where it crosses it; elsewhere near the start area it eases toward the old ground, graded)
+                if (Mathf.Abs(z - zj) < 7f) { raw[i] = OrigAt(orig, hwX[i], zj); pinned[i] = true; }
+                else raw[i] = Mathf.Lerp(raw[i], OrigAt(orig, hwX[i], z), m);
+            }
+            for (int it = 0; it < 8; it++)
+            {
+                for (int i = 1; i <= 600; i++) if (!pinned[i]) raw[i] = Mathf.Clamp(raw[i], raw[i - 1] - 0.07f, raw[i - 1] + 0.07f);
+                for (int i = 599; i >= 0; i--) if (!pinned[i]) raw[i] = Mathf.Clamp(raw[i], raw[i + 1] - 0.07f, raw[i + 1] + 0.07f);
+            }
+            hwY = raw;
+        }
+
+        static float OrigAt(float[,] orig, float x, float z)
+        {
+            int ix = Mathf.Clamp(Mathf.RoundToInt((x - X0) / Cell), 0, ResX - 1), iz = Mathf.Clamp(Mathf.RoundToInt((z - Z0) / Cell), 0, Res - 1);
+            return orig[iz, ix];
+        }
+
+        static void CarveHighway()
+        {
+            for (int z = 0; z < Res; z++)
+            {
+                float wz = Z0 + z * Cell, hx = HighwayX(wz), hy = HighwayY(wz);
+                int xa = Mathf.Max(0, Mathf.FloorToInt((hx - CorridorHalf - CorridorBlend - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((hx + CorridorHalf + CorridorBlend - X0) / Cell));
+                for (int x = xa; x <= xb; x++)
+                {
+                    float d = Mathf.Abs(X0 + x * Cell - hx);
+                    if (OutsideRect(new Vector2(X0 + x * Cell, wz), Field) < 2f) continue; // (never under the dig field's own ground)
+                    float k = d <= CorridorHalf ? 1f : 1f - Mathf.SmoothStep(0f, 1f, (d - CorridorHalf) / CorridorBlend);
+                    height[z, x] = Mathf.Lerp(height[z, x], hy - 0.05f, k);
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- rivers
+
+        static void PlanRivers(MapSettings s, System.Random rng, float[,] prot)
+        {
+            Rivers.Clear();
+            riverD = new float[Res, ResX];
+            for (int z = 0; z < Res; z++) for (int x = 0; x < ResX; x++) riverD[z, x] = 1e6f;
+            int want = Mathf.Clamp(s.rivers, 0, 4);
+            for (int r = 0; r < want; r++)
+            {
+                List<Vector3> best = null; float bestCost = float.MaxValue; float bestHalf = 5f;
+                for (int tries = 0; tries < 40; tries++)
+                {
+                    // from one edge of the map to another, meandering
+                    Vector2 a = Edge(rng), b = Edge(rng);
+                    if (Vector2.Distance(a, b) < 500f) continue;
+                    float amp = 20f + (float)rng.NextDouble() * 45f, per = 160f + (float)rng.NextDouble() * 200f, ph = (float)rng.NextDouble() * 6.28f;
+                    float half = 4f + (float)rng.NextDouble() * 4f;
+                    var path = new List<Vector3>();
+                    float len = Vector2.Distance(a, b); Vector2 dir = (b - a) / len, side = new Vector2(-dir.y, dir.x);
+                    bool bad = false; float cost = 0f;
+                    for (float u = 0f; u <= len; u += 3f)
+                    {
+                        float taper = Mathf.Sin(Mathf.Clamp01(u / len) * Mathf.PI);
+                        Vector2 p = a + dir * u + side * (amp * taper * Mathf.Sin(u / per * 6.283f + ph));
+                        if (p.x < X0 + 2f || p.x > X0 + 2f * Span - 2f || p.y < Z0 + 2f || p.y > Z0 + Span - 2f) { if (u > 0f && u < len - 6f) continue; }
+                        if (Protected(p.x, p.y) > 0.05f) { bad = true; break; }
+                        foreach (var o in Rivers) foreach (var q in o.path) if ((new Vector2(q.x, q.z) - p).sqrMagnitude < 60f * 60f) { cost += 50f; break; }
+                        path.Add(new Vector3(p.x, GroundY(p.x, p.y), p.y));
+                    }
+                    if (bad || path.Count < 50) continue;
+                    // the bed falls all the way from the higher end; how deep that cuts is what it costs
+                    if (path[0].y < path[path.Count - 1].y) path.Reverse();
+                    float bed = path[0].y - 3f;
+                    for (int i = 0; i < path.Count; i++)
+                    {
+                        bed = Mathf.Min(bed, path[i].y - 3f);
+                        cost += Mathf.Max(0f, path[i].y - 3f - bed);
+                        path[i] = new Vector3(path[i].x, bed, path[i].z);
+                    }
+                    cost /= path.Count;
+                    if (cost < bestCost) { bestCost = cost; best = path; bestHalf = half; }
+                }
+                if (best != null && bestCost < 30f) Rivers.Add(new River { path = best, halfWidth = bestHalf });
+            }
+        }
+
+        static Vector2 Edge(System.Random rng)
+        {
+            float t = (float)rng.NextDouble();
+            switch (rng.Next(4))
+            {
+                case 0: return new Vector2(X0, Z0 + t * Span);
+                case 1: return new Vector2(X0 + 2f * Span, Z0 + t * Span);
+                case 2: return new Vector2(X0 + t * 2f * Span, Z0);
+                default: return new Vector2(X0 + t * 2f * Span, Z0 + Span);
+            }
+        }
+
+        static void CarveRivers(float[,] prot)
+        {
+            BridgeSpans.Clear();
+            var bedAt = new float[Res, ResX];
+            var bankAt = new float[Res, ResX];
+            var halfAt = new float[Res, ResX];
+            foreach (var rv in Rivers)
+                foreach (var p in rv.path)
+                {
+                    float reach = rv.halfWidth + 30f;
+                    int xa = Mathf.Max(0, Mathf.FloorToInt((p.x - reach - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((p.x + reach - X0) / Cell));
+                    int za = Mathf.Max(0, Mathf.FloorToInt((p.z - reach - Z0) / Cell)), zb = Mathf.Min(Res - 1, Mathf.CeilToInt((p.z + reach - Z0) / Cell));
+                    for (int z = za; z <= zb; z++)
+                        for (int x = xa; x <= xb; x++)
+                        {
+                            float dx = X0 + x * Cell - p.x, dz = Z0 + z * Cell - p.z, d = Mathf.Sqrt(dx * dx + dz * dz);
+                            if (d >= riverD[z, x]) continue;
+                            riverD[z, x] = d; bedAt[z, x] = p.y; halfAt[z, x] = rv.halfWidth;
+                        }
+                }
+            for (int z = 0; z < Res; z++)
+                for (int x = 0; x < ResX; x++)
+                {
+                    float d = riverD[z, x];
+                    if (d > 60f || prot[z, x] > 0.5f) continue;
+                    float h = height[z, x], bed = bedAt[z, x], half = halfAt[z, x];
+                    float cut = Mathf.Max(0f, h - bed);
+                    float bank = 6f + cut * 0.9f;
+                    float target = d <= half ? bed : Mathf.Lerp(bed, h, Mathf.SmoothStep(0f, 1f, (d - half) / bank));
+                    if (target < h) height[z, x] = target;
+                }
+            // where the highway crosses a river: a bridge
+            float spanStart = float.NaN;
+            for (int i = 0; i <= 600; i++)
+            {
+                float z = i - 300f;
+                bool over = RiverDistance(HighwayX(z), z) < HalfAtHighway(z) + 4f;
+                if (over && float.IsNaN(spanStart)) spanStart = z;
+                if (!over && !float.IsNaN(spanStart)) { BridgeSpans.Add(new Vector2(spanStart - 4f, z + 4f)); spanStart = float.NaN; }
+            }
+        }
+
+        static float HalfAtHighway(float z)
+        {
+            float best = 1e6f, half = 5f;
+            foreach (var rv in Rivers)
+                foreach (var p in rv.path)
+                {
+                    float d = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(HighwayX(z), z));
+                    if (d < best) { best = d; half = rv.halfWidth; }
+                }
+            return half;
+        }
+
+        // ---------------------------------------------------------------- the road, the bridges, the power line and the water
+
+        static Material Mat(string name, Color c, float smooth, float metal = 0f)
+        {
+            var m = new Material(Shader.Find("HDRP/Lit")) { name = name };
+            m.SetColor("_BaseColor", c); m.SetFloat("_Smoothness", smooth); m.SetFloat("_Metallic", metal);
+            return m;
+        }
+
+        static void BuildRoadAndPower(MapSettings s)
+        {
+            if (built != null) Object.Destroy(built);
+            built = new GameObject("Generated Map");
+            var asphalt = Mat("Highway asphalt", new Color(0.16f, 0.16f, 0.17f), 0.25f);
+            var paintY = Mat("Highway yellow", new Color(0.85f, 0.65f, 0.1f), 0.3f);
+            var paintW = Mat("Highway white", new Color(0.85f, 0.85f, 0.82f), 0.3f);
+            var concrete = Mat("Bridge concrete", new Color(0.55f, 0.55f, 0.53f), 0.2f);
+            var wood = Mat("Pole wood", new Color(0.32f, 0.24f, 0.16f), 0.15f);
+            var wire = Mat("Power wire", new Color(0.08f, 0.08f, 0.08f), 0.4f, 0.6f);
+            var water = Mat("River water", new Color(0.12f, 0.28f, 0.33f), 0.95f);
+
+            // the highway: asphalt, a dashed yellow middle line and white edge lines
+            var road = new MeshKit();
+            for (int i = 0; i < 600; i += 2)
+            {
+                float za = i - 300f, zb = i + 2 - 300f;
+                road.Strip(asphalt, P(za, 0f, 0.04f), P(zb, 0f, 0.04f), HighwayHalf);
+                if ((i / 2) % 4 < 2) road.Strip(paintY, P(za, 0f, 0.055f), P(zb, 0f, 0.055f), 0.08f);
+                road.Strip(paintW, P(za, HighwayHalf - 0.5f, 0.055f), P(zb, HighwayHalf - 0.5f, 0.055f), 0.07f);
+                road.Strip(paintW, P(za, -HighwayHalf + 0.5f, 0.055f), P(zb, -HighwayHalf + 0.5f, 0.055f), 0.07f);
+            }
+            // bridges: a deck slab and girders under the road, railings, piers down to the river bed
+            foreach (var span in BridgeSpans)
+            {
+                for (float z = span.x; z < span.y; z += 2f)
+                {
+                    float z2 = Mathf.Min(z + 2f, span.y);
+                    road.Strip(concrete, P(z, 0f, -0.25f), P(z2, 0f, -0.25f), HighwayHalf + 0.6f, 0.55f);
+                    foreach (int sd in new[] { -1, 1 })
+                    {
+                        road.Strip(concrete, P(z, sd * (HighwayHalf + 0.35f), 0.45f), P(z2, sd * (HighwayHalf + 0.35f), 0.45f), 0.18f, 0.9f);
+                        road.Strip(concrete, P(z, sd * 2.5f, -0.9f), P(z2, sd * 2.5f, -0.9f), 0.35f, 0.9f);
+                    }
+                }
+                float mid = (span.x + span.y) * 0.5f;
+                foreach (int sd in new[] { -1, 1 })
+                {
+                    Vector3 top = P(mid, sd * 2.5f, -1.2f);
+                    float bottom = GroundY(top.x, top.z) - 1f;
+                    road.Box(concrete, new Vector3(top.x, (top.y + bottom) * 0.5f, top.z), new Vector3(1f, Mathf.Max(0.5f, top.y - bottom), 1.2f), Quaternion.identity);
+                }
+            }
+            // the power line along the east side: wooden poles every 45 m, a cross arm, three sagging wires
+            float px = HighwayHalf + 7f;
+            var poles = new List<Vector3>();
+            for (float z = -296f; z <= 296f; z += 45f)
+            {
+                Vector3 b = P(z, px, 0f);
+                if (InBridge(z)) continue;
+                b.y = GroundY(b.x, b.z);
+                poles.Add(b);
+                road.Cyl(wood, b + Vector3.up * 5.5f, Quaternion.identity, 0.16f, 0.12f, 11f, 8);
+                road.Box(wood, b + Vector3.up * 10.4f, new Vector3(2.6f, 0.14f, 0.14f), Quaternion.identity);
+                foreach (float ax in new[] { -1.1f, 0f, 1.1f })
+                    road.Cyl(concrete, b + new Vector3(ax, 10.6f, 0f), Quaternion.identity, 0.05f, 0.04f, 0.22f, 6);
+            }
+            for (int i = 0; i + 1 < poles.Count; i++)
+                foreach (float ax in new[] { -1.1f, 0f, 1.1f })
+                {
+                    Vector3 a = poles[i] + new Vector3(ax, 10.7f, 0f), b = poles[i + 1] + new Vector3(ax, 10.7f, 0f);
+                    float sag = Vector3.Distance(a, b) * 0.025f;
+                    Vector3 prev = a;
+                    for (int k = 1; k <= 8; k++)
+                    {
+                        float t = k / 8f;
+                        Vector3 q = Vector3.Lerp(a, b, t) + Vector3.down * (4f * sag * t * (1f - t));
+                        road.Cyl(wire, (prev + q) * 0.5f, Quaternion.FromToRotation(Vector3.up, q - prev), 0.02f, 0.02f, Vector3.Distance(prev, q), 4);
+                        prev = q;
+                    }
+                }
+            PowerPoles.Clear(); PowerPoles.AddRange(poles);
+            // the rivers' water
+            foreach (var rv in Rivers)
+                for (int i = 0; i + 1 < rv.path.Count; i++)
+                {
+                    Vector3 a = rv.path[i], b = rv.path[i + 1];
+                    a.y += 1.6f; b.y += 1.6f;
+                    road.Strip(water, a, b, rv.halfWidth + 1.5f, 0f, true);
+                }
+            road.Build(built.transform, "Highway, bridges, power line and rivers");
+        }
+
+        /// <summary>Where the power line's poles stand (for running power to a lot later).</summary>
+        public static readonly List<Vector3> PowerPoles = new();
+
+        static bool InBridge(float z) { foreach (var s in BridgeSpans) if (z > s.x - 6f && z < s.y + 6f) return true; return false; }
+
+        /// <summary>A point beside the highway: `lat` metres east of its middle, `up` above the road.</summary>
+        static Vector3 P(float z, float lat, float up)
+        {
+            float x = HighwayX(z) + lat;
+            return new Vector3(x, HighwayY(z) + up, z);
+        }
+
+        /// <summary>A few meshes built from strips, boxes and cylinders, one per material.</summary>
+        class MeshKit
+        {
+            class Part { public readonly List<Vector3> v = new(); public readonly List<int> t = new(); }
+            readonly Dictionary<Material, Part> parts = new();
+            Part Of(Material m) { if (!parts.TryGetValue(m, out var p)) parts[m] = p = new Part(); return p; }
+
+            /// <summary>A flat strip from a to b, `half` wide each side (thick, or one-sided on top if thickness is 0).</summary>
+            public void Strip(Material m, Vector3 a, Vector3 b, float half, float thick = 0f, bool flatY = false)
+            {
+                Vector3 d = b - a; d.y = 0f;
+                if (d.sqrMagnitude < 1e-6f) return;
+                Vector3 side = new Vector3(d.z, 0f, -d.x).normalized * half;
+                if (thick <= 0f)
+                {
+                    var p = Of(m); int i = p.v.Count;
+                    p.v.Add(a - side); p.v.Add(a + side); p.v.Add(b + side); p.v.Add(b - side);
+                    p.t.AddRange(new[] { i, i + 2, i + 1, i, i + 3, i + 2 });
+                    return;
+                }
+                Vector3 c = (a + b) * 0.5f;
+                Box(m, c - Vector3.up * thick * 0.5f, new Vector3(half * 2f, thick, d.magnitude + 0.02f), Quaternion.LookRotation(d.normalized) * Quaternion.Euler(-Mathf.Atan2(b.y - a.y, d.magnitude) * Mathf.Rad2Deg, 0f, 0f));
+            }
+
+            public void Box(Material m, Vector3 c, Vector3 size, Quaternion r)
+            {
+                var p = Of(m);
+                Vector3 h = size * 0.5f;
+                Vector3 V(float x, float y, float z) => c + r * new Vector3(x * h.x, y * h.y, z * h.z);
+                void Quad(Vector3 a, Vector3 b, Vector3 cc, Vector3 d)
+                {
+                    int i = p.v.Count; p.v.Add(a); p.v.Add(b); p.v.Add(cc); p.v.Add(d);
+                    p.t.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3 });
+                }
+                Quad(V(-1, 1, -1), V(-1, 1, 1), V(1, 1, 1), V(1, 1, -1));   // top
+                Quad(V(-1, -1, -1), V(1, -1, -1), V(1, -1, 1), V(-1, -1, 1)); // bottom
+                Quad(V(-1, -1, 1), V(1, -1, 1), V(1, 1, 1), V(-1, 1, 1));     // front
+                Quad(V(1, -1, -1), V(-1, -1, -1), V(-1, 1, -1), V(1, 1, -1)); // back
+                Quad(V(1, -1, 1), V(1, -1, -1), V(1, 1, -1), V(1, 1, 1));     // right
+                Quad(V(-1, -1, -1), V(-1, -1, 1), V(-1, 1, 1), V(-1, 1, -1)); // left
+            }
+
+            public void Cyl(Material m, Vector3 c, Quaternion r, float r0, float r1, float h, int sides)
+            {
+                var p = Of(m);
+                Vector3 ax = r * Vector3.up;
+                int b = p.v.Count;
+                for (int i = 0; i < sides; i++)
+                {
+                    float a = (i + 0.5f) * Mathf.PI * 2f / sides;
+                    Vector3 d = r * new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a));
+                    p.v.Add(c - ax * h * 0.5f + d * r0); p.v.Add(c + ax * h * 0.5f + d * r1);
+                }
+                for (int i = 0; i < sides; i++)
+                {
+                    int j = (i + 1) % sides;
+                    p.t.AddRange(new[] { b + i * 2, b + i * 2 + 1, b + j * 2 + 1, b + i * 2, b + j * 2 + 1, b + j * 2 });
+                }
+            }
+
+            public void Build(Transform parent, string name)
+            {
+                foreach (var kv in parts)
+                {
+                    var mesh = new Mesh { name = name + " " + kv.Key.name, indexFormat = IndexFormat.UInt32 };
+                    mesh.SetVertices(kv.Value.v);
+                    mesh.SetTriangles(kv.Value.t, 0);
+                    mesh.RecalculateNormals(); mesh.RecalculateBounds();
+                    var go = new GameObject(mesh.name);
+                    go.transform.SetParent(parent, false);
+                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    go.AddComponent<MeshRenderer>().sharedMaterial = kv.Key;
+                }
+            }
+        }
+
+        /// <summary>The hand-made map again (the scene reloads for the main menu, so this is only for tests).</summary>
+        public static void Forget() { Current = default; height = null; riverD = null; hwX = hwY = null; Rivers.Clear(); BridgeSpans.Clear(); PowerPoles.Clear(); built = null; }
+    }
+}

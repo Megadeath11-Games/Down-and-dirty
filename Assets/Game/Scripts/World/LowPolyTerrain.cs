@@ -40,6 +40,20 @@ namespace FPSBase.World
             BuildGrass(terrain);
         }
 
+        /// <summary>Draw it again from the terrain's heights (a generated map has reshaped it).</summary>
+        public void Rebuild()
+        {
+            var terrain = GetComponent<Terrain>();
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                var c = transform.GetChild(i);
+                if (c.name.StartsWith("LowPolyTerrain")) Destroy(c.gameObject);
+            }
+            grass.Clear();
+            BuildMesh(terrain);
+            BuildGrass(terrain);
+        }
+
         void BuildMesh(Terrain terrain)
         {
             var data = terrain.terrainData;

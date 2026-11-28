@@ -18,6 +18,8 @@ namespace FPSBase.Core
         enum MenuScreen { Main, Single, Multi, Blog, Options }
         MenuScreen screen;
         string newWorldName = "My claim";
+        FPSBase.World.MapSettings newMap = FPSBase.World.MapSettings.Default;
+        string newSeed;
         string menuMessage;
         bool loading;
         string confirmDelete;
@@ -721,6 +723,23 @@ namespace FPSBase.Core
             MT.CapsLabel("World name");
             GUILayout.Space(P(4));
             newWorldName = GUILayout.TextField(newWorldName ?? "", 40, GUILayout.Height(P(44)));
+            GUILayout.Space(P(10));
+            // (Nov 27 2026) a generated map: its seed, and how hilly, cliffy and mountainous, and how many rivers
+            newMap.generated = MT.ToggleRow("Generate the map", newMap.generated);
+            if (newMap.generated)
+            {
+                newSeed ??= newMap.seed.ToString();
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("Seed", MT.Body, GUILayout.Width(P(80)));
+                newSeed = GUILayout.TextField(newSeed, 10, GUILayout.Height(P(34)));
+                if (MT.NeutralLayout("RANDOM", P(34), GUILayout.Width(P(110)))) newSeed = Random.Range(1, 999999).ToString();
+                GUILayout.EndHorizontal();
+                if (int.TryParse(newSeed, out int sd)) newMap.seed = sd; else if (!string.IsNullOrEmpty(newSeed)) newMap.seed = newSeed.GetHashCode() & 0x7fffffff;
+                newMap.hills = MT.SliderRow("Hills", newMap.hills, 0f, 1f, "{0:P0}");
+                newMap.cliffs = MT.SliderRow("Cliffs", newMap.cliffs, 0f, 1f, "{0:P0}");
+                newMap.mountains = MT.SliderRow("Mountains", newMap.mountains, 0f, 1f, "{0:P0}");
+                newMap.rivers = MT.SegmentedRow("Rivers", Mathf.Clamp(newMap.rivers, 0, 4), new[] { "0", "1", "2", "3", "4" });
+            }
             GUILayout.Space(P(14));
             bool was = GUI.enabled;
             GUI.enabled = was && !string.IsNullOrWhiteSpace(newWorldName);
@@ -739,6 +758,7 @@ namespace FPSBase.Core
             NewWorldBlock("START NEW WORLD", () =>
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.SinglePlayer;
+                FPSBase.World.WorldGen.Generate(newMap);
                 CloseMenu();
                 Toast($"New world \"{SaveGame.CurrentName}\". Save it from the pause menu (Esc)");
             });
@@ -768,6 +788,7 @@ namespace FPSBase.Core
             NewWorldBlock("HOST NEW WORLD", () =>
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.Multiplayer;
+                FPSBase.World.WorldGen.Generate(newMap);
                 net.Host();
                 CloseMenu();
                 Toast("Starting the game: invite friends with F2");

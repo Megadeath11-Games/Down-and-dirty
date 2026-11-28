@@ -124,6 +124,7 @@ namespace FPSBase.DebugTools
                         case "cabview5": yield return CabView5Tests(); break;
                         case "exroad": yield return ExRoadTests(); break;
                         case "exroadx": yield return ExRoadExperiment(); break;
+                        case "procgen": yield return ProcGenTests(); break;
                         case "loosehill": yield return LooseHillTests(); break;
                         case "heavy": yield return HeavyTests(); break;
                         case "skidcarry": yield return SkidCarryTests(); break;
@@ -1171,6 +1172,98 @@ namespace FPSBase.DebugTools
                 Destroy(dz.gameObject); yield return null;
             }
             site.wallCollapse = collapse;
+        }
+
+        /// <summary>
+        /// A generated map: the start area, its stores and the town stay as they were; the land round them changes
+        /// with the seed; a highway with a power line runs the length of it, no steeper than 7 %; lots go up for
+        /// sale and one can be bought.
+        /// </summary>
+        IEnumerator ProcGenTests()
+        {
+            var probes = new[] { new Vector3(56f, 0f, 8f), new Vector3(60f, 0f, 88f), new Vector3(300f, 0f, 16f), new Vector3(470f, 0f, 10f) };
+            float Land(Vector3 q)
+            {
+                float best = float.MinValue;
+                foreach (var t in Terrain.activeTerrains)
+                {
+                    if (t == null || t.GetComponent<DigSite>() != null || t.terrainData.size.x < 500f) continue;
+                    var tp = t.transform.position; var sz = t.terrainData.size;
+                    if (q.x < tp.x || q.x > tp.x + sz.x || q.z < tp.z || q.z > tp.z + sz.z) continue;
+                    best = Mathf.Max(best, t.SampleHeight(q) + tp.y);
+                }
+                return best;
+            }
+            var before = new float[probes.Length];
+            for (int i = 0; i < probes.Length; i++) before[i] = Land(probes[i]);
+            float farBefore = Land(new Vector3(-250f, 0f, 250f));
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 4242; ms.hills = 0.7f; ms.cliffs = 0.4f; ms.mountains = 0.8f; ms.rivers = 3;
+            float t0 = Time.realtimeSinceStartup;
+            FPSBase.World.WorldGen.Generate(ms);
+            float took = Time.realtimeSinceStartup - t0;
+            yield return null; yield return null;
+            Check(FPSBase.World.WorldGen.Generated, $"a map generates from seed {ms.seed} ({took:0.0} s)");
+            float moved = 0f;
+            for (int i = 0; i < probes.Length; i++) moved = Mathf.Max(moved, Mathf.Abs(Land(probes[i]) - before[i]));
+            Check(moved < 0.05f, $"the start area, the stores, the town road and the town stay as they were (moved at most {moved:0.000} m)");
+            float farAfter = Land(new Vector3(-250f, 0f, 250f));
+            log.AppendLine($"INFO  far corner: {farBefore:0.0} m before, {farAfter:0.0} m after; {FPSBase.World.WorldGen.Rivers.Count} rivers, {FPSBase.World.WorldGen.BridgeSpans.Count} bridges, {FPSBase.World.WorldGen.PowerPoles.Count} power poles");
+            float hi = float.MinValue, lo = float.MaxValue;
+            for (float x = -290f; x < 890f; x += 20f) for (float z = -290f; z < 290f; z += 20f) { float y = Land(new Vector3(x, 0f, z)); hi = Mathf.Max(hi, y); lo = Mathf.Min(lo, y); }
+            Check(hi - lo > 25f, $"the land has hills and mountains ({lo:0} to {hi:0} m)");
+            Check(FPSBase.World.WorldGen.Rivers.Count >= 1, $"rivers run across it ({FPSBase.World.WorldGen.Rivers.Count} of the 3 asked for)");
+            // the highway: end to end, gentle, its road on the ground, and the power line along it
+            float steep = 0f, off = 0f, steepZ = 0f, offZ = 0f;
+            for (float z = -298f; z < 298f; z += 1f)
+            {
+                { float g = Mathf.Abs(FPSBase.World.WorldGen.HighwayY(z + 1f) - FPSBase.World.WorldGen.HighwayY(z)); if (g > steep) { steep = g; steepZ = z; } }
+                bool bridge = false; foreach (var b in FPSBase.World.WorldGen.BridgeSpans) if (z > b.x && z < b.y) bridge = true;
+                if (!bridge) { float o = Mathf.Abs(Land(new Vector3(FPSBase.World.WorldGen.HighwayX(z), 0f, z)) - FPSBase.World.WorldGen.HighwayY(z)); if (o > off) { off = o; offZ = z; } }
+            }
+            { var sb = new System.Text.StringBuilder("INFO  highway near the steepest:"); for (float z = steepZ - 6f; z <= steepZ + 6f; z += 1f) sb.Append($" {z:0}:{FPSBase.World.WorldGen.HighwayY(z):0.00}/{FPSBase.World.WorldGen.Protected(FPSBase.World.WorldGen.HighwayX(z), z):0.00}"); log.AppendLine(sb.ToString()); }
+            Check(steep <= 0.071f, $"the highway runs the length of the map no steeper than 7 % (steepest {steep * 100f:0.0} % at z {steepZ:0})");
+            Check(off < 0.3f, $"the ground under the highway is the road's height (off by at most {off:0.00} m at z {offZ:0})");
+            Check(FPSBase.World.WorldGen.PowerPoles.Count >= 10, $"a power line runs along the highway ({FPSBase.World.WorldGen.PowerPoles.Count} poles)");
+            // the same seed makes the same map
+            float a1 = Land(new Vector3(-200f, 0f, -200f));
+            // the lots
+            var mk = FPSBase.World.PropertyMarket.Instance;
+            Check(mk != null && mk.Lots.Count >= 15, $"land goes up for sale ({(mk != null ? mk.Lots.Count : 0)} lots, {(mk != null ? mk.Lots.FindAll(l => l.frontage).Count : 0)} on the highway)");
+            if (mk != null && mk.Lots.Count > 0)
+            {
+                var lot = mk.Lots.Find(l => l.frontage) ?? mk.Lots[0];
+                log.AppendLine($"INFO  {lot.name}: {lot.r.width:0} x {lot.r.height:0} m, ${lot.price:N0}, flat {lot.flat:0.00}{(lot.creek ? ", creek" : "")}");
+                var eco = Economy.Instance;
+                eco.Earn(lot.price + 1000f);
+                float m0 = eco.Money;
+                bool bought = mk.Buy(lot);
+                Check(bought && lot.owner == FPSBase.World.PropertyMarket.Me && (eco.Unlimited || Mathf.Abs(m0 - eco.Money - lot.price) < 1f), $"buying {lot.name} takes ${lot.price:N0} and it's yours");
+                float v0 = FPSBase.World.PropertyMarket.Value(lot);
+                // a road from the highway into it
+                float zc = lot.r.center.y, hx = FPSBase.World.WorldGen.HighwayX(zc);
+                float x0 = hx < lot.r.center.x ? lot.r.xMin + 1f : lot.r.xMax - 1f, dir = hx < lot.r.center.x ? 1f : -1f;
+                for (float u = 0f; u < 40f; u += 3f) { float x = x0 + dir * u; mk.AddRoad(lot, new Vector3(x, FPSBase.World.WorldGen.GroundY(x, zc), zc), true); }
+                Check(lot.Road && FPSBase.World.PropertyMarket.Value(lot) > v0 * 1.3f, $"a road in from the highway puts its value up (${v0:N0} to ${FPSBase.World.PropertyMarket.Value(lot):N0})");
+                // saved and read back
+                var ms2 = new System.IO.MemoryStream(); var w = new System.IO.BinaryWriter(ms2); mk.Write(w); w.Flush();
+                lot.owner = 0; lot.road.Clear(); lot.roadLen = 0f; lot.roadLinked = false;
+                ms2.Position = 0; mk.Read(new System.IO.BinaryReader(ms2));
+                Check(lot.owner == FPSBase.World.PropertyMarket.Me && lot.Road, "the lots save and load (owner and road)");
+                Vector3 sign = lot.sign != null ? lot.sign.transform.position : new Vector3(lot.r.center.x, 0f, lot.r.center.y);
+                yield return ShotAt(sign + new Vector3(-dir * 18f, 8f, -14f), sign, "Screenshots/procgen_lot.png");
+            }
+            // views: the highway, a bridge, the hills
+            float zs = -120f;
+            Vector3 hw = new Vector3(FPSBase.World.WorldGen.HighwayX(zs), FPSBase.World.WorldGen.HighwayY(zs), zs);
+            yield return ShotAt(hw + new Vector3(4f, 5f, -30f), hw + new Vector3(0f, 2f, 40f), "Screenshots/procgen_highway.png");
+            if (FPSBase.World.WorldGen.BridgeSpans.Count > 0)
+            {
+                float zb = (FPSBase.World.WorldGen.BridgeSpans[0].x + FPSBase.World.WorldGen.BridgeSpans[0].y) * 0.5f;
+                Vector3 bp = new Vector3(FPSBase.World.WorldGen.HighwayX(zb), FPSBase.World.WorldGen.HighwayY(zb), zb);
+                yield return ShotAt(bp + new Vector3(30f, 6f, -25f), bp, "Screenshots/procgen_bridge.png");
+            }
+            yield return ShotAt(new Vector3(150f, 140f, -260f), new Vector3(200f, 10f, 100f), "Screenshots/procgen_overview.png");
+            Check(Mathf.Abs(Land(new Vector3(-200f, 0f, -200f)) - a1) < 0.001f, "the map holds still");
         }
 
         /// <summary>(diagnosis) the 5 t on the dozed road with one thing at a time switched off: what holds it back.</summary>

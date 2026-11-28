@@ -619,6 +619,8 @@ namespace FPSBase.Net
                 case MsgRocks: ReadRocks(from, r); break;
                 case MsgRockGone: ReadRockGone(r); break;
                 case MsgTrees: ReadTrees(from, r); break;
+                case MsgMap: if (!IsHost) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); break;
+                case MsgLots: FPSBase.World.PropertyMarket.Instance?.Read(r); break;
                 case MsgBye: break;
             }
         }
@@ -1268,8 +1270,33 @@ namespace FPSBase.Net
         }
 
         /// <summary>A player joined: send them the worked ground, the machines bought so far and where everything is.</summary>
+        const byte MsgMap = 25, MsgLots = 26;
+
+        void SendLots(CSteamID? to)
+        {
+            var m = FPSBase.World.PropertyMarket.Instance;
+            if (m == null || m.Lots.Count == 0) return;
+            var w = Begin(MsgLots);
+            m.Write(w);
+            if (to.HasValue) Send(to.Value, w, true); else Send(w, true, null);
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        static void HookLots()
+        {
+            FPSBase.World.PropertyMarket.Changed -= LotsChanged;
+            FPSBase.World.PropertyMarket.Changed += LotsChanged;
+        }
+        static void LotsChanged() { if (InSession && Instance != null) Instance.SendLots(null); }
+
         void SendWorldTo(CSteamID to)
         {
+            if (FPSBase.World.WorldGen.Generated)
+            {
+                var wm = Begin(MsgMap);
+                FPSBase.World.WorldGen.Current.Write(wm);
+                Send(to, wm, true);
+            }
             var sites = DigSite.Ordered();
             for (int k = 0; k < sites.Count; k++) SendCells(k, sites[k].TakeChangedCells(true), to);
             SendPiles(to, true);
@@ -1290,6 +1317,7 @@ namespace FPSBase.Net
             SendBlocksTo(to); // and the concrete blocks (after the trailers they may be chained to)
             SendSitesTo(to); // and the houses being built
             SendNatureTo(to); // and the rocks and trees
+            SendLots(to); // and the land: who owns which lot, the roads on it
         }
 
         // ------------------------------------------------------------------ helpers

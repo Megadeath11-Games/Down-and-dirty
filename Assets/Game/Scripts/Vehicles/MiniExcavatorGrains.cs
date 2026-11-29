@@ -70,6 +70,17 @@ namespace FPSBase.Vehicles
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
             bucketLoad.goldGrams = bucketLoad.volume * gGrade;
             if (!rb.isKinematic) rb.AddForceAtPosition(Vector3.down * (vol * 1600f * Physics.gravity.magnitude), p, ForceMode.Force);
+            // (Nov 28 2026, "i feel like the resistance isent quiet right yet") the clods hold the bucket back: what they push on the steel,
+            // less the weight of the load it carries, against what the arm can break out (about two thirds of the machine's weight). On
+            // grain dirt only the ground's cutting slowed the arm; shoving a full bucket on through a heap of clods didn't
+            if (GrainResist && gTool.Updates > 0)
+            {
+                float g = Physics.gravity.magnitude;
+                Vector3 push = gTool.Force + Vector3.up * (gTool.Inside * GrainSim.GrainMass * g);
+                float breakout = 0.65f * Mathf.Max(1000f, rb.mass) * g;
+                GrainPush = Mathf.Lerp(GrainPush, Mathf.Clamp01(push.magnitude / breakout), Mathf.Clamp01(dt * 8f));
+                if (GrainPush > 0.35f) HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01((GrainPush - 0.35f) / 0.65f) * 0.5f); // (gently: a bucket in fresh-cut clods always has some on it)
+            }
         }
 
         /// <summary>The tool's frame: on the bucket, its -y out of the mouth and +z along the teeth (the way Nakusp's grains expect a container).</summary>
@@ -152,6 +163,7 @@ namespace FPSBase.Vehicles
                 float h = pMax.y - pMin.y;
                 gTool.capMin = pMin - new Vector3(0f, GrainCarryBeyond * h, 0f); gTool.capMax = pMax;
                 gTool.heapAbove = 0.3f * h;
+                gTool.mound = HeapMound; gTool.rimY = pMin.y;
                 gTool.carry = true;
                 return;
             }
@@ -189,8 +201,21 @@ namespace FPSBase.Vehicles
             gTool.capMin = new Vector3(b.min.x + cell, b.min.y, b.min.z + cell);
             gTool.capMax = new Vector3(b.max.x - cell, b.max.y - cell, b.max.z - cell);
             gTool.heapAbove = 0.45f * b.size.y;
+            gTool.mound = HeapMound; gTool.rimY = b.min.y;
             gTool.carry = true;
         }
+
+        /// <summary>(tests) false: a heaped bucket holds a flat-topped block past its rim (the old way), not a mound.</summary>
+        public static bool HeapMound = true;
+        /// <summary>(tests) false: the clods push on the bucket but don't slow the arm (the old way).</summary>
+        public static bool GrainResist = true;
+        /// <summary>How hard the clods push on the bucket, 0..1 of what the arm can break out (smoothed).</summary>
+        public float GrainPush { get; private set; }
+        /// <summary>(tests) false: what the bucket's back and sides scrape off becomes grains too (the old way), not shoved ground.</summary>
+        public static bool PushAsGround = true;
+        /// <summary>(tests) dirt the mouth cut into grains, and dirt the rest of the steel scraped aside, m3.</summary>
+        public float GrainScooped { get; private set; }
+        public float GrainPushed { get; private set; }
 
         /// <summary>In grain mode, what the bucket cut: it all becomes grains where it was (a full bucket's extra heaps up in front of it by itself).</summary>
         void GrainCarve(DigSite site, MaterialLoad scooped, MaterialLoad pushed, Vector3 sAt, Vector3 pAt)
@@ -203,7 +228,20 @@ namespace FPSBase.Vehicles
                 sim.Emit(sAt, Mathf.Max(site.Cell, hw * 0.8f), sAt.y + Mathf.Max(0.1f, hw * 0.3f), scooped);
                 GrainCut += scooped.volume;
             }
-            if (!pushed.IsEmpty) { sim.Emit(pAt, Mathf.Max(site.Cell, hw * 0.6f), pAt.y + Mathf.Max(0.1f, hw * 0.3f), pushed); GrainCut += pushed.volume; }
+            if (!scooped.IsEmpty) GrainScooped += scooped.volume;
+            if (pushed.IsEmpty) return;
+            GrainPushed += pushed.volume;
+            // (Nov 28 2026, "the amount of clods generated when digging feels like its to many compared to how many get into your bucket")
+            // only what the mouth slices off becomes clods; what the back and sides of the bucket scrape is shoved aside as ground, spread
+            // across the bucket's width, as it was before the grains
+            if (PushAsGround)
+            {
+                float spread = Mathf.Max(site.Cell * 1.5f, hw * 0.4f);
+                Vector3 side = bucketPivot.right; var third = pushed.Scaled(1f / 3f);
+                for (int k = -1; k <= 1; k++) site.Deposit(pAt + side * (k * hw * 0.6f), third, spread);
+                return;
+            }
+            sim.Emit(pAt, Mathf.Max(site.Cell, hw * 0.6f), pAt.y + Mathf.Max(0.1f, hw * 0.3f), pushed); GrainCut += pushed.volume;
         }
 
         /// <summary>(tests) the bucket's steel built from its plates (off: from boxes gathered off its meshes).</summary>

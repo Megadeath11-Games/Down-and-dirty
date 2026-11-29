@@ -13,6 +13,13 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 91  ·  Nov 28, 2026", title = "Heaped buckets that spill over, and clods that push back",
+                body =
+                "• A bucket holds a heap now, not a block. Past the rim it holds what a heap of loose dirt holds, sloping up at about 35 degrees from its edges. Fill it past that and the rest rolls off over the sides as you lift it, before it's far off the ground, the way a real one does. Before, what counted as in the bucket ran straight out from the rim to the corners, so a bucket held a square block of dirt stacked high above its edges." + "\n" +
+                "• There's no limit on how full a bucket gets: drag it on through the dirt and it fills to a heap. In a test with a long cut, the 150 t came up holding about twice its rated 12.5 m³, the 70 t a heaped 5.4 m³." + "\n" +
+                "• Fewer stray clods: only what the bucket's mouth slices off turns into clods. What its back and sides scrape is shoved aside as ground, as it was before grain dirt. And when a lot was cut at once, some of it could go missing instead of coming out a moment later; now it all comes out." + "\n" +
+                "• The clods push back: shoving a full bucket on through a heap of loose clods slows the arm, as cutting into the ground does. Before, on grain dirt, only the ground held the arm back.",
+            },
             new Post { date = "Update 90  ·  Nov 28, 2026", title = "Multiplayer: every clod the same on both games",
                 body =
                 "• In a game with friends the dirt is now the same clod for clod. What's in your friend's bucket on their screen is in it on yours: the same clods, in the same places in the bucket (in a test, 603 of 603, none more than half a centimetre out), riding with it as it swings. When they dump it, the same clods fall the same way and lie where they lie on their game; the clods off a dozer's blade, a loader's bucket, a truck's tailgate or a caving trench wall are the ones their game has, too." + "\n" +
@@ -712,6 +719,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Fill the 150 t's bucket with a long drag: it comes up heaped, not a quarter full",
+            "Overfill a bucket and lift it: the extra rolls off over the sides as it comes up, then the heap rides the swing",
+            "Dig with any excavator: fewer clods are left lying round the hole for what goes in the bucket",
+            "Shove a full bucket on through a heap of clods: the arm slows as it pushes, but digging into fresh ground doesn't feel sluggish",
             "Multiplayer: your friend digs and dumps with the 70 t: no columns of clods hanging in the air, and the dumped clods turn into ground on your screen when they do on theirs",
             "Multiplayer: dig with your own excavator next to your friend's machine: your clods don't fly about",
             "Multiplayer: your friend pushes a big heap over with a dozer or excavator: it moves, and doesn't cave in and build itself back up",

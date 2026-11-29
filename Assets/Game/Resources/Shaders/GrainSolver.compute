@@ -69,7 +69,16 @@ StructuredBuffer<ToolPose> toolPoses;
 StructuredBuffer<ToolInfo> tools;
 // (exc5) curved container: flag 16 puts a roof on the cavity box, y <= lid.x + lid.y z + lid.z z z (+ margin m), so grains outside the steel under the belly are not carried, held, counted or kept cohesive
 bool NeedSup(ToolInfo ti) { return SupGate != 0u && ((((uint)(ti.misc.w + 0.5)) & 32u) == 0u); }   // (exc5) flag 32 = this tool opts out of the support rule
-bool LidOK(ToolInfo ti, float3 l, float m) { if ((((uint)(ti.misc.w + 0.5)) & 16u) == 0u) return true; return l.y <= ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z + m; }
+// (Nov 28 2026, "make it so when the steel bucket is full of clods the excess overflows... like a real excavator") MOUND (tool flag 256):
+// past the rim (lid.w, the mouth is the -y side) a container holds only a heap sloping up at loose dirt's 35 degrees from its edges,
+// as a heaped bucket does (1 in 2 is the rating's heap: too little, a 20 t came up half full). The flat-topped box past the rim held grains stacked right out to the corners, a block of dirt no bucket carries.
+bool MoundOK(ToolInfo ti, float3 l, float m) {
+  if ((((uint)(ti.misc.w + 0.5)) & 256u) == 0u) return true;
+  float d = ti.lid.w - l.y; if (d <= 0.0) return true;
+  float edge = min(min(l.x - ti.capMin.x, ti.capMax.x - l.x), min(l.z - ti.capMin.z, ti.capMax.z - l.z));
+  return d <= 0.7 * max(edge, 0.0) + m;
+}
+bool LidOK(ToolInfo ti, float3 l, float m) { if (!MoundOK(ti, l, m)) return false; if ((((uint)(ti.misc.w + 0.5)) & 16u) == 0u) return true; return l.y <= ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z + m; }
 StructuredBuffer<BoxL> boxes;
 
 // ---------------------------------------------------------------- helpers

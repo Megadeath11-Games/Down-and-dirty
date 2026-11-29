@@ -22,6 +22,17 @@ namespace FPSBase.Grains {
     public bool shed;
     /// <summary>(exc5) A curved container: the cavity box's upper (+y) face is a parabolic roof, y <= lid.x + lid.y z + lid.z z^2 in the tool frame, so the carry assist, hold, shed and load count do not reach the steel's outside under the belly. Off = the plain box.</summary>
     public bool hasLid; public Vector4 lid;
+    /// <summary>(Nov 28 2026) A heaped container: past the rim (rimY in the tool's frame, the mouth on the -y side) it holds only a mound
+    /// sloping 1 in 2 up from its edges, so a bucket full past that spills the rest over its sides as it's lifted.</summary>
+    public bool mound; public float rimY;
+    public const float MoundSlope = 0.7f;   // (as the solver's MoundOK)
+    /// <summary>A point in the tool's frame is under the heap a heaped container holds (always, for one that isn't).</summary>
+    public bool UnderMound(Vector3 l) {
+      if (!mound) return true;
+      float d = rimY - l.y; if (d <= 0f) return true;
+      float edge = Mathf.Min(Mathf.Min(l.x - capMin.x, capMax.x - l.x), Mathf.Min(l.z - capMin.z, capMax.z - l.z));
+      return d <= MoundSlope * Mathf.Max(edge, 0f);
+    }
     /// <summary>(exc5) Opt out of the support rule (carry / hold then act on any slow grain in the cavity, the old rule).</summary>
     public bool noSupport;
     /// <summary>Friction of the dirt on this steel (0.3 = smooth box steel the load slides off; below 0 = use the soil's own friction, as before).</summary>
@@ -565,7 +576,7 @@ namespace FPSBase.Grains {
         float y = Mathf.Clamp(at.y + GrainR + layer * 0.8f * d, bottom, top);
         y = Mathf.Max(y, GrainGround.Height(x, z) + GrainR + 0.005f + layer * 0.8f * d);   // the ground between cells is blended from its corners: never start a grain under the surface at its own spot (it would be taken as pressed-in dirt and settle at once)
         pPo = GrainPerf.T(); Vector3 p = PushOutOfSteel(new Vector3(x, y, z)); GrainPerf.Add(GrainPerf.PushOut, pPo);
-        SpawnRaw(p, Vector3.zero, mat, false, goldPerM3 * Vg); made++;
+        if (SpawnRaw(p, Vector3.zero, mat, false, goldPerM3 * Vg) < 0) break; made++;   // (a full spawn queue: the rest waits in the remainder, it was lost)
       }
       v -= made * Vg; remainder[mat] += Mathf.Max(0f, v);
       RefreshAround(at, half + 0.6f);
@@ -762,8 +773,8 @@ namespace FPSBase.Grains {
         ti[t] = new TI {
           capMin = new Vector4(tool.capMin.x, tool.capMin.y, tool.capMin.z, tool.friction),
           capMax = new Vector4(tool.capMax.x, tool.capMax.y, tool.capMax.z, tool.heapAbove),
-          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f)),
-          lid = tool.lid
+          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f)),
+          lid = new Vector4(tool.lid.x, tool.lid.y, tool.lid.z, tool.mound ? tool.rimY : tool.lid.w)
         };
         Vector3 pp = tool.posPrev - origin, pc = tool.pos - origin; Quaternion qp = tool.rotPrev, qc = tool.rot;
         if ((pc - pp).sqrMagnitude > 0.36f || Quaternion.Angle(qp, qc) > 40f) { pp = pc; qp = qc; if (tool.active && !tool.first) TeleportsSeen++; }       // a jump (the arm placed by a test or a teleport; 0.6 m in one tick is 36 m/s, no real arm does that): not motion
@@ -1023,7 +1034,7 @@ namespace FPSBase.Grains {
       for (int i = 0; i < drawN; i++) {
         if ((drawState[i] & 1u) == 0u || !alive[i] || slotStep[i] > drawStep) continue;
         Vector3 l = inv * ((Vector3)drawPos[i] - t.pos);
-        if (l.x < t.capMin.x || l.x > t.capMax.x || l.z < t.capMin.z || l.z > t.capMax.z || l.y < t.capMin.y - t.heapAbove || l.y > t.capMax.y) continue;
+        if (l.x < t.capMin.x || l.x > t.capMax.x || l.z < t.capMin.z || l.z > t.capMax.z || l.y < t.capMin.y - t.heapAbove || l.y > t.capMax.y || !t.UnderMound(l)) continue;
         soils[slotSoil[i]]++; gold += slotGold[i]; n++;
       }
       return n;
@@ -1048,7 +1059,7 @@ namespace FPSBase.Grains {
       foreach (var t in tools) {
         if (t == null || !t.active || !t.carry || t.first) continue;
         Vector3 l = Quaternion.Inverse(t.rot) * (p - t.pos);
-        if (l.x >= t.capMin.x && l.x <= t.capMax.x && l.z >= t.capMin.z && l.z <= t.capMax.z && l.y >= t.capMin.y - t.heapAbove && l.y <= t.capMax.y && (!t.hasLid || l.y <= t.lid.x + (t.lid.y + t.lid.z * l.z) * l.z)) return t;   // (bank2: under the lid, the region the solver carries)   // (bank: the heap reaches out of the mouth, the -y side, only; it also reached under the floor)
+        if (l.x >= t.capMin.x && l.x <= t.capMax.x && l.z >= t.capMin.z && l.z <= t.capMax.z && l.y >= t.capMin.y - t.heapAbove && l.y <= t.capMax.y && (!t.hasLid || l.y <= t.lid.x + (t.lid.y + t.lid.z * l.z) * l.z) && t.UnderMound(l)) return t;   // (bank2: under the lid, the region the solver carries)   // (bank: the heap reaches out of the mouth, the -y side, only; it also reached under the floor)
       }
       return null;
     }

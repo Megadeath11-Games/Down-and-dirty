@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 94  ·  Nov 29, 2026", title = "No more frame drops digging with a full bucket",
+                body =
+                "• Digging with the big excavators no longer drops you to 20 fps. A full bucket can't take any more dirt, and what it cut past full was meant to be shoved aside next to the bucket. When the bucket's back hadn't scraped anything that moment, there was nowhere set to shove it, so it went to the map's zero point, in the mine. A heap grew there, and every frame the game redid the solid ground for the whole stretch from your hole to that spot: 400 000 points, about 25 ms a frame. Now that dirt spills off behind the bucket, into the cut it has just made. In the test, curling a full 70 t bucket in the bank went from 66 ms frames to 18." + "\n" +
+                "• Smoother digging on the corner where pieces of the landscape meet. Each piece of dug ground used to redraw its own two or three bits a frame, so on a corner four of them all did it in the same frame. Now they share the time and take turns. In the test, three pieces dug all over at once took 9 ms a frame where before they took 23." + "\n" +
+                "• The lag log now says how long the digging's own jobs take each slow frame: the clods' steps and their drawing, the ground's settling and redrawing, the falling clods and the excavators. So if a frame drop is still there, your log shows what it is."
+            },
             new Post { date = "Update 93  ·  Nov 29, 2026", title = "A load that rides the swing, and trucks that take clods",
                 body =
                 "• No more jitter swinging straight out of the dig. A bucket being curled in now holds its load against its back, the way a real one does. Before, it only counted as holding the load once its mouth faced up, so right after a dig, while you were still curling in, the load sat on slick steel as if it were being dumped, and a swing threw it about. The load also locks in as soon as the bucket stops cutting, not only once the teeth are well clear of the ground. In the test, the 70 t now keeps about twice as much in the bucket through that swing, and once curled the load rides still." + "\n" +
@@ -739,6 +745,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with the 70 t until the bucket's full and keep curling and dragging in the bank: the frame rate stays up",
+            "Dig with a full bucket away from the mine, then look in the mine: no new heap of dirt appeared there",
+            "Dig on the line between two pieces of the countryside: no stutter",
             "Fill a bucket in the bank and curl it in: it comes round freely, no heavy drag",
             "Dig with the 70 t and swing away while still curling in: the clods ride in the bucket, no jitter",
             "Park a dump truck beside the excavator and load it: clods in its box from the first bucket, not a smooth heap",

@@ -284,6 +284,7 @@ namespace FPSBase.Mining
                 pushAt = from + pDir * (out_ + cell * 1.2f);
                 pushAt.y = SurfaceY(pushAt);
             }
+            else pushAt = scoopAt; // (nothing shoved: anything the caller shoves after all goes where it was cut, not to (0, 0))
             return total;
         }
 

@@ -9,6 +9,11 @@ namespace FPSBase.Core
     public static class LagParts
     {
         public static double MapMs, WaterMs, CountryMs, GrassMs;
+        /// <summary>(Nov 29 2026, "my frames dip to like 20 when digging") the dig's own jobs: the grains' steps and their drawing,
+        /// the dig ground's frame work (settling, grass, clumps) and its redraw (pieces, levels, decor), the falling clods, the excavators' physics steps.</summary>
+        public static double GrainStepMs, GrainDrawMs, SiteUpdMs, SiteLateMs, ClodMs, ExcavMs;
+        public static long T() => System.Diagnostics.Stopwatch.GetTimestamp();
+        public static double Since(long t0) => (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
     }
 
     /// <summary>
@@ -52,7 +57,7 @@ namespace FPSBase.Core
             return $"{Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}, vsync {QualitySettings.vSyncCount}, fps limit {Application.targetFrameRate}, {bat}, {SystemInfo.graphicsDeviceName}";
         }
 
-        double mp0, wa0, cg0, gr0;
+        double mp0, wa0, cg0, gr0, gs0, gd0, su0, sl0, cl0, ex0;
         double rb0, co0, up0, de0, rl0, ns0, nr0; long out0, in0; int gc0, gc1_0, rbn0; float fixed0;
         float sumTimer, lastLine; int frames, hitches, gcs; float worst, total; long sumOut, sumIn;
 
@@ -60,6 +65,7 @@ namespace FPSBase.Core
         {
             rb0 = DigSite.RebuildMs; co0 = DigSite.ColliderMs; up0 = DigSite.UploadMs; de0 = DigSite.DecorMs; rl0 = DigSite.RelaxMs; rbn0 = DigSite.Rebuilds;
             mp0 = LagParts.MapMs; wa0 = LagParts.WaterMs; cg0 = LagParts.CountryMs; gr0 = LagParts.GrassMs;
+            gs0 = LagParts.GrainStepMs; gd0 = LagParts.GrainDrawMs; su0 = LagParts.SiteUpdMs; sl0 = LagParts.SiteLateMs; cl0 = LagParts.ClodMs; ex0 = LagParts.ExcavMs;
             ns0 = NetSession.TerrainSendMs; nr0 = NetSession.TerrainReadMs; out0 = NetSession.BytesOut; in0 = NetSession.BytesIn;
             gc0 = System.GC.CollectionCount(0); gc1_0 = System.GC.CollectionCount(1); fixed0 = Time.fixedTime;
         }
@@ -91,6 +97,7 @@ namespace FPSBase.Core
                         + $"in {(me != null ? me.displayName : "nothing (on foot)")}, {DirtGrains.Live} clods");
                     // where the frame's time went, part by part (the frame just before this one, the one that was slow)
                     Debug.Log($"[Lag]   that frame's time: physics-step scripts {LagTiming.LastFixedScripts:0.0} ms, physics engine {LagTiming.LastPhysics:0.0} ms, frame scripts {LagTiming.LastUpdate:0.0} ms, drawing and waiting {LagTiming.LastRest:0.0} ms; graphics card {Ms(gpu)}, render thread {Ms(render)}; map picture {LagParts.MapMs - mp0:0.0} ms, river water {LagParts.WaterMs - wa0:0.0} ms, landscape dig ground {LagParts.CountryMs - cg0:0.0} ms, grass {LagParts.GrassMs - gr0:0.0} ms");
+                    Debug.Log($"[Lag]   the dig: grain steps {LagParts.GrainStepMs - gs0:0.0} ms, grain drawing {LagParts.GrainDrawMs - gd0:0.0} ms, dig ground frame {LagParts.SiteUpdMs - su0:0.0} ms, dig ground redraw {LagParts.SiteLateMs - sl0:0.0} ms, clods {LagParts.ClodMs - cl0:0.0} ms, excavators {LagParts.ExcavMs - ex0:0.0} ms");
                 }
             }
             if ((sumTimer += Time.unscaledDeltaTime) >= SummaryEvery)

@@ -630,7 +630,7 @@ namespace FPSBase.Grains {
     }
 
     // ------------------------------------------------------------ the step
-    void FixedUpdate() { if (ManualStepping || !inited) return; StepOnce(Time.fixedDeltaTime); }
+    void FixedUpdate() { if (ManualStepping || !inited) return; long t0 = Core.LagParts.T(); StepOnce(Time.fixedDeltaTime); Core.LagParts.GrainStepMs += Core.LagParts.Since(t0); }
 
     float stepTimer; int stepsThisFrame; int lastFrame = -1;
     /// <summary>Physics steps skipped because a slow frame ran more than 4 of them: the machines moved during those, so the next grain step
@@ -1329,7 +1329,7 @@ namespace FPSBase.Grains {
     }
     /// <summary>How far below its grain's centre a clod is drawn (m).</summary>
     public static float DrawDropM => DrawDrop * GrainR;
-    void LateUpdate() { CatchStep(); DrawNow(); }
+    void LateUpdate() { long t0 = Core.LagParts.T(); CatchStep(); DrawNow(); Core.LagParts.GrainDrawMs += Core.LagParts.Since(t0); }
 
     // ---- (FPS-BaseBuilder) trucks and hoppers: this game's beds and hoppers aren't steel the grains know, so a grain falling
     // through one (a truck bed, the wash plant's hopper) becomes that receiver's load there, as a falling clod does

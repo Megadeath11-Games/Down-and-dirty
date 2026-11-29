@@ -711,7 +711,8 @@ namespace FPSBase.Mining
 
         // ------------------------------------------------------------------ simulation
 
-        void Update()
+        void Update() { long t0 = Core.LagParts.T(); UpdateCore(); Core.LagParts.ClodMs += Core.LagParts.Since(t0); }
+        void UpdateCore()
         {
             spraysThisFrame = 0;
             float dt = Time.deltaTime;

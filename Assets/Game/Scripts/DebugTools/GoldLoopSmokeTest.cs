@@ -77,6 +77,7 @@ namespace FPSBase.DebugTools
                         else if (v == "push0") FPSBase.Grains.GrainPushers.MeshShaped = false;
                         else if (v == "curl0") MiniExcavator.CurlCarries = false;
                         else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
+                        else if (v == "flush0") DigSite.SharedFlush = false;
                         else if (v == "fullold") { MiniExcavator.FullDrag = 0.85f; MiniExcavator.FullStall = 3f; }
                     }
                     if (vary.Length > 0) log.AppendLine($"INFO  ---- {part} with {vary}");
@@ -174,6 +175,7 @@ namespace FPSBase.DebugTools
                         case "shops": yield return ShopShots(); break;
                         case "seam": yield return SeamShots(); break;
                         case "country": yield return CountryTests(); break;
+                        case "sharedflush": yield return SharedFlushTests(); break;
                         case "rivers": yield return RiverTests(); break;
                         case "usermap": yield return UserMapTests(); break;
                         case "countrydig": yield return CountryDigTests(); break;
@@ -215,7 +217,7 @@ namespace FPSBase.DebugTools
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
-                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
+                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
                 yield break;
@@ -5753,6 +5755,79 @@ namespace FPSBase.DebugTools
             FPSBase.Grains.GrainArgs.GrainDirt = false;
         }
 
+        // (Nov 29 2026, "my frames dip to like 20 when digging") digging where four of the landscape's dig ground pieces meet: each redrew
+        // its own two or three pieces a frame, 5 to 7 in all at 2.5 ms each. Now they share the few milliseconds, and none is left out
+        IEnumerator SharedFlushTests()
+        {
+            Check(FPSBase.World.CountryGround.Enabled, "the country dig ground is on");
+            if (!FPSBase.World.CountryGround.Enabled) yield break;
+            float G(float x, float z) => FPSBase.World.LowPolyTerrain.DrawnHeightAt(x, z, out float y) ? y : 0f;
+            // out on the hills east of the mine, where four pieces meet (28 m pieces)
+            Vector3 p = new Vector3(252f, 0f, -56f); p.y = G(p.x, p.z);
+            var cam = Camera.main;
+            for (int i = 0; i < 160; i++)
+            {
+                foreach (var c in new[] { cam, TuftRenderer.ActiveCamera() })
+                    if (c != null) c.transform.SetPositionAndRotation(p + new Vector3(0f, 4f, -10f), Quaternion.LookRotation(new Vector3(0f, -4f, 10f)));
+                FPSBase.World.CountryGround.Step(p); yield return null;
+            }
+            var sites = new System.Collections.Generic.List<DigSite>();
+            foreach (var d in new[] { new Vector3(-1.5f, 0f, -1.5f), new Vector3(1.5f, 0f, -1.5f), new Vector3(-1.5f, 0f, 1.5f), new Vector3(1.5f, 0f, 1.5f) })
+            {
+                var s = DigSite.At(p + d); if (s != null && s.countryTile && !sites.Contains(s)) sites.Add(s);
+            }
+            int awake = sites.FindAll(s => s.isActiveAndEnabled).Count;
+            log.AppendLine($"INFO  {sites.Count} pieces meet there, {awake} of them awake");
+            sites.RemoveAll(s => !s.isActiveAndEnabled); // (one asleep isn't redrawn at all: it's drawn far, as it was)
+            Check(sites.Count >= 3, $"three or four pieces of dig ground meet there, awake ({sites.Count})");
+            if (sites.Count == 0) yield break;
+            // (stood there all along: away from them, the country lets the far pieces go)
+            void StandThere()
+            {
+                foreach (var c in new[] { cam, TuftRenderer.ActiveCamera() })
+                    if (c != null) c.transform.SetPositionAndRotation(p + new Vector3(0f, 4f, -10f), Quaternion.LookRotation(new Vector3(0f, -4f, 10f)));
+                FPSBase.World.CountryGround.Step(p);
+            }
+            for (int i = 0; i < 20; i++) { StandThere(); yield return null; }
+            int was = sites.Count; sites.RemoveAll(s => s == null);
+            if (sites.Count < was) log.AppendLine($"INFO    {was - sites.Count} of them was made again meanwhile, left out");
+            Check(sites.Count >= 3, $"three or four pieces still there ({sites.Count})");
+            if (sites.Count == 0) yield break;
+            // all four dug all over at once (each is drawn in pieces): how many pieces a frame, and does each get its turn
+            int total = 0; foreach (var s in sites) total += s.TestDirtyAll();
+            int n = 0, most = 0, firstAll = -1; double worstMs = 0, sumMs = 0; int[] firstAt = new int[sites.Count], mine = new int[sites.Count];
+            for (int k = 0; k < firstAt.Length; k++) firstAt[k] = -1;
+            bool AllDone() => !sites.Exists(s => s == null || s.RedrawDue);
+            for (int f = 0; f < 600 && !AllDone(); f++)
+            {
+                for (int k = 0; k < sites.Count; k++) mine[k] = sites[k].MyRebuilds;
+                StandThere();
+                if (sites.Exists(s => s == null)) { log.AppendLine($"INFO    piece {sites.FindIndex(s => s == null)} went on frame {f}"); break; }
+                double ms0 = DigSite.RebuildMs;
+                yield return null;
+                int pieces = 0;
+                for (int k = 0; k < sites.Count; k++) { int d = sites[k].MyRebuilds - mine[k]; pieces += d; if (d > 0 && firstAt[k] < 0) firstAt[k] = f; }
+                double ms = DigSite.RebuildMs - ms0;
+                most = Mathf.Max(most, pieces); worstMs = System.Math.Max(worstMs, ms); sumMs += ms; n++;
+                if (firstAll < 0 && System.Array.TrueForAll(firstAt, a => a >= 0)) firstAll = f;
+            }
+            log.AppendLine($"INFO  four pieces of dig ground all redrawn at once ({total} pieces): {(DigSite.SharedFlush ? "sharing the time" : "each its own time (the old way)")}, up to {most} pieces a frame, {sumMs / Mathf.Max(1, n):0.0} ms a frame on average, worst {worstMs:0.0}; done in {n} frames; each first had a turn on frame {string.Join(", ", firstAt)}");
+            Check(!sites.Exists(s => s == null), "stood there, the pieces stay");
+            Check(AllDone(), $"all of them are redrawn in the end ({n} frames)");
+            Check(firstAll >= 0 && firstAll <= 3, $"none is left waiting: each has a turn within the first few frames ({string.Join(", ", firstAt)})");
+            if (DigSite.SharedFlush) Check(most <= 5, $"they don't each redraw their two or three a frame: {most} pieces at most in a frame (of the four's)");
+        }
+
+        // (Nov 29 2026, "my frames dip to like 20 when digging") the dig's jobs, totalled, for a time per frame
+        static double[] LagNow() => new[] { FPSBase.Core.LagParts.GrainStepMs, FPSBase.Core.LagParts.GrainDrawMs, FPSBase.Core.LagParts.SiteUpdMs, FPSBase.Core.LagParts.SiteLateMs,
+            FPSBase.Core.LagParts.ClodMs, FPSBase.Core.LagParts.ExcavMs, DigSite.RebuildMs, DigSite.Rebuilds, DigSite.RelaxMs, DigSite.ColliderMs, FPSBase.Core.LagParts.CountryMs, FPSBase.Core.LagParts.GrassMs, DigSite.ColliderSamples, DigSite.ColliderCalls };
+        static string LagSince(double[] a, int frames)
+        {
+            var b = LagNow(); float f = Mathf.Max(1, frames);
+            return $"grain steps {(b[0] - a[0]) / f:0.0}, grain drawing {(b[1] - a[1]) / f:0.0}, dig ground frame {(b[2] - a[2]) / f:0.0} (settling {(b[8] - a[8]) / f:0.0}), dig ground redraw {(b[3] - a[3]) / f:0.0} "
+                + $"({(b[7] - a[7]) / f:0.0} pieces, {(b[6] - a[6]) / f:0.0} ms, collider {(b[9] - a[9]) / f:0.0} for {(b[12] - a[12]) / Mathf.Max(1f, (float)(b[13] - a[13])):0} points a time, {(b[13] - a[13]) / f:0.00} times a frame), clods {(b[4] - a[4]) / f:0.0}, excavators {(b[5] - a[5]) / f:0.0}, landscape {(b[10] - a[10]) / f:0.0}, grass {(b[11] - a[11]) / f:0.0}";
+        }
+
         // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of clods")
         // the 70 t's arm driven down into the ground with grain dirt on: how deep the steel goes, how many clods it makes, how the frames go
         static int stabRuns;
@@ -5778,12 +5853,14 @@ namespace FPSBase.DebugTools
             foreach (var (tag, inp) in new[] { ("boom down, stick out", new MiniExcavator.Inputs { boom = -1f, stick = 1f }), ("boom down, stick in", new MiniExcavator.Inputs { boom = -1f, stick = -1f }), ("boom down, stick in, bucket curling", new MiniExcavator.Inputs { boom = -1f, stick = -1f, bucket = -1f }) })
             {
                 float ground0 = site.SurfaceY(e.bucketTip.position); int g0 = sim.AliveCount; float cut0 = e.StatCut; double dug0 = sim.DigVolume;
-                float stick0 = e.StickAngle, bucket0 = e.BucketAngle; float dragMax = 0f, slowMin = 1f;
+                float stick0 = e.StickAngle, bucket0 = e.BucketAngle; float dragMax = 0f, slowMin = 1f, spill0 = e.GrainSpilled;
                 float deepest = 0f, worst = 0f, sum = 0f; int n = 0;
+                double[] lp0 = LagNow(); double upd = 0, fix = 0;
                 for (float t = 0f; t < 8f; t += Time.deltaTime)
                 {
                     e.TestControl(inp); yield return null;
                     float ms = Time.unscaledDeltaTime * 1000f; worst = Mathf.Max(worst, ms); sum += ms; n++;
+                    upd += FPSBase.Core.LagTiming.LastUpdate; fix += FPSBase.Core.LagTiming.LastFixedScripts;
                     Vector3 tip = e.bucketTip.position; float surf = site.SurfaceY(tip);
                     deepest = Mathf.Max(deepest, surf - tip.y);
                     dragMax = Mathf.Max(dragMax, e.HeapDrag); slowMin = Mathf.Min(slowMin, e.DigSlow);
@@ -5791,6 +5868,12 @@ namespace FPSBase.DebugTools
                 }
                 e.TestControl(new MiniExcavator.Inputs());
                 log.AppendLine($"INFO  {tag}: deepest the teeth got under the ground {deepest:0.00} m; {sim.AliveCount - g0} more grains, cut {e.StatCut - cut0:0.00} m3, frames {sum / Mathf.Max(1, n):0} ms on average, worst {worst:0}");
+                log.AppendLine($"INFO  {tag}: a frame's time (ms): frame scripts {upd / Mathf.Max(1, n):0.0}, physics-step scripts {fix / Mathf.Max(1, n):0.0}; " + LagSince(lp0, n));
+                // (a full bucket's overflow went to the map's (0, 0): the collider was redone from the hole to there, 430 000 points a frame, 25 ms)
+                double colPts = (DigSite.ColliderSamples - lp0[12]) / System.Math.Max(1.0, DigSite.ColliderCalls - lp0[13]);
+                Check(colPts < 60000, $"{tag}: only the ground round the bucket is redone for the physics ({colPts:0} points a time)");
+                // (put back where it was cut, the overflow was cut again and again: 657 m3 "cut" in 8 s)
+                Check(e.StatCut - cut0 < 40f, $"{tag}: a full bucket doesn't cut the same dirt over and over (cut {e.StatCut - cut0:0.0} m3, {e.GrainSpilled - spill0:0.0} m3 of it spilled behind the bucket)");
                 log.AppendLine($"INFO  {tag}: the stick went {e.StickAngle - stick0:0} deg, the bucket {e.BucketAngle - bucket0:0} deg in 8 s; heap drag up to {dragMax:0.00}, slowed to {slowMin:0.00} of full speed at most; {(e.GrainToolNow != null ? e.GrainToolNow.Inside : 0)} grains in the bucket");
                 // (the 70 t's bucket is 5.4 m3, about 4300 grains: under two bucketfuls, not the 32 000 it made before)
                 Check(sim.AliveCount - g0 < 8000, $"{tag}: shoving the arm down doesn't make a hole full of clods ({sim.AliveCount - g0} grains)");

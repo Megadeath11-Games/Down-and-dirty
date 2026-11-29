@@ -1067,20 +1067,38 @@ namespace FPSBase.Mining
 
         void Update()
         {
+            long t0 = Core.LagParts.T();
             Relax(slumpBudget, FrameSlumpMs);
             DryOut(Time.deltaTime);
             ProcessCrumbles(false);
             DrawGrass();
             DrawClumps();
+            Core.LagParts.SiteUpdMs += Core.LagParts.Since(t0);
         }
 
         // redraw what changed: as many pieces as fit in a few milliseconds (a busy heap stays smooth), nearest first
-        void LateUpdate() { UpdateLods(); Flush(64, 2f); CatchUpDecor(); }
+        void LateUpdate() { long t0 = Core.LagParts.T(); UpdateLods(); Flush(64, 2f); CatchUpDecor(); Core.LagParts.SiteLateMs += Core.LagParts.Since(t0); }
 
         /// <summary>Push height changes to the physics collider and rebuild up to `maxChunks` changed meshes.</summary>
         public void Flush(int maxChunks) => Flush(maxChunks, float.MaxValue);
 
         static readonly System.Diagnostics.Stopwatch flushWatch = new();
+        /// <summary>(tests) false: each dig ground has its own few milliseconds of redrawing a frame (the old way), not one share for all of them.</summary>
+        public static bool SharedFlush = true;
+        static int frameOf = -1, frameBuilt; static double frameMs;
+        bool flushOwed;
+        /// <summary>(tests) a piece of it is waiting to be redrawn (and it's its turn: one changed only by settling waits a little).</summary>
+        public bool RedrawDue => AnyDueChunk(Time.unscaledTime);
+        /// <summary>(tests) pieces of this one redrawn so far.</summary>
+        public int MyRebuilds;
+        /// <summary>(tests) every piece of it to be redrawn, as if dug; how many that is.</summary>
+        public int TestDirtyAll() { for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) { chunkDirty[j, i] = true; chunkSoft[j, i] = false; } return chunksX * chunksZ; }
+        bool AnyDueChunk(float now)
+        {
+            for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++)
+                if (chunkDirty[j, i] && !(chunkSoft[j, i] && now - chunkBuiltAt[j, i] < SoftRedraw)) return true;
+            return false;
+        }
 
         public void Flush(int maxChunks, float maxMs)
         {
@@ -1111,11 +1129,17 @@ namespace FPSBase.Mining
             }
             // nearest the camera first, and stop when the time's up (at least 2 a frame, so nothing waits forever)
             // (the camera you're looking through: in a machine that's its own camera, not the player's)
+            // (Nov 29 2026, "my frames dip to like 20 when digging") the time's shared by all the dig grounds: the landscape's are pieces of
+            // their own, and where the digging is on the corner of several each redrew its two or three, 5 to 7 pieces a frame at 2.5 ms each.
+            // One that got none (the others had used the time) has its turn the next frame
+            if (Time.frameCount != frameOf) { frameOf = Time.frameCount; frameMs = 0; frameBuilt = 0; }
             Vector3 eye = Eye();
             float now = Time.unscaledTime;
             flushWatch.Restart();
+            bool owedTurn = flushOwed; flushOwed = false;
             while (built < maxChunks)
             {
+                if (SharedFlush && !owedTurn && frameBuilt + built >= 2 && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs) { flushOwed = AnyDueChunk(now); break; }
                 int bi = -1, bj = -1; float bd = float.MaxValue;
                 for (int j = 0; j < chunksZ; j++)
                     for (int i = 0; i < chunksX; i++)
@@ -1129,9 +1153,12 @@ namespace FPSBase.Mining
                 if (bi < 0) break;
                 RebuildChunk(bi, bj, eye); built++;
                 if (built >= 2 && flushWatch.Elapsed.TotalMilliseconds > maxMs) break;
+                owedTurn = false;
             }
             // then one piece the camera got nearer to (or further from), nearest first (two if the frame is quiet)
-            if (chunkLodStale == null) return;
+            bool spent = SharedFlush && built == 0 && frameBuilt > 0 && frameMs > maxMs; // (one that's had its turn still does its one, as before)
+            frameMs += flushWatch.Elapsed.TotalMilliseconds; frameBuilt += built;
+            if (chunkLodStale == null || spent) return;
             int lodBuilt = 0, lodMax = built == 0 ? 2 : 1;
             while (lodBuilt < lodMax)
             {
@@ -1264,7 +1291,7 @@ namespace FPSBase.Mining
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try { RebuildChunkCore(ci, cj, eye); }
-            finally { RebuildMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; Rebuilds++; LastRebuild = (this, ci, cj); }
+            finally { RebuildMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; Rebuilds++; MyRebuilds++; LastRebuild = (this, ci, cj); }
         }
 
         // close up, a piece of fine ground is drawn as four quarters, so digging in one redraws only that quarter

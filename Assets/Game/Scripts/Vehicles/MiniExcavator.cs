@@ -920,7 +920,8 @@ namespace FPSBase.Vehicles
             bucketLoadVisual.localPosition = loadBasePos + Vector3.up * loadBaseScale.y * (h - 1f) * 0.5f;
         }
 
-        void FixedUpdate()
+        void FixedUpdate() { long t0 = Core.LagParts.T(); FixedUpdateCore(); Core.LagParts.ExcavMs += Core.LagParts.Since(t0); }
+        void FixedUpdateCore()
         {
             if (!Occupied && !testInputs.HasValue) { trackInput = turnInput = 0f; }
             ToolColliders.IgnorePiles(tools, toolPiles);

@@ -245,9 +245,13 @@ namespace FPSBase.Vehicles
             return Mathf.Max(inside, gRecent - bucketCapacity * 0.5f);
         }
 
+        /// <summary>(tests) what a full bucket spilled over its sides (m3).</summary>
+        public float GrainSpilled; Vector3 gSpillTip, gSpillTipNext; float gSpillTipAt = -10f;
         void GrainCarve(DigSite site, MaterialLoad scooped, MaterialLoad pushed, Vector3 sAt, Vector3 pAt)
         {
             var sim = GrainSim.I; if (sim == null) return;
+            // (where the teeth were a moment ago, for which way is behind the bucket)
+            if (Time.time - gSpillTipAt > 0.25f) { gSpillTip = gSpillTipAt < Time.time - 1f ? bucketTip.position : gSpillTipNext; gSpillTipNext = bucketTip.position; gSpillTipAt = Time.time; }
             GrainHeld(); gCutAt = Time.time;
             float hw = BucketHalfWidth();
             // (Nov 28 2026) a bucket heaped full takes no more: what it cuts past that is shoved aside as ground with the rest, not clods
@@ -255,7 +259,22 @@ namespace FPSBase.Vehicles
             {
                 // (a little more heaps on the lip: a tenth of the bucket a second, not 5% of it every frame, which was 16 m3 a second)
                 float room = Mathf.Max(0f, bucketCapacity * GrainHeaped - GrainHeld()) + bucketCapacity * 0.1f * Time.deltaTime;
-                if (scooped.volume > room) { var keep = scooped.Take(room); pushed.Add(scooped); scooped = keep; }
+                // (Nov 29 2026, "my frames dip to like 20 when digging with the 70 ton") what a full bucket can't take spills over its sides,
+                // as ground: it went with what the back scraped, to where that was shoved, and when that was nothing there was no such
+                // place and it went to the map's (0, 0): a heap growing in the middle of the map, and the ground's collider redone from the
+                // hole to there, 400 000 points a frame. (Put back where it was cut, or beside it, it slid back in the bucket's way and was
+                // cut again, 60 m3 over in 8 s, and that was dig work slowing the arm.) It falls behind the bucket, in the cut it's just made
+                if (scooped.volume > room)
+                {
+                    var keep = scooped.Take(room);
+                    Vector3 back = gSpillTip - bucketTip.position; back.y = 0f;
+                    if (back.sqrMagnitude < 1e-6f) { back = transform.position - bucketTip.position; back.y = 0f; back = -back; } // (barely moving: the far side, away from the machine)
+                    back = back.sqrMagnitude > 1e-6f ? back.normalized : -transform.forward;
+                    float sp = Mathf.Max(site.Cell * 1.5f, hw * 0.4f);
+                    site.Deposit(sAt + back * (hw * 1.2f + sp), scooped, sp);
+                    GrainPushed += scooped.volume; GrainSpilled += scooped.volume; // (tests)
+                    scooped = keep;
+                }
             }
             if (!scooped.IsEmpty)
             {

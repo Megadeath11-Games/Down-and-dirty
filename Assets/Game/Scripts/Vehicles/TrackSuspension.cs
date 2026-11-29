@@ -416,8 +416,28 @@ namespace FPSBase.Vehicles
 
         public static void IgnoreGround(Collider[] tools)
         {
+            if (tools == null) return;
             foreach (var terr in Object.FindObjectsByType<TerrainCollider>(FindObjectsSortMode.None))
                 foreach (var c in tools) if (c != null) Physics.IgnoreCollision(c, terr, true);
+            if (!known.Contains(tools)) known.Add(tools);
+        }
+
+        // (Nov 28 2026, "digging outside of the zone ... is still verry hard" / "just when i m away from the zone its hard") every machine's
+        // tools, kept, so ground made after the machine started (the country's dig pieces, made round you as you go; the generated map's
+        // hills) is passed through too. Only the ground there when a machine started was: out in the country the bucket's steel struck the
+        // dig ground as solid, couldn't go into it, and shoved the machine up off its tracks instead of cutting.
+        static readonly List<Collider[]> known = new();
+
+        /// <summary>A ground collider just made: every machine's bucket and blade steel goes through it (it cuts the ground instead).</summary>
+        public static void NewGround(Collider terr)
+        {
+            if (terr == null) return;
+            for (int i = known.Count - 1; i >= 0; i--)
+            {
+                var tl = known[i]; bool any = false;
+                foreach (var c in tl) if (c != null) { any = true; Physics.IgnoreCollision(c, terr, true); }
+                if (!any) known.RemoveAt(i); // (that machine's gone)
+            }
         }
 
         public static void IgnorePiles(Collider[] tools, HashSet<int> done)

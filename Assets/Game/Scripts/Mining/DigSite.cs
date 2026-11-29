@@ -147,7 +147,7 @@ namespace FPSBase.Mining
             data = Instantiate(terrain.terrainData); // never modify the saved asset
             terrain.terrainData = data;
             var col = GetComponent<TerrainCollider>();
-            if (col != null) { col.terrainData = data; siteColliders.Add(col); }
+            if (col != null) { col.terrainData = data; siteColliders.Add(col); FPSBase.Vehicles.ToolColliders.NewGround(col); }
             terrain.drawHeightmap = false;            // we draw the faceted mesh ourselves
             terrain.drawTreesAndFoliage = false;
 

@@ -1253,6 +1253,8 @@ namespace FPSBase.Grains {
     public static bool SmoothFall = !GrainArgs.Flag("-gnosmoothfall");
     /// <summary>(tests) the grain slot whose drawn place is kept in TrackedDrawn each frame.</summary>
     public int TrackSlot = -1; public Vector3 TrackedDrawn; public int TrackedFrame; public float TrackedTime;
+    /// <summary>(tests) and that grain's drawn place in this tool's frame as drawn (TrackedLocal).</summary>
+    public GrainTool TrackTool; public Vector3 TrackedLocal;
     struct ToolSnap { public GrainTool t; public Vector3 p; public Quaternion q; }
     ToolSnap[] drawTools = new ToolSnap[0];
     readonly List<Matrix4x4[]>[] batches = new List<Matrix4x4[]>[4]; readonly int[] batchN = new int[4];
@@ -1353,7 +1355,7 @@ namespace FPSBase.Grains {
           p = moveTo[t] + moveRot[t] * l; carried = true; break;
         }
         if (!carried && ahead != 0f) { Vector4 v = drawVel[i]; p.x += v.x * ahead; p.y += v.y * ahead; p.z += v.z * ahead; }
-        if (i == TrackSlot) { TrackedDrawn = p; TrackedFrame = Time.frameCount; TrackedTime = Time.time; }
+        if (i == TrackSlot) { TrackedDrawn = p; TrackedFrame = Time.frameCount; TrackedTime = Time.time; if (TrackTool != null) { TrackTool.DrawPose(out var tp, out var tq); TrackedLocal = Quaternion.Inverse(tq) * (p - tp); } }
         int k = (int)((st >> 3) & 3u);
         int bi = batchN[k] / 1023, bj = batchN[k] % 1023;
         if (bi >= batches[k].Count) batches[k].Add(new Matrix4x4[1023]);

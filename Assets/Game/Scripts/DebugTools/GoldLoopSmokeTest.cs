@@ -150,6 +150,8 @@ namespace FPSBase.DebugTools
                         case "perf": yield return PerfTests(); break;
                         case "exhaust": yield return ExhaustTests(); break;
                         case "grainfall": yield return GrainFallTests(); break;
+                        case "riverdig": yield return RiverDigTests(); break;
+                        case "dumppop": MiniExcavator.GentleDump = false; yield return DumpPopTests(); MiniExcavator.GentleDump = true; yield return DumpPopTests(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
                         case "graderride": yield return GraderRideTests(); break;
@@ -10163,6 +10165,256 @@ namespace FPSBase.DebugTools
         /// excavator that change when you rev and etc"</summary>
         /// <summary>(Nov 28 2026) "the clods are still kinda falling in slow mo when dumped and like jitter frame by frame when falling": a lump
         /// of grains let go 6 m up falls as fast as anything falls (the sim's own places against g), and is drawn falling smoothly frame to frame.</summary>
+        /// <summary>(Nov 28 2026) "digging outside of the zone like by a river is still verry hard" / "even not by the river though just wheni m
+        /// away from the zone its hard": the 20 t digs in the mine, out in a field, on a flat bank, on the stony edge of the water and on the
+        /// slope down to it, with the grain dirt (as in the game) and the clods; each fills about as well as in the mine.</summary>
+        /// <summary>(Nov 28 2026) "from when the clods are locked in the bucket to when im dumping they kinda of pop and start to fall when my
+        /// bucket gets uncurled and it looks un natural": a full bucket lifted and opened slowly lets its load go gently: it starts sliding
+        /// out from still, as drawn too, with no jump as the bucket lets go of it.</summary>
+        IEnumerator DumpPopTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("20")) prefab = l.prefab;
+            Vector3 at = new Vector3(30f, 0f, -120f); at.y = site.SurfaceY(at);
+            var e = Instantiate(prefab, at, Quaternion.LookRotation(Vector3.right)).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>(); rb.isKinematic = true;
+            e.fuel = e.fuelCapacity;
+            e.SetPose(10f, -70f, 0f, 0f);
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            var sim = FPSBase.Grains.GrainSim.I;
+            if (sim == null || !e.GrainMode) { Check(false, "grain dirt and the bucket in it"); Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            for (float t = 0f; t < 6f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale); t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+            for (float t = 0f; t < 5f && e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg < e.bucketCapacity * 0.98f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }); yield return null; }
+            for (float t = 0f; t < 2.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
+            e.TestControl(new MiniExcavator.Inputs());
+            for (float t = 0f; t < 1f; t += Time.deltaTime) yield return null;
+            var gt = e.GrainToolNow;
+            sim.Snapshot(out var gp, out var gs);
+            var inside = new System.Collections.Generic.List<int>();
+            var q0 = Quaternion.Inverse(gt.rot);
+            for (int i = 0; i < sim.HighWater; i++)
+            {
+                if ((gs[i] & 1u) == 0u) continue;
+                Vector3 l = q0 * ((Vector3)gp[i] - gt.pos);
+                if (l.x > gt.capMin.x && l.x < gt.capMax.x && l.z > gt.capMin.z && l.z < gt.capMax.z && l.y > gt.capMin.y - gt.heapAbove && l.y < gt.capMax.y) inside.Add(i);
+            }
+            log.AppendLine($"INFO  {inside.Count} grains in the lifted bucket ({inside.Count * FPSBase.Grains.GrainSim.Vg:0.00} m3), carried {gt.carry}, packed {gt.packed}");
+            Check(inside.Count > 200, $"a full bucket lifted ({inside.Count} grains in it)");
+            if (inside.Count < 20) { Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            // (the one tracked as drawn: one near the mouth, which goes first)
+            int track = inside[0]; float bestY = -1e9f;
+            foreach (int s in inside) { Vector3 l = q0 * ((Vector3)gp[s] - gt.pos); if (-l.y + l.z * 0.3f > bestY) { bestY = -l.y + l.z * 0.3f; track = s; } }
+            sim.TrackSlot = track; sim.TrackTool = gt;
+            var rels = new System.Collections.Generic.List<float>(); float topBefore = 0f, topEarly = 0f, t10 = -1f, t90 = -1f, a10 = 0f, a90 = 0f;
+            float tRel = -1f, relEarly = 0f, relBefore = 0f, drawJump = 0f, drawBefore = 0f, prevT = Time.time; Vector3 lastDrawn = Vector3.zero; bool haveDrawn = false;
+            int frame = 0;
+            for (float t = 0f; t < 8f; t += Time.deltaTime)
+            {
+                e.TestControl(new MiniExcavator.Inputs { bucket = 0.35f });
+                yield return null;
+                frame++;
+                float dt = Mathf.Max(1e-4f, Time.time - prevT); prevT = Time.time;
+                if (tRel < 0f && !gt.carry) tRel = Time.time;
+                sim.Snapshot(out gp, out gs); sim.SnapshotVel(out var gv);
+                rels.Clear();
+                foreach (int s in inside)
+                {
+                    if ((gs[s] & 1u) == 0u) continue;
+                    rels.Add(((Vector3)gv[s] - gt.PointVel(gp[s], Time.fixedDeltaTime)).magnitude);
+                }
+                rels.Sort();
+                float fast = rels.Count > 0 ? rels[(int)(rels.Count * 0.9f)] : 0f, top = rels.Count > 0 ? rels[rels.Count - 1] : 0f;
+                if (tRel < 0f) topBefore = Mathf.Max(topBefore, top); else if (Time.time - tRel < 0.15f) topEarly = Mathf.Max(topEarly, top);
+                // (the sim: how fast any of the load moves in the bucket's frame, just before and just after it lets go)
+                if (tRel < 0f) relBefore = Mathf.Max(relBefore, fast);
+                else if (Time.time - tRel < 0.15f) relEarly = Mathf.Max(relEarly, fast);
+                // (as drawn: the tracked grain's step against the bucket, one frame to the next)
+                if (sim.TrackedFrame >= Time.frameCount - 1)
+                {
+                    if (haveDrawn)
+                    {
+                        float step = (sim.TrackedLocal - lastDrawn).magnitude;
+                        if (tRel < 0f) drawBefore = Mathf.Max(drawBefore, step);
+                        else if (Time.time - tRel < 0.2f) drawJump = Mathf.Max(drawJump, step);
+                    }
+                    lastDrawn = sim.TrackedLocal; haveDrawn = true;
+                }
+                // (the pour: when the first tenth and nine tenths of the load have left the bucket)
+                int left = 0;
+                foreach (int s in inside)
+                {
+                    if ((gs[s] & 1u) == 0u) { left++; continue; }
+                    Vector3 l = Quaternion.Inverse(gt.rot) * ((Vector3)gp[s] - gt.pos);
+                    if (l.x < gt.capMin.x - 0.15f || l.x > gt.capMax.x + 0.15f || l.z < gt.capMin.z - 0.15f || l.z > gt.capMax.z + 0.15f || l.y < gt.capMin.y - gt.heapAbove - 0.15f || l.y > gt.capMax.y + 0.15f) left++;
+                }
+                if (t10 < 0f && left > inside.Count / 10) { t10 = Time.time; a10 = e.BucketAngle; }
+                if (t90 < 0f && left > inside.Count * 9 / 10) { t90 = Time.time; a90 = e.BucketAngle; }
+                if (t90 > 0f && tRel > 0f && Time.time - tRel > 0.3f) break;
+            }
+            e.TestControl(new MiniExcavator.Inputs());
+            sim.TrackSlot = -1; sim.TrackTool = null;
+            log.AppendLine($"INFO  {(MiniExcavator.GentleDump ? "now" : "before")}: poured out from bucket {a10:0} to {a90:0} degrees, {t90 - t10:0.00} s from a tenth gone to nine tenths");
+            log.AppendLine($"INFO  let go at bucket {e.BucketAngle:0}: against the bucket nine in ten of the load moved under {relBefore:0.00} m/s before (fastest {topBefore:0.00}), {relEarly:0.00} m/s in the first 0.15 s after (fastest {topEarly:0.00}); drawn, a grain by the mouth stepped up to {drawBefore:0.000} m a frame before and {drawJump:0.000} m in the 0.2 s after");
+            Check(tRel > 0f, "opened, the bucket lets go of its load");
+            if (MiniExcavator.GentleDump) Check(t90 - t10 > 0.5f, $"the load pours out over a while as the bucket tips, not all at once ({t90 - t10:0.00} s, bucket {a10:0} to {a90:0} degrees)");
+            Check(relEarly < 1.5f, $"the load starts sliding out from still, no pop as the bucket lets go ({relEarly:0.00} m/s in the first 0.15 s)");
+            Check(drawJump < 0.06f, $"as drawn, the load slides out smoothly, no jump as it's let go (up to {drawJump:0.000} m in a frame)");
+            Destroy(e.gameObject);
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            sim.FlushAll();
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
+        IEnumerator RiverDigTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("20")) prefab = l.prefab;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            Vector3 q0 = Vector3.zero, side = Vector3.zero; float half = 0f; bool found = false;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            foreach (var rv in FPSBase.World.WorldGen.Rivers)
+            {
+                if (rv.creek || found) continue;
+                for (int j = 20; j < rv.path.Count - 20 && !found; j += 5)
+                {
+                    var q = rv.path[j];
+                    if (FPSBase.World.WorldGen.Protected(q.x, q.z) > 0.01f || Mathf.Abs(q.x - FPSBase.World.WorldGen.HighwayX(q.z)) < 90f) continue;
+                    if (q.x < gb.xMin + 100f || q.x > gb.xMax - 100f || q.z < gb.yMin + 100f || q.z > gb.yMax - 100f) continue;
+                    Vector3 d = rv.path[j + 2] - rv.path[j - 2]; d.y = 0f; d.Normalize();
+                    Vector3 s = new Vector3(d.z, 0f, -d.x);
+                    Vector3 far = q + s * (rv.halfWidth + 16f);
+                    if (FPSBase.World.WorldGen.Slope(far.x, far.z) > 0.2f) continue;
+                    q0 = q; side = s; half = rv.halfWidth; found = true;
+                }
+            }
+            Check(found, "a river out in the country");
+            if (!found) yield break;
+            float edgeO = half;
+            for (float o = 0f; o < half + 20f; o += 0.25f) { Vector3 c = q0 + side * o; if (FPSBase.World.WorldGen.WaterEdge(c.x, c.z) > 0f) { edgeO = o; break; } }
+            for (int mode = 1; mode >= 0; mode--)
+            {
+                bool grains = mode == 1;
+                FPSBase.Grains.GrainArgs.GrainDirt = grains;
+                var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                var rb = e.GetComponent<Rigidbody>(); rb.isKinematic = true;
+                e.fuel = e.fuelCapacity;
+                e.SetPose(10f, -70f, 0f, 0f);
+                for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+                float reach = Vector3.Dot(e.bucketTip.position - e.transform.position, e.transform.forward);
+                // (flat spots: the machine and where its bucket comes down level with each other, so each bite is the same as the mine's)
+                (Vector3 c, Vector3 f) FlatSpot(float minEdge, float maxEdge, float maxSlope)
+                {
+                    var faces = new[] { Vector3.right, Vector3.forward, Vector3.left, Vector3.back };
+                    foreach (var rv in FPSBase.World.WorldGen.Rivers)
+                    {
+                        if (rv.creek) continue;
+                        for (int j = 20; j < rv.path.Count - 20; j += 3)
+                            for (float o = -60f; o <= 60f; o += 2f)
+                                foreach (var f in faces)
+                                {
+                                    Vector3 c = rv.path[j] + new Vector3(o, 0f, o * 0.37f), t = c + f * reach;
+                                    if (c.x < gb.xMin + 100f || c.x > gb.xMax - 100f || c.z < gb.yMin + 100f || c.z > gb.yMax - 100f) continue;
+                                    if (FPSBase.World.WorldGen.Protected(c.x, c.z) > 0.01f || Mathf.Abs(c.x - FPSBase.World.WorldGen.HighwayX(c.z)) < 60f) continue;
+                                    float we = FPSBase.World.WorldGen.WaterEdge(t.x, t.z), wc = FPSBase.World.WorldGen.WaterEdge(c.x, c.z);
+                                    if (we < minEdge || we > maxEdge || wc < 2f) continue;
+                                    if (FPSBase.World.WorldGen.Slope(c.x, c.z) > 0.08f || FPSBase.World.WorldGen.Slope(t.x, t.z) > maxSlope) continue;
+                                    if (Mathf.Abs(FPSBase.World.WorldGen.GroundY(c.x, c.z) - FPSBase.World.WorldGen.GroundY(t.x, t.z)) > 0.5f) continue;
+                                    return (c, f);
+                                }
+                    }
+                    return (Vector3.zero, Vector3.zero);
+                }
+                var spots = new System.Collections.Generic.List<(string name, Vector3 at, Vector3 face)> { ("in the mine", new Vector3(30f, 0f, -120f), Vector3.right) };
+                foreach (var (nm, lo, hi, sl) in new[] { ("out in a flat field", 30f, 1e5f, 0.08f), ("on a flat river bank", 2.5f, 8f, 0.12f), ("at the water's stony edge", -0.5f, 1.2f, 0.3f) })
+                {
+                    var (c, f) = FlatSpot(lo, hi, sl);
+                    if (f == Vector3.zero) { log.AppendLine($"INFO  (no spot {nm})"); continue; }
+                    spots.Add((nm, c, f));
+                }
+                spots.Add(("on the bank's slope", q0 + side * (edgeO + reach + 3f), -side));
+                float mineFill = 0f;
+                foreach (var (name, at0, face) in spots)
+                {
+                    Vector3 at = at0;
+                    bool country = name != "in the mine";
+                    if (country) for (int i = 0; i < 40; i++) { if (cam != null) cam.transform.position = at + Vector3.up * 8f; FPSBase.World.CountryGround.Step(at); yield return null; }
+                    var site = DigSite.At(at);
+                    if (site == null) { Check(false, $"{name}: dig ground there"); continue; }
+                    at.y = site.SurfaceY(at);
+                    if (grains && FPSBase.Grains.GrainSim.I != null) FPSBase.Grains.GrainSim.I.Center(at);
+                    e.transform.SetPositionAndRotation(at + Vector3.up * 0.3f, Quaternion.LookRotation(face));
+                    e.SetPose(10f, -70f, 0f, 0f);
+                    e.bucketLoad = default;
+                    Physics.SyncTransforms();
+                    // (on its tracks, as when driven there: the ground holds it up and pushes back)
+                    rb.isKinematic = false; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                    for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                    float sitY = e.transform.position.y, liftMax = 0f;
+                    var tip = e.bucketTip.position;
+                    {
+                        var all = Physics.RaycastAll(tip + Vector3.up * 3f, Vector3.down, 30f, ~0, QueryTriggerInteraction.Ignore);
+                        var sbc = new System.Text.StringBuilder();
+                        foreach (var hh in all) if (!hh.collider.transform.IsChildOf(e.transform)) sbc.Append($"{hh.collider.name} [{LayerMask.LayerToName(hh.collider.gameObject.layer)}] {hh.point.y - site.SurfaceY(tip):+0.00;-0.00}; ");
+                        log.AppendLine($"INFO    under the bucket: {sbc}; sits {sitY - at.y:+0.00;-0.00} m from the ground");
+                    }
+                    var ts = DigSite.At(tip);
+                    float ease = 0f;
+                    string gname = ts != null ? ts.GroundNameAt(new Vector3(tip.x, ts.SurfaceY(tip) - 0.2f, tip.z), out ease) : "none";
+                    string under = "nothing";
+                    {
+                        float bestD = 99f;
+                        foreach (var hh in Physics.RaycastAll(tip + Vector3.up * 3f, Vector3.down, 30f, ~0, QueryTriggerInteraction.Ignore))
+                            if (!hh.collider.transform.IsChildOf(e.transform) && hh.distance < bestD) { bestD = hh.distance; under = $"{hh.collider.name} ({hh.collider.GetType().Name}) at {hh.point.y - (ts != null ? ts.SurfaceY(tip) : 0f):+0.00;-0.00} m"; }
+                    }
+                    int hardN = 0, allN = 0;
+                    if (ts != null) for (float dx = -1.5f; dx <= 1.5f; dx += 0.25f) for (float dz = -1.5f; dz <= 1.5f; dz += 0.25f) { var hp = tip + new Vector3(dx, 0f, dz); if (!ts.Contains(hp)) continue; allN++; if (ts.IsHardAt(hp)) hardN++; }
+                    under += $"; {hardN} of {allN} points round it can't be dug, tip {tip.y - (ts != null ? ts.SurfaceY(tip) : 0f):0.00} m over the ground";
+                    float wd = FPSBase.World.RiverWater.DepthAt(tip, out float dd, out _) ? dd : 0f;
+                    float tDown = 0f, over = 0f, pen = 0f; int st0 = e.Stalls;
+                    for (float t = 0f; t < 6f && !(ts != null && ts.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale)); t += Time.deltaTime)
+                    {
+                        e.TestControl(new MiniExcavator.Inputs { boom = -1f }); tDown = t + Time.deltaTime;
+                        over = Mathf.Max(over, e.Overload); pen = Mathf.Max(pen, e.LastPenetration);
+                        yield return null;
+                    }
+                    float fill = 0f;
+                    float Fill() => grains && e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : e.bucketLoad.volume;
+                    for (float t = 0f; t < 5f && Fill() < e.bucketCapacity * 0.98f; t += Time.deltaTime)
+                    {
+                        e.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f });
+                        fill = Mathf.Max(fill, Fill()); over = Mathf.Max(over, e.Overload); pen = Mathf.Max(pen, e.LastPenetration); liftMax = Mathf.Max(liftMax, e.transform.position.y - sitY);
+                        yield return null;
+                    }
+                    for (float t = 0f; t < 2f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 0.6f }); fill = Mathf.Max(fill, Fill()); yield return null; }
+                    e.TestControl(new MiniExcavator.Inputs());
+                    log.AppendLine($"INFO  {(grains ? "grains" : "clods")}, {name}: tip over {(ts == null ? "nothing" : ts.countryTile ? "country" : "the mine")} in {gname} (ease {ease:0.00}), water {wd:0.00} m, first thing under it: {under}; teeth in after {tDown:0.0} s, filled {fill:0.00} of {e.bucketCapacity:0.00} m3, {e.Stalls - st0} stalls, pushed back up to {over:0.00} of its weight, {pen:0.000} m past firm ground, lifted {liftMax:0.00} m");
+                    rb.isKinematic = true;
+                    // (the bucket's steel goes into the ground out here as in the mine: the ground made after the machine started doesn't shove it up)
+                    if (name != "on the bank's slope") Check(liftMax < 0.08f, $"{(grains ? "grain dirt" : "clods")}, {name}: digging doesn't lift the machine off its tracks ({liftMax:0.00} m)");
+                    if (!country) mineFill = fill;
+                    // (the slope's bite is 3 m down at full reach, not the mine's level one: how it does is logged, not held to the mine's)
+                    else if (name != "on the bank's slope") Check(fill > mineFill * 0.7f && tDown < 5.5f, $"{(grains ? "grain dirt" : "clods")}, {name}: the 20 t digs as well as in the mine ({fill:0.00} m3 to the mine's {mineFill:0.00})");
+                    for (float t = 0f; t < 1.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = 1f }); yield return null; }
+                    e.TestControl(new MiniExcavator.Inputs());
+                    if (grains && FPSBase.Grains.GrainSim.I != null) FPSBase.Grains.GrainSim.I.FlushAll();
+                }
+                Destroy(e.gameObject);
+                yield return null;
+            }
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
         IEnumerator GrainFallTests()
         {
             var site = DigSite.Instance;

@@ -43,17 +43,28 @@ namespace FPSBase.Vehicles
             // held in an upright bucket; tipped (the mouth turned down) or opened past the dump angle, it's free to pour out.
             // Bucket steel is smooth: dirt slides off it
             Vector3 mouthW = bucketPivot.rotation * (gFrame * Vector3.down);
-            gTool.carry = Vector3.Dot(mouthW, Vector3.up) > 0.3f && bucket <= dumpAngle;
+            float mouthUp = Vector3.Dot(mouthW, Vector3.up);
+            gTool.carry = mouthUp > 0.3f && bucket <= dumpAngle;
             // (tipped to dump, the steel is slicker still and the dirt in it no longer sticks together: a clump wedged between the
             // side plates hung in the bucket)
-            gTool.friction = gTool.carry ? 0.3f : 0.08f; gTool.shed = true; gTool.hold = true;
+            // (Nov 28 2026, "from when the clods are locked in the bucket to when im dumping they kinda of pop and start to fall when my bucket
+            // gets uncurled and it looks un natural") slicker bit by bit as it tips, not all at once: let go at one angle with the steel gone
+            // slick in the same step, the whole load dropped out as one lump at nearly the speed of a free fall. Now it starts to slide
+            // at the front as the bucket tips and pours out over the lip
+            gTool.friction = !GentleDump ? (gTool.carry ? 0.3f : 0.08f) : gTool.carry ? Mathf.Lerp(0.3f, 0.5f, Mathf.Clamp01((mouthUp - 0.3f) / 0.4f)) : Mathf.Lerp(0.3f, 0.08f, Mathf.Clamp01((0.3f - mouthUp) / 0.6f));
+            gTool.shed = true; gTool.hold = true;
             // (Nov 27 2026, "swinging back to the hole the dirt clings to the bucket till I stop") tipped, the steel lets go: dirt touching it isn't
             // held still against it (the rest damper), so it falls out of a bucket that's still swinging
             gTool.letGo = !gTool.carry;
             // (Nov 28 2026, "the clods jitter in the bucket and constantly fall out when swinging") lifted clear of the ground, the load is packed
             // in and rides with the bucket; in the ground (digging, filling) the grains move as before
             var tipSite = DigSite.At(bucketTip.position);
-            gTool.packed = gTool.carry && PackedLoads && (tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
+            // (only while it's upright: tipping toward the dump the load comes loose first, so it's already moving with the steel's
+            // slope as you uncurl, not held rigid to the last moment)
+            // (opened 20 degrees from the tightest it's been curled with the load in: a bucket swung round curled right in stays packed)
+            gCurl = gTool.carry ? Mathf.Min(gCurl, bucket) : bucket;
+            bool tipping = GentleDump && mouthUp < PackUp && bucket > gCurl + 20f;
+            gTool.packed = gTool.carry && PackedLoads && !tipping && (tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
@@ -203,6 +214,9 @@ namespace FPSBase.Vehicles
         public static float GrainCarryBeyond = 0.45f;
         /// <summary>(tests) false: a lifted bucket's grains are held only once they're still (the old rule).</summary>
         public static bool PackedLoads = true;
+        /// <summary>(tests) false: the dump as before (packed to the last, slick at once). PackUp: how upright the mouth must be for the load to stay packed.</summary>
+        float gCurl;
+        public static bool GentleDump = System.Environment.GetEnvironmentVariable("GENTLEDUMP") != "0"; public static float PackUp = 0.7f;
         public int GrainBoxCount { get; private set; }
 
         /// <summary>

@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 88  ·  Nov 28, 2026", title = "Easy digging out in the country, gentler dumps",
+                body =
+                "• Digging out in the country is as easy as in the mine. The bucket's steel is meant to go into the ground (the ground is cut in front of it), and it did for the ground that was there when the machine started, but the country's dig ground is made round you as you go, after that, and the bucket struck it as solid: it couldn't go in, shoved the machine up off its tracks (by a quarter of a metre) and filled about half as well, anywhere away from the mine, by a river or not. Now every piece of ground made later lets the steel in too (the generated map's hills as well). On a timing run the 20 t fills a whole bucket in a field, on a river bank and at the water's stony edge, the same as in the mine, sitting flat on its tracks." + "\n" +
+                "• Dumping is gentler. The load in a lifted bucket was held tight right up to one angle, and the steel went slick in the same moment, so the whole load dropped out together almost as fast as a free fall. Now it comes loose as you start to uncurl (a bucket swung round curled right in still holds it tight), and the steel gets slicker bit by bit as it tips, so the dirt starts sliding at the front and pours out over the lip: it starts earlier and takes longer, and lets go at about half the speed.",
+            },
             new Post { date = "Update 87  ·  Nov 28, 2026", title = "Smooth falling clods, water and ground range",
                 body =
                 "• Falling dirt is smooth now. The clods were being drawn from a copy of where they were that came back from the graphics card a frame or two late and unevenly, while they only move 50 times a second: at 150+ frames a second a falling clod hung still for two or three frames then jumped (on a timing run it hung on 70 of every 100 frames), which looked like jittery slow motion. Each clod is now drawn moved on by its own speed to the moment the machines are drawn at, so it falls smoothly every frame. They always fell at the right speed underneath; now they look it." + "\n" +
@@ -686,6 +691,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Drive an excavator well away from the mine (a field, a river bank) and dig: it digs as easily as in the mine and doesn't rear up off its tracks",
+            "Dig at a river's edge and on its bank with the 20 t: full buckets, as in the mine",
+            "Dig out in the country with a dozer and a loader too: they cut in as in the mine",
+            "Lift a full bucket and slowly uncurl it: the dirt starts to slide out at the front and pours over the lip, no sudden drop of the whole load",
+            "Swing a full bucket round curled in: the load still stays in it",
             "Dump a bucket of dirt from up high: the clods fall smoothly at full speed, no jitter or slow motion",
             "Options, Graphics: set Running water out to 108 m by a river: the water runs further off; set it to 36 m: the frame rate goes up and the water near you still runs",
             "Dam a river, then change Running water out to: the dam's water stays backed up",

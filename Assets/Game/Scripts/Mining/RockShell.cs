@@ -126,8 +126,8 @@ namespace FPSBase.Mining
 
         void Start()
         {
-            foreach (var terr in FindObjectsByType<TerrainCollider>(FindObjectsSortMode.None))
-                foreach (var c in plates) if (c != null) Physics.IgnoreCollision(c, terr, true);
+            var pl = new Collider[plates.Count]; plates.CopyTo(pl);
+            FPSBase.Vehicles.ToolColliders.IgnoreGround(pl); // (and any ground made later)
         }
 
         // how the bucket is moving (it's posed each frame, not by physics): what a rock lying in it is dragged along by

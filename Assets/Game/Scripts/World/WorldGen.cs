@@ -335,6 +335,7 @@ namespace FPSBase.World
                     t.heightmapPixelError = main.heightmapPixelError; t.basemapDistance = main.basemapDistance;
                     t.drawHeightmap = false; t.drawTreesAndFoliage = false;
                     if (tcMain != null) tc.sharedMaterial = tcMain.sharedMaterial;
+                    FPSBase.Vehicles.ToolColliders.NewGround(tc);
                     if (lpMain != null)
                     {
                         var lp = go.AddComponent<LowPolyTerrain>();

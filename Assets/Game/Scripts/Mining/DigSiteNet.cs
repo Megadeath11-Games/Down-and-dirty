@@ -51,15 +51,31 @@ namespace FPSBase.Mining
             return (float)(v * cellArea);
         }
 
+        // (the old ones cleared out now and then, not every time: a friend joining gets the whole worked site at once,
+        // and looking through all of it for every square was a wait of minutes)
+        int netHeldPurgeAt = 40000;
+        bool holdingForNet;
+
         void HoldForNet(int i)
         {
             netHeld[i] = UnityEngine.Time.time + NetHoldSeconds;
-            if (netHeld.Count > 40000)
+            if (netHeld.Count > netHeldPurgeAt)
             {
                 float now = UnityEngine.Time.time; var old = new List<int>();
                 foreach (var kv in netHeld) if (kv.Value <= now) old.Add(kv.Key);
                 foreach (int k in old) netHeld.Remove(k);
+                netHeldPurgeAt = Mathf.Max(40000, netHeld.Count * 2);
             }
+        }
+
+        /// <summary>
+        /// Cells from a friend's game (<see cref="ReadCells(BinaryReader, int)"/>), theirs to settle for a moment. (A save
+        /// being loaded is ours: Nov 28 2026, "i cant load my old multiplayer world it takes forever".)
+        /// </summary>
+        public void ReadFriendCells(BinaryReader r, int count)
+        {
+            holdingForNet = true;
+            try { ReadCells(r, count); } finally { holdingForNet = false; }
         }
 
         void NetMark(int x, int z)
@@ -225,7 +241,7 @@ namespace FPSBase.Mining
                     native[z, x] = nat; loose[z, x] = lo; looseGold[z, x] = go;
                     looseSand[z, x] = sa; looseGravel[z, x] = gr; looseClay[z, x] = cl;
                     trampled[z, x] = tr; packed[z, x] = pk;
-                    HoldForNet(i); // (theirs to settle for now)
+                    if (holdingForNet) HoldForNet(i); // (theirs to settle for now)
                     // a friend's blade cut this away: show it as clods rolling in front of their blade (only for show:
                     // the dirt itself arrives as ground from their game when their clods come to rest)
                     // (gathered into blocks of the map's squares first, like your own blade does: on fine ground one clod

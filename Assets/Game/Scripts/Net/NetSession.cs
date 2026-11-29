@@ -1222,7 +1222,7 @@ namespace FPSBase.Net
             raw.Position = 0;
             TerrainReadCells += n;
             var site = FPSBase.World.CountryGround.ByNet(k); // (a country piece we haven't made yet is made now)
-            if (site != null) site.ReadCells(new BinaryReader(raw), n);
+            if (site != null) site.ReadFriendCells(new BinaryReader(raw), n);
         }
 
         // ------------------------------------------------------------------ wash plant (the host's is the real one)

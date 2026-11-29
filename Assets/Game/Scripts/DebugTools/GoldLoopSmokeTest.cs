@@ -77,6 +77,7 @@ namespace FPSBase.DebugTools
                         else if (v == "push0") FPSBase.Grains.GrainPushers.MeshShaped = false;
                         else if (v == "curl0") MiniExcavator.CurlCarries = false;
                         else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
+                        else if (v == "fullold") { MiniExcavator.FullDrag = 0.85f; MiniExcavator.FullStall = 3f; }
                     }
                     if (vary.Length > 0) log.AppendLine($"INFO  ---- {part} with {vary}");
                     switch (part)
@@ -214,7 +215,7 @@ namespace FPSBase.DebugTools
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
-                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
+                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
                 yield break;
@@ -5754,6 +5755,7 @@ namespace FPSBase.DebugTools
 
         // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of clods")
         // the 70 t's arm driven down into the ground with grain dirt on: how deep the steel goes, how many clods it makes, how the frames go
+        static int stabRuns;
         IEnumerator GrainStabTests()
         {
             var site = DigSite.Instance;
@@ -5763,7 +5765,8 @@ namespace FPSBase.DebugTools
             foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("70 t")) prefab = l.prefab;
             var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
             var rb = e.GetComponent<Rigidbody>();
-            Vector3 at = new Vector3(30f, 0f, -100f); at.y = site.SurfaceY(at);
+            // (its own ground: not where the grain dig tests dig, at (30, -100))
+            Vector3 at = new Vector3(70f + 25f * stabRuns++, 0f, -100f); at.y = site.SurfaceY(at);
             rb.isKinematic = true; e.transform.SetPositionAndRotation(at, Quaternion.identity);
             e.SetPose(10f, -70f, 0f, 0f); e.fuel = e.fuelCapacity; Physics.SyncTransforms();
             e.TestControl(new MiniExcavator.Inputs());
@@ -5775,6 +5778,7 @@ namespace FPSBase.DebugTools
             foreach (var (tag, inp) in new[] { ("boom down, stick out", new MiniExcavator.Inputs { boom = -1f, stick = 1f }), ("boom down, stick in", new MiniExcavator.Inputs { boom = -1f, stick = -1f }), ("boom down, stick in, bucket curling", new MiniExcavator.Inputs { boom = -1f, stick = -1f, bucket = -1f }) })
             {
                 float ground0 = site.SurfaceY(e.bucketTip.position); int g0 = sim.AliveCount; float cut0 = e.StatCut; double dug0 = sim.DigVolume;
+                float stick0 = e.StickAngle, bucket0 = e.BucketAngle; float dragMax = 0f, slowMin = 1f;
                 float deepest = 0f, worst = 0f, sum = 0f; int n = 0;
                 for (float t = 0f; t < 8f; t += Time.deltaTime)
                 {
@@ -5782,10 +5786,12 @@ namespace FPSBase.DebugTools
                     float ms = Time.unscaledDeltaTime * 1000f; worst = Mathf.Max(worst, ms); sum += ms; n++;
                     Vector3 tip = e.bucketTip.position; float surf = site.SurfaceY(tip);
                     deepest = Mathf.Max(deepest, surf - tip.y);
+                    dragMax = Mathf.Max(dragMax, e.HeapDrag); slowMin = Mathf.Min(slowMin, e.DigSlow);
                     if (n % 120 == 0) log.AppendLine($"INFO    {tag} {t:0.0}s: tip {surf - tip.y:0.00} m under the ground there ({tip.y - ground0:0.00} m from where it started), boom {e.BoomAngle:0} stick {e.StickAngle:0} bucket {e.BucketAngle:0}, machine lifted {e.transform.position.y - at.y:0.00} m, grains {sim.AliveCount}, dug {sim.DigVolume - dug0:0.00} m3, pressing {e.Pressing}, scooping {e.LastScooping}; scooped {e.GrainScooped:0.00} pushed {e.GrainPushed:0.00} held {e.GrainHeld():0.00} of {e.bucketCapacity:0.00}, tool {(e.GrainToolNow != null ? e.GrainToolNow.Inside : -1)}");
                 }
                 e.TestControl(new MiniExcavator.Inputs());
                 log.AppendLine($"INFO  {tag}: deepest the teeth got under the ground {deepest:0.00} m; {sim.AliveCount - g0} more grains, cut {e.StatCut - cut0:0.00} m3, frames {sum / Mathf.Max(1, n):0} ms on average, worst {worst:0}");
+                log.AppendLine($"INFO  {tag}: the stick went {e.StickAngle - stick0:0} deg, the bucket {e.BucketAngle - bucket0:0} deg in 8 s; heap drag up to {dragMax:0.00}, slowed to {slowMin:0.00} of full speed at most; {(e.GrainToolNow != null ? e.GrainToolNow.Inside : 0)} grains in the bucket");
                 // (the 70 t's bucket is 5.4 m3, about 4300 grains: under two bucketfuls, not the 32 000 it made before)
                 Check(sim.AliveCount - g0 < 8000, $"{tag}: shoving the arm down doesn't make a hole full of clods ({sim.AliveCount - g0} grains)");
                 yield return To(e, 10f, -70f, 0f, 4f);

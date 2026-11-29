@@ -16,7 +16,8 @@ namespace FPSBase.Core
             new Post { date = "Update 93  ·  Nov 29, 2026", title = "A load that rides the swing, and trucks that take clods",
                 body =
                 "• No more jitter swinging straight out of the dig. A bucket being curled in now holds its load against its back, the way a real one does. Before, it only counted as holding the load once its mouth faced up, so right after a dig, while you were still curling in, the load sat on slick steel as if it were being dumped, and a swing threw it about. The load also locks in as soon as the bucket stops cutting, not only once the teeth are well clear of the ground. In the test, the 70 t now keeps about twice as much in the bucket through that swing, and once curled the load rides still." + "\n" +
-                "• A dump truck parked beside the excavator takes clods into its box straight away. Parked just past the edge of the area the clods are worked in, its box showed the old smooth heap until you raised it; now a truck within reach of the bucket brings that area over to it.",
+                "• A dump truck parked beside the excavator takes clods into its box straight away. Parked just past the edge of the area the clods are worked in, its box showed the old smooth heap until you raised it; now a truck within reach of the bucket brings that area over to it." + "\n" +
+                "• A full bucket fights you less. It still won't cut more than it holds, but it barely drags, and nothing holds back the curl: curl a full bucket in and it comes round and out of the bank. In the test, the 70 t curled a full bucket all the way in where before it only got halfway in 8 seconds.",
             },
             new Post { date = "Update 92  ·  Nov 28, 2026", title = "Smoother host, real country trees and rocks, steel the clods can't see through",
                 body =
@@ -738,6 +739,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Fill a bucket in the bank and curl it in: it comes round freely, no heavy drag",
             "Dig with the 70 t and swing away while still curling in: the clods ride in the bucket, no jitter",
             "Park a dump truck beside the excavator and load it: clods in its box from the first bucket, not a smooth heap",
             "Dig a full bucket and tip it out: it all pours out, none left sitting inside",

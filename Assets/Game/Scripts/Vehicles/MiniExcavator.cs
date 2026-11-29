@@ -41,6 +41,8 @@ namespace FPSBase.Vehicles
         public float digRate = 0.12f;        // m^3/s at full input
         /// <summary>(tests) false: a full grain bucket cuts on at full rate (the old way). GrainHeaped: how full (of its rated size) it heaps.</summary>
         public static bool GrainFullStall = true; public static float GrainHeaped = 1.25f;
+        /// <summary>(tests) how hard a full bucket holds the arm back: its drag (0..1), and the stall shoved on into the bank (power asked past the pump's).</summary>
+        public static float FullDrag = 0.35f, FullStall = 1f;
         public float digRadius = 0.35f;
         public float dumpRate = 0.25f;       // m^3/s
         public float dumpAngle = -25f;       // bucket angle above which material pours out
@@ -554,8 +556,11 @@ namespace FPSBase.Vehicles
             {
                 float over = Mathf.Clamp01(1f - gRoom / Mathf.Max(0.01f, bucketCapacity * 0.3f));   // 0 with room for a third of it, 1 full
                 float overIn = Mathf.Clamp01(1f - gRoomIn / Mathf.Max(0.01f, bucketCapacity * 0.3f));
-                if (overIn > 0f) HeapDrag = Mathf.Max(HeapDrag, 0.85f * overIn);
-                if (over > 0f && cut >= budget * 0.9f) digPowerNow = Mathf.Max(digPowerNow, 1f + 3f * over);   // (the rams at their relief setting)
+                // (Nov 29 2026, "the resistance when the bucket is full is to high") gentler: a full bucket drags a little (0.35, was 0.85),
+                // shoved on into the bank the stick slows to half at most (was a quarter), and the curl is never held back by it: curling
+                // in is how a full bucket comes out of the bank. The cut's still capped, so it makes no more clods
+                if (overIn > 0f) HeapDrag = Mathf.Max(HeapDrag, FullDrag * overIn);
+                if (over > 0f && cut >= budget * 0.9f && LastInputs.bucket > -0.1f) digPowerNow = Mathf.Max(digPowerNow, 1f + FullStall * over);   // (the rams at their relief setting)
             }
             // (the power it took: cutting ground costs the hydraulics, harder ground more)
             digPowerNow = Mathf.Max(digPowerNow, cut / Mathf.Max(1e-6f, digRate * PowerRate * ease * dt));

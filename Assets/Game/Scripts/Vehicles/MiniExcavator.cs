@@ -39,6 +39,8 @@ namespace FPSBase.Vehicles
         [Header("Bucket")]
         public float bucketCapacity = 0.08f; // m^3
         public float digRate = 0.12f;        // m^3/s at full input
+        /// <summary>(tests) false: a full grain bucket cuts on at full rate (the old way). GrainHeaped: how full (of its rated size) it heaps.</summary>
+        public static bool GrainFullStall = true; public static float GrainHeaped = 1.25f;
         public float digRadius = 0.35f;
         public float dumpRate = 0.25f;       // m^3/s
         public float dumpAngle = -25f;       // bucket angle above which material pours out
@@ -534,9 +536,29 @@ namespace FPSBase.Vehicles
             if (gMode) { } // (grain dirt: the grains ride in or not by themselves)
             else if (PhysicalScoop && cc != null && Vector3.Dot(mouthW, Vector3.up) > -0.7f) TakeClodsIn(cc, roomNow);
             else if (PhysicalScoop && cc != null && scooping) StatMouthDown++;
+            // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of
+            // clods") on grain dirt a bucket that's heaped full can't take more: what it can still cut is what fits (and a little that heaps
+            // on the lip), and driven on into the bank the arm stalls against it at the relief setting, as a real one does. It cut on at
+            // full rate before, every bit of it turned into clods: one pull of the 70 t's stick made 90 m3 of them
+            float gRoom = float.MaxValue, gRoomIn = float.MaxValue;
+            if (gMode && GrainFullStall && scooping)
+            {
+                gRoom = Mathf.Max(0f, bucketCapacity * GrainHeaped - GrainHeld());
+                // (the drag is for a bucket that really is full: what it cut lately and is still falling in caps the cut, but dragged
+                // the curl of a half-full one, and the load fell out as it slowly came round)
+                gRoomIn = gTool != null ? Mathf.Max(0f, bucketCapacity * GrainHeaped - (gTool.Inside + gTool.RestoreInFlight) * FPSBase.Grains.GrainSim.Vg) : gRoom;
+                budget = Mathf.Min(budget, gRoom + bucketCapacity * 0.1f * dt);
+            }
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
+            if (gRoom < float.MaxValue && edgeIn)
+            {
+                float over = Mathf.Clamp01(1f - gRoom / Mathf.Max(0.01f, bucketCapacity * 0.3f));   // 0 with room for a third of it, 1 full
+                float overIn = Mathf.Clamp01(1f - gRoomIn / Mathf.Max(0.01f, bucketCapacity * 0.3f));
+                if (overIn > 0f) HeapDrag = Mathf.Max(HeapDrag, 0.85f * overIn);
+                if (over > 0f && cut >= budget * 0.9f) digPowerNow = Mathf.Max(digPowerNow, 1f + 3f * over);   // (the rams at their relief setting)
+            }
             // (the power it took: cutting ground costs the hydraulics, harder ground more)
-            digPowerNow = cut / Mathf.Max(1e-6f, digRate * PowerRate * ease * dt);
+            digPowerNow = Mathf.Max(digPowerNow, cut / Mathf.Max(1e-6f, digRate * PowerRate * ease * dt));
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut > 0f) StatCut += cut;
             if (cut <= 0f) return;

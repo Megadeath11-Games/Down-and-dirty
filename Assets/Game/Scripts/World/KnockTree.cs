@@ -26,7 +26,9 @@ namespace FPSBase.World
         public const float RootMoment = 30000f;
         public const float FallLean = 9f;           // degrees of torn-root lean past which it goes over
         public const float WoodDensity = 900f;      // green wood, kg/m^3
-        public const float BranchStrength = 2.5e7f;   // a branch's joint breaks past this * r^3 N m (r its radius at the trunk)
+        public const float BranchStrength = 4e7f;     // (2.5e7 before Nov 28 2026: half the branches snapped on an ordinary fall)
+        /// <summary>(tests) how hard a broken branch's twigs drag it to a stop (it rolled away like a pipe at 0.5).</summary>
+        public static float BrokenDamping = 4f;   // a branch's joint breaks past this * r^3 N m (r its radius at the trunk)
 
         public bool pine;
         public float size = 1f;
@@ -354,6 +356,9 @@ namespace FPSBase.World
             Body.angularDamping = 0.3f; Body.linearDamping = 0.05f;
             Body.centerOfMass = Vector3.up * (height * 0.42f);
             Body.angularVelocity = axis * rate;
+            // (Nov 28 2026, "the trees seem like they explode when they are knocked over") a piece that starts overlapping something (the
+            // root plate in the ground, the branches in each other) is eased out, not fired out at the speed physics would push it apart
+            Body.maxDepenetrationVelocity = 1f;
             // its foot stays put while it goes over (the roots still hold on that side), till it's well down
             hinge = gameObject.AddComponent<ConfigurableJoint>();
             hinge.autoConfigureConnectedAnchor = true;
@@ -362,6 +367,17 @@ namespace FPSBase.World
             hinge.angularXMotion = hinge.angularYMotion = hinge.angularZMotion = ConfigurableJointMotion.Free;
             hinge.breakForce = trunkMass * 9.81f * 8f;
             foreach (var b in branches) Attach(b);
+            // (and a tree's own pieces don't push on each other: the branches' colliders cross where they leave the trunk, and pushed
+            // apart they flung each other off)
+            for (int i = 0; i < branches.Count; i++)
+            {
+                var ci = branches[i].go != null ? branches[i].go.GetComponent<Collider>() : null; if (ci == null) continue;
+                for (int k = i + 1; k < branches.Count; k++)
+                {
+                    var ck = branches[k].go != null ? branches[k].go.GetComponent<Collider>() : null;
+                    if (ck != null) Physics.IgnoreCollision(ci, ck, true);
+                }
+            }
             var part = gameObject.AddComponent<TreePart>(); part.tree = this; part.radius = trunkCol.radius;
             trunkCol.sharedMaterial = Bark();
             // the root plate it tore up: a flat lump of roots and dirt at its foot (a fallen tree doesn't roll away
@@ -370,6 +386,7 @@ namespace FPSBase.World
             plate.center = Vector3.up * (0.05f * size);
             plate.size = new Vector3(1.4f, 0.45f, 1.4f) * size;
             plate.sharedMaterial = Bark();
+            foreach (var b in branches) { var bc = b.go != null ? b.go.GetComponent<Collider>() : null; if (bc != null) Physics.IgnoreCollision(bc, plate, true); }
             Body.mass += 120f * size * size * size;
             Body.centerOfMass = Vector3.up * (height * 0.33f);
             Body.WakeUp();
@@ -392,6 +409,7 @@ namespace FPSBase.World
             b.rb.interpolation = RigidbodyInterpolation.Interpolate;
             b.rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
             b.rb.angularDamping = 0.5f;
+            b.rb.maxDepenetrationVelocity = 1f;
             b.rb.linearVelocity = Body.GetPointVelocity(b.go.transform.position);
             b.rb.angularVelocity = Body.angularVelocity;
             var col = b.go.GetComponent<CapsuleCollider>(); if (col == null) col = b.go.AddComponent<CapsuleCollider>();
@@ -439,6 +457,9 @@ namespace FPSBase.World
             if (b.broken) return;
             b.broken = true; b.joint = null;
             // (snapped wood: no spring back; the bit lies where it falls)
+            // (Nov 28 2026, "the trees seem like they explode when they are knocked over") a branch with its twigs on drags on the ground: it
+            // doesn't roll off down the hill like a pipe (broken ones were found 20 m from the trunk)
+            if (b.rb != null) { b.rb.angularDamping = BrokenDamping; b.rb.linearDamping = 0.6f; }
         }
 
         void ShowOwn(bool on)
@@ -526,6 +547,8 @@ namespace FPSBase.World
         }
 
         public static int Scattered => All.Count;
+        /// <summary>Merge again the tiles of standing trees that changed (World/CountryNature.cs made some).</summary>
+        public static void RebuildTiles() => Tiles.RebuildAll();
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void AtLoad()
@@ -654,6 +677,7 @@ namespace FPSBase.World
                 for (int j = 0; j < nb; j++) bs.Add((r.ReadBoolean(), r.ReadBoolean(), R3(r), RQ(r)));
                 KnockTree t = null; float bd = 1f;
                 foreach (var o in All) if (o != null && !o.Down) { float d = (o.basePos - grew).sqrMagnitude; if (d < bd) { bd = d; t = o; } }
+                if (t == null) t = CountryNature.TreeNear(grew, 1f); // (one out in the country, still scenery: made real to lie where it fell)
                 if (t != null) t.LieAt(p, q, bs);
             }
         }
@@ -667,6 +691,7 @@ namespace FPSBase.World
             foreach (var t in new List<KnockTree>(All)) if (t != null) DestroyImmediate(t.gameObject);
             All.Clear();
             Tiles.Clear();
+            CountryNature.ResetTrees(); // (the country's are scenery again, made real as you come near)
             Scatter();
         }
 
@@ -853,7 +878,7 @@ namespace FPSBase.World
             foreach (var t in All) if (t != null && t.index >= 0) list.Add(t);
             list.Sort((a, b) => a.index.CompareTo(b.index));
             w.Write(list.Count);
-            foreach (var t in list) { W3(w, t.basePos); w.Write(t.pine); w.Write(t.size); w.Write(t.yaw); w.Write(t.seed); }
+            foreach (var t in list) { W3(w, t.basePos); w.Write(t.pine); w.Write(t.size); w.Write(t.yaw); w.Write(t.seed); w.Write(t.index); }
             var leaning = list.FindAll(t => !t.Down && t.leanVec.sqrMagnitude > 1e-4f);
             w.Write(leaning.Count);
             foreach (var t in leaning) { w.Write(t.index); t.NetWriteLean(w); }
@@ -866,19 +891,22 @@ namespace FPSBase.World
         public static void NetReadWorld(BinaryReader r)
         {
             int n = r.ReadInt32();
-            var made = new List<(Vector3 p, bool pine, float s, float yaw, int seed)>();
-            for (int i = 0; i < n; i++) made.Add((R3(r), r.ReadBoolean(), r.ReadSingle(), r.ReadSingle(), r.ReadInt32()));
+            var made = new List<(Vector3 p, bool pine, float s, float yaw, int seed, int index)>();
+            for (int i = 0; i < n; i++) made.Add((R3(r), r.ReadBoolean(), r.ReadSingle(), r.ReadSingle(), r.ReadInt32(), r.ReadInt32()));
             foreach (var t in new List<KnockTree>(All)) if (t != null) DestroyImmediate(t.gameObject);
             All.Clear();
             Tiles.Clear();
+            CountryNature.ResetTrees();
             if (claimed.Count == 0 && scenery.Count == 0) ClaimNearField();
             foreach (var t in claimed) if (t != null) Destroy(t.gameObject);
             fieldSpots.Clear();
             for (int i = 0; i < made.Count; i++)
             {
                 var m = made[i];
+                // (one of the host's country trees: the same one here, its scenery gone)
+                if (m.index >= CountryNature.TreeIndexBase) { CountryNature.TreeFor(m.index); continue; }
                 var k = Make(m.p, m.pine, m.s, m.seed, m.yaw);
-                k.index = i;
+                k.index = m.index;
                 if (m.seed >= 3000) fieldSpots.Add((m.p, m.pine, m.s, m.yaw));
             }
             Tiles.RebuildAll();

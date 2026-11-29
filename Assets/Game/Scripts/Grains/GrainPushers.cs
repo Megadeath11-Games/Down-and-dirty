@@ -19,6 +19,35 @@ namespace FPSBase.Grains
         static GrainSim scanned;
         /// <summary>(tests) parts pushing grains now, and boxes among them.</summary>
         public static int PartCount, BoxCount;
+        /// <summary>(tests) false: each part pushes with its rough "Tool" collider boxes (the old way), not the shape it's drawn.</summary>
+        public static bool MeshShaped = true;
+        /// <summary>(tests) the grid the drawn shape is built on, m, and the most boxes one part gets.</summary>
+        public static float ShapeCell = 0.06f; public static int ShapeMaxBoxes = 28;
+        static readonly Dictionary<Transform, List<GrainTool.Box>> shapes = new Dictionary<Transform, List<GrainTool.Box>>();
+        // (Nov 28 2026, "make sure they match on all the excavators and loaders and dozer blades etc") a part's steel for the grains is
+        // the shape it's drawn: its meshes (not those of a part further down that moves on its own, nor the dirt drawn in it) sampled
+        // and built up in boxes on a fine grid. A dozer's one collider box was its whole curved blade filled in, a loader's its
+        // whole bucket, so the clods sat on air round them. Made once per part.
+        // (an excavator's arm: nothing within the bucket's reach of its pin. The bucket's linkage hangs down into its mouth from there
+        // and moves with it, and drawn into the stick's shape it was a shelf that kept a fifth of the load in a tipped bucket)
+        static bool Shaped(Transform frame, Dictionary<Transform, List<GrainTool.Box>> frames, Transform skipUnder, out List<GrainTool.Box> boxes, Vector3 pin = default, float pinR = 0f)
+        {
+            if (shapes.TryGetValue(frame, out boxes)) return boxes != null;
+            var pts = new List<Vector3>(); Quaternion inv = Quaternion.Inverse(frame.rotation); Vector3 o = frame.position;
+            bool Skip(Transform t)
+            {
+                if (t.name.Contains("Load") || t.name.Contains("dirt") || t.name.Contains("Dirt")) return true;
+                if (skipUnder != null && t.IsChildOf(skipUnder)) return true;
+                for (var a = t; a != null && a != frame; a = a.parent) if (frames.ContainsKey(a)) return true; // (a moving part of its own)
+                return false;
+            }
+            MiniExcavator.SampleMeshes(frame, Skip, ShapeCell * 0.6f, 40000, (w, t) => { if (pinR <= 0f || (w - pin).sqrMagnitude > pinR * pinR) pts.Add(inv * (w - o)); });
+            if (pts.Count < 20) { shapes[frame] = null; boxes = null; return false; }
+            boxes = GrainDig.BoxesFromPoints(pts.ToArray(), ShapeCell, 0.008f, ShapeMaxBoxes);
+            shapes[frame] = boxes;
+            return boxes.Count > 0;
+        }
+
         /// <summary>Off: only the excavator buckets touch the grains (as before).</summary>
         public static bool On = true;
 
@@ -63,7 +92,9 @@ namespace FPSBase.Grains
                 Vector3 vp = v.transform.position;
                 if (!sim.Covers(vp, -6f)) continue;
                 var ex = v as MiniExcavator;
-                Transform skipUnder = ex != null && ex.GrainMode ? ex.bucketPivot : null;
+                // (an excavator's bucket is always its own grain steel, never a pusher: looked over before it had come into grain mode,
+                // its bucket's drawn shape went in as a solid lump, and a tipped bucket kept a fifth of its load on it)
+                Transform skipUnder = ex != null ? ex.bucketPivot : null;
                 var groups = new Dictionary<Transform, List<GrainTool.Box>>();
                 foreach (var col in v.GetComponentsInChildren<BoxCollider>())
                 {
@@ -79,7 +110,9 @@ namespace FPSBase.Grains
                     Vector3 h = Vector3.Scale(col.size * 0.5f, new Vector3(Mathf.Abs(ls.x), Mathf.Abs(ls.y), Mathf.Abs(ls.z)));
                     list.Add(new GrainTool.Box { c = cl, h = h + Vector3.one * 0.01f, q = q });
                 }
-                foreach (var kv in groups) want.Add(((vp - c).sqrMagnitude, kv.Key, kv.Value, v));
+                Vector3 pin = ex != null && ex.bucketPivot != null ? ex.bucketPivot.position : Vector3.zero;
+                float pinR = ex != null && ex.bucketPivot != null && ex.bucketTip != null ? 1.15f * Vector3.Distance(ex.bucketTip.position, pin) : 0f;
+                foreach (var kv in groups) want.Add(((vp - c).sqrMagnitude, kv.Key, MeshShaped && Shaped(kv.Key, groups, skipUnder, out var sb, pin, pinR) ? sb : kv.Value, v));
             }
             want.Sort((a, b) => a.d.CompareTo(b.d));
             // room left after the buckets (and the parts already pushing), keeping room for one more bucket to come into grain mode

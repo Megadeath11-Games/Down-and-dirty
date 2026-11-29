@@ -132,6 +132,13 @@ namespace FPSBase.Mining
         int dx0 = int.MaxValue, dz0 = int.MaxValue, dx1 = -1, dz1 = -1;
         int chunksX, chunksZ;
         bool[,] chunkDirty;
+        // (Nov 28 2026, "check my log on my multiplayer host to see why my fps is low": a heap of clods turning back into ground, a few
+        // hundred a step, had the pieces under it redrawn every frame, 3 to 7 of them at 3 ms each, for as long as the heap lasted)
+        // a piece changed only by dirt settling (slumping, clods landing) is redrawn at most SoftRedraw seconds apart; one dug, filled
+        // or driven on is redrawn straight away as before. Its collider is put right at once either way
+        bool[,] chunkSoft; float[,] chunkBuiltAt;
+        public static float SoftRedraw = 0.3f;
+        static bool softMark;
         Mesh[,] chunkMesh;
         List<Matrix4x4>[,] chunkTufts;
         Bounds[,] chunkBounds;
@@ -397,6 +404,7 @@ namespace FPSBase.Mining
             int cells = res - 1;
             chunksX = chunksZ = Mathf.CeilToInt(cells / (float)chunkCells);
             chunkDirty = new bool[chunksZ, chunksX];
+            chunkSoft = new bool[chunksZ, chunksX]; chunkBuiltAt = new float[chunksZ, chunksX];
             chunkMesh = new Mesh[chunksZ, chunksX];
             chunkTufts = new List<Matrix4x4>[chunksZ, chunksX];
             chunkBounds = new Bounds[chunksZ, chunksX];
@@ -938,8 +946,9 @@ namespace FPSBase.Mining
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             relaxStop = maxMs >= float.MaxValue ? long.MaxValue : t0 + (long)(maxMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+            softMark = true;
             try { RelaxCore(budget); }
-            finally { RelaxMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
+            finally { softMark = false; RelaxMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
         }
 
         long relaxStop = long.MaxValue;
@@ -988,7 +997,7 @@ namespace FPSBase.Mining
                     // (a fraction of a millimetre: it's at rest)
                     if (SettleBand && move < 2e-4f) { sliding[i] = false; continue; }
                     sliding[i] = true;
-                    RelaxMoves++;
+                    RelaxMoves++; LastMoveSite = this; LastMovePos = new Vector3(origin.x + x * cell, move, origin.z + z * cell);
                     float fr = move / l;
                     float g = looseGold[z, x] * fr, sa = looseSand[z, x] * fr, gr = looseGravel[z, x] * fr, cl = looseClay[z, x] * fr;
                     loose[z, x] -= move; looseGold[z, x] -= g;
@@ -1043,7 +1052,7 @@ namespace FPSBase.Mining
             NetMark(x, z);
             int i0 = Mathf.Clamp((x - 1) / chunkCells, 0, chunksX - 1), i1 = Mathf.Clamp(x / chunkCells, 0, chunksX - 1);
             int j0 = Mathf.Clamp((z - 1) / chunkCells, 0, chunksZ - 1), j1 = Mathf.Clamp(z / chunkCells, 0, chunksZ - 1);
-            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) chunkDirty[j, i] = true;
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) { chunkSoft[j, i] = softMark && (!chunkDirty[j, i] || chunkSoft[j, i]); chunkDirty[j, i] = true; }
             if (quarterDirty == null) return;
             int hc = chunkCells / 2;
             for (int dz = -1; dz <= 0; dz++)
@@ -1103,6 +1112,7 @@ namespace FPSBase.Mining
             // nearest the camera first, and stop when the time's up (at least 2 a frame, so nothing waits forever)
             // (the camera you're looking through: in a machine that's its own camera, not the player's)
             Vector3 eye = Eye();
+            float now = Time.unscaledTime;
             flushWatch.Restart();
             while (built < maxChunks)
             {
@@ -1111,6 +1121,7 @@ namespace FPSBase.Mining
                     for (int i = 0; i < chunksX; i++)
                     {
                         if (!chunkDirty[j, i]) continue;
+                        if (chunkSoft[j, i] && now - chunkBuiltAt[j, i] < SoftRedraw) continue; // (settling only: it waits its turn)
                         float cx = origin.x + (i + 0.5f) * chunkCells * cell - eye.x, cz = origin.z + (j + 0.5f) * chunkCells * cell - eye.z;
                         float dd = cx * cx + cz * cz;
                         if (dd < bd) { bd = dd; bi = i; bj = j; }
@@ -1245,13 +1256,15 @@ namespace FPSBase.Mining
 
         /// <summary>Time spent redrawing ground pieces (for the frame-rate readout).</summary>
         public static double RebuildMs, RelaxMs, PushMs; public static int Rebuilds;
+        /// <summary>For the tests: the ground piece redrawn last, and where the slumping last moved dirt.</summary>
+        public static (DigSite site, int ci, int cj) LastRebuild; public static Vector3 LastMovePos; public static DigSite LastMoveSite;
         static readonly System.Diagnostics.Stopwatch statWatch = new();
 
         void RebuildChunk(int ci, int cj, Vector3 eye)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try { RebuildChunkCore(ci, cj, eye); }
-            finally { RebuildMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; Rebuilds++; }
+            finally { RebuildMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; Rebuilds++; LastRebuild = (this, ci, cj); }
         }
 
         // close up, a piece of fine ground is drawn as four quarters, so digging in one redraws only that quarter
@@ -1282,7 +1295,7 @@ namespace FPSBase.Mining
         void RebuildChunkCore(int ci, int cj, Vector3 eye)
         {
             bool changed = chunkDirty[cj, ci] || chunkLod == null || chunkLod[cj, ci] == 0; // (not just drawn finer/coarser)
-            chunkDirty[cj, ci] = false;
+            chunkDirty[cj, ci] = false; chunkSoft[cj, ci] = false; chunkBuiltAt[cj, ci] = Time.unscaledTime;
             chunkLod ??= new int[chunksZ, chunksX];
             chunkLodStale ??= new bool[chunksZ, chunksX];
             chunkLodStale[cj, ci] = false;

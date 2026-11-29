@@ -17,6 +17,8 @@ namespace FPSBase.Vehicles
     {
         /// <summary>(tests) false: the box keeps its clods on grain dirt too (grains falling in become its load, as before).</summary>
         public static bool GrainBeds = true;
+        /// <summary>(tests) true: a box only turns to grains on the same piece of ground as the grain window (the old way).</summary>
+        public static bool BedSameGround = false;
         GrainTool gBed; bool gBedOn; float gMixAt = -9f; MaterialLoad gMix; float gRimH; bool gBankShown;
         readonly int[] gCount = new int[4];
         readonly List<GrainTool.Box> gBoxes = new List<GrainTool.Box>();
@@ -62,7 +64,9 @@ namespace FPSBase.Vehicles
             // raising the box with a load on a dig site: the grain window comes to the truck (only then: following a truck about
             // the field would re-read the ground under the window every few seconds)
             if (onSite && !load.IsEmpty && tilt > 0.5f && !gBedOn && (!sim.WindowValid || !sim.Covers(c, 6f))) { GrainGround.Site = site; sim.Center(c); }
-            bool covered = onSite && sim.WindowValid && GrainGround.Site == site && sim.Covers(c, 2f);
+            // (Nov 28 2026, "the little dump trucks have the old clod model") the window reaching the box is enough: out in the country the
+            // ground is in pieces, and a truck parked on the piece next to the one the excavator was digging kept its old heap of dirt
+            bool covered = onSite && sim.WindowValid && (GrainGround.Site == site || !BedSameGround) && sim.Covers(c, 2f);
             if (covered && !gBedOn) BedOn(sim);
             else if (!covered && gBedOn) BedOff(sim);
             if (!gBedOn) return;

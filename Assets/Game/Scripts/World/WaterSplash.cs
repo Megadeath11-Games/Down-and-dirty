@@ -70,7 +70,7 @@ namespace FPSBase.World
                 if (v == null || (v.transform.position - eye).sqrMagnitude > Reach * Reach) continue;
                 if (!parts.TryGetValue(v, out var pr) || now - pr.at > 5f)
                 {
-                    pr = (v.GetComponentsInChildren<Collider>(), v.GetComponent<Rigidbody>(), now);
+                    pr = (SplashParts(v), v.GetComponent<Rigidbody>(), now);
                     parts[v] = pr;
                 }
                 foreach (var c in pr.cols)
@@ -138,20 +138,43 @@ namespace FPSBase.World
                 if (hit > 0.1f)
                 {
                     AddRing(c, rad, 0.8f + hit * 1.5f, 1.6f, 0.4f + hit * 0.6f);
-                    Spray(c, flat * 0.3f, Mathf.RoundToInt(3 + hit * 14), 1.4f + hit * 2.5f, rad);
+                    Spray(c, flat * 0.3f, Mathf.RoundToInt(2 + hit * 8), 1.4f + hit * 2.5f, rad);
                 }
             }
             // moving through it: rings off it as it goes, spray off the front when it's quick
             t.timer -= dt * (0.4f + speed * 1.3f);
             if (t.timer > 0f) return;
-            t.timer = speed > 0.25f ? 0.32f : 1.4f;
+            t.timer = speed > 0.25f ? 0.5f : 1.6f;
             float strength = speed > 0.25f ? Mathf.Clamp(0.3f + speed * 0.25f, 0.3f, 1f) : 0.22f;
             AddRing(c - flat * 0.06f, rad * 0.9f, 0.5f + speed * 0.35f, 1.5f + Mathf.Min(speed, 3f) * 0.2f, strength);
             if (speed > 1.6f)
             {
                 Vector3 dir = flat / speed;
-                Spray(c + dir * rad * 0.9f, dir * speed * 0.45f, Mathf.RoundToInt(Mathf.Min((speed - 1.2f) * 3f, 14f)), 0.8f + Mathf.Min(speed, 6f) * 0.3f, rad * 0.8f);
+                Spray(c + dir * rad * 0.9f, dir * speed * 0.45f, Mathf.RoundToInt(Mathf.Min((speed - 1.2f) * 2f, 8f)), 0.8f + Mathf.Min(speed, 6f) * 0.3f, rad * 0.8f);
             }
+        }
+
+        /// <summary>(tests) the most parts of one machine that make rings and spray.</summary>
+        public static int MaxPartsPerMachine = 8;
+        static readonly List<Collider> partPick = new List<Collider>();
+        // (Nov 28 2026, "the animations from the water are too much, and laggy when using the 30 ton wheel loader it makes so many it lags")
+        // only what meets the water splashes: its wheels, the tool (bucket, blade), and its lowest few parts (tracks, the belly), not every
+        // box of its body and frame, each throwing its own rings and spray: a big loader in a river was dozens of them at once
+        static Collider[] SplashParts(VehicleBase v)
+        {
+            partPick.Clear();
+            var all = v.GetComponentsInChildren<Collider>();
+            foreach (var c in all) if (c is WheelCollider || (!c.isTrigger && c.name.StartsWith("Tool"))) partPick.Add(c);
+            if (partPick.Count < MaxPartsPerMachine)
+            {
+                var rest = new List<Collider>();
+                foreach (var c in all) if (!(c is WheelCollider) && !c.isTrigger && !c.name.StartsWith("Tool")) rest.Add(c);
+                rest.Sort((a, b) => a.bounds.min.y.CompareTo(b.bounds.min.y));
+                int want = partPick.Count == 0 ? 4 : 2;
+                for (int i = 0; i < rest.Count && i < want && partPick.Count < MaxPartsPerMachine; i++) partPick.Add(rest[i]);
+            }
+            if (partPick.Count > MaxPartsPerMachine) partPick.RemoveRange(MaxPartsPerMachine, partPick.Count - MaxPartsPerMachine);
+            return partPick.ToArray();
         }
 
         void Leave(int id) { if (touching.TryGetValue(id, out var t)) t.wet = false; }

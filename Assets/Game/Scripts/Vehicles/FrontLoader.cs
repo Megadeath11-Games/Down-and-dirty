@@ -140,7 +140,44 @@ namespace FPSBase.Vehicles
         }
 
         // nobody in the seat: a bucket left tipped keeps emptying
-        protected override void IdleUpdate(float dt) { if (bucketTip != null) DumpStep(dt); UpdateLoadVisual(); }
+        protected override void IdleUpdate(float dt) { resistForce = 0f; if (bucketTip != null) DumpStep(dt); UpdateLoadVisual(); }
+
+        /// <summary>(tests) false: the bucket goes into a pile with nothing holding the machine back (the old way).</summary>
+        public static bool PileResistOn = true;
+        /// <summary>What the dirt in front of the bucket holds the machine back with, N (tests, and the cab's readout).</summary>
+        public float PileLoad => resistForce;
+        float pileVolume, pileTimer, cutLoad, cutEnergyDensity = 2e5f;
+        /// <summary>
+        /// (Nov 28 2026, "the skid steer when digging or grabbing dirt from a pile the bucket has no resistance same with the front loader. i
+        /// should be able to run full speed with my bucket down into a pile and fill up not worry about going straight through or over the
+        /// pile") the dirt standing up in front of the bucket's edge holds the machine back, as the dozer's heap does its blade: an empty
+        /// bucket slices into the pile (only a wedge of it has to give: a quarter of its weight), a filling one pushes more and more of it
+        /// along, and a full one shoves it all like a blade. Unbroken ground costs what it takes to break. The drive (RealPull) has to beat
+        /// it with the machine's grip: run into a pile flat out and it slows, fills, and stops at the pile instead of going through or
+        /// over it.
+        /// </summary>
+        void PileResist(DigSite site, Vector3 tip, float v, double cutE0, double cutV0, float dt)
+        {
+            if (!PileResistOn || site == null || !site.Contains(tip) || !RealPull.On) { resistForce = 0f; return; }
+            Vector3 fwd = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
+            float halfW = Mathf.Max(0.3f, shellHalfW);
+            if ((pileTimer -= dt) <= 0f)
+            {
+                pileTimer = 0.1f;
+                // the loose dirt above the cutting edge in the bucket's width just ahead of it, and the clods there
+                pileVolume = site.LooseVolume(tip + fwd * (halfW * 0.6f), halfW, out _, tip.y - 0.03f);
+                pileVolume += DirtGrains.VolumeNear(tip + fwd * 0.3f, halfW, out _);
+            }
+            float fill = Mathf.Clamp01(bucketLoad.volume / Mathf.Max(0.05f, bucketCapacity));
+            float pileKg = pileVolume * 1700f;
+            double cv = DigSite.CutBankM3 - cutV0;
+            if (cv > 1e-5) cutEnergyDensity = Mathf.Lerp(cutEnergyDensity, (float)((DigSite.CutEnergyJ - cutE0) / cv), 0.3f);
+            float depthIn = Mathf.Max(0f, site.NativeY(tip + fwd * 0.3f) - tip.y);
+            float cutWant = v > 0.02f ? cutEnergyDensity * halfW * 2f * Mathf.Min(depthIn, 0.4f) : 0f;
+            cutLoad = Mathf.Lerp(cutLoad, cutWant, 1f - Mathf.Exp(-dt * 8f));
+            float want = v > -0.02f ? pileKg * 9.81f * 0.9f * Mathf.Lerp(0.28f, 1f, fill * fill) + cutLoad : 0f;
+            resistForce = Mathf.Lerp(resistForce, want, 1f - Mathf.Exp(-dt * 10f));
+        }
 
         float lastCutAt = -10f;
 
@@ -249,6 +286,7 @@ namespace FPSBase.Vehicles
             if (site != null && full && v > 0.05f && tilt < 15f && site.Contains(tip))
                 site.BladePush(tip, transform.forward, shellHalfW * 2f, tip.y + 0.05f);
 
+            double cutE0 = DigSite.CutEnergyJ, cutV0 = DigSite.CutBankM3;
             if (site != null && site.Contains(tip) && shellLocal != null) Carve(site, v, tiltIn, full, tippedDown, dt);
             else if (DirtPile.FindContaining(tip) is DirtPile pile && !full && (!tippedDown || v > 0.05f))
             {
@@ -258,6 +296,7 @@ namespace FPSBase.Vehicles
                 var got = want > 0f ? pile.Dig(want) : default;
                 if (!got.IsEmpty) { bucketLoad.Add(got); lastCutAt = Time.time; LastScooped = got.volume; scrapeAmount = 0.6f; }
             }
+            PileResist(site, tip, v, cutE0, cutV0, dt);
             if (LastScooped > 0f)
             {
                 var cc = GetComponent<ClumpContainer>();

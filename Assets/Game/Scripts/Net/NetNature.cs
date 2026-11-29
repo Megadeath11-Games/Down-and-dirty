@@ -243,6 +243,7 @@ namespace FPSBase.Net
             {
                 int ix = r.ReadInt32(); byte kind = r.ReadByte();
                 byIndex.TryGetValue(ix, out var t);
+                if (t == null && ix >= FPSBase.World.CountryNature.TreeIndexBase) { t = FPSBase.World.CountryNature.TreeFor(ix); if (t != null) byIndex[ix] = t; } // (a country tree we've not come near)
                 if (kind == 0)
                 {
                     if (t != null) t.NetReadLean(r); else { ReadV3(r); ReadV3(r); }

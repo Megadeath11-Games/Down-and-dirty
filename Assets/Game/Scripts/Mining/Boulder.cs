@@ -410,6 +410,8 @@ namespace FPSBase.Mining
         // while it moves; on everyone else's game it's a copy that follows (kinematic: their machines don't shove
         // it, and it never sells or falls on its own there). A machine coming up to a rock at rest takes it over.
         public int NetId;
+        /// <summary>Hooked up by World/CountryNature.cs: a friend's country rock arrived; every rock went.</summary>
+        public static System.Action<int> CountryShown; public static System.Action CountryCleared;
         [System.NonSerialized] public bool NetMine = true;
         [System.NonSerialized] public int NetSeq;
         [System.NonSerialized] public ulong NetOwner;
@@ -490,11 +492,27 @@ namespace FPSBase.Mining
             else transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Slerp(transform.rotation, netRot, k));
         }
 
+        /// <summary>
+        /// (Nov 28 2026) A rock out in the country, made real as you come up to it (World/CountryNature.cs) where its scenery stood:
+        /// numbered `id` (below zero, the same on every game), lying bedded in like the rocks round the field. Already here (a friend's
+        /// game sent it): that one.
+        /// </summary>
+        public static Boulder Country(int id, Vector3 pos, Quaternion rot, float radius, Vector3 squash, int variant)
+        {
+            foreach (var o in all) if (o != null && o.NetId == id) return o;
+            var b = Make(pos, rot, radius, squash, Mathf.Clamp(variant, 0, 3), false, id);
+            scattered.Add(b);
+            b.Bed();
+            b.NetDirty = false;
+            return b;
+        }
+
         /// <summary>A rock a friend's game sent that we haven't got: made here, as theirs.</summary>
         public static Boulder NetMake(int id, Vector3 p, Quaternion q, float radius, Vector3 squash, int variant, bool isEmbedded, bool isScattered, int seq, ulong owner)
         {
             var b = Make(p, q, radius, squash, Mathf.Clamp(variant, 0, 3), isEmbedded, id);
             if (isScattered) scattered.Add(b);
+            if (id < 0) CountryShown?.Invoke(id); // (a country rock: its scenery goes here too)
             b.NetDirty = false;
             b.NetSetRemote(seq, owner);
             return b;
@@ -514,6 +532,7 @@ namespace FPSBase.Mining
             foreach (var b in new List<Boulder>(all)) if (b != null) Destroy(b.gameObject);
             all.Clear();
             scattered.Clear();
+            CountryCleared?.Invoke();
         }
 
         static Material Fallback()

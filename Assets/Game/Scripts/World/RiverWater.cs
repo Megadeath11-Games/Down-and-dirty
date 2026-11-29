@@ -132,6 +132,8 @@ namespace FPSBase.World
         // ------------------------------------------------------------------ the ground
 
         static DigSite lastSite;
+        /// <summary>Ground above this is off the map (Ground says 10 km there).</summary>
+        const float OffMap = 1000f;
         /// <summary>The ground's top at a point, dug or filled: the dig ground there, or the hills as drawn.</summary>
         public static float Ground(float x, float z)
         {
@@ -377,6 +379,7 @@ namespace FPSBase.World
                     float wx = CellX(x), wz = CellZ(z);
                     g[i] = Ground(wx, wz);
                     h[i] = pc != null && pc.stored != null ? pc.stored[(z - cj * ChunkCells) * ChunkCells + (x - ci * ChunkCells)] : Natural(wx, wz, g[i]);
+                    if (g[i] > OffMap) h[i] = 0f;
                     fx[i] = fz[i] = 0f;
                     if (h[i] > Wet) Activate(x, z);
                 }
@@ -494,6 +497,13 @@ namespace FPSBase.World
             for (int t = 0; t < N; t++)
             {
                 h[I(t, -1)] = h[I(t, 0)]; h[I(t, N)] = h[I(t, N - 1)]; h[I(-1, t)] = h[I(0, t)]; h[I(N, t)] = h[I(N - 1, t)];
+            }
+            // (Nov 28 2026, "at the edge of the map the water just like spikes up sometimes") past the map's edge there's no ground (it reads
+            // as 10 km up): no water stands there. A square there that took the depth of the one inside it was drawn 10 km high
+            for (int t = -1; t <= N; t++)
+            {
+                int a = I(t, -1), b = I(t, N), c = I(-1, t), d = I(N, t);
+                if (g[a] > OffMap) h[a] = 0f; if (g[b] > OffMap) h[b] = 0f; if (g[c] > OffMap) h[c] = 0f; if (g[d] > OffMap) h[d] = 0f;
             }
             // 1: the flow across each side of each square (pushed by the slope of the water's top, held back by the ground)
             for (int bz = 0; bz < NB; bz++)
@@ -777,7 +787,7 @@ namespace FPSBase.World
                         int x = x0 + vx + dx, z = z0 + vz + dz;
                         if (x < -1 || z < -1 || x > N || z > N) continue;
                         int i = I(x, z);
-                        if (h[i] > 0.01f) { sum += g[i] + h[i]; n++; }
+                        if (h[i] > 0.01f && g[i] < OffMap) { sum += g[i] + h[i]; n++; }
                     }
                 vIndex[vi] = mv.Count;
                 mv.Add(new Vector3(ox + vx * C, n > 0 ? sum / n : 0f, oz + vz * C));

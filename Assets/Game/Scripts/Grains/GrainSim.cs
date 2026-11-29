@@ -172,7 +172,8 @@ namespace FPSBase.Grains {
       if (b != null) { var rows = b.Split(';'); for (int i = 0; i < 4 && i < rows.Length; i++) { float v; if (float.TryParse(rows[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) Mat1[i].y = v; } }
     }
 
-    public const int MaxTools = 12, MaxBoxes = 192, MaxSub = 32, K = 12;   // (Nov 26 2026: 12 tools, 192 boxes, was 8 and 128: the dump boxes are tools too)
+    public const int MaxTools = 12, MaxBoxes = 384, MaxSub = 32, K = 12;   // (Nov 28 2026: 384 boxes, was 192: every machine's steel the shape it's drawn)
+      // (Nov 26 2026: 12 tools, 192 boxes, was 8 and 128: the dump boxes are tools too)
     /// <summary>Ground window nodes per side: 56 m whatever the ground cell size (112 at 0.5 m on the Nakusp map, 224 at 0.25 m in the Dirt Lab).</summary>
     public static int GN { get { if (gnCached == 0) gnCached = Mathf.Max(16, Mathf.RoundToInt(56f / GrainGround.FC)); return gnCached; } }
     static int gnCached;
@@ -701,16 +702,16 @@ namespace FPSBase.Grains {
       int nSpawn = Mathf.Min(spawnSlots.Count, 4096), nKill = Mathf.Min(killData.Count, 4096);
       cs.Dispatch(kToolClear, (MaxTools * 32 + 255) / 256, 1, 1);
       if (nSpawn > 0) {
-        var sd = new Vector4[nSpawn * 2]; for (int q = 0; q < nSpawn; q++) { Vector4 a0 = spawnData[q * 2]; sd[q * 2] = new Vector4(a0.x - origin.x, a0.y - origin.y, a0.z - origin.z, a0.w); sd[q * 2 + 1] = spawnData[q * 2 + 1]; }
-        bSpawnData.SetData(sd); bSpawnSlot.SetData(spawnSlots, 0, 0, nSpawn);
+        var sd = Scratch(ref spawnBuf, nSpawn * 2); for (int q = 0; q < nSpawn; q++) { Vector4 a0 = spawnData[q * 2]; sd[q * 2] = new Vector4(a0.x - origin.x, a0.y - origin.y, a0.z - origin.z, a0.w); sd[q * 2 + 1] = spawnData[q * 2 + 1]; }
+        bSpawnData.SetData(sd, 0, 0, nSpawn * 2); bSpawnSlot.SetData(spawnSlots, 0, 0, nSpawn);
         cs.SetInt("spawnN", nSpawn);
         cs.SetBuffer(kSpawn, "posOut", bPos[cur]); cs.SetBuffer(kSpawn, "posOut2", bPos[1 - cur]); cs.SetBuffer(kSpawn, "velOut", bVel[cur]); cs.SetBuffer(kSpawn, "velOut2", bVel[1 - cur]);
         cs.Dispatch(kSpawn, (nSpawn + 63) / 64, 1, 1);
         spawnData.RemoveRange(0, nSpawn * 2); spawnSlots.RemoveRange(0, nSpawn);
       }
       if (nKill > 0) {
-        var kd = new Vector4[nKill]; for (int q = 0; q < nKill; q++) { Vector4 k0 = killData[q]; kd[q] = new Vector4(k0.x - origin.x, k0.y - origin.y, k0.z - origin.z, k0.w); }
-        bKillData.SetData(kd);
+        var kd = Scratch(ref killBuf, nKill); for (int q = 0; q < nKill; q++) { Vector4 k0 = killData[q]; kd[q] = new Vector4(k0.x - origin.x, k0.y - origin.y, k0.z - origin.z, k0.w); }
+        bKillData.SetData(kd, 0, 0, nKill);
         cs.SetInt("killN", nKill);
         cs.Dispatch(kKill, (nKill + 63) / 64, 1, 1);
       } else cs.SetInt("killN", 0);
@@ -742,7 +743,7 @@ namespace FPSBase.Grains {
     }
     void RequestSettle(int S) {
       if (hw <= 0) return;
-      bSettleCnt.SetData(new uint[1]);
+      bSettleCnt.SetData(zero1);
       cs.SetBuffer(kSettle, "posInR", bPos[cur]);
       cs.SetInt("settleCap", 2048); cs.SetInt("settleSteps", Mathf.RoundToInt(SettleSecs * 60f * S));
       cs.Dispatch(kSettle, (hw + 255) / 256, 1, 1);
@@ -884,6 +885,9 @@ namespace FPSBase.Grains {
       for (int i = 0; i < hw; i++) { if ((st[i] & 1u) == 0u || !Covers(pos[i], 0f)) continue; float dpt = WinH(pos[i].x, pos[i].z) - pos[i].y; if (dpt > 0f) { count++; if (dpt > worstDepth) worstDepth = dpt; } }
     }
     int settleReqPending; Vector3 settleOrigin;
+    // (Nov 28 2026) kept from step to step: new arrays every grain step (50 a second) had the memory cleaned up about once a second
+    static readonly uint[] zero1 = new uint[1]; int[] ordBuf = new int[0]; Vector4[] spawnBuf = new Vector4[0], killBuf = new Vector4[0];
+    static Vector4[] Scratch(ref Vector4[] b, int n) { if (b.Length < n) b = new Vector4[Mathf.Max(n, 256, b.Length * 2)]; return b; }
     void OnSettleCount(AsyncGPUReadbackRequest req, int reqStep) {
       if (req.hasError || !inited) { settleReqPending = 0; return; }
       int n = (int)req.GetData<uint>()[0];
@@ -899,8 +903,8 @@ namespace FPSBase.Grains {
       var d = req.GetData<Vector4>();
       int done = 0; perCell.Clear();
       // GREF: lowest grains first (as the reference hands them over), and more per scan
-      int[] ord = new int[n]; for (int i = 0; i < n; i++) ord[i] = i;
-      if (GRef) { var ys = new float[n]; for (int i = 0; i < n; i++) ys[i] = d[i].y; Array.Sort(ys, ord); }
+      if (ordBuf.Length < n) ordBuf = new int[Mathf.Max(n, 2048)]; int[] ord = ordBuf; for (int i = 0; i < n; i++) ord[i] = i;
+      if (GRef) { var ys = new float[n]; for (int i = 0; i < n; i++) ys[i] = d[i].y; Array.Sort(ys, ord, 0, n); }
       int maxDone = GRef ? 1000 : 300;
       for (int oi = 0; oi < n && done < maxDone; oi++) {
         int i = ord[oi];

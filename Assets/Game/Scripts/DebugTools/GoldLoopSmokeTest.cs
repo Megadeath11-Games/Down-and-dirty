@@ -60,8 +60,24 @@ namespace FPSBase.DebugTools
             if (!string.IsNullOrEmpty(only))
             {
                 for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
-                foreach (var part in only.Split(','))
-                    switch (part.Trim())
+                foreach (var part0 in only.Split(','))
+                {
+                    // "grains@shell16+cheek7+teeth0": that case with the bucket's grain steel the old way in those respects
+                    string part = part0.Trim(); string vary = "";
+                    int at = part.IndexOf('@'); if (at > 0) { vary = part.Substring(at + 1); part = part.Substring(0, at); }
+                    float shellT = MiniExcavator.GrainShellT; int bands = MiniExcavator.GrainCheekBands; bool each = MiniExcavator.GrainTeethEach;
+                    foreach (var v in vary.Split('+'))
+                    {
+                        if (v == "shell16") MiniExcavator.GrainShellT = 0.16f;
+                        else if (v == "shell13") MiniExcavator.GrainShellT = 0.13f;
+                        else if (v == "cheek7") MiniExcavator.GrainCheekBands = 7;
+                        else if (v == "teeth0") MiniExcavator.GrainTeethEach = false;
+                        else if (v == "bed1") DumpPickup.BedSameGround = true;
+                        else if (v == "stall0") MiniExcavator.GrainFullStall = false;
+                        else if (v == "push0") FPSBase.Grains.GrainPushers.MeshShaped = false;
+                    }
+                    if (vary.Length > 0) log.AppendLine($"INFO  ---- {part} with {vary}");
+                    switch (part)
                     {
                         case "dig": yield return DigCycleTests(); break;
                         case "menudig": yield return MenuDigTests(); break;
@@ -181,6 +197,9 @@ namespace FPSBase.DebugTools
                         case "blocksupport": yield return BlockSupportTests(); break;
                         case "tyreledge": yield return TyreLedgeTests(); break;
                         case "perfsave": yield return PerfSaveTests(); break;
+                        case "settlewatch": yield return SettleWatchTests(); break;
+                        case "grainstab": yield return GrainStabTests(); break;
+                        case "countrynature": yield return CountryNatureTests(); break;
                         case "pull": yield return PullTests(); break;
                         case "handoff": yield return HandoffTests(); break;
                         case "soil": yield return SoilTests(); break;
@@ -189,6 +208,8 @@ namespace FPSBase.DebugTools
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
                     }
+                    MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
+                }
                 Finish();
                 yield break;
             }
@@ -5498,6 +5519,148 @@ namespace FPSBase.DebugTools
             log.AppendLine("PASS  perf report written");
         }
 
+        // (Nov 28 2026, "trees and rocks arent simulated out in the country. they need to be" and "the trees seem like they explode when
+        // they are knocked over") out over a generated map the trees and rocks round you become real; one knocked over lies down whole
+        IEnumerator CountryNatureTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.size = 2;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var gb = FPSBase.World.WorldGen.Bounds;
+            int t0 = FPSBase.World.CountryNature.TreesMade, r0 = FPSBase.World.CountryNature.RocksMade;
+            // a spot out in the country with scenery trees round it
+            Vector3 spot = Vector3.zero; int best = 0;
+            var nature = GameObject.Find("Nature");
+            for (int k = 0; k < 40 && nature != null; k++)
+            {
+                var p = new Vector3(Mathf.Lerp(gb.xMin + 60f, gb.xMax - 60f, (k % 8 + 0.5f) / 8f), 0f, Mathf.Lerp(gb.yMin + 60f, gb.yMax - 60f, (k / 8 + 0.5f) / 5f));
+                if (FPSBase.World.WorldGen.Protected(p.x, p.z) > 0.01f) continue;
+                int n = 0; foreach (Transform t in nature.transform) if ((t.name == "Pine" || t.name == "Tree") && t.gameObject.activeSelf && (t.position - p).sqrMagnitude < 50f * 50f) n++;
+                if (n > best) { best = n; spot = p; }
+            }
+            Check(best > 0, $"a spot out in the country with scenery trees ({best} within 50 m at {spot:F0})");
+            if (best == 0) yield break;
+            spot.y = FPSBase.World.WorldGen.GroundY(spot.x, spot.z) + 2f;
+            cam.transform.position = spot;
+            for (float t = 0f; t < 4f; t += Time.deltaTime) { cam.transform.position = spot; yield return null; }
+            int madeT = FPSBase.World.CountryNature.TreesMade - t0, madeR = FPSBase.World.CountryNature.RocksMade - r0;
+            log.AppendLine($"INFO  round {spot:F0}: {madeT} trees and {madeR} rocks made real, {FPSBase.World.KnockTree.All.Count} trees you can knock down in all");
+            Check(madeT > 0, $"standing out in the country, the trees round you become trees you can knock down ({madeT})");
+            int sceneryLeft = 0; foreach (Transform t in nature.transform) if ((t.name == "Pine" || t.name == "Tree") && t.gameObject.activeSelf && (t.position - spot).sqrMagnitude < 40f * 40f) sceneryLeft++;
+            Check(sceneryLeft == 0, $"and the scenery they stood in for is gone (none left within 40 m: {sceneryLeft})");
+            // knock one over: it goes down whole, its branches with it, nothing flung off
+            FPSBase.World.KnockTree tree = null;
+            foreach (var t in FPSBase.World.KnockTree.All) if (t != null && t.index >= FPSBase.World.CountryNature.TreeIndexBase && !t.Down && (tree == null || t.height > tree.height)) tree = t;
+            Check(tree != null, "a country tree to knock over");
+            if (tree == null) yield break;
+            tree.Fall(Vector3.Cross(Vector3.up, Vector3.right), 0.4f);
+            float far = 0f, fast = 0f, trunkFast = 0f, apart = 0f; Vector3 b0 = tree.Base; string when = "";
+            for (float t = 0f; t < 6f; t += Time.deltaTime)
+            {
+                yield return null;
+                Vector3 tp = tree.transform.position; Vector3 up = tree.transform.up;
+                foreach (var br in tree.branches) if (br.go != null)
+                {
+                    far = Mathf.Max(far, (br.go.transform.position - b0).magnitude);
+                    // how far the branch is from the trunk's line (a piece flung off is far from it)
+                    Vector3 rel = br.go.transform.position - tp; float a = (rel - up * Mathf.Clamp(Vector3.Dot(rel, up), 0f, tree.height)).magnitude;
+                    if (a > apart) { apart = a; when = $"{t:0.00}s, {(br.broken ? "broken off" : "on")}"; }
+                    if (br.rb != null) fast = Mathf.Max(fast, br.rb.linearVelocity.magnitude);
+                }
+                if (tree.Body != null) trunkFast = Mathf.Max(trunkFast, tree.Body.linearVelocity.magnitude);
+            }
+            log.AppendLine($"INFO  a {tree.height:0.0} m tree knocked over: branches at most {fast:0.0} m/s, trunk {trunkFast:0.0} m/s; the trunk's foot went {(tree.transform.position - b0).magnitude:0.0} m; a branch at most {apart:0.0} m off the trunk ({when}); {tree.BrokenBranches} of {tree.branches.Count} broke");
+            // (a tall tree's top comes down fast, and the trunk with it on a slope: a branch no faster than the trunk by much is falling with it)
+            Check(apart < tree.height * 0.7f && fast < Mathf.Max(15f, trunkFast + 5f), $"it falls without blowing apart (no branch more than {apart:0.0} m off its trunk, pieces at most {fast:0.0} m/s)");
+        }
+
+        // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of clods")
+        // the 70 t's arm driven down into the ground with grain dirt on: how deep the steel goes, how many clods it makes, how the frames go
+        IEnumerator GrainStabTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("70 t")) prefab = l.prefab;
+            var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>();
+            Vector3 at = new Vector3(30f, 0f, -100f); at.y = site.SurfaceY(at);
+            rb.isKinematic = true; e.transform.SetPositionAndRotation(at, Quaternion.identity);
+            e.SetPose(10f, -70f, 0f, 0f); e.fuel = e.fuelCapacity; Physics.SyncTransforms();
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            rb.isKinematic = false;
+            var sim = FPSBase.Grains.GrainSim.I;
+            Check(sim != null && e.GrainMode, "grain dirt on and the 70 t's bucket in it");
+            if (sim == null) yield break;
+            foreach (var (tag, inp) in new[] { ("boom down, stick out", new MiniExcavator.Inputs { boom = -1f, stick = 1f }), ("boom down, stick in", new MiniExcavator.Inputs { boom = -1f, stick = -1f }), ("boom down, stick in, bucket curling", new MiniExcavator.Inputs { boom = -1f, stick = -1f, bucket = -1f }) })
+            {
+                float ground0 = site.SurfaceY(e.bucketTip.position); int g0 = sim.AliveCount; float cut0 = e.StatCut; double dug0 = sim.DigVolume;
+                float deepest = 0f, worst = 0f, sum = 0f; int n = 0;
+                for (float t = 0f; t < 8f; t += Time.deltaTime)
+                {
+                    e.TestControl(inp); yield return null;
+                    float ms = Time.unscaledDeltaTime * 1000f; worst = Mathf.Max(worst, ms); sum += ms; n++;
+                    Vector3 tip = e.bucketTip.position; float surf = site.SurfaceY(tip);
+                    deepest = Mathf.Max(deepest, surf - tip.y);
+                    if (n % 120 == 0) log.AppendLine($"INFO    {tag} {t:0.0}s: tip {surf - tip.y:0.00} m under the ground there ({tip.y - ground0:0.00} m from where it started), boom {e.BoomAngle:0} stick {e.StickAngle:0} bucket {e.BucketAngle:0}, machine lifted {e.transform.position.y - at.y:0.00} m, grains {sim.AliveCount}, dug {sim.DigVolume - dug0:0.00} m3, pressing {e.Pressing}, scooping {e.LastScooping}; scooped {e.GrainScooped:0.00} pushed {e.GrainPushed:0.00} held {e.GrainHeld():0.00} of {e.bucketCapacity:0.00}, tool {(e.GrainToolNow != null ? e.GrainToolNow.Inside : -1)}");
+                }
+                e.TestControl(new MiniExcavator.Inputs());
+                log.AppendLine($"INFO  {tag}: deepest the teeth got under the ground {deepest:0.00} m; {sim.AliveCount - g0} more grains, cut {e.StatCut - cut0:0.00} m3, frames {sum / Mathf.Max(1, n):0} ms on average, worst {worst:0}");
+                // (the 70 t's bucket is 5.4 m3, about 4300 grains: under two bucketfuls, not the 32 000 it made before)
+                Check(sim.AliveCount - g0 < 8000, $"{tag}: shoving the arm down doesn't make a hole full of clods ({sim.AliveCount - g0} grains)");
+                yield return To(e, 10f, -70f, 0f, 4f);
+            }
+            Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false;
+            IEnumerator To(MiniExcavator m, float boom, float stick, float bucket, float secs)
+            {
+                for (float t = 0f; t < secs; t += Time.deltaTime)
+                {
+                    float eb = boom - m.BoomAngle, es = stick - m.StickAngle, ek = bucket - m.BucketAngle;
+                    if (Mathf.Abs(eb) < 1.5f && Mathf.Abs(es) < 2f && Mathf.Abs(ek) < 3f) break;
+                    m.TestControl(new MiniExcavator.Inputs { boom = Mathf.Clamp(eb / 6f, -1f, 1f), stick = Mathf.Clamp(es / 8f, -1f, 1f), bucket = Mathf.Clamp(ek / 10f, -1f, 1f) });
+                    yield return null;
+                }
+                m.TestControl(new MiniExcavator.Inputs());
+            }
+        }
+
+        // (Nov 28 2026, "check my log on my multiplayer host to see why my fps is low": the log had the ground redrawn and
+        // slumping every frame with no one digging) a saved world, left alone: does its ground come to rest, and where doesn't it
+        IEnumerator SettleWatchTests()
+        {
+            string path = System.Environment.GetEnvironmentVariable("PERF_SAVE");
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) { Check(false, $"the save is there ({path})"); yield break; }
+            string err = "never finished";
+            yield return SaveGame.Load(path, e => err = e);
+            Check(err == null, $"loaded {Path.GetFileName(path)} ({err ?? "ok"})");
+            var cam = Camera.main;
+            log.AppendLine($"INFO  camera at {(cam != null ? cam.transform.position.ToString("F0") : "none")}");
+            float secs = 60f; double t0 = Time.realtimeSinceStartupAsDouble; int lastRb = 0; long lastMv = 0;
+            int rb0 = DigSite.Rebuilds; long mv0 = DigSite.RelaxMoves, lk0 = DigSite.RelaxLooks; double rl0 = DigSite.RelaxMs, rbm0 = DigSite.RebuildMs; int gc0 = System.GC.CollectionCount(0); int fr = 0;
+            var pieces = new System.Collections.Generic.Dictionary<string, int>();
+            while (Time.realtimeSinceStartupAsDouble - t0 < secs)
+            {
+                yield return null; fr++;
+                if (DigSite.Rebuilds != lastRb && DigSite.LastRebuild.site != null) { string k = $"{DigSite.LastRebuild.site.name} piece {DigSite.LastRebuild.ci},{DigSite.LastRebuild.cj}"; pieces[k] = pieces.TryGetValue(k, out int c) ? c + 1 : 1; }
+                lastRb = DigSite.Rebuilds;
+                double el = Time.realtimeSinceStartupAsDouble - t0;
+                if (fr % 60 == 0)
+                {
+                    log.AppendLine($"INFO  {el:0}s: {fr} frames, pieces redrawn {DigSite.Rebuilds - rb0} ({DigSite.RebuildMs - rbm0:0} ms), slumping {DigSite.RelaxMs - rl0:0} ms looked {DigSite.RelaxLooks - lk0} moved {DigSite.RelaxMoves - mv0} (last at {DigSite.LastMovePos.x:0.0},{DigSite.LastMovePos.z:0.0} by {DigSite.LastMovePos.y * 1000f:0.00} mm on {(DigSite.LastMoveSite != null ? DigSite.LastMoveSite.name : "-")}), memory clean-ups {System.GC.CollectionCount(0) - gc0}, grains {(FPSBase.Grains.GrainSim.I != null ? FPSBase.Grains.GrainSim.I.AliveCount : 0)}, clods {DirtGrains.Live}");
+                    rb0 = DigSite.Rebuilds; mv0 = DigSite.RelaxMoves; lk0 = DigSite.RelaxLooks; rl0 = DigSite.RelaxMs; rbm0 = DigSite.RebuildMs; gc0 = System.GC.CollectionCount(0); fr = 0;
+                }
+            }
+            var top = new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<string, int>>(pieces);
+            top.Sort((a, b) => b.Value.CompareTo(a.Value));
+            for (int i = 0; i < Mathf.Min(10, top.Count); i++) log.AppendLine($"INFO  most redrawn: {top[i].Key} x{top[i].Value}");
+            log.AppendLine("PASS  settle watch written");
+        }
+
         IEnumerator PerfMeasure(string label, float seconds)
         {
             UnityEngine.Profiling.Profiler.enabled = true;
@@ -10275,7 +10438,8 @@ namespace FPSBase.DebugTools
             Check(tRel > 0f, "opened, the bucket lets go of its load");
             if (MiniExcavator.GentleDump) Check(t90 - t10 > 0.5f, $"the load pours out over a while as the bucket tips, not all at once ({t90 - t10:0.00} s, bucket {a10:0} to {a90:0} degrees)");
             Check(relEarly < 1.5f, $"the load starts sliding out from still, no pop as the bucket lets go ({relEarly:0.00} m/s in the first 0.15 s)");
-            Check(drawJump < 0.06f, $"as drawn, the load slides out smoothly, no jump as it's let go (up to {drawJump:0.000} m in a frame)");
+            // (a step a frame grows as the frames slow: no more than half again what it stepped before it let go)
+            Check(drawJump < Mathf.Max(0.06f, drawBefore * 1.5f), $"as drawn, the load slides out smoothly, no jump as it's let go (up to {drawJump:0.000} m in a frame, {drawBefore:0.000} before)");
             Destroy(e.gameObject);
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
             sim.FlushAll();

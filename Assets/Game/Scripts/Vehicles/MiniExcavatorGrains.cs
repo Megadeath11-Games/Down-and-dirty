@@ -218,15 +218,40 @@ namespace FPSBase.Vehicles
         public float GrainPushed { get; private set; }
 
         /// <summary>In grain mode, what the bucket cut: it all becomes grains where it was (a full bucket's extra heaps up in front of it by itself).</summary>
+        // what the mouth has sliced into clods lately: a clod cut isn't in the bucket yet (it's falling in, or piling up in front of a
+        // full one), so counting only what's inside never filled it and a stick pushed into the bank cut on and on. Kept while it's still
+        // cutting (a full bucket shoved on into the bank spills what it cut in front of it, and that's no room made), forgotten over 1.5 s
+        // once it's out of the cut
+        float gRecent, gRecentAt, gCutAt = -10f;
+        /// <summary>How much grain dirt the bucket has, for the room left: what's in it, or what it cut lately less half a bucket (a good
+        /// scoop spills some off its heap: that's not the bucket shoved on into the bank) if that's more.</summary>
+        public float GrainHeld()
+        {
+            float from = Mathf.Max(gRecentAt, gCutAt + 0.3f);
+            if (Time.time > from) gRecent *= Mathf.Exp(-(Time.time - from) / 1.5f);
+            gRecentAt = Time.time;
+            float inside = gTool != null ? (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg : 0f;
+            return Mathf.Max(inside, gRecent - bucketCapacity * 0.5f);
+        }
+
         void GrainCarve(DigSite site, MaterialLoad scooped, MaterialLoad pushed, Vector3 sAt, Vector3 pAt)
         {
             var sim = GrainSim.I; if (sim == null) return;
+            GrainHeld(); gCutAt = Time.time;
             float hw = BucketHalfWidth();
+            // (Nov 28 2026) a bucket heaped full takes no more: what it cuts past that is shoved aside as ground with the rest, not clods
+            if (!scooped.IsEmpty && GrainFullStall && gTool != null)
+            {
+                // (a little more heaps on the lip: a tenth of the bucket a second, not 5% of it every frame, which was 16 m3 a second)
+                float room = Mathf.Max(0f, bucketCapacity * GrainHeaped - GrainHeld()) + bucketCapacity * 0.1f * Time.deltaTime;
+                if (scooped.volume > room) { var keep = scooped.Take(room); pushed.Add(scooped); scooped = keep; }
+            }
             if (!scooped.IsEmpty)
             {
                 gGrade = Mathf.Lerp(gGrade, scooped.Grade, Mathf.Clamp01(scooped.volume / Mathf.Max(0.01f, bucketCapacity)));
                 sim.Emit(sAt, Mathf.Max(site.Cell, hw * 0.8f), sAt.y + Mathf.Max(0.1f, hw * 0.3f), scooped);
                 GrainCut += scooped.volume;
+                GrainHeld(); gRecent += scooped.volume;
             }
             if (!scooped.IsEmpty) GrainScooped += scooped.volume;
             if (pushed.IsEmpty) return;
@@ -246,6 +271,8 @@ namespace FPSBase.Vehicles
 
         /// <summary>(tests) the bucket's steel built from its plates (off: from boxes gathered off its meshes).</summary>
         public static bool GrainPlates = true;
+        /// <summary>(tests) the shell's thickness (share of the bucket's radius: thinner, 0.1 to 0.13, let the load leak out between its plates as it curled), the side plates' slices (7 the old), each tooth its own (false: one slab).</summary>
+        public static float GrainShellT = 0.16f; public static int GrainCheekBands = 12; public static bool GrainTeethEach = true;
         /// <summary>(tests) set to hear how the plates match the bucket's meshes.</summary>
         public static System.Action<string> GrainPlateCheck;
         /// <summary>(tests) how far past the rim the carry reaches, a share of the bucket's depth.</summary>
@@ -273,7 +300,10 @@ namespace FPSBase.Vehicles
             if (tip == null || tool == null) return false;
             float bR = -tip.localPosition.z / 1.12f, bW = tool.size.x / 0.95f;
             if (bR <= 0.05f || bW <= 0.1f) return false;
-            float st = Mathf.Max(0.028f, bR * 0.082f), T = Mathf.Max(0.12f, bR * 0.16f), W = Mathf.Max(0.1f, st * 1.15f);   // thicker than the steel, outwards: thin plates let grains through
+            // (Nov 28 2026, "refine the hitbox of the bucket because dirt can sit like 5 inches in the air on the side of the bucket") the
+            // dirt held off the side plates is the side plates' slices (below); the shell stays 0.16 of the radius thick, never under 12 cm:
+            // thinner plates round its curve overlap less, and a curled bucket lost a fifth more of its load between them
+            float st = Mathf.Max(0.028f, bR * 0.082f), T = Mathf.Max(0.12f, bR * GrainShellT), W = Mathf.Max(0.1f, st * 1.15f);
             Vector2 V(float x, float y) => new Vector2(x * bR, y * bR);
             void Quad(System.Collections.Generic.List<Vector2> l, Vector2 ctrl, Vector2 end, int steps)
             { Vector2 a = l[l.Count - 1]; for (int i = 1; i <= steps; i++) { float u = i / (float)steps; l.Add((1 - u) * (1 - u) * a + 2 * (1 - u) * u * ctrl + u * u * end); } }
@@ -305,19 +335,18 @@ namespace FPSBase.Vehicles
             Quad(cheek, V(1.18f, 0.24f), V(1.22f, -0.44f), 8);
             Quad(cheek, V(1.16f, -1.04f), V(0.42f, -1.14f), 8);
             cheek.Add(V(-0.48f, -1.10f)); cheek.Add(V(-0.08f, -0.46f));
-            const int bands = 7; float y0 = -1.14f * bR, y1 = 0.42f * bR, bh = (y1 - y0) / bands;
+            // (Nov 28 2026) in thinner slices, each as wide as the plate at its middle: 7 slices each as wide as the widest the plate got
+            // in it stood out up to a fifth of the bucket's radius past its slanted front edge, and dirt sat on nothing beside the bucket
+            int bands = GrainCheekBands; float y0 = -1.14f * bR, y1 = 0.42f * bR, bh = (y1 - y0) / bands;
             for (int k = 0; k < bands; k++)
             {
-                float lo = y0 + k * bh, hi = lo + bh, xmin = 9f, xmax = -9f;
+                float lo = y0 + k * bh, hi = lo + bh, ym = (lo + hi) * 0.5f, xmin = 9f, xmax = -9f;
                 for (int i = 0; i < cheek.Count; i++)
                 {
                     Vector2 a = cheek[i], b = cheek[(i + 1) % cheek.Count];
-                    for (int j = 0; j <= 8; j++)
-                    {
-                        Vector2 q = Vector2.Lerp(a, b, j / 8f);
-                        if (q.y < lo - 1e-4f || q.y > hi + 1e-4f) continue;
-                        xmin = Mathf.Min(xmin, q.x); xmax = Mathf.Max(xmax, q.x);
-                    }
+                    if ((a.y - ym) * (b.y - ym) > 0f || Mathf.Abs(b.y - a.y) < 1e-6f) continue;
+                    float x = Mathf.Lerp(a.x, b.x, (ym - a.y) / (b.y - a.y));
+                    xmin = Mathf.Min(xmin, x); xmax = Mathf.Max(xmax, x);
                 }
                 if (xmax <= xmin) continue;
                 foreach (float zs in new[] { -1f, 1f })
@@ -325,7 +354,24 @@ namespace FPSBase.Vehicles
             }
             // the cutting edge and the teeth on it, and the cross bar along the back of the top
             Add(new Vector3(0f, -1.06f * bR, -0.42f * bR), new Vector3(bW * 1.04f, st * 1.9f, 0.38f * bR), Quaternion.identity);
-            Add(new Vector3(0f, -1.06f * bR, -0.70f * bR), new Vector3(bW * 0.9f, st * 2.25f, 0.30f * bR), Quaternion.identity);
+            // (Nov 28 2026, "refine the hit box of the teeth make the hit box jagged and follow the teeth exactly") each tooth as it's drawn
+            // (Editor/FleetBuilder.cs): its adapter, then the point tapering to its tip, the middle ones further out; dirt goes between them,
+            // not onto one slab across the whole width
+            int teeth = bW > 2f ? 6 : bW > 1.1f ? 5 : 4;
+            if (!GrainTeethEach) Add(new Vector3(0f, -1.06f * bR, -0.70f * bR), new Vector3(bW * 0.9f, st * 2.25f, 0.30f * bR), Quaternion.identity);
+            else for (int tI = 0; tI < teeth; tI++)
+            {
+                float tz = -bW * 0.42f + tI / (float)(teeth - 1) * bW * 0.84f;
+                float lead = (1f - Mathf.Abs(tI / (float)(teeth - 1) * 2f - 1f)) * bR * 0.08f;
+                Add(new Vector3(tz, -1.06f * bR, -0.56f * bR - lead), new Vector3(bW / (teeth * 2.3f), st * 2.25f, 0.26f * bR), Quaternion.identity);
+                float r0 = st * 1.7f, x0 = -0.58f * bR - lead, len = 0.48f * bR;   // the point: radius r0 at x0 down to nothing at x0 - len
+                Add(new Vector3(tz, -1.06f * bR, x0 - len * 0.25f), new Vector3(r0 * 1.5f, r0 * 1.5f, len * 0.5f), Quaternion.identity);
+                Add(new Vector3(tz, -1.06f * bR, x0 - len * 0.72f), new Vector3(r0 * 0.7f, r0 * 0.7f, len * 0.44f), Quaternion.identity);
+            }
+            // the wear plates on the outside of the side plates' front edges
+            if (GrainTeethEach)
+                foreach (float zs in new[] { -bW * 0.5f, bW * 0.5f })
+                    Add(new Vector3(zs, -0.76f * bR, -0.28f * bR), new Vector3(st * 1.65f, 0.64f * bR, 0.2f * bR), Quaternion.Euler(0.52f * Mathf.Rad2Deg, 0f, 0f));
             Add(new Vector3(0f, 0.34f * bR, 0.24f * bR), new Vector3(bW * 1.02f, 0.2f * bR, 0.46f * bR), Quaternion.identity);
             boxes = list;
             // the cavity: within the inner face and the side plates, from the back (+y in the tool's frame) out to the mouth

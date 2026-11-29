@@ -13,6 +13,20 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 92  ·  Nov 28, 2026", title = "Smoother host, real country trees and rocks, steel the clods can't see through",
+                body =
+                "• Faster with a big heap of clods about. The host's lag log showed the ground under a heap being redrawn every single frame (three to seven pieces at 3 ms each) as its clods turned back into ground. Ground that's only settling (clods landing, slopes slumping) is now redrawn a few times a second; dug ground still shows at once. Fewer memory clean-ups too." + "\n" +
+                "• A loaded world comes to rest within a few seconds and then costs nothing (checked on a copy of your world)." + "\n" +
+                "• Shoving the arm down into the ground no longer carves a hole full of clods. A bucket that's heaped full can't cut more: driven on into the bank, the arm stalls at the hydraulics' limit. In the test, one push of the 70 t's stick used to cut 50 m³ into 32,000 clods; now it makes a couple of hundred." + "\n" +
+                "• The clods meet the steel you see. The bucket's side plates follow their slanted front edge in fine slices (dirt no longer rests in the air beside the bucket), and each tooth is its own point, so dirt goes between them. The bucket's linkage no longer counts as a shelf inside the mouth, so a tipped bucket empties. Loaders, dozer blades and excavator arms push clods with the shape they're drawn, not one big box." + "\n" +
+                "• The skid steer and wheel loaders feel the pile. Drive into a heap flat out and the dirt in front of the bucket holds you back: an empty bucket slices in, a filling one pushes harder, and a full one stops at the pile instead of going through or over it." + "\n" +
+                "• Out in the country the trees and rocks round you are real now: knock the trees over, shove, dig out and load the rocks. They're made real as you come up to them. Saves and friends' games keep track of them." + "\n" +
+                "• Knocked-over trees no longer blow apart: their branches don't push on each other, and a piece that starts in the ground eases out instead of being fired out." + "\n" +
+                "• Water splashes: a machine in the river splashes only where its wheels, tracks and bucket meet the water, not off every part of its body. The 30 t loader in a river no longer lags." + "\n" +
+                "• No more column of water shooting up at the edge of the map." + "\n" +
+                "• Little dump trucks out in the country take clods into their box, not the old smooth heap." + "\n" +
+                "• The highway on generated maps no longer has grass coming up through it on the bends.",
+            },
             new Post { date = "Update 91  ·  Nov 28, 2026", title = "Heaped buckets that spill over, and clods that push back",
                 body =
                 "• A bucket holds a heap now, not a block. Past the rim it holds what a heap of loose dirt holds, sloping up at about 35 degrees from its edges. Fill it past that and the rest rolls off over the sides as you lift it, before it's far off the ground, the way a real one does. Before, what counted as in the bucket ran straight out from the rim to the corners, so a bucket held a square block of dirt stacked high above its edges." + "\n" +
@@ -719,6 +733,22 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig a full bucket and tip it out: it all pours out, none left sitting inside",
+            "Host a game, dig a big heap of clods and walk round it: the frame rate holds up while they turn back into ground",
+            "Drive the 70 t's arm straight down into the ground: it stalls against it, no hole full of clods",
+            "Look at a full bucket from behind and the side: no clods showing through the steel, none sitting in the air beside it",
+            "Dig with the teeth: dirt goes between them",
+            "Push clods with a loader and a dozer: they move off the bucket and blade where you see them, not off thin air",
+            "Run the skid steer flat out into a pile: it slows, fills, and stops at the pile",
+            "Run a wheel loader into a pile: the same",
+            "Walk out in the country: knock a tree over and shove a rock",
+            "Knock over a few trees: they go down whole, nothing flies off",
+            "Save with a country tree knocked down, load: it's still down",
+            "Multiplayer: knock over a tree out in the country: your friend sees it fall",
+            "Drive the 30 t wheel loader through the river: a few splashes, no lag",
+            "Walk to the edge of a generated map by a river: no water column",
+            "Load a little dump truck out in the country: clods in its box, not a smooth heap",
+            "Drive the highway's bends on a generated map: no grass through the road",
             "Fill the 150 t's bucket with a long drag: it comes up heaped, not a quarter full",
             "Overfill a bucket and lift it: the extra rolls off over the sides as it comes up, then the heap rides the swing",
             "Dig with any excavator: fewer clods are left lying round the hole for what goes in the bucket",

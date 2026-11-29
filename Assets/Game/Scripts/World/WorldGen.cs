@@ -505,13 +505,21 @@ namespace FPSBase.World
             for (int z = 0; z < ResZ; z++)
             {
                 float wz = Z0 + z * Cell, hx = HighwayX(wz), hy = HighwayY(wz);
-                int xa = Mathf.Max(0, Mathf.FloorToInt((hx - CorridorHalf - CorridorBlend - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((hx + CorridorHalf + CorridorBlend - X0) / Cell));
+                // (Nov 28 2026, "grass also takes over the road in some spots on proc gen maps") the corridor measured square to the road, not
+                // straight across the map: on a bend running at a slant the strip lowered under it was narrower than the road, and the hill
+                // came up through the asphalt in teeth. The height is the road's at the nearest point along it
+                float slope = (HighwayX(wz + 2f) - HighwayX(wz - 2f)) / 4f, stretch = Mathf.Sqrt(1f + slope * slope);
+                float reach = (CorridorHalf + CorridorBlend) * stretch;
+                int xa = Mathf.Max(0, Mathf.FloorToInt((hx - reach - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((hx + reach - X0) / Cell));
                 for (int x = xa; x <= xb; x++)
                 {
-                    float d = Mathf.Abs(X0 + x * Cell - hx);
+                    float off = X0 + x * Cell - hx;
+                    float d = Mathf.Abs(off) / stretch;
+                    float along = wz + off * slope / (stretch * stretch);   // (the nearest point on the road's line)
+                    float ry = HighwayY(along);
                     if (OutsideRect(new Vector2(X0 + x * Cell, wz), Field) < 2f) continue; // (never under the dig field's own ground)
                     float k = d <= CorridorHalf ? 1f : 1f - Mathf.SmoothStep(0f, 1f, (d - CorridorHalf) / CorridorBlend);
-                    height[z, x] = Mathf.Lerp(height[z, x], hy - 0.05f, k);
+                    height[z, x] = Mathf.Lerp(height[z, x], ry - 0.05f, k);
                 }
             }
         }

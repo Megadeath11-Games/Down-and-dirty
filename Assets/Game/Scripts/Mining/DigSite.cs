@@ -31,7 +31,10 @@ namespace FPSBase.Mining
         public static List<DigSite> Ordered()
         {
             var l = new List<DigSite>();
-            foreach (var s in All) if (s != null && s != Instance) l.Add(s);
+            // (Nov 28 2026, "in mutli player there are these weird towers appearing") not the country pieces: they go by where they are
+            // (CountryGround.NetIndex). Counted in here, by place among whichever pieces each game had made, a friend's dug squares were
+            // written into a different piece of ground on your game (towers and pits), and a save's into the wrong one on loading
+            foreach (var s in All) if (s != null && s != Instance && !s.countryTile) l.Add(s);
             l.Sort((a, b) => { int c = a.transform.position.x.CompareTo(b.transform.position.x); return c != 0 ? c : a.transform.position.z.CompareTo(b.transform.position.z); });
             if (Instance != null) l.Insert(0, Instance);
             return l;

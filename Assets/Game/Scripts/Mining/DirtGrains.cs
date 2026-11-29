@@ -809,7 +809,9 @@ namespace FPSBase.Mining
                             // flat ground outside the dig site makes a pile, anything else it eventually tips off
                             if (q.v.sqrMagnitude < 0.25f) q.bodyRest += dt; else q.bodyRest = 0f;
                             bool staticGround = h.rigidbody == null && n.y > 0.75f && (site == null || !site.Contains(h.point));
-                            if (staticGround && q.bodyRest > 0.15f) { DigSite.DropAt(h.point, q.load); gone = true; }
+                            // (Nov 28 2026, "there is this big old blob when pushing with the dozer") a clod only for show (a friend's blade's cut: the dirt
+                            // itself comes from their game as ground) makes no dirt: it made a real pile, sent to everyone, fed by every cut after
+                            if (staticGround && q.bodyRest > 0.15f) { if (!q.visual) DigSite.DropAt(h.point, q.load); gone = true; }
                             else if (q.bodyRest > (q.pushed ? 0.3f : 1.2f))
                             {
                                 if (q.pushed && h.rigidbody != null && FrontOfBlade(np, out Vector3 front)) { q.p = front; q.v = Vector3.zero; q.bodyRest = 0f; np = front; }
@@ -1120,7 +1122,7 @@ namespace FPSBase.Mining
 
         void DropBelow(Vector3 p, ref Grain q)
         {
-            if (q.load.IsEmpty) return;
+            if (q.load.IsEmpty || q.visual) return; // (only for show: no dirt in it)
             MaterialTransfer.FindReceiverBelow(p, q.ignore, out Vector3 ground);
             var site = DigSite.At(p);
             if (site != null && site.Contains(p)) ground = new Vector3(p.x, site.SurfaceY(p), p.z);

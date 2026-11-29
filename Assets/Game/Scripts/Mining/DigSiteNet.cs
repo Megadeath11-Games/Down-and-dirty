@@ -14,12 +14,15 @@ namespace FPSBase.Mining
         readonly HashSet<int> netChanged = new();   // changed since the last send
         readonly HashSet<int> everChanged = new();  // changed since the game started (sent to a player who joins)
         bool applyingNet;
+        /// <summary>(tests) country squares changed by this game itself.</summary>
+        public static long CountryMarks;
         struct NetCutBlock { public int bx, bz; public float bottom, top, vol; }
         readonly Dictionary<int, NetCutBlock> netCut = new();
 
         void NetMark(int x, int z)
         {
             if (applyingNet || orig == null) return;
+            if (countryTile) CountryMarks++;
             int i = z * res + x;
             scratchTouched?.Add(i); // (changed by this game's own machines during a scratch)
             everChanged.Add(i);
@@ -37,6 +40,13 @@ namespace FPSBase.Mining
         }
 
         public void ForgetChanges() => netChanged.Clear();
+
+        /// <summary>(tests) the ground's numbers at a point: as made, as it is, loose on top, and whether it's been changed.</summary>
+        public string NetDebugAt(UnityEngine.Vector3 p)
+        {
+            int x = Mathf.Clamp(Mathf.RoundToInt((p.x - origin.x) / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt((p.z - origin.z) / cell), 0, res - 1);
+            return $"o{orig[z, x]:0.00} n{native[z, x]:0.00} l{loose[z, x]:0.00}{(everChanged.Contains(z * res + x) ? " ch" : "")}";
+        }
 
         public const int NetCellBytes = 4 + 6 * 4 + 1;
 

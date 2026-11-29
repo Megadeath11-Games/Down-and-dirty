@@ -32,6 +32,7 @@ namespace FPSBase.World
             public DigSite site;        // null while asleep (or none can be made here)
             public bool none;           // no landscape here, or all under a dirt field
             public byte[] stored; public int storedCount;
+            public float netUntil;      // a friend's digging here: kept whole till then (else made and put to sleep again with every change they send)
         }
         static readonly Dictionary<Vector2Int, Tile> tiles = new();
         static readonly List<Tile> scratch = new();
@@ -100,7 +101,7 @@ namespace FPSBase.World
             if (bd < float.MaxValue) Ensure(bestKey);
             // one out of range: an untouched one goes, a worked one sleeps
             scratch.Clear();
-            foreach (var t in tiles.Values) if (t.site != null && Dist(t.key, eye) > DropRadius) scratch.Add(t);
+            foreach (var t in tiles.Values) if (t.site != null && Dist(t.key, eye) > DropRadius && t.netUntil < Time.time) scratch.Add(t);
             if (scratch.Count > 0) Sleep(scratch[0]);
             Count();
         }
@@ -159,9 +160,13 @@ namespace FPSBase.World
             return site;
         }
 
+        /// <summary>(multiplayer) a piece about to sleep or go: its number and ground, to send what's changed there not sent yet.</summary>
+        public static System.Action<int, DigSite> BeforeSleep;
+
         static void Sleep(Tile t)
         {
             if (t.site == null) return;
+            BeforeSleep?.Invoke(NetIndex(t.key), t.site);
             if (!t.site.Worked)
             {
                 DestroyTile(t.go);
@@ -381,7 +386,10 @@ namespace FPSBase.World
         {
             if (n < NetBase) { var l = DigSite.Ordered(); return n >= 0 && n < l.Count ? l[n] : null; }
             n -= NetBase;
-            return Ensure(new Vector2Int(n / 4096 - 2048, n % 4096 - 2048));
+            var k = new Vector2Int(n / 4096 - 2048, n % 4096 - 2048);
+            var s = Ensure(k);
+            if (s != null && tiles.TryGetValue(k, out var t)) t.netUntil = Time.time + 15f;
+            return s;
         }
 
         /// <summary>The country pieces whole now, by their number for friends.</summary>

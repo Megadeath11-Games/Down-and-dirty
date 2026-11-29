@@ -414,6 +414,7 @@ namespace FPSBase.Net
                     else t.NetHeldBy = HostSteam.m_SteamID;
                 }
             NaturePeerLeft(p);
+            FPSBase.World.RiverWater.Forget(p.m_SteamID);
             CloseSession(p);
         }
 
@@ -621,6 +622,7 @@ namespace FPSBase.Net
                 case MsgTrees: ReadTrees(from, r); break;
                 case MsgMap: if (!IsHost) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); break;
                 case MsgLots: FPSBase.World.PropertyMarket.Instance?.Read(r); break;
+                case MsgWater: ReadWater(from, r); break;
                 case MsgBye: break;
             }
         }
@@ -650,6 +652,7 @@ namespace FPSBase.Net
             BlocksTick(dt);
             SitesTick(dt);
             NatureTick(dt);
+            WaterTick(dt);
             ShowRemotes(Time.deltaTime);
         }
 
@@ -1148,14 +1151,14 @@ namespace FPSBase.Net
             for (int k = 0; k < sites.Count; k++)
             {
                 var cells = sites[k].TakeChangedCells(false);
-                if (cells.Count > 0) SendCells(k, cells, null);
+                if (cells.Count > 0) SendCells(k, sites[k], cells, null);
             }
             // and the country dig ground round us (each piece by where it is)
             FPSBase.World.CountryGround.AliveTiles(countryList);
             foreach (var (n, s) in countryList)
             {
                 var cells = s.TakeChangedCells(false);
-                if (cells.Count > 0) SendCells(n, cells, null);
+                if (cells.Count > 0) SendCells(n, s, cells, null);
             }
             TerrainSendMs += sw.Elapsed.TotalMilliseconds;
         }
@@ -1163,9 +1166,9 @@ namespace FPSBase.Net
         /// <summary>Changed ground cells of ground number `k` (<see cref="DigSite.Ordered"/>).</summary>
         readonly List<(int, DigSite)> countryList = new();
 
-        void SendCells(int k, List<int> cells, CSteamID? to)
+        // (the ground itself, not looked up by its number: that woke our own pieces as if a friend were digging there)
+        void SendCells(int k, DigSite site, List<int> cells, CSteamID? to)
         {
-            var site = FPSBase.World.CountryGround.ByNet(k);
             if (site == null) return;
             const int per = 6000;
             for (int s = 0; s < cells.Count; s += per)
@@ -1308,12 +1311,13 @@ namespace FPSBase.Net
                 Send(to, wm, true);
             }
             var sites = DigSite.Ordered();
-            for (int k = 0; k < sites.Count; k++) SendCells(k, sites[k].TakeChangedCells(true), to);
+            for (int k = 0; k < sites.Count; k++) SendCells(k, sites[k], sites[k].TakeChangedCells(true), to);
             foreach (var key in FPSBase.World.CountryGround.WorkedKeys())
             {
                 var s = FPSBase.World.CountryGround.Ensure(key);
-                if (s != null) SendCells(FPSBase.World.CountryGround.NetIndex(key), s.TakeChangedCells(true), to);
+                if (s != null) SendCells(FPSBase.World.CountryGround.NetIndex(key), s, s.TakeChangedCells(true), to);
             }
+            SendWaterTo(to);
             SendPiles(to, true);
             if (IsHost) { SendPlants(to); SendJobs(to); }
             foreach (var kv in spawnedListing) if (kv.Key != null) SendSpawn(kv.Key, kv.Value, to);

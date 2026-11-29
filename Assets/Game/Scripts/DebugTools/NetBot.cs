@@ -162,6 +162,7 @@ namespace FPSBase.DebugTools
                 town = null; foreach (var g in DigSite.All) if (g != site) town = g;
             }
 
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "country") { yield return Country(); yield break; }
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while
             Vector3 p1 = new Vector3(40f, 0f, -170f);
@@ -1258,6 +1259,258 @@ namespace FPSBase.DebugTools
                         town.Dig(new Vector3(q.x, town.OriginalY(q) - j.depth - 0.08f, q.z), 0.18f, 2f);
                     }
             town.Flush(99999);
+        }
+
+        // ------------------------------------------------------------------ out in the country (NETBOT_SCRIPT=country)
+
+        /// <summary>(Nov 28 2026, "sync all the water and dirt outside of the gold mine area in multiplayer", "in mutli player there are these
+        /// weird towers appearing and i cant see his dirt yet accurately") on a made map: the host digs and dams a river far out in the
+        /// country while the friend is somewhere else in the country; the friend sees the digging as dug (no towers, their own ground
+        /// round them as the host has it), without making and dropping pieces over and over, and the water backed up behind the dam and
+        /// the river dry below; walking there, the water's as the host left it.</summary>
+        IEnumerator Country()
+        {
+            var net = NetSession.Instance;
+            static float SY(Vector3 q) { var s = DigSite.At(q); return s != null && s.Contains(q) ? s.SurfaceY(q) : -999f; }
+            string Grid(Vector3 c)
+            {
+                var sb = new StringBuilder();
+                for (int j = -10; j <= 10; j++) for (int i = -10; i <= 10; i++) sb.Append(F(SY(c + new Vector3(i * 2.5f, 0f, j * 2.5f)))).Append(';');
+                return sb.ToString();
+            }
+            string Dbg(Vector3 c)
+            {
+                var sb = new StringBuilder();
+                for (int j = -10; j <= 10; j++) for (int i = -10; i <= 10; i++) { var q = c + new Vector3(i * 2.5f, 0f, j * 2.5f); var s = DigSite.At(q); sb.Append(s != null && s.countryTile ? s.name.Replace("Country Ground ", "") + " " + s.NetDebugAt(q) : "-").Append(';'); }
+                return sb.ToString();
+            }
+            static (float worst, int towers, int n) GridDiff(string a, string b)
+            {
+                var x = a.Split(';'); var y = b.Split(';'); float w = 0f; int t = 0, n = 0;
+                for (int i = 0; i < Mathf.Min(x.Length, y.Length); i++)
+                {
+                    if (x[i] == "" || y[i] == "") continue;
+                    float u = P(x[i]), v = P(y[i]);
+                    if (u < -900f || v < -900f) continue;
+                    n++; w = Mathf.Max(w, Mathf.Abs(u - v)); if (Mathf.Abs(u - v) > 0.5f) t++;
+                }
+                return (w, t, n);
+            }
+            IEnumerator StandAt(Vector3 at, float secs)
+            {
+                for (float t = 0f; t < secs; t += Time.deltaTime)
+                {
+                    if (Vector3.Distance(Me.transform.position, at) > 3f) Me.PlaceAt(VehicleDealer.GroundAt(at) + Vector3.up * 0.3f, 0f);
+                    yield return null;
+                }
+            }
+            if (host)
+            {
+                var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+                FPSBase.World.WorldGen.Generate(ms);
+                yield return Frames(10);
+                net.Host();
+                yield return Expect(() => NetSession.InSession && net.IsHost, 5f, "the host's game is up (on a made map)");
+                Mark("hosted");
+            }
+            else
+            {
+                yield return Wait("hosted");
+                net.JoinLan();
+                yield return Expect(() => NetSession.InSession && !net.IsHost, 20f, "joined the host's game");
+            }
+            yield return Sync("in");
+            yield return Expect(() => FPSBase.World.WorldGen.Generated, 20f, "the host's made map is on your game");
+            yield return Expect(() => GameUI.Instance != null && !GameUI.Instance.InMainMenu, 10f, "in the world");
+            // the river spot (A) the host works at and the friend's spot (B), far off from it: the same on both (the same map)
+            var rivers = FPSBase.World.WorldGen.Rivers;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            int ri = -1, pj = -1; float best = float.MaxValue;
+            for (int r = 0; r < rivers.Count; r++)
+            {
+                if (rivers[r].creek) continue;
+                var path = rivers[r].path;
+                for (int j = 20; j < path.Count - 120; j += 4)
+                {
+                    var q = path[j];
+                    if (FPSBase.World.WorldGen.Protected(q.x, q.z) > 0.01f || Mathf.Abs(q.x - FPSBase.World.WorldGen.HighwayX(q.z)) < 90f) continue;
+                    if (q.x < gb.xMin + 90f || q.x > gb.xMax - 90f || q.z < gb.yMin + 90f || q.z > gb.yMax - 90f) continue;
+                    float fall = path[j - 10].y - path[j + 10].y;
+                    float sc = Mathf.Abs(fall - 0.4f) + Vector2.Distance(new Vector2(q.x, q.z), new Vector2(100f, 0f)) * 0.001f;
+                    if (sc < best) { best = sc; ri = r; pj = j; }
+                }
+            }
+            Check(ri >= 0, "a river out in the country");
+            if (ri < 0) { yield return End(); yield break; }
+            var rp = rivers[ri].path;
+            Vector3 A = rp[pj]; Vector3 dir = rp[pj + 3] - rp[pj - 3]; dir.y = 0f; dir.Normalize();
+            Vector3 side = new Vector3(dir.z, 0f, -dir.x);
+            float half = rivers[ri].halfWidth;
+            Vector3 B = Vector3.zero; bool gotB = false;
+            for (float rr = 320f; rr < 600f && !gotB; rr += 40f)
+                for (int a = 0; a < 24 && !gotB; a++)
+                {
+                    var q = A + Quaternion.Euler(0f, a * 15f, 0f) * Vector3.forward * rr;
+                    if (q.x < gb.xMin + 90f || q.x > gb.xMax - 90f || q.z < gb.yMin + 90f || q.z > gb.yMax - 90f) continue;
+                    if (FPSBase.World.WorldGen.Protected(q.x, q.z) > 0.01f || Mathf.Abs(q.x - FPSBase.World.WorldGen.HighwayX(q.z)) < 60f) continue;
+                    if (FPSBase.World.WorldGen.WaterEdge(q.x, q.z) < 30f || FPSBase.World.WorldGen.Slope(q.x, q.z) > 0.25f || (DigSite.NoDigAt != null && DigSite.NoDigAt(q.x, q.z))) continue;
+                    if (Vector2.Distance(new Vector2(q.x, q.z), new Vector2(30f, -120f)) < 250f) continue;
+                    B = q; gotB = true;
+                }
+            Check(gotB, "a spot for the friend far off from the river spot");
+            Info($"river {ri} at {A} (half width {half:0.0}), friend at {B}, {Vector3.Distance(A, B):0} m apart");
+            yield return StandAt(host ? A + side * (half + 14f) : B, 6f);
+            yield return Sync("standing");
+            if (!host)
+            {
+                // (the friend's own pieces round them all made first)
+                int m0 = -1; float still = 0f;
+                for (float t = 0f; t < 40f && still < 3f; t += Time.deltaTime)
+                {
+                    if (FPSBase.World.CountryGround.Made != m0) { m0 = FPSBase.World.CountryGround.Made; still = 0f; } else still += Time.deltaTime;
+                    yield return StandAt(B, 0f); yield return null;
+                }
+            }
+
+            // ---------------- the host digs out on the bank, steadily, for a while (and the friend, far off, keeps up)
+            Vector3 L0 = A + side * (half + 9f) - dir * 8f;
+            int made0 = FPSBase.World.CountryGround.Made;
+            float worstFrame = 0f;
+            if (host)
+            {
+                int holes = 0;
+                for (float t = 0f; t < 8f; t += Time.deltaTime)
+                {
+                    for (int k = 0; k < 2; k++, holes++)
+                    {
+                        Vector3 q = L0 + dir * ((holes % 40) * 0.4f) + side * ((holes / 40) * 0.8f);
+                        float y = SY(q); if (y > -900f) DigSite.DigAnywhere(new Vector3(q.x, y - 0.5f, q.z), 0.55f, 2f);
+                    }
+                    yield return null;
+                }
+                foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.Flush(99999);
+                Info($"dug {holes} holes on the bank");
+                // (the walls it left cave in and the dirt slumps and lands a while yet: compared once it's still)
+                yield return StandAt(A + side * (half + 14f), 12f);
+                foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.Flush(99999);
+                yield return Frames(20);
+                var sb = new StringBuilder();
+                for (int i = 0; i < 8; i++) { var q = L0 + dir * (i * 2f) + side * 0.8f; sb.Append(V(new Vector3(q.x, SY(q), q.z))).Append('|'); }
+                Share("dug", sb.ToString());
+                Share("gridA", Grid(L0)); Share("dbgA", Dbg(L0));
+                {
+                    var al = new List<(int, DigSite)>(); FPSBase.World.CountryGround.AliveTiles(al); var sb2 = new StringBuilder();
+                    foreach (var (n, s) in al) sb2.Append(s.name).Append(s.Worked ? "*" : "").Append(' ');
+                    Info($"host: sent {NetSession.TerrainSentCells} cells, read {NetSession.TerrainReadCells}, changed {DigSite.CountryMarks} itself; pieces: {sb2}");
+                }
+            }
+            else
+            {
+                for (float t = 0f; t < 8f; t += Time.deltaTime) { worstFrame = Mathf.Max(worstFrame, Time.unscaledDeltaTime); yield return StandAt(B, 0f); yield return null; }
+            }
+            if (!host)
+            {
+                yield return Get("dug");
+                var pts = new List<Vector3>(); foreach (var s in (got ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries)) pts.Add(PV(s));
+                string Off() { var sb = new StringBuilder(); foreach (var q in pts) sb.Append($"{SY(q) - q.y:+0.00;-0.00} "); return sb.ToString(); }
+                yield return Expect(() => { if (pts.Count == 0) return false; foreach (var q in pts) if (Mathf.Abs(SY(q) - q.y) > 0.25f) return false; return true; }, 15f,
+                    "the host's digging far out in the country is dug on your game, as deep", Off);
+                yield return Get("gridA", 90f);
+                yield return Seconds(2f);
+                var (w, tw, n) = GridDiff(Grid(L0), got ?? "");
+                {
+                    var x = Grid(L0).Split(';'); var y = (got ?? "").Split(';'); var sb = new StringBuilder();
+                    for (int i = 0; i < Mathf.Min(x.Length, y.Length) - 1; i++)
+                    {
+                        float u = P(x[i]), v = P(y[i]);
+                        if (Mathf.Abs(u - v) > 0.05f && u > -900f) { var q = L0 + new Vector3((i % 21 - 10) * 2.5f, 0f, (i / 21 - 10) * 2.5f); var st = DigSite.At(q); sb.Append($"({q.x:0.0},{q.z:0.0}) here {u:0.00} host {v:0.00} [{(st != null ? st.name : "none")}]; "); }
+                    }
+                    Info("grid off at: " + sb.ToString().Replace("here -999.00", "none here"));
+                    yield return Get("dbgA"); var hd = (got ?? "").Split(';'); var md = Dbg(L0).Split(';'); var sb3 = new StringBuilder();
+                    for (int i = 0; i < Mathf.Min(x.Length, y.Length) - 1; i++)
+                    {
+                        float u = P(x[i]), v = P(y[i]);
+                        if (Mathf.Abs(u - v) > 0.05f && u > -900f && i < hd.Length && i < md.Length) sb3.Append($"[{i % 21 - 10},{i / 21 - 10}] here {md[i]} | host {hd[i]}; ");
+                    }
+                    Info("cells: " + sb3);
+                    var al = new List<(int, DigSite)>(); FPSBase.World.CountryGround.AliveTiles(al); var sb2 = new StringBuilder();
+                    foreach (var (nn, s) in al) sb2.Append(s.name).Append(s.Worked ? "*" : "").Append(' ');
+                    Info($"friend: read {NetSession.TerrainReadCells} cells, sent {NetSession.TerrainSentCells}, changed {DigSite.CountryMarks} itself");
+                }
+                Info($"(against the host's ground as it was a while ago: {n} points, worst {w:0.00} m apart)");
+                int made = FPSBase.World.CountryGround.Made - made0;
+                Info($"while the host dug: {made} pieces of country ground made here, worst frame {worstFrame * 1000f:0} ms");
+                Check(made <= 6, $"the pieces the host digs in are made once here, not over and over ({made} made)");
+                for (float t = 0f; t < 20f; t += Time.deltaTime) { yield return StandAt(B, 0f); yield return null; }
+                int made2 = FPSBase.World.CountryGround.Made - made0;
+                Check(made2 == made, $"and they stay put a while after, not made again ({made2 - made} more)");
+            }
+            // (both read at the same moment: the host's walls cave in and its clods land a while after the digging)
+            yield return Sync("grid-now");
+            Share("gridN", Grid(L0)); Share("dbgN", Dbg(L0));
+            yield return Sync("grid-shared");
+            if (!host)
+            {
+                string mine = File.ReadAllText(Path.Combine(this.dir, "join.val.gridN")), theirs = File.ReadAllText(Path.Combine(this.dir, "host.val.gridN"));
+                var (w, tw, n) = GridDiff(mine, theirs);
+                var x = mine.Split(';'); var y = theirs.Split(';'); var md = File.ReadAllText(Path.Combine(this.dir, "join.val.dbgN")).Split(';'); var hd = File.ReadAllText(Path.Combine(this.dir, "host.val.dbgN")).Split(';');
+                var sb = new StringBuilder();
+                for (int i = 0; i < Mathf.Min(x.Length, y.Length) - 1; i++)
+                {
+                    float u = P(x[i]), v = P(y[i]);
+                    if (Mathf.Abs(u - v) > 0.05f && u > -900f && v > -900f) sb.Append($"[{i % 21 - 10},{i / 21 - 10}] here {md[i]} | host {hd[i]}; ");
+                }
+                if (sb.Length > 0) Info("off: " + sb);
+                Check(n > 150 && tw == 0 && w < 0.08f, $"the ground round it is the same on both games at the same moment: no towers ({n} points, worst {w:0.00} m apart, {tw} over half a metre)");
+            }
+            yield return Sync("dug-checked");
+
+            // ---------------- the host dams the river: it backs up behind and below goes dry, on the friend's game too
+            Vector3 up = rp[pj - 6], down = rp[pj + 6], farDown = rp[Mathf.Min(rp.Count - 1, pj + 110)];
+            if (host)
+            {
+                FPSBase.World.RiverWater.Place(A);
+                FPSBase.World.RiverWater.Run(40f);
+                FPSBase.World.RiverWater.DepthAt(up, out _, out float top0);
+                float crest = top0 + 2.5f, halfAcross = half + 12f;
+                float Dam(float x, float z) { var l = new Vector3(x - A.x, 0f, z - A.z); return Mathf.Abs(Vector3.Dot(l, dir)) < 2.2f && Mathf.Abs(Vector3.Dot(l, side)) < halfAcross ? crest : -1e6f; }
+                foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.TestFill(A, halfAcross + 3f, halfAcross + 3f, Dam);
+                FPSBase.World.RiverWater.Run(200f);
+                FPSBase.World.RiverWater.DepthAt(up, out _, out float top1);
+                FPSBase.World.RiverWater.DepthAt(down, out float dd, out _);
+                Info($"dammed: top upstream {top0:0.00} to {top1:0.00}, {dd:0.00} m deep below, {FPSBase.World.RiverWater.Passing(ri) * 100f:0} % gets past");
+                Check(top1 > top0 + 0.4f && FPSBase.World.RiverWater.Passing(ri) < 0.5f, "the host's dam backs the river up");
+                Share("top1", F(top1)); Share("dd", F(dd));
+                Share("damcrest", F(crest));
+                yield return Seconds(4f);
+                Info($"water pieces sent: {FPSBase.World.RiverWater.NetPiecesOut}");
+            }
+            else
+            {
+                bool shown0 = FPSBase.World.RiverWater.FarShownAt(ri, farDown);
+                Check(shown0, "before: the river far below the host is drawn as it runs");
+                yield return Get("top1", 300f); float top1 = got != null ? P(got) : 0f;
+                yield return Get("damcrest"); float crest = got != null ? P(got) : 0f;
+                float kt = 0f, kd = 0f;
+                yield return Expect(() => FPSBase.World.RiverWater.KeptTopAt(up, out kt, out kd) && Mathf.Abs(kt - top1) < 0.3f, 15f,
+                    "the water backed up behind the host's dam is on your game (far from you)", () => $"top {kt:0.00} ({kd:0.00} deep) vs host {top1:0.00}, {FPSBase.World.RiverWater.NetPiecesIn} pieces in");
+                yield return Expect(() => !FPSBase.World.RiverWater.FarShownAt(ri, farDown), 10f, "and the river far below the dam is dry on your game");
+                Check(Mathf.Abs(SY(A) - crest) < 0.3f, $"the dam is there on your game ({SY(A):0.00} vs {crest:0.00})");
+                // ---------------- walking over there: the water's as the host left it, and stays backed up
+                yield return StandAt(A + side * (half + 14f), 10f);
+                FPSBase.World.RiverWater.Settle();
+                float wt = 0f;
+                yield return Expect(() => { FPSBase.World.RiverWater.DepthAt(up, out _, out wt); return Mathf.Abs(wt - top1) < 0.4f; }, 20f,
+                    "walked over to the dam, the water behind it is backed up as the host has it", () => $"top {wt:0.00} vs {top1:0.00}");
+                for (float t = 0f; t < 10f; t += Time.deltaTime) { yield return StandAt(A + side * (half + 14f), 0f); yield return null; }
+                FPSBase.World.RiverWater.DepthAt(up, out _, out wt);
+                FPSBase.World.RiverWater.DepthAt(down, out float dd, out _);
+                float hdd = File.Exists(Path.Combine(this.dir, "host.val.dd")) ? P(File.ReadAllText(Path.Combine(this.dir, "host.val.dd"))) : 0f;
+                Check(Mathf.Abs(wt - top1) < 0.5f && dd < hdd + 0.15f, $"and it stays so with both of you there ({wt:0.00} vs {top1:0.00}; {dd:0.00} m deep below)");
+            }
+            yield return Sync("water-checked");
+            if (host) { yield return Seconds(1f); net.Leave(); }
+            yield return End();
         }
 
         IEnumerator End()

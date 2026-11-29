@@ -15,7 +15,7 @@ namespace FPSBase.World
     /// it's drawn as it runs untouched, except below a river you've blocked (dry there), and where water you changed was left
     /// (kept as you left it, and in the save). Flecks on the top show which way it's going; stones lie in the beds.
     /// </summary>
-    public class RiverWater : MonoBehaviour
+    public partial class RiverWater : MonoBehaviour
     {
         public const float C = 0.5f;                 // a square's side (m)
         public const int ChunkCells = 48;            // squares a side of one piece of the window
@@ -48,7 +48,7 @@ namespace FPSBase.World
         static readonly Dictionary<Vector2Int, List<Far>> farAt = new();
 
         // where each river and creek comes into the window and goes out of it
-        struct Inlet { public int river; public List<int> cells; public float flow; }
+        struct Inlet { public int river; public List<int> cells; public float flow, flow0; public int at; }
         readonly List<Inlet> inlets = new();
         struct Outlet { public int river, index; public Vector2 at; public float radius; }
         readonly List<Outlet> outlets = new();
@@ -125,6 +125,7 @@ namespace FPSBase.World
             foreach (var f in far) if (f.go != null) { var mf = f.go.GetComponent<MeshFilter>(); if (mf != null) Destroy(mf.sharedMesh); Destroy(f.go); }
             far.Clear(); farAt.Clear();
             stones.Clear();
+            ClearNet();
             if (Instance != null) Instance.placed = false;
         }
 
@@ -249,6 +250,7 @@ namespace FPSBase.World
             var all = System.Diagnostics.Stopwatch.StartNew();
             // (the last frame's steps, run alongside it on another core, done before anything here reads the water)
             mStep.Begin(); Join(); mStep.End();
+            ApplyRemote(); // (a friend's water)
             mFollow.Begin(); Follow(eye); Resample(3000); mFollow.End();
             mMeasure.Begin(); Measure(); mMeasure.End();
             mDraw.Begin(); Draw(eye); mDraw.End();
@@ -461,7 +463,7 @@ namespace FPSBase.World
                                 if (dx * dx + dz * dz <= rad * rad) cells.Add(I(x, z));
                             }
                         if (cells.Count == 0) { inPrev = inNow; continue; }
-                        inlets.Add(new Inlet { river = r, cells = cells, flow = rivers[r].flow });
+                        inlets.Add(new Inlet { river = r, cells = cells, flow = rivers[r].flow * UpstreamPassing(r, j), flow0 = rivers[r].flow, at = j });
                         foreach (int c in cells) Activate(c % S - 1, c / S - 1);
                     }
                     if (!inNow && inPrev) lastOut = j;
@@ -698,6 +700,7 @@ namespace FPSBase.World
                 if (placed && InWindow(f.key, origin) && ready[(f.key.y - origin.y) * NC + (f.key.x - origin.x)]) hide = true;
                 else if (pieces.TryGetValue(f.key, out var pc) && pc.kept && pc.go != null && pc.go.activeSelf) hide = true;
                 else if (f.river < passing.Length && passing[f.river] < 0.3f && f.first >= belowFrom[f.river]) hide = true;
+                else if (RemoteBlocked(f.river, f.first)) hide = true; // (below a friend's dam)
                 if (f.go.activeSelf == hide) f.go.SetActive(!hide);
             }
         }

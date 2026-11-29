@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 89  ·  Nov 28, 2026", title = "Multiplayer: the country's dirt and the rivers' water shared",
+                body =
+                "• No more towers in multiplayer. Each piece of dig ground out in the country goes by where it is, but it was also being counted in with the mine's grounds by its place among whichever pieces each game had made, and the two games had made different ones. So a friend's digging was written into the wrong piece on your game: spikes and pits stood up out of the ground (and out of the rivers), and their real digging didn't show where it was. Now a piece of country ground is always the same piece on both games. (A save made with pieces of country ground had the same mix-up on loading: fixed too.)" + "\n" +
+                "• No more big blob in front of a friend's dozer. The clods you see rolling off a friend's blade are only for show (the dirt itself comes as their ground), but where one came to rest off the dig ground it was making a real pile of dirt, which was then sent to everyone and grew with every push. Now they never become real dirt." + "\n" +
+                "• A friend digging far off from you in the country: their digging is there, as deep, when you get there, and the ground round it is just as on their game. The piece of ground they're working in is made once on your game and kept while they work (it was made and put away over and over, a stutter each time), and what they dug in the last moment before a piece is put away isn't lost." + "\n" +
+                "• The rivers' water is shared. Each game runs the water round its own player, and every second and a half it now sends the water it has changed from how the river runs (a dam backing it up, a ditch filled, a bed run dry), and how much of each river gets past it. A friend's dammed-up water is there on your game, drawn on the ground as it is, even far from you; the river below their dam is dry on your map too, and a river they've held back upstream comes into your water that much less. Walk over to their dam and the water's backed up as they left it. A friend who joins gets all of it." + "\n" +
+                "• Still not shared exactly: dirt in flight and in a friend's bucket is drawn on your game from what their machine carries, not clod for clod; the ground it lands on is the same.",
+            },
             new Post { date = "Update 88  ·  Nov 28, 2026", title = "Easy digging out in the country, gentler dumps",
                 body =
                 "• Digging out in the country is as easy as in the mine. The bucket's steel is meant to go into the ground (the ground is cut in front of it), and it did for the ground that was there when the machine started, but the country's dig ground is made round you as you go, after that, and the bucket struck it as solid: it couldn't go in, shoved the machine up off its tracks (by a quarter of a metre) and filled about half as well, anywhere away from the mine, by a river or not. Now every piece of ground made later lets the steel in too (the generated map's hills as well). On a timing run the 20 t fills a whole bucket in a field, on a river bank and at the water's stony edge, the same as in the mine, sitting flat on its tracks." + "\n" +
@@ -691,6 +699,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Multiplayer: have your friend dig out in the country and by a river: no spiky towers come up anywhere, and their holes are where they dug them",
+            "Multiplayer: push dirt with a dozer while your friend watches: no big round blob builds up in front of the blade on their screen",
+            "Multiplayer: your friend digs far off from you; then go over there: their digging is all there and the game didn't stutter while they dug",
+            "Multiplayer: dam a river; your friend (far off) sees the water backed up behind the dam and the river dry below it on the map",
+            "Multiplayer: dig a ditch off a river and let it fill; your friend walks over: the ditch is full on their game too",
             "Drive an excavator well away from the mine (a field, a river bank) and dig: it digs as easily as in the mine and doesn't rear up off its tracks",
             "Dig at a river's edge and on its bank with the 20 t: full buckets, as in the mine",
             "Dig out in the country with a dozer and a loader too: they cut in as in the mine",

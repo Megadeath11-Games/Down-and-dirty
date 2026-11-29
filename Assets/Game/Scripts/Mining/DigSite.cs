@@ -297,43 +297,56 @@ namespace FPSBase.Mining
         /// <summary>(tests) is this point the stony bed of a river or creek?</summary>
         public bool IsRiverBed(Vector3 p) => BedWorld(p.x, p.z);
 
-        void SetUpCountryTile()
+        /// <summary>(Nov 29 2026, "i still get hitches running or driving fast") a country piece's river bed, rock faces, crown land,
+        /// what can't be dug and the part of it that's its own: worked out in two parts on frames of their own before it wakes
+        /// (CountryGround makes it a step a frame), so the frame it wakes in is short. Without one it's all worked out as it wakes.</summary>
+        public class CountryPrep { public bool[,] bed, rocky, noDig, hardAdd, hidden, solid; public int ownX0, ownX1, ownZ0, ownZ1, done; }
+        [System.NonSerialized] public CountryPrep countryPrep;
+
+        /// <summary>One part of a country piece's prep: 0 the river bed and the rock faces, 1 the rest. `origY` is its ground's height
+        /// at each point (as stored: times `sy` plus `by`).</summary>
+        public static void PrepCountry(CountryPrep p, int part, Vector3 origin, int res, float cell, float[,] origY, float sy, float by, Rect ownRect, List<Rect> holeRects, System.Func<float, float, bool> hardAt)
         {
-            if (FPSBase.World.WorldGen.Generated)
+            if (part == 0)
             {
-                bool any = false;
-                var b = new bool[res, res];
-                for (int z = 0; z < res; z++)
-                    for (int x = 0; x < res; x++)
-                    {
-                        // (the bed, and the banks as far as the river's water comes up them: no grass under the water)
-                        float wx = origin.x + x * cell, wz = origin.z + z * cell, we = FPSBase.World.WorldGen.WaterEdge(wx, wz);
-                        if (we < 0.9f || we < 2.5f && FPSBase.World.WorldGen.WaterLevel(wx, wz) > orig[z, x] - 0.05f) { b[z, x] = true; any = true; }
-                    }
-                bed = any ? b : null;
-            }
-            {
-                // (the slope where the hills are drawn, every half metre, all in one go: one point at a time was slow)
-                bool any = false;
-                var rk = new bool[res, res];
-                const int Q = 2;
-                float step = Q * cell;
-                int n = (res - 1) / Q + 2;
-                var hy = new float[n, n]; var got = new bool[n, n];
-                FPSBase.World.LowPolyTerrain.DrawnHeights(origin.x, origin.z, step, n, hy, got);
-                for (int j = 0; j + 1 < n; j++)
-                    for (int i = 0; i + 1 < n; i++)
-                    {
-                        if (!got[j, i] || !got[j, i + 1] || !got[j + 1, i] || !got[j + 1, i + 1]) continue;
-                        float gx = (hy[j, i + 1] - hy[j, i] + hy[j + 1, i + 1] - hy[j + 1, i]) * 0.5f / step;
-                        float gz = (hy[j + 1, i] - hy[j, i] + hy[j + 1, i + 1] - hy[j, i + 1]) * 0.5f / step;
-                        if (1f / Mathf.Sqrt(1f + gx * gx + gz * gz) >= 0.78f) continue; // (as LowPolyTerrain: rock on steep facets)
-                        int x = i * Q, z = j * Q;
-                        for (int dz = 0; dz < Q && z + dz < res; dz++)
-                            for (int dx = 0; dx < Q && x + dx < res; dx++) rk[z + dz, x + dx] = true;
-                        any = true;
-                    }
-                rocky = any ? rk : null;
+                if (FPSBase.World.WorldGen.Generated)
+                {
+                    bool any = false;
+                    var b = new bool[res, res];
+                    for (int z = 0; z < res; z++)
+                        for (int x = 0; x < res; x++)
+                        {
+                            // (the bed, and the banks as far as the river's water comes up them: no grass under the water)
+                            float wx = origin.x + x * cell, wz = origin.z + z * cell, we = FPSBase.World.WorldGen.WaterEdge(wx, wz);
+                            if (we < 0.9f || we < 2.5f && FPSBase.World.WorldGen.WaterLevel(wx, wz) > origY[z, x] * sy + by - 0.05f) { b[z, x] = true; any = true; }
+                        }
+                    p.bed = any ? b : null;
+                }
+                {
+                    // (the slope where the hills are drawn, every half metre, all in one go: one point at a time was slow)
+                    bool any = false;
+                    var rk = new bool[res, res];
+                    const int Q = 2;
+                    float step = Q * cell;
+                    int n = (res - 1) / Q + 2;
+                    var hy = new float[n, n]; var got = new bool[n, n];
+                    FPSBase.World.LowPolyTerrain.DrawnHeights(origin.x, origin.z, step, n, hy, got);
+                    for (int j = 0; j + 1 < n; j++)
+                        for (int i = 0; i + 1 < n; i++)
+                        {
+                            if (!got[j, i] || !got[j, i + 1] || !got[j + 1, i] || !got[j + 1, i + 1]) continue;
+                            float gx = (hy[j, i + 1] - hy[j, i] + hy[j + 1, i + 1] - hy[j + 1, i]) * 0.5f / step;
+                            float gz = (hy[j + 1, i] - hy[j, i] + hy[j + 1, i + 1] - hy[j, i + 1]) * 0.5f / step;
+                            if (1f / Mathf.Sqrt(1f + gx * gx + gz * gz) >= 0.78f) continue; // (as LowPolyTerrain: rock on steep facets)
+                            int x = i * Q, z = j * Q;
+                            for (int dz = 0; dz < Q && z + dz < res; dz++)
+                                for (int dx = 0; dx < Q && x + dx < res; dx++) rk[z + dz, x + dx] = true;
+                            any = true;
+                        }
+                    p.rocky = any ? rk : null;
+                }
+                p.done = 1;
+                return;
             }
             if (NoDigAt != null)
             {
@@ -343,20 +356,26 @@ namespace FPSBase.Mining
                 for (int z = 0; z < res; z++)
                     for (int x = 0; x < res; x++)
                         if (NoDigAt(origin.x + x * cell, origin.z + z * cell)) { nd[z, x] = true; any = true; }
-                noDig = any ? nd : null;
+                p.noDig = any ? nd : null;
             }
             if (hardAt != null)
+            {
+                bool any = false;
+                var hd = new bool[res, res];
                 for (int z = 0; z < res; z++)
                     for (int x = 0; x < res; x++)
-                        if (hardAt(origin.x + x * cell, origin.z + z * cell)) hard[z, x] = true;
-            ownX0 = Mathf.RoundToInt((ownRect.xMin - origin.x) / cell); ownX1 = Mathf.RoundToInt((ownRect.xMax - origin.x) / cell);
-            ownZ0 = Mathf.RoundToInt((ownRect.yMin - origin.z) / cell); ownZ1 = Mathf.RoundToInt((ownRect.yMax - origin.z) / cell);
-            hidden = new bool[res - 1, res - 1];
+                        if (hardAt(origin.x + x * cell, origin.z + z * cell)) { hd[z, x] = true; any = true; }
+                p.hardAdd = any ? hd : null;
+            }
+            int ox0 = Mathf.RoundToInt((ownRect.xMin - origin.x) / cell), ox1 = Mathf.RoundToInt((ownRect.xMax - origin.x) / cell);
+            int oz0 = Mathf.RoundToInt((ownRect.yMin - origin.z) / cell), oz1 = Mathf.RoundToInt((ownRect.yMax - origin.z) / cell);
+            p.ownX0 = ox0; p.ownX1 = ox1; p.ownZ0 = oz0; p.ownZ1 = oz1;
+            var hidden = new bool[res - 1, res - 1];
             var solid = new bool[res - 1, res - 1];
             for (int z = 0; z < res - 1; z++)
                 for (int x = 0; x < res - 1; x++)
                 {
-                    bool hid = x < ownX0 || x >= ownX1 || z < ownZ0 || z >= ownZ1;
+                    bool hid = x < ox0 || x >= ox1 || z < oz0 || z >= oz1;
                     if (!hid && holeRects != null)
                     {
                         var c = new Vector2(origin.x + (x + 0.5f) * cell, origin.z + (z + 0.5f) * cell);
@@ -364,7 +383,24 @@ namespace FPSBase.Mining
                     }
                     hidden[z, x] = hid; solid[z, x] = !hid;
                 }
-            data.SetHoles(0, 0, solid);
+            p.hidden = hidden; p.solid = solid;
+            p.done = 2;
+        }
+
+        void SetUpCountryTile()
+        {
+            var p = countryPrep ?? new CountryPrep();
+            countryPrep = null;
+            if (p.done < 1) PrepCountry(p, 0, origin, res, cell, orig, 1f, 0f, ownRect, holeRects, hardAt);
+            if (p.done < 2) PrepCountry(p, 1, origin, res, cell, orig, 1f, 0f, ownRect, holeRects, hardAt);
+            bed = p.bed; rocky = p.rocky; noDig = p.noDig;
+            if (p.hardAdd != null)
+                for (int z = 0; z < res; z++)
+                    for (int x = 0; x < res; x++)
+                        if (p.hardAdd[z, x]) hard[z, x] = true;
+            ownX0 = p.ownX0; ownX1 = p.ownX1; ownZ0 = p.ownZ0; ownZ1 = p.ownZ1;
+            hidden = p.hidden;
+            data.SetHoles(0, 0, p.solid);
         }
 
         /// <summary>Is the square at x, z (or the block of `st` from it) left out here?</summary>

@@ -24,6 +24,8 @@ namespace FPSBase.World
         /// <summary>(Options) how far round you the landscape is made into dig ground; pieces are let go 50 m past that.</summary>
         public static void SetRange(float m) { MakeRadius = Mathf.Clamp(m, 40f, 160f); DropRadius = MakeRadius + 50f; }
         public static CountryGround Instance { get; private set; }
+        /// <summary>(Nov 29 2026) false: the old way, a piece made whole in one frame.</summary>
+        public static bool Spread = true;
 
         class Tile
         {
@@ -54,6 +56,7 @@ namespace FPSBase.World
             if (Instance != this) return;
             Instance = null;
             tiles.Clear();
+            making?.Drop(); making = null; landDue.Clear();
         }
 
         public static Vector2Int KeyAt(float x, float z) => new Vector2Int(Mathf.FloorToInt(x / Own), Mathf.FloorToInt(z / Own));
@@ -72,18 +75,109 @@ namespace FPSBase.World
         void Update()
         {
             if (DigSite.Instance == null || LowPolyTerrain.Live.Count == 0) return;
-            if ((tick -= Time.unscaledDeltaTime) > 0f) return;
-            tick = 0.08f;
+            // (a piece being made goes on every frame, a step a frame; between pieces, a look round every 0.08 s)
+            bool busy = making != null || landDue.Count > 0;
+            if (!busy && (tick -= Time.unscaledDeltaTime) > 0f) return;
+            if (!busy) tick = 0.08f;
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;
             Vector3 eye = cam.transform.position;
             var sw = System.Diagnostics.Stopwatch.StartNew();
+            stepName = "look round";
             Step(eye);
-            FPSBase.Core.LagParts.CountryMs += sw.Elapsed.TotalMilliseconds;
+            double ms = sw.Elapsed.TotalMilliseconds;
+            FPSBase.Core.LagParts.CountryMs += ms;
+            if (ms > slowMs) { slowMs = ms; SlowStep = $"{stepName} {ms:0.0} ms"; }
         }
 
-        /// <summary>Make (or wake) the nearest missing piece in range, and let go of one well out of it.</summary>
+        // (Nov 29 2026, "i still get hitches running or driving fast") a piece of dig ground was made all in one frame as you came
+        // near it, 60-110 ms: a stutter every time you crossed into new ground. It's made over a few frames now, a step a frame:
+        // where it goes and the dirt fields there; the heights; what can't be dug; the piece itself; the hills round it redrawn.
+        class Making
+        {
+            public Vector2Int k; public int stage; public double ms;
+            public Rect own; public Vector2 o; public List<Rect> holes;
+            public float[,] hs; public float baseY, sizeY, cell; public int res, hn;
+            public bool[,] hard; public TerrainData td;
+            public System.Func<float, float, bool> hardAt; public DigSite.CountryPrep prep;
+            public void Drop() { if (td != null) Destroy(td); td = null; }
+        }
+        static Making making;
+        /// <summary>(tests) the slowest step so far, and what it was.</summary>
+        public static string SlowStep = ""; static double slowMs; static string stepName;
+        public static void ResetSlowStep() { SlowStep = ""; slowMs = 0; }
+        static readonly List<Rect> landDue = new();
+
+        /// <summary>Make (or wake) the nearest missing piece in range, a step a frame, and let go of one well out of it.</summary>
         public static void Step(Vector3 eye)
+        {
+            if (!Spread) { StepAllAtOnce(eye); return; }
+            // the hills round a piece just made, redrawn on a frame of their own
+            if (landDue.Count > 0)
+            {
+                var lw = System.Diagnostics.Stopwatch.StartNew();
+                var r = landDue[0]; landDue.RemoveAt(0); stepName = "the hills redrawn";
+                LowPolyTerrain.TilesChanged(r);
+                LandMs += lw.Elapsed.TotalMilliseconds;
+                return;
+            }
+            if (making != null)
+            {
+                bool gone = tiles.TryGetValue(making.k, out var mt) && (mt.site != null || mt.none); // (made meanwhile: a friend's digging, the save)
+                if (gone || Dist(making.k, eye) > DropRadius) { making.Drop(); making = null; }
+                else { Advance(making); return; }
+            }
+            var c = KeyAt(eye.x, eye.z);
+            int rings = Mathf.CeilToInt(MakeRadius / Own) + 1;
+            Vector2Int bestKey = default; float bd = float.MaxValue;
+            for (int j = c.y - rings; j <= c.y + rings; j++)
+                for (int i = c.x - rings; i <= c.x + rings; i++)
+                {
+                    var k = new Vector2Int(i, j);
+                    tiles.TryGetValue(k, out var t);
+                    if (t != null && (t.none || t.site != null)) continue;
+                    float d = Dist(k, eye);
+                    if (d > MakeRadius || d >= bd) continue;
+                    bd = d; bestKey = k;
+                }
+            if (bd < float.MaxValue)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                stepName = "where it goes (and one let go)";
+                var m = Begin(bestKey);
+                if (m == null) tiles[bestKey] = new Tile { key = bestKey, none = true };
+                else { m.ms = sw.Elapsed.TotalMilliseconds; making = m; }
+            }
+            SleepOne(eye);
+            Count();
+        }
+
+        /// <summary>The next step of the piece being made.</summary>
+        static void Advance(Making m)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            stepName = m.stage == 0 ? "heights" : m.stage == 1 ? "what can't be dug" : m.stage == 2 ? "river bed and rock faces" : m.stage == 3 ? "crown land and its own part" : "the piece itself";
+            if (m.stage < 4) Prep(m);
+            else
+            {
+                making = null;
+                tiles.TryGetValue(m.k, out var t);
+                Finish(m, t, false, sw);
+                return;
+            }
+            m.ms += sw.Elapsed.TotalMilliseconds;
+        }
+
+        static void SleepOne(Vector3 eye)
+        {
+            // one out of range: an untouched one goes, a worked one sleeps
+            scratch.Clear();
+            foreach (var t in tiles.Values) if (t.site != null && Dist(t.key, eye) > DropRadius && t.netUntil < Time.time) scratch.Add(t);
+            if (scratch.Count > 0) Sleep(scratch[0]);
+        }
+
+        /// <summary>(the old way, for the tests) the nearest missing piece made whole in this frame.</summary>
+        static void StepAllAtOnce(Vector3 eye)
         {
             var c = KeyAt(eye.x, eye.z);
             int rings = Mathf.CeilToInt(MakeRadius / Own) + 1;
@@ -99,10 +193,7 @@ namespace FPSBase.World
                     bd = d; best = t; bestKey = k;
                 }
             if (bd < float.MaxValue) Ensure(bestKey);
-            // one out of range: an untouched one goes, a worked one sleeps
-            scratch.Clear();
-            foreach (var t in tiles.Values) if (t.site != null && Dist(t.key, eye) > DropRadius && t.netUntil < Time.time) scratch.Add(t);
-            if (scratch.Count > 0) Sleep(scratch[0]);
+            SleepOne(eye);
             Count();
         }
 
@@ -143,19 +234,35 @@ namespace FPSBase.World
             tiles.TryGetValue(k, out var t);
             if (t != null && t.site != null) return t.site;
             if (t != null && t.none) return null;
-            byte[] stored = t?.stored; int storedCount = t?.storedCount ?? 0;
-            if (t != null && t.go != null) DestroyTile(t.go);
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var site = Make(k, out var go);
-            if (site == null) { tiles[k] = new Tile { key = k, none = true }; return null; }
+            // (the one being made a step a frame, if it's this one: finished now)
+            Making m = making != null && making.k == k ? making : null;
+            if (m != null) making = null;
+            else m = Begin(k);
+            if (m == null) { tiles[k] = new Tile { key = k, none = true }; return null; }
+            while (m.stage < 4) Prep(m);
+            return Finish(m, t, true, sw);
+        }
+
+        /// <summary>The piece itself made (it wakes), in the list, the dirt it had put back; the hills round it redrawn now or on a frame of their own.</summary>
+        static DigSite Finish(Making m, Tile t, bool landNow, System.Diagnostics.Stopwatch sw)
+        {
+            var k = m.k;
+            byte[] stored = t?.stored; int storedCount = t?.storedCount ?? 0;
+            if (t != null && t.go != null) DestroyTile(t.go); // (asleep: its drawing kept till now)
+            var site = Wake(m, out var go);
             t = new Tile { key = k, go = go, site = site };
             tiles[k] = t;
             if (stored != null) site.ReadCells(new BinaryReader(new MemoryStream(stored)), storedCount);
             RiverWater.GroundChanged(OwnRect(k)); // (the water there runs on this ground now)
-            MakeMs += sw.Elapsed.TotalMilliseconds; Made++;
-            sw.Restart();
-            LowPolyTerrain.TilesChanged(OwnRect(k));
-            LandMs += sw.Elapsed.TotalMilliseconds;
+            MakeMs += m.ms + sw.Elapsed.TotalMilliseconds; Made++;
+            if (landNow)
+            {
+                sw.Restart();
+                LowPolyTerrain.TilesChanged(OwnRect(k));
+                LandMs += sw.Elapsed.TotalMilliseconds;
+            }
+            else landDue.Add(OwnRect(k));
             Count();
             return site;
         }
@@ -195,6 +302,7 @@ namespace FPSBase.World
             var rects = new List<Rect>();
             foreach (var t in tiles.Values) if (t.go != null) { DestroyTile(t.go); rects.Add(OwnRect(t.key)); }
             tiles.Clear();
+            making?.Drop(); making = null; landDue.Clear();
             foreach (var r in rects) LowPolyTerrain.TilesChanged(r);
             Count();
         }
@@ -212,10 +320,9 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ making one
 
-        static DigSite Make(Vector2Int k, out GameObject go)
+        /// <summary>Where it goes and the dirt fields there (left out of it): null if there's no landscape here, or it's all under one.</summary>
+        static Making Begin(Vector2Int k)
         {
-            go = null;
-            var main = DigSite.Instance;
             var own = OwnRect(k);
             Vector2 o = new Vector2(own.xMin - Band, own.yMin - Band);
             // not past the edge of the landscape
@@ -231,7 +338,23 @@ namespace FPSBase.World
                 if (fr.Overlaps(own)) holes.Add(fr);
                 if (fr.Contains(own.min) && fr.Contains(own.max - new Vector2(0.01f, 0.01f))) return null; // (all of it under one)
             }
-            // the ground just as the hills are drawn
+            return new Making { k = k, own = own, o = o, holes = holes };
+        }
+
+        /// <summary>The next step before the piece itself: its heights, what can't be dug, then its masks in two parts.</summary>
+        static void Prep(Making m)
+        {
+            if (m.stage == 0) { Heights(m); return; }
+            if (m.stage == 1) { Hard(m); return; }
+            m.prep ??= new DigSite.CountryPrep();
+            DigSite.PrepCountry(m.prep, m.stage - 2, new Vector3(m.o.x, m.baseY, m.o.y), m.res, m.cell, m.hs, m.sizeY, m.baseY, m.own, m.holes, m.hardAt);
+            if (++m.stage == 4) m.hs = null;
+        }
+
+        /// <summary>The ground just as the hills are drawn.</summary>
+        static void Heights(Making m)
+        {
+            var o = m.o;
             var tw = System.Diagnostics.Stopwatch.StartNew();
             int res = TileRes;
             float cell = Span / (res - 1);
@@ -249,10 +372,15 @@ namespace FPSBase.World
             LoopMs += tw.Elapsed.TotalMilliseconds;
             float baseY = lo - 8f, sizeY = hi - lo + 24f;
             for (int z = 0; z < res; z++) for (int x = 0; x < res; x++) hs[z, x] = (hs[z, x] - baseY) / sizeY;
-            var td = new TerrainData { heightmapResolution = res };
-            td.size = new Vector3(Span, sizeY, Span);
-            td.SetHeightsDelayLOD(0, 0, hs); // (it's never drawn as a terrain: no drawing levels wanted)
-            HeightsMs += tw.Elapsed.TotalMilliseconds; tw.Restart();
+            HeightsMs += tw.Elapsed.TotalMilliseconds;
+            m.hs = hs; m.baseY = baseY; m.sizeY = sizeY; m.cell = cell; m.res = res; m.stage = 1;
+        }
+
+        /// <summary>What can't be dug, and the piece's ground to make it from.</summary>
+        static void Hard(Making m)
+        {
+            var tw = System.Diagnostics.Stopwatch.StartNew();
+            var o = m.o; var hs = m.hs; float baseY = m.baseY, sizeY = m.sizeY, cell = m.cell; int res = m.res;
             // what can't be dug: under roads, buildings, trees, rocks, posts (anything solid standing on the ground), the highway
             const float hc = 0.5f;
             int hn = Mathf.RoundToInt(Span / hc) + 1;
@@ -276,20 +404,33 @@ namespace FPSBase.World
                 for (int x = 0; x < hn; x++)
                 {
                     float wx = o.x + x * hc, wz = o.y + z * hc;
-                    bool h = gen && WorldGen.OnHighway(wx, wz, 0.5f);
+                    bool h = gen && (WorldGen.OnHighway(wx, wz, 0.5f) || WorldGen.OnForestRoad(wx, wz, -1.5f)); // (a forest road's packed gravel bed, like the highway: not dug; its middle, never over a lot line)
                     var hit = hits[z * hn + x];
                     if (!h && hit.collider != null)
                         h = !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > gys[z * hn + x] - 0.3f;
                     hard[z, x] = h;
                 }
             cmds.Dispose(); hits.Dispose();
+            var td = new TerrainData { heightmapResolution = res };
+            td.size = new Vector3(Span, sizeY, Span);
+            td.SetHeightsDelayLOD(0, 0, hs); // (it's never drawn as a terrain: no drawing levels wanted)
+            m.hard = hard; m.hn = hn; m.td = td; m.stage = 2;
             bool HardAt(float wx, float wz)
             {
                 int x = Mathf.Clamp(Mathf.RoundToInt((wx - o.x) / hc), 0, hn - 1), z = Mathf.Clamp(Mathf.RoundToInt((wz - o.y) / hc), 0, hn - 1);
                 return hard[z, x];
             }
+            m.hardAt = HardAt;
+            HardMs += tw.Elapsed.TotalMilliseconds;
+        }
 
-            HardMs += tw.Elapsed.TotalMilliseconds; tw.Restart();
+        /// <summary>The piece itself (it wakes up: its dirt, its rocks, its drawing).</summary>
+        static DigSite Wake(Making m, out GameObject go)
+        {
+            var tw = System.Diagnostics.Stopwatch.StartNew();
+            var main = DigSite.Instance;
+            var k = m.k; var own = m.own; var o = m.o; var holes = m.holes; var td = m.td; m.td = null;
+            float baseY = m.baseY;
             go = new GameObject($"Country Ground {k.x},{k.y}");
             go.SetActive(false);
             var land = LowPolyTerrain.Live[0];
@@ -313,7 +454,7 @@ namespace FPSBase.World
             site.seed = k.x * 7919 + k.y * 104729 + 17;
             site.edgeMargin = 0f;
             site.hardRects = new List<Rect>();
-            site.countryTile = true; site.ownRect = own; site.holeRects = holes; site.hardAt = HardAt;
+            site.countryTile = true; site.ownRect = own; site.holeRects = holes; site.hardAt = m.hardAt; site.countryPrep = m.prep;
             go.SetActive(true); // (wakes up: Awake)
             WakeMs += tw.Elapsed.TotalMilliseconds;
             Destroy(td); // (it made its own copy)

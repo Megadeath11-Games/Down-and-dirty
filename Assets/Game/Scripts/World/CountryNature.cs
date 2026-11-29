@@ -24,6 +24,8 @@ namespace FPSBase.World
         public static float MaxRockRadius = 2.2f;
         /// <summary>(tests) how many became real so far.</summary>
         public static int TreesMade, RocksMade;
+        /// <summary>(Nov 29 2026, "i still get hitches running or driving fast") false: the old way, all that came in range made real at once.</summary>
+        public static bool Spread = true;
 
         class Spot { public Transform t; public Vector3 p; public bool pine; public float s, yaw; public bool done; }
         static readonly List<Spot> trees = new List<Spot>(), rocks = new List<Spot>();
@@ -74,16 +76,30 @@ namespace FPSBase.World
         {
             if ((timer -= Time.unscaledDeltaTime) > 0f) return;
             timer = 0.5f;
-            if (!On || !WorldGen.Generated || !List()) return;
+            if (!On || !WorldGen.Generated) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            try { MakeNear(); }
+            finally { FPSBase.Core.LagParts.NatureMs += sw.Elapsed.TotalMilliseconds; }
+        }
+
+        void MakeNear()
+        {
+            if (!List()) return;
             centres.Clear();
             var cam = Camera.main; if (cam != null) centres.Add(cam.transform.position);
             var me = VehicleBase.LastDriven; if (me != null && me.Occupied) centres.Add(me.transform.position);
             if (centres.Count == 0) return;
             float r2 = Reach * Reach; int made = 0;
             bool Near(Vector3 p) { foreach (var c in centres) { float dx = p.x - c.x, dz = p.z - c.z; if (dx * dx + dz * dz < r2) return true; } return false; }
-            for (int i = 0; i < trees.Count && made < 16; i++) if (!trees[i].done && trees[i].t != null && Near(trees[i].p)) { MakeTree(i); made++; }
-            for (int i = 0; i < rocks.Count && made < 24; i++) if (!rocks[i].done && rocks[i].t != null && Near(rocks[i].p)) { MakeRock(i); made++; }
-            if (made > 0) Finish();
+            // (Nov 29 2026) a few at a time, back again in a tenth of a second while there's more: driving fast, 16 trees and 24 rocks
+            // and the scenery tiles merged again without them, all in one frame, was a stutter of its own
+            int treeCap = Spread ? 3 : 16, allCap = Spread ? 6 : 24; bool more = false;
+            for (int i = 0; i < trees.Count; i++) if (!trees[i].done && trees[i].t != null && Near(trees[i].p)) { if (made >= treeCap) { more = true; break; } MakeTree(i); made++; }
+            for (int i = 0; i < rocks.Count; i++) if (!rocks[i].done && rocks[i].t != null && Near(rocks[i].p)) { if (made >= allCap) { more = true; break; } MakeRock(i); made++; }
+            if (!Spread) { if (made > 0) Finish(); return; }
+            // (the scenery tiles merged again one at a time; the real trees' own tiles are merged a few a frame as it is)
+            if (NatureBatcher.RebuildSome(1)) more = true;
+            if (more) timer = 0.1f;
         }
 
         static void Finish() { NatureBatcher.RebuildDirty(); KnockTree.RebuildTiles(); }

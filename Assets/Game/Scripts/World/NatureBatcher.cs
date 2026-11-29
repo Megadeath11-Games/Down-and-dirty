@@ -146,6 +146,20 @@ namespace FPSBase.World
             dirtyTiles.Clear();
         }
 
+        /// <summary>(Nov 29 2026) at most `max` of them merged again now (the rest wait their turn): true if any are left.</summary>
+        public static bool RebuildSome(int max)
+        {
+            if (inst == null) { dirtyTiles.Clear(); return false; }
+            while (max-- > 0 && dirtyTiles.Count > 0)
+            {
+                (int, int) k = default;
+                foreach (var t in dirtyTiles) { k = t; break; }
+                dirtyTiles.Remove(k);
+                inst.BuildTile(k);
+            }
+            return dirtyTiles.Count > 0;
+        }
+
         static bool IsNature(string n)
         {
             foreach (var s in Names) if (n == s) return true;

@@ -212,6 +212,8 @@ namespace FPSBase.DebugTools
                         case "handoff": yield return HandoffTests(); break;
                         case "soil": yield return SoilTests(); break;
                         case "washfuel": yield return WashFuelTests(); break;
+                        case "fasttravel": yield return FastTravelTests(); break;
+                        case "fasttravelold": FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; yield return FastTravelTests(); FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; break;
                         case "slosh": yield return SloshTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
@@ -11134,6 +11136,81 @@ namespace FPSBase.DebugTools
             FPSBase.Core.GraphicsApply.NoPrepass = true; FPSBase.Core.GraphicsApply.Cameras();
             QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
             Check(true, "measured");
+        }
+
+        // (Nov 29 2026, "i still get hitches running or driving fast") the camera carried across a made map at a run and at a fast
+        // drive: the slowest frames, and what each was spent on (the jobs done as you move into new ground)
+        static double[] MoveNow() => new[] { FPSBase.Core.LagParts.CountryMs, FPSBase.Core.LagParts.NatureMs, FPSBase.Core.LagParts.GrassMs, FPSBase.Core.LagParts.WaterMs,
+            FPSBase.Core.LagParts.MapMs, DigSite.RebuildMs, FPSBase.World.CountryGround.LandMs, FPSBase.Core.LagParts.SiteUpdMs, FPSBase.Core.LagParts.SiteLateMs, FPSBase.Core.LagParts.ExcavMs };
+        static readonly string[] MoveNames = { "dig ground made", "trees and rocks made real", "grass", "river water", "map picture", "ground redrawn", "hills redrawn", "dig ground frame", "dig ground redraw", "excavators" };
+        IEnumerator FastTravelTests()
+        {
+            bool spread0 = FPSBase.World.CountryGround.Spread, nat0 = FPSBase.World.CountryNature.Spread;
+            if (!FPSBase.World.WorldGen.Generated)
+            {
+                var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.size = 2;
+                FPSBase.World.WorldGen.Generate(ms);
+            }
+            for (int i = 0; i < 30; i++) yield return null;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            Check(cam != null, "a camera to carry");
+            if (cam == null) yield break;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            var runs = new (string name, Vector2 a, Vector2 b, float speed, float secs)[]
+            {
+                ("running (7 m/s)", new Vector2(gb.xMin + 0.25f * gb.width, gb.yMin + 0.3f * gb.height), new Vector2(gb.xMin + 0.75f * gb.width, gb.yMin + 0.3f * gb.height), 7f, 12f),
+                ("driving fast (25 m/s)", new Vector2(gb.xMin + 0.2f * gb.width, gb.yMin + 0.7f * gb.height), new Vector2(gb.xMin + 0.8f * gb.width, gb.yMin + 0.6f * gb.height), 25f, 12f),
+            };
+            var sw = new System.Diagnostics.Stopwatch();
+            foreach (var run in runs)
+            {
+                Vector2 dir = (run.b - run.a).normalized;
+                Vector3 At(float d) { var p = run.a + dir * d; float y = FPSBase.World.LowPolyTerrain.DrawnHeightAt(p.x, p.y, out float gy) ? gy : FPSBase.World.WorldGen.GroundY(p.x, p.y); return new Vector3(p.x, y + 1.7f, p.y); }
+                // stand at the start till it's all made round you
+                for (int i = 0; i < 150; i++) { cam.transform.SetPositionAndRotation(At(0f), Quaternion.LookRotation(new Vector3(dir.x, 0f, dir.y))); yield return null; }
+                var frames = new System.Collections.Generic.List<(float ms, string what)>();
+                float dist = 0f, sum = 0f; int n = 0, over33 = 0, over50 = 0, gcs = 0;
+                int made0 = FPSBase.World.CountryGround.Made;
+                double mk0 = FPSBase.World.CountryGround.MakeMs, hs0 = FPSBase.World.CountryGround.HeightsMs, hd0 = FPSBase.World.CountryGround.HardMs, wk0 = FPSBase.World.CountryGround.WakeMs, ld0 = FPSBase.World.CountryGround.LandMs;
+                var tot0 = MoveNow();
+                var rt = System.Diagnostics.Stopwatch.StartNew();
+                while (rt.Elapsed.TotalSeconds < run.secs)
+                {
+                    var p0 = MoveNow(); int gc = System.GC.CollectionCount(0);
+                    sw.Restart();
+                    yield return null;
+                    float ms1 = (float)sw.Elapsed.TotalMilliseconds;
+                    dist += run.speed * Mathf.Min(ms1, 50f) / 1000f;
+                    cam.transform.SetPositionAndRotation(At(dist), Quaternion.LookRotation(new Vector3(dir.x, 0f, dir.y)));
+                    var p1 = MoveNow();
+                    n++; sum += ms1; if (ms1 > 33f) over33++; if (ms1 > 50f) over50++;
+                    bool gcNow = System.GC.CollectionCount(0) != gc; if (gcNow) gcs++;
+                    if (ms1 > 20f)
+                    {
+                        var parts = new System.Text.StringBuilder();
+                        for (int k = 0; k < p0.Length; k++) if (p1[k] - p0[k] >= 1.0) parts.Append($"{MoveNames[k]} {p1[k] - p0[k]:0.0}, ");
+                        frames.Add((ms1, parts + (gcNow ? "memory clean-up, " : "") + $"scripts {FPSBase.Core.LagTiming.LastUpdate:0.0}, physics {FPSBase.Core.LagTiming.LastPhysics + FPSBase.Core.LagTiming.LastFixedScripts:0.0}"));
+                    }
+                }
+                var tot1 = MoveNow();
+                frames.Sort((x, y) => y.ms.CompareTo(x.ms));
+                var totals = new System.Text.StringBuilder();
+                for (int k = 0; k < tot0.Length; k++) totals.Append($"{MoveNames[k]} {(tot1[k] - tot0[k]) / Mathf.Max(1, n):0.00}, ");
+                log.AppendLine($"INFO  {run.name}{(FPSBase.World.CountryGround.Spread ? "" : ", dig ground made in one frame (old)")}{(FPSBase.World.CountryNature.Spread ? "" : ", trees all at once (old)")}: {dist:0} m in {n} frames, {sum / Mathf.Max(1, n):0.0} ms average, worst {(frames.Count > 0 ? frames[0].ms : 0f):0} ms, {over33} over 33 ms, {over50} over 50 ms, {gcs} memory clean-ups; {FPSBase.World.CountryGround.Made - made0} pieces of dig ground made");
+                log.AppendLine($"INFO    a frame on average: {totals}");
+                { var CGt = FPSBase.World.CountryGround.Made - made0; log.AppendLine($"INFO    each piece made: {(FPSBase.World.CountryGround.MakeMs - mk0) / Mathf.Max(1, CGt):0.0} ms in all (heights {(FPSBase.World.CountryGround.HeightsMs - hs0) / Mathf.Max(1, CGt):0.0}, what can't be dug {(FPSBase.World.CountryGround.HardMs - hd0) / Mathf.Max(1, CGt):0.0}, the piece itself {(FPSBase.World.CountryGround.WakeMs - wk0) / Mathf.Max(1, CGt):0.0}; the hills round it {(FPSBase.World.CountryGround.LandMs - ld0) / Mathf.Max(1, CGt):0.0})"); }
+                log.AppendLine($"INFO    the slowest step of making one: {FPSBase.World.CountryGround.SlowStep}"); FPSBase.World.CountryGround.ResetSlowStep();
+                for (int k = 0; k < frames.Count && k < 8; k++) log.AppendLine($"INFO    {frames[k].ms:0} ms: {frames[k].what}");
+                if (FPSBase.World.CountryGround.Spread && FPSBase.World.CountryNature.Spread)
+                    Check(over50 <= 1, $"{run.name}: no stutters from moving into new ground ({over50} frames over 50 ms, worst {(frames.Count > 0 ? frames[0].ms : 0f):0} ms)");
+                Check(FPSBase.World.CountryGround.Made - made0 > 0, $"{run.name}: the dig ground's made as you go ({FPSBase.World.CountryGround.Made - made0} pieces)");
+            }
+            FPSBase.World.CountryGround.Spread = spread0; FPSBase.World.CountryNature.Spread = nat0;
+            if (player != null) { player.enabled = true; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = true; }
+            if (vcam != null) vcam.enabled = true;
         }
 
         IEnumerator UserMapTests()

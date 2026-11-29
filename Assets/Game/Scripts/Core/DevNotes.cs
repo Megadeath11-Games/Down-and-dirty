@@ -15,6 +15,8 @@ namespace FPSBase.Core
         {
             new Post { date = "Update 94  ·  Nov 29, 2026", title = "No more frame drops digging with a full bucket",
                 body =
+                "• No more stutters running or driving fast across the country. All the land round you can be dug, and as you moved into new ground the game made the next 28 m piece of dig ground in a single frame: 60 to 110 ms, a hitch every time you crossed into one. Now each piece is made a step a frame (its heights, what can't be dug, the river bed and rock faces, crown land, then the piece itself, then the hills round it), the longest step about 10 ms. The trees and rocks that turn real as you come near are done a few at a time too. In the test, carrying the camera across the map at a run went from 18 frames over 50 ms (worst 127) to none (worst 33), and at a fast drive from 58 (worst 115) to none (worst 40)." + "\n" +
+                "• The lag log now writes the slow frame itself. Unity times a frame from when it reaches the screen, a frame or two late, so the log used to say what the frame after the slow one did: lots of 63 ms frames whose parts came to 20 ms. It keeps the last few frames now and writes the slowest, and says when trees and rocks were made real." + "\n" +
                 "• Digging with the big excavators no longer drops you to 20 fps. A full bucket can't take any more dirt, and what it cut past full was meant to be shoved aside next to the bucket. When the bucket's back hadn't scraped anything that moment, there was nowhere set to shove it, so it went to the map's zero point, in the mine. A heap grew there, and every frame the game redid the solid ground for the whole stretch from your hole to that spot: 400 000 points, about 25 ms a frame. Now that dirt spills off behind the bucket, into the cut it has just made. In the test, curling a full 70 t bucket in the bank went from 66 ms frames to 18." + "\n" +
                 "• Smoother digging on the corner where pieces of the landscape meet. Each piece of dug ground used to redraw its own two or three bits a frame, so on a corner four of them all did it in the same frame. Now they share the time and take turns. In the test, three pieces dug all over at once took 9 ms a frame where before they took 23." + "\n" +
                 "• A friend loading your truck: their bucketful now lands in your box as clods, not the old smooth heap you only saw turn into clods once you tipped it. Their game hands the dirt to yours (it's your truck), and dirt coming into the box now brings the clods over to it, on your game and theirs." + "\n" +
@@ -746,6 +748,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Run, and drive something fast, across the open country (away from the mine): no stutters as you go into new ground",
+            "Out in the country, dig a ditch somewhere you've just driven to: it digs, and the grass and rock faces are where they should be",
             "With a friend: they dig and dump into your truck. On your game it's clods in the box straight away, and on theirs too",
             "Dig with the 70 t until the bucket's full and keep curling and dragging in the bank: the frame rate stays up",
             "Dig with a full bucket away from the mine, then look in the mine: no new heap of dirt appeared there",

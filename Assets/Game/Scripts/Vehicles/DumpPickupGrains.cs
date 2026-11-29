@@ -23,7 +23,7 @@ namespace FPSBase.Vehicles
         public static bool BedPullsWindow = true;
         /// <summary>How near the excavator's bucket a box brings the grain window over to it, m.</summary>
         public static float PullReach = 30f;
-        float gPullAt = -9f;
+        float gPullAt = -9f, gLoadCameAt = -9f;
         GrainTool gBed; bool gBedOn; float gMixAt = -9f; MaterialLoad gMix; float gRimH; bool gBankShown;
         readonly int[] gCount = new int[4];
         readonly List<GrainTool.Box> gBoxes = new List<GrainTool.Box>();
@@ -75,11 +75,13 @@ namespace FPSBase.Vehicles
             // (Nov 29 2026, "the dumptruck still uses the old model. intell i go to dump it changes") parked beside the excavator being
             // worked but past the edge of the grain window (it follows the bucket, and moves only when the bucket nears its edge), the box
             // took the clods poured into it as the old heap of dirt. A box within the bucket's reach brings the window over the two of them
+            // (Nov 29 2026, "fix the multiplayer issues with it") a friend's excavator too: on their game the dirt they pour into your truck
+            // is sent to yours (it's your truck), and here it went in as the old heap, as nothing of ours was digging to bring the window
             if (onSite && !covered && sim.WindowValid && BedPullsWindow && Time.time - gPullAt > 2f)
             {
                 foreach (var v in VehicleBase.All)
                 {
-                    if (!(v is MiniExcavator ex) || ex == null || !ex.GrainWorked || ex.bucketTip == null) continue;
+                    if (!(v is MiniExcavator ex) || ex == null || ex.bucketTip == null || !(ex.GrainWorked || (ex.NetRemote && ex.NetRemoteDriven))) continue;
                     Vector3 b = ex.bucketTip.position;
                     float dx = b.x - c.x, dz = b.z - c.z;
                     if (dx * dx + dz * dz > PullReach * PullReach) continue;
@@ -88,6 +90,14 @@ namespace FPSBase.Vehicles
                     covered = sim.WindowValid && sim.Covers(c, 2f);
                     break;
                 }
+            }
+            // dirt coming into the box from anything (a friend's bucket, sent from their game; a loader; a chute) while the window's elsewhere,
+            // or there's none yet on this game: the window comes to the box, and the dirt is grains in it, not a heap until you tip it
+            if (onSite && !covered && BedPullsWindow && Time.time - gLoadCameAt < 1.5f && Time.time - gPullAt > 2f)
+            {
+                gPullAt = Time.time;
+                GrainGround.Site = site; sim.Center(c);
+                covered = sim.WindowValid && sim.Covers(c, 2f);
             }
             if (covered && !gBedOn) BedOn(sim);
             else if (!covered && gBedOn) BedOff(sim);

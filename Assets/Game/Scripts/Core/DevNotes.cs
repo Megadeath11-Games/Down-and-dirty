@@ -17,6 +17,7 @@ namespace FPSBase.Core
                 body =
                 "• Digging with the big excavators no longer drops you to 20 fps. A full bucket can't take any more dirt, and what it cut past full was meant to be shoved aside next to the bucket. When the bucket's back hadn't scraped anything that moment, there was nowhere set to shove it, so it went to the map's zero point, in the mine. A heap grew there, and every frame the game redid the solid ground for the whole stretch from your hole to that spot: 400 000 points, about 25 ms a frame. Now that dirt spills off behind the bucket, into the cut it has just made. In the test, curling a full 70 t bucket in the bank went from 66 ms frames to 18." + "\n" +
                 "• Smoother digging on the corner where pieces of the landscape meet. Each piece of dug ground used to redraw its own two or three bits a frame, so on a corner four of them all did it in the same frame. Now they share the time and take turns. In the test, three pieces dug all over at once took 9 ms a frame where before they took 23." + "\n" +
+                "• A friend loading your truck: their bucketful now lands in your box as clods, not the old smooth heap you only saw turn into clods once you tipped it. Their game hands the dirt to yours (it's your truck), and dirt coming into the box now brings the clods over to it, on your game and theirs." + "\n" +
                 "• The lag log now says how long the digging's own jobs take each slow frame: the clods' steps and their drawing, the ground's settling and redrawing, the falling clods and the excavators. So if a frame drop is still there, your log shows what it is."
             },
             new Post { date = "Update 93  ·  Nov 29, 2026", title = "A load that rides the swing, and trucks that take clods",
@@ -745,6 +746,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "With a friend: they dig and dump into your truck. On your game it's clods in the box straight away, and on theirs too",
             "Dig with the 70 t until the bucket's full and keep curling and dragging in the bank: the frame rate stays up",
             "Dig with a full bucket away from the mine, then look in the mine: no new heap of dirt appeared there",
             "Dig on the line between two pieces of the countryside: no stutter",

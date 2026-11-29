@@ -91,6 +91,7 @@ namespace FPSBase.Vehicles
             // another player runs this truck: the dirt goes into it on their game
             if (NetRemote && NetForwardLoad != null) { NetForwardLoad(this, l); return; }
             if (GrainReceive(l)) return;
+            if (GrainBedWanted) gLoadCameAt = Time.time; // (it brings the grain window to the box: see GrainBedStep)
             load.Add(l); UpdateContents();
         }
 

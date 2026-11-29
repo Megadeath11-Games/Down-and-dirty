@@ -164,6 +164,7 @@ namespace FPSBase.DebugTools
 
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "country") { yield return Country(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "grains") { yield return GrainsScript(); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "grainbed") { yield return GrainBedScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "pile") { yield return PileScript(); yield break; }
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while
@@ -1815,6 +1816,106 @@ namespace FPSBase.DebugTools
                 Check(worst < 1.2f, $"and where the host has them ({worst:0.00} m at most, moving, read a frame or two and the lag apart)");
             }
             yield return Sync("clods-checked");
+            if (host) { yield return Seconds(1f); net.Leave(); }
+            yield return End();
+        }
+
+        // (Nov 29 2026, "fix the multiplayer issues with it") the host digs and dumps into the friend's truck: on the friend's game (the truck's
+        // theirs) the box's load is grains, not the old smooth heap, and the host's game shows those grains in it too
+        IEnumerator GrainBedScript()
+        {
+            var net = NetSession.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var site = DigSite.Instance;
+            if (host)
+            {
+                net.Host();
+                yield return Expect(() => NetSession.InSession && net.IsHost, 5f, "the host's game is up");
+                Mark("hosted");
+            }
+            else
+            {
+                yield return Wait("hosted");
+                net.JoinLan();
+                yield return Expect(() => NetSession.InSession && !net.IsHost, 20f, "joined the host's game");
+            }
+            yield return Sync("in");
+            yield return Expect(() => GameUI.Instance != null && !GameUI.Instance.InMainMenu, 10f, "in the world");
+            Vector3 at = new Vector3(30f, 0f, -120f); at.y = site.SurfaceY(at);
+            Me.PlaceAt(VehicleDealer.GroundAt(at + new Vector3(-6f, 0f, -8f)) + Vector3.up * 0.3f, 0f);
+            MiniExcavator ex = null; DumpPickup tk = null;
+            if (host)
+            {
+                int exL = Listing(dealer, "20 t"); if (exL < 0) exL = Listing(dealer, "Excavator");
+                dealer.DevDeliver(exL); yield return Frames(5);
+                ex = Newest(typeof(MiniExcavator)) as MiniExcavator;
+                var rb = ex.GetComponent<Rigidbody>();
+                rb.isKinematic = true; ex.transform.SetPositionAndRotation(at, Quaternion.LookRotation(Vector3.right)); rb.position = at; rb.rotation = Quaternion.LookRotation(Vector3.right);
+                Physics.SyncTransforms();
+                ex.fuel = ex.fuelCapacity; ex.SetPose(10f, -70f, 0f, 0f);
+                Share("ex", ex.NetId.ToString());
+            }
+            else
+            {
+                dealer.DevDeliver(Listing(dealer, "Single-Axle Dump")); yield return Frames(5);
+                tk = Newest(typeof(DumpPickup)) as DumpPickup;
+                // (parked out of the way for now)
+                var tr = tk.GetComponent<Rigidbody>(); tr.isKinematic = true;
+                Vector3 park = VehicleDealer.GroundAt(at + new Vector3(0f, 0f, 14f)) + Vector3.up * 0.2f;
+                tk.transform.SetPositionAndRotation(park, Quaternion.identity); tr.position = park; Physics.SyncTransforms();
+                Share("truck", tk.NetId.ToString());
+            }
+            if (!host) { yield return Get("ex"); ex = ById(int.Parse(got ?? "0")) as MiniExcavator; }
+            else { yield return Get("truck"); tk = ById(int.Parse(got ?? "0")) as DumpPickup; }
+            yield return Expect(() => ex != null && tk != null, 10f, "the host's excavator and the friend's truck are on both games");
+            if (ex == null || tk == null) { yield return End(); yield break; }
+            yield return Sync("placed");
+            if (host)
+            {
+                Check(tk.NetRemote, "the truck's the friend's (run on their game)");
+                ex.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                for (float t = 0f; t < 6f && !site.IsUnderground(ex.bucketTip.position + Vector3.down * 0.25f * ex.sizeScale); t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+                for (float t = 0f; t < 5f && ex.GrainToolNow != null && ex.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg < ex.bucketCapacity * 0.98f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }); yield return null; }
+                for (float t = 0f; t < 3.5f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
+                ex.TestControl(new MiniExcavator.Inputs());
+                yield return Seconds(1.5f);
+                Info($"host: {ex.GrainToolNow?.Inside ?? 0} grains in the lifted bucket, its teeth at {ex.bucketTip.position}");
+                Share("tip", V(ex.bucketTip.position));
+            }
+            yield return Sync("lifted");
+            if (!host)
+            {
+                // the truck backed in under the bucket: the middle of its box under the teeth
+                Vector3 tip = PV(File.ReadAllText(Path.Combine(dir, "host.val.tip")));
+                var tr = tk.GetComponent<Rigidbody>();
+                Vector3 off = tk.bedVolume.bounds.center - tk.transform.position; off.y = 0f;
+                Vector3 p = VehicleDealer.GroundAt(new Vector3(tip.x, 0f, tip.z) - off) + Vector3.up * 0.2f;
+                tk.transform.position = p; tr.position = p; Physics.SyncTransforms();
+                yield return Frames(10);
+                Info($"friend: box under the teeth (box middle {tk.bedVolume.bounds.center}, top {tk.bedVolume.bounds.max.y:0.00}, teeth {tip}); box grains {tk.GrainBed}, load {tk.load.volume:0.00} m3");
+            }
+            yield return Sync("truck-under");
+            if (host)
+            {
+                for (float t = 0f; t < 4f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = t < 2.5f ? 0.6f : 0f }); yield return null; }
+                ex.TestControl(new MiniExcavator.Inputs());
+            }
+            yield return Seconds(4f);
+            yield return Sync("dumped");
+            if (!host)
+            {
+                yield return Expect(() => tk.load.volume > 0.3f, 6f, "the host's bucketful lands in your truck", () => $"{tk.load.volume:0.00} m3");
+                yield return Expect(() => tk.GrainBed && !tk.GrainBanked, 6f, "in your truck it's clods (grains), not the old smooth heap", () => $"grains {tk.GrainBed}, heap {tk.GrainBanked}, load {tk.load.volume:0.00} m3, {(tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0)} grains in it");
+                Info($"friend: {(tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0)} grains in the box, load {tk.load.volume:0.00} m3");
+            }
+            yield return Sync("bed-checked");
+            if (host)
+            {
+                int tid = tk.NetId;
+                yield return Expect(() => FPSBase.Grains.GrainNet.Streamed(tid), 8f, "and on your game the friend's box shows its grains, not a heap");
+            }
+            yield return Sync("bed-seen");
             if (host) { yield return Seconds(1f); net.Leave(); }
             yield return End();
         }

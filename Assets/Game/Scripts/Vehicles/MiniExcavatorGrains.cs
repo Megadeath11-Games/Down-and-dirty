@@ -16,6 +16,8 @@ namespace FPSBase.Vehicles
         GrainTool gTool; bool gMode; float gGrade; Quaternion gFrame = Quaternion.identity; Vector3 gScale = Vector3.one;
         /// <summary>The bucket is on grain dirt now.</summary>
         public bool GrainMode => gMode;
+        /// <summary>Someone's working it (in the seat, or a test at the controls): it's the machine the grain window follows.</summary>
+        public bool GrainWorked => gMode && (Occupied || testInputs.HasValue);
         public GrainTool GrainToolNow => gTool;
         /// <summary>(tests) dirt the bucket has turned into grains, m3.</summary>
         public float GrainCut { get; private set; }
@@ -44,7 +46,13 @@ namespace FPSBase.Vehicles
             // Bucket steel is smooth: dirt slides off it
             Vector3 mouthW = bucketPivot.rotation * (gFrame * Vector3.down);
             float mouthUp = Vector3.Dot(mouthW, Vector3.up);
-            gTool.carry = mouthUp > 0.3f && bucket <= dumpAngle;
+            // (Nov 29 2026, "the jitter it happened when I swung right after I dug while still curling in") a bucket being curled in holds
+            // its load against its back even while its mouth still faces forward: it carries it. Only carried once the mouth faced up, the
+            // load in a bucket curling in from the cut was let go on slick steel as if it were being dumped, and a swing threw it about
+            if (bucket < gLastBucket - 0.02f) gCurlInAt = Time.time;
+            gLastBucket = bucket;
+            bool curlingIn = CurlCarries && Time.time - gCurlInAt < 0.4f && mouthUp > -0.5f;
+            gTool.carry = (mouthUp > 0.3f || curlingIn) && bucket <= dumpAngle;
             // (tipped to dump, the steel is slicker still and the dirt in it no longer sticks together: a clump wedged between the
             // side plates hung in the bucket)
             // (Nov 28 2026, "from when the clods are locked in the bucket to when im dumping they kinda of pop and start to fall when my bucket
@@ -64,7 +72,10 @@ namespace FPSBase.Vehicles
             // (opened 20 degrees from the tightest it's been curled with the load in: a bucket swung round curled right in stays packed)
             gCurl = gTool.carry ? Mathf.Min(gCurl, bucket) : bucket;
             bool tipping = GentleDump && mouthUp < PackUp && bucket > gCurl + 20f;
-            gTool.packed = gTool.carry && PackedLoads && !tipping && (tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
+            // (Nov 29 2026) packed too once it's stopped cutting, low by the bank or not: curled in out of the cut and swung at once, the
+            // load was still solved loose (the teeth not yet 0.3 m clear of the ground) and rattled about in the bucket with the swing
+            bool outOfCut = PackOutOfCut && Time.time - gCutAt > 0.3f;
+            gTool.packed = gTool.carry && PackedLoads && !tipping && (outOfCut || tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
@@ -269,6 +280,11 @@ namespace FPSBase.Vehicles
             sim.Emit(pAt, Mathf.Max(site.Cell, hw * 0.6f), pAt.y + Mathf.Max(0.1f, hw * 0.3f), pushed); GrainCut += pushed.volume;
         }
 
+        /// <summary>(tests) false: a bucket carries its load only once its mouth faces up, even while it's being curled in (the old way).</summary>
+        public static bool CurlCarries = true;
+        /// <summary>(tests) false: the load packs only once the teeth are 0.3 m clear of the ground (the old way), not as soon as it's stopped cutting.</summary>
+        public static bool PackOutOfCut = true;
+        float gLastBucket, gCurlInAt = -10f;
         /// <summary>(tests) the bucket's steel built from its plates (off: from boxes gathered off its meshes).</summary>
         public static bool GrainPlates = true;
         /// <summary>(tests) the shell's thickness (share of the bucket's radius: thinner, 0.1 to 0.13, let the load leak out between its plates as it curled), the side plates' slices (7 the old), each tooth its own (false: one slab).</summary>

@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 93  ·  Nov 29, 2026", title = "A load that rides the swing, and trucks that take clods",
+                body =
+                "• No more jitter swinging straight out of the dig. A bucket being curled in now holds its load against its back, the way a real one does. Before, it only counted as holding the load once its mouth faced up, so right after a dig, while you were still curling in, the load sat on slick steel as if it were being dumped, and a swing threw it about. The load also locks in as soon as the bucket stops cutting, not only once the teeth are well clear of the ground. In the test, the 70 t now keeps about twice as much in the bucket through that swing, and once curled the load rides still." + "\n" +
+                "• A dump truck parked beside the excavator takes clods into its box straight away. Parked just past the edge of the area the clods are worked in, its box showed the old smooth heap until you raised it; now a truck within reach of the bucket brings that area over to it.",
+            },
             new Post { date = "Update 92  ·  Nov 28, 2026", title = "Smoother host, real country trees and rocks, steel the clods can't see through",
                 body =
                 "• Faster with a big heap of clods about. The host's lag log showed the ground under a heap being redrawn every single frame (three to seven pieces at 3 ms each) as its clods turned back into ground. Ground that's only settling (clods landing, slopes slumping) is now redrawn a few times a second; dug ground still shows at once. Fewer memory clean-ups too." + "\n" +
@@ -733,6 +738,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with the 70 t and swing away while still curling in: the clods ride in the bucket, no jitter",
+            "Park a dump truck beside the excavator and load it: clods in its box from the first bucket, not a smooth heap",
             "Dig a full bucket and tip it out: it all pours out, none left sitting inside",
             "Host a game, dig a big heap of clods and walk round it: the frame rate holds up while they turn back into ground",
             "Drive the 70 t's arm straight down into the ground: it stalls against it, no hole full of clods",

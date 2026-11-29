@@ -75,6 +75,8 @@ namespace FPSBase.DebugTools
                         else if (v == "bed1") DumpPickup.BedSameGround = true;
                         else if (v == "stall0") MiniExcavator.GrainFullStall = false;
                         else if (v == "push0") FPSBase.Grains.GrainPushers.MeshShaped = false;
+                        else if (v == "curl0") MiniExcavator.CurlCarries = false;
+                        else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
                     }
                     if (vary.Length > 0) log.AppendLine($"INFO  ---- {part} with {vary}");
                     switch (part)
@@ -89,13 +91,16 @@ namespace FPSBase.DebugTools
                         case "grainbeds": yield return GrainBedTests(); break;
                         case "graindrive": yield return GrainDriveTests(); break;
                         case "cabscreen": yield return CabScreenTests(); break;
+                        case "swingcurl": yield return SwingCurlTests(); break;
+                        case "bedwindow": DumpPickup.BedPullsWindow = false; yield return BedWindowTests(); DumpPickup.BedPullsWindow = true; yield return BedWindowTests(); break;
                         case "bigfill":
                             {
                                 // (Nov 28 2026, "the 150 ton bucket only ever fills like 1/4 way full") a long drag through the dirt with each big bucket: how full it comes up, and how much is left lying outside it
                                 var dl = FindFirstObjectByType<VehicleDealer>(); var names = new System.Collections.Generic.List<string>();
                                 foreach (var l in dl.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && (l.name.Contains("150 t") || l.name.Contains("70 t") || l.name.Contains("20 t"))) names.Add(l.name);
                                 grainDigCut = 3f;
-                                for (int k = 0; k < names.Count; k++) yield return GrainDigTests(false, names[k], k);
+                                // (spots 6 to 8: a row of fresh ground away from where the grain dig tests dig, spot 0)
+                                for (int k = 0; k < names.Count; k++) yield return GrainDigTests(false, names[k], k + 6);
                                 grainDigCut = 1.1f;
                                 break;
                             }
@@ -209,6 +214,7 @@ namespace FPSBase.DebugTools
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
+                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
                 yield break;
@@ -5577,6 +5583,175 @@ namespace FPSBase.DebugTools
             Check(apart < tree.height * 0.7f && fast < Mathf.Max(15f, trunkFast + 5f), $"it falls without blowing apart (no branch more than {apart:0.0} m off its trunk, pieces at most {fast:0.0} m/s)");
         }
 
+        // (Nov 29 2026, "the jitter it happened when I swung right after I dug while still curling in") the 70 t digs, then swings at once
+        // while the bucket is still curling in: how much the clods in it move against the bucket from frame to frame (in the sim and as
+        // drawn), and whether the bucket itself shakes
+        // (Nov 29 2026, "the dumptruck still uses the old model. intell i go to dump it changes") a truck parked beside the excavator
+        // being worked, just past the edge of the grain window: its box should be grain steel (and the clods poured in stay clods) before
+        // it's ever raised
+        static int bedRuns;
+        IEnumerator BedWindowTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("70 t")) prefab = l.prefab;
+            Vector3 at = new Vector3(30f - 30f * bedRuns++, 0f, -60f); at.y = site.SurfaceY(at);
+            var e = Instantiate(prefab, at, Quaternion.identity).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>(); rb.isKinematic = true;
+            e.SetPose(10f, -70f, 0f, 0f); e.fuel = e.fuelCapacity; Physics.SyncTransforms();
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            var sim = FPSBase.Grains.GrainSim.I;
+            var tk = FindFirstObjectByType<DumpPickup>();
+            Check(sim != null && e.GrainMode && tk != null, "grain dirt on, the excavator in it, and a truck");
+            if (sim == null || tk == null) { Destroy(e.gameObject); yield break; }
+            // the window to one side of the excavator (as it is when the bucket's been working that side), the truck parked on the other
+            Vector3 side = e.transform.right;
+            sim.Center(e.bucketTip.position - side * 14f);
+            Vector3 tp = e.bucketTip.position + side * 12f; tp.y = site.SurfaceY(tp) + 1.2f;
+            var trb = tk.GetComponent<Rigidbody>(); bool wasK = trb != null && trb.isKinematic; if (trb != null) trb.isKinematic = true;
+            tk.transform.SetPositionAndRotation(tp, Quaternion.LookRotation(e.transform.forward)); Physics.SyncTransforms();
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            bool before = tk.GrainBed;
+            float t = 0f; for (; t < 4f && !tk.GrainBed; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs()); yield return null; }
+            log.AppendLine($"INFO  {(DumpPickup.BedPullsWindow ? "now" : "before")}: the truck {Vector3.Distance(tk.bedVolume.bounds.center, e.bucketTip.position):0.0} m from the bucket, its box grain steel at first {before}, after {t:0.0} s {tk.GrainBed}; the window round {sim.WindowCenter:0}, the bucket still in it {sim.Covers(e.bucketTip.position, 4f)}");
+            if (DumpPickup.BedPullsWindow)
+                Check(tk.GrainBed && sim.Covers(e.bucketTip.position, 4f), $"a truck parked beside the excavator past the grain window's edge: its box is grain steel before it's raised, and the bucket's still in the window ({tk.GrainBed} after {t:0.0} s)");
+            if (trb != null) trb.isKinematic = wasK;
+            e.TestControl(null);
+            Destroy(e.gameObject);
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
+        static int swingRuns;
+        IEnumerator SwingCurlTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            string which = System.Environment.GetEnvironmentVariable("SWING_MACHINE") ?? "70 t";
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains(which)) prefab = l.prefab;
+            var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>();
+            // (each run on fresh ground: a second run in the first one's hole digs and fills differently)
+            // (away from where the grain dig tests dig, z -100 and -76)
+            Vector3 at = new Vector3(30f - 22f * swingRuns++, 0f, -150f); at.y = site.SurfaceY(at);
+            rb.isKinematic = true; e.transform.SetPositionAndRotation(at, Quaternion.identity);
+            e.SetPose(10f, -70f, 0f, 0f); e.fuel = e.fuelCapacity; Physics.SyncTransforms();
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            rb.isKinematic = false;
+            var sim = FPSBase.Grains.GrainSim.I;
+            Check(sim != null && e.GrainMode, $"grain dirt on and the {which} bucket in it");
+            if (sim == null) yield break;
+            float cap = e.bucketCapacity;
+            for (float t = 0f; t < 4f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale); t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+            for (float t = 0f; t < 6f && e.GrainCut < cap * 1.1f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }); yield return null; }
+            log.AppendLine($"INFO  dug {e.GrainCut:0.00} m3 into a {cap:0.00} m3 bucket");
+            var phases = new (string tag, MiniExcavator.Inputs inp, float secs)[]
+            {
+                ("curling in, swinging at once", new MiniExcavator.Inputs { bucket = -1f, boom = 0.4f, swing = 1f }, 2.5f),
+                ("swinging, curled", new MiniExcavator.Inputs { bucket = -1f, boom = 0.3f, swing = 1f }, 2f),   // (curled on in, as a driver holds it)
+                ("stopped", new MiniExcavator.Inputs(), 1.5f),
+            };
+            foreach (var (tag, inp, secs) in phases)
+            {
+                var gt = e.GrainToolNow;
+                Vector4[] prev = null; uint[] prevS = null; Quaternion prevRot = Quaternion.identity; Vector3 prevPos = Vector3.zero;
+                Vector3[] lastStep = null; int revN = 0, movN = 0; float jerkSum = 0f;
+                float simMove = 0f; int simN = 0, frames = 0;
+                float drawMove = 0f, drawRough = 0f; int drawN = 0; Vector3 lastDraw = Vector3.zero, lastDrawStep = Vector3.zero; bool haveDraw = false, haveStep = false;
+                float angRough = 0f, angSum = 0f; int angFlip = 0, angN = 0; float lastBucket = e.BucketAngle, lastDb = 0f;
+                float bodyAng = 0f, lastSw = e.SwingAngle, lastDs = 0f, swRough = 0f, swSum = 0f; int swN = 0;
+                int tracked = -1, catch0 = sim.CatchUps, carryN = 0, holdN = 0, pickedAt = 0, packN = 0; float cut0 = e.StatCut;
+                float simTrRough = 0f; int simTrN = 0; Vector3 lastSimTr = Vector3.zero, lastSimStep = Vector3.zero; bool haveSimTr = false, haveSimStep = false;
+                for (float t = 0f; t < secs; t += Time.deltaTime)
+                {
+                    e.TestControl(inp); yield return null; frames++;
+                    gt = e.GrainToolNow; if (gt == null) continue;
+                    sim.Snapshot(out var gp, out var gs);
+                    if (tracked < 0 || (gs.Length > tracked && (gs[tracked] & 1u) == 0u))
+                    {
+                        // a grain near the top of the load, in the middle
+                        float best = -99f;
+                        for (int i = 0; i < sim.HighWater; i++)
+                        {
+                            if ((gs[i] & 1u) == 0u) continue;
+                            Vector3 l = Quaternion.Inverse(gt.rot) * ((Vector3)gp[i] - gt.pos);
+                            if (l.x < gt.capMin.x || l.x > gt.capMax.x || l.z < gt.capMin.z || l.z > gt.capMax.z || l.y < gt.capMin.y - gt.heapAbove || l.y > gt.capMax.y) continue;
+                            float score = -l.y - Mathf.Abs(l.x);
+                            if (score > best) { best = score; tracked = i; }
+                        }
+                        sim.TrackSlot = tracked; sim.TrackTool = gt; haveDraw = false; haveStep = false; haveSimTr = false; haveSimStep = false; pickedAt = Time.frameCount;
+                    }
+                    if (gt.carry) carryN++; if (gt.hold) holdN++; if (gt.packed) packN++;
+                    if (tracked >= 0 && tracked < gp.Length)
+                    {
+                        Vector3 ls = Quaternion.Inverse(gt.rot) * ((Vector3)gp[tracked] - gt.pos);
+                        if (haveSimTr) { Vector3 st = ls - lastSimTr; if (haveSimStep) { simTrRough += (st - lastSimStep).magnitude; simTrN++; } lastSimStep = st; haveSimStep = true; }
+                        if (frames <= 12 && tag != "curling in, swinging at once") log.AppendLine($"INFO      f{frames} slot {tracked}: sim local {ls:0.000}, drawn local {sim.TrackedLocal:0.000} (drawn in frame {sim.TrackedFrame - Time.frameCount}), reads {sim.DrawReads}, carry {gt.carry}, tool at {gt.pos:0.00}, drawn tool at {(gt.follow != null ? gt.follow.position : Vector3.zero):0.00}");
+                        lastSimTr = ls; haveSimTr = true;
+                    }
+                    if (prev != null)
+                    {
+                        // the grains in the bucket, in its frame, last frame and now
+                        Quaternion inv0 = Quaternion.Inverse(prevRot), inv1 = Quaternion.Inverse(gt.rot);
+                        for (int i = 0; i < sim.HighWater && i < prev.Length; i++)
+                        {
+                            if ((gs[i] & 1u) == 0u || (prevS[i] & 1u) == 0u) continue;
+                            Vector3 l0 = inv0 * ((Vector3)prev[i] - prevPos), l1 = inv1 * ((Vector3)gp[i] - gt.pos);
+                            if (l1.x < gt.capMin.x || l1.x > gt.capMax.x || l1.z < gt.capMin.z || l1.z > gt.capMax.z || l1.y < gt.capMin.y - gt.heapAbove || l1.y > gt.capMax.y) continue;
+                            simMove += (l1 - l0).magnitude; simN++;
+                            // shaking: a grain whose motion against the bucket turns back on itself from one frame to the next
+                            Vector3 stp = l1 - l0;
+                            if (lastStep != null && i < lastStep.Length && lastStep[i] != Vector3.zero && stp.magnitude > 0.004f && lastStep[i].magnitude > 0.004f)
+                            { movN++; if (Vector3.Dot(stp, lastStep[i]) < 0f) revN++; jerkSum += (stp - lastStep[i]).magnitude; }
+                            if (lastStep == null || lastStep.Length < gp.Length) { var ns = new Vector3[gp.Length]; if (lastStep != null) System.Array.Copy(lastStep, ns, lastStep.Length); lastStep = ns; }
+                            lastStep[i] = stp;
+                        }
+                    }
+                    prev = gp; prevS = gs; prevRot = gt.rot; prevPos = gt.pos;
+                    if (sim.TrackedFrame >= Time.frameCount - 1 && tracked >= 0 && Time.frameCount - pickedAt >= 2)   // (the first frame after picking it shows the last one's)
+                    {
+                        Vector3 d = sim.TrackedLocal;
+                        if (haveDraw) { Vector3 step = d - lastDraw; drawMove += step.magnitude; if (haveStep) drawRough += (step - lastDrawStep).magnitude; lastDrawStep = step; haveStep = true; drawN++; }
+                        lastDraw = d; haveDraw = true;
+                    }
+                    float db = e.BucketAngle - lastBucket; lastBucket = e.BucketAngle;
+                    if (angN > 0 && Mathf.Abs(db) > 0.05f && Mathf.Abs(lastDb) > 0.05f && Mathf.Sign(db) != Mathf.Sign(lastDb)) angFlip++;
+                    if (angN > 0) angRough += Mathf.Abs(db - lastDb);
+                    angSum += Mathf.Abs(db); lastDb = db; angN++;
+                    float ds = Mathf.DeltaAngle(lastSw, e.SwingAngle) / Mathf.Max(1e-4f, Time.deltaTime); lastSw = e.SwingAngle;
+                    if (swN > 0) swRough += Mathf.Abs(ds - lastDs); swSum += Mathf.Abs(ds); lastDs = ds; swN++;
+                    bodyAng = Mathf.Max(bodyAng, rb.angularVelocity.x * rb.angularVelocity.x + rb.angularVelocity.z * rb.angularVelocity.z);
+                }
+                float simPer = simN > 0 ? simMove / simN : 0f;
+                float revShare = movN > 0 ? (float)revN / movN : 0f;
+                log.AppendLine($"INFO    {tag}: shaking: of the grains moving over 4 mm a frame against the bucket, {revShare * 100f:0}% turn back the next frame ({movN} seen), jerk {(movN > 0 ? jerkSum / movN * 1000f : 0f):0.0} mm");
+                float drawUneven = drawN > 1 ? drawRough / (drawN - 1) : 0f;
+                log.AppendLine($"INFO  {tag}: {frames} frames ({frames / secs:0} fps); {(e.GrainToolNow != null ? e.GrainToolNow.Inside : 0)} grains in the bucket, each moving {simPer * 1000f:0.0} mm a frame against it (sim); "
+                    + $"a top grain as drawn moves {(drawN > 0 ? drawMove / drawN * 1000f : 0f):0.0} mm a frame, unevenly by {drawUneven * 1000f:0.0} mm; "
+                    + $"bucket {angSum / Mathf.Max(1, angN):0.00} deg a frame, unevenly by {angRough / Mathf.Max(1, angN - 1):0.00}, {angFlip} reversals; body tilting up to {Mathf.Sqrt(bodyAng) * Mathf.Rad2Deg:0.0} deg/s; the same grain in the sim uneven by {(simTrN > 0 ? simTrRough / simTrN * 1000f : 0f):0.0} mm; carrying {carryN}/{frames} frames, holding {holdN}, packed {packN}; cut {e.StatCut - cut0:0.00} m3 in it; {sim.CatchUps - catch0} grain steps merged; the house swung {swSum / Mathf.Max(1, swN):0.0} deg/s, its speed jumping {swRough / Mathf.Max(1, swN - 1):0.0} deg/s a frame");
+                int inNow = e.GrainToolNow != null ? e.GrainToolNow.Inside : 0, full = Mathf.RoundToInt(cap / FPSBase.Grains.GrainSim.Vg);
+                // curling in out of the cut and swinging at once: the dirt is still flowing in (the bucket slices the bank as it goes), but it
+                // stays in, and doesn't rattle about; once curled, it rides still
+                // (from run to run it keeps 1500 to 2800 grains of the 70 t's 4300 and 11 to 27% turn back; the old way kept 1100 to 1400)
+                if (tag.StartsWith("curling")) Check(inNow > full * 0.33f && revShare < 0.3f, $"{tag}: the load stays in and doesn't rattle ({inNow} grains of a bucketful's {full}; {revShare * 100f:0}% of the moving ones turn back each frame)");
+                else Check(simPer < 0.006f, $"{tag}: the load sits still in the bucket ({simPer * 1000f:0.0} mm a frame against it)");
+                Check(angFlip <= 1, $"{tag}: the bucket holds steady ({angFlip} reversals)");
+            }
+            sim.TrackSlot = -1; sim.TrackTool = null;
+            // (its clods back into the ground: left lying about, the next test counted them settling as its own)
+            e.TestControl(null); Destroy(e.gameObject);
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            for (float w = 0f; w < 5f && (sim.AliveCount > 0 || sim.PendingVolume > 0f); w += Time.deltaTime) { sim.FlushAll(); yield return null; }
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
         // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of clods")
         // the 70 t's arm driven down into the ground with grain dirt on: how deep the steel goes, how many clods it makes, how the frames go
         IEnumerator GrainStabTests()
@@ -7964,7 +8139,8 @@ namespace FPSBase.DebugTools
             float ground1 = site.TotalLoose() + NativeVolume(site, at, 14f) + sim.AliveCount * FPSBase.Grains.GrainSim.Vg + sim.PendingVolume;
             // every grain is dirt that was dug, and goes back: dug = settled + still out + not yet made
             float books = (float)(sim.DigVolume - dig0 - (sim.SettledVolume - booksSettled0) - (sim.CaughtVolume - booksCaught0)) - sim.AliveCount * FPSBase.Grains.GrainSim.Vg - sim.PendingVolume;
-            Check(Mathf.Abs(books) < 0.01f, $"no dirt lost: {sim.DigVolume:0.000} m³ dug into grains, {sim.SettledVolume:0.000} back in the ground, {sim.CaughtVolume:0.000} in trucks, {sim.AliveCount * FPSBase.Grains.GrainSim.Vg:0.000} still grains, {sim.PendingVolume:0.000} not yet made (off by {books:0.0000})");
+            // (to a litre in twenty: a long dig with the big buckets is tens of cubic metres, and the sums round on the way)
+            Check(Mathf.Abs(books) < Mathf.Max(0.01f, (float)(sim.DigVolume - dig0) * 0.0005f), $"no dirt lost: {sim.DigVolume:0.000} m³ dug into grains, {sim.SettledVolume:0.000} back in the ground, {sim.CaughtVolume:0.000} in trucks, {sim.AliveCount * FPSBase.Grains.GrainSim.Vg:0.000} still grains, {sim.PendingVolume:0.000} not yet made (off by {books:0.0000})");
             // (the ground holds more than before by the dug dirt's swell: out of the bank it takes more room)
             if (!intoTruck) Check(ground1 - ground0 > -0.02f && ground1 - ground0 < sim.DigVolume * 0.35f, $"the ground holds what it did plus the dug dirt's swell ({ground0:0.00} -> {ground1:0.00} m³)");
             yield return ShotAt(heap + new Vector3(4f, 3f, 4f), heap, "Screenshots/grains_heap.png");
@@ -10347,6 +10523,7 @@ namespace FPSBase.DebugTools
         /// <summary>(Nov 28 2026) "from when the clods are locked in the bucket to when im dumping they kinda of pop and start to fall when my
         /// bucket gets uncurled and it looks un natural": a full bucket lifted and opened slowly lets its load go gently: it starts sliding
         /// out from still, as drawn too, with no jump as the bucket lets go of it.</summary>
+        static int dumpPopRuns;
         IEnumerator DumpPopTests()
         {
             var site = DigSite.Instance;
@@ -10354,7 +10531,9 @@ namespace FPSBase.DebugTools
             var dealer = FindFirstObjectByType<VehicleDealer>();
             GameObject prefab = null;
             foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("20")) prefab = l.prefab;
-            Vector3 at = new Vector3(30f, 0f, -120f); at.y = site.SurfaceY(at);
+            // (each run on fresh ground: the second one dug in the first one's hole and came up with half a bucket; and not at (30, -120),
+            // where the menu digging test digs and measures its mound against the ground as it was made)
+            Vector3 at = new Vector3(60f + 14f * dumpPopRuns++, 0f, -130f); at.y = site.SurfaceY(at);
             var e = Instantiate(prefab, at, Quaternion.LookRotation(Vector3.right)).GetComponent<MiniExcavator>();
             var rb = e.GetComponent<Rigidbody>(); rb.isKinematic = true;
             e.fuel = e.fuelCapacity;
@@ -10439,7 +10618,8 @@ namespace FPSBase.DebugTools
             if (MiniExcavator.GentleDump) Check(t90 - t10 > 0.5f, $"the load pours out over a while as the bucket tips, not all at once ({t90 - t10:0.00} s, bucket {a10:0} to {a90:0} degrees)");
             Check(relEarly < 1.5f, $"the load starts sliding out from still, no pop as the bucket lets go ({relEarly:0.00} m/s in the first 0.15 s)");
             // (a step a frame grows as the frames slow: no more than half again what it stepped before it let go)
-            Check(drawJump < Mathf.Max(0.06f, drawBefore * 1.5f), $"as drawn, the load slides out smoothly, no jump as it's let go (up to {drawJump:0.000} m in a frame, {drawBefore:0.000} before)");
+            // (judged for the dump as it is: the old way is run alongside only to compare)
+            if (MiniExcavator.GentleDump) Check(drawJump < Mathf.Max(0.06f, drawBefore * 1.5f), $"as drawn, the load slides out smoothly, no jump as it's let go (up to {drawJump:0.000} m in a frame, {drawBefore:0.000} before)");
             Destroy(e.gameObject);
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
             sim.FlushAll();

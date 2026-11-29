@@ -19,6 +19,11 @@ namespace FPSBase.Vehicles
         public static bool GrainBeds = true;
         /// <summary>(tests) true: a box only turns to grains on the same piece of ground as the grain window (the old way).</summary>
         public static bool BedSameGround = false;
+        /// <summary>(tests) false: a box past the grain window's edge waits for the window to come to it (the old way).</summary>
+        public static bool BedPullsWindow = true;
+        /// <summary>How near the excavator's bucket a box brings the grain window over to it, m.</summary>
+        public static float PullReach = 30f;
+        float gPullAt = -9f;
         GrainTool gBed; bool gBedOn; float gMixAt = -9f; MaterialLoad gMix; float gRimH; bool gBankShown;
         readonly int[] gCount = new int[4];
         readonly List<GrainTool.Box> gBoxes = new List<GrainTool.Box>();
@@ -67,6 +72,23 @@ namespace FPSBase.Vehicles
             // (Nov 28 2026, "the little dump trucks have the old clod model") the window reaching the box is enough: out in the country the
             // ground is in pieces, and a truck parked on the piece next to the one the excavator was digging kept its old heap of dirt
             bool covered = onSite && sim.WindowValid && (GrainGround.Site == site || !BedSameGround) && sim.Covers(c, 2f);
+            // (Nov 29 2026, "the dumptruck still uses the old model. intell i go to dump it changes") parked beside the excavator being
+            // worked but past the edge of the grain window (it follows the bucket, and moves only when the bucket nears its edge), the box
+            // took the clods poured into it as the old heap of dirt. A box within the bucket's reach brings the window over the two of them
+            if (onSite && !covered && sim.WindowValid && BedPullsWindow && Time.time - gPullAt > 2f)
+            {
+                foreach (var v in VehicleBase.All)
+                {
+                    if (!(v is MiniExcavator ex) || ex == null || !ex.GrainWorked || ex.bucketTip == null) continue;
+                    Vector3 b = ex.bucketTip.position;
+                    float dx = b.x - c.x, dz = b.z - c.z;
+                    if (dx * dx + dz * dz > PullReach * PullReach) continue;
+                    gPullAt = Time.time;
+                    sim.Center((b + c) * 0.5f);
+                    covered = sim.WindowValid && sim.Covers(c, 2f);
+                    break;
+                }
+            }
             if (covered && !gBedOn) BedOn(sim);
             else if (!covered && gBedOn) BedOff(sim);
             if (!gBedOn) return;

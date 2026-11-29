@@ -18,6 +18,49 @@ namespace FPSBase.Mining
         public static long CountryMarks;
         struct NetCutBlock { public int bx, bz; public float bottom, top, vol; }
         readonly Dictionary<int, NetCutBlock> netCut = new();
+        // (Nov 28 2026, "it just keeps respawning/generating dirt") cells a friend's game just sent us, till when: this
+        // game's own slumping, caving walls and packing leave them alone that long. Both games settling the same heap
+        // and sending it back to each other fought for ever (each undoing the other, a wall caving on both and its
+        // dirt landing twice), the heap caving in and building itself back, and the messages piled up into lag.
+        readonly Dictionary<int, float> netHeld = new();
+        const float NetHoldSeconds = 1.25f;
+        /// <summary>(tests) cells this game left alone because a friend's game had them.</summary>
+        public static long NetHeldSkips;
+
+        bool NetHeld(int i)
+        {
+            if (netHeld.Count == 0 || !netHeld.TryGetValue(i, out float until)) return false;
+            if (UnityEngine.Time.time < until) { NetHeldSkips++; return true; }
+            netHeld.Remove(i);
+            return false;
+        }
+
+        /// <summary>(tests) this game settles the ground round a point too, as it does where its own player walks or digs.</summary>
+        public void NetTestStir(UnityEngine.Vector3 p, float r)
+        {
+            Range(p, r, out int x0, out int z0, out int x1, out int z1);
+            for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) Queue(x, z);
+        }
+
+        /// <summary>(tests) how much is piled up over the ground as made, in m³, round a point.</summary>
+        public float NetTestVolume(UnityEngine.Vector3 p, float r)
+        {
+            Range(p, r, out int x0, out int z0, out int x1, out int z1);
+            double v = 0;
+            for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) v += Surf(x, z) - orig[z, x];
+            return (float)(v * cellArea);
+        }
+
+        void HoldForNet(int i)
+        {
+            netHeld[i] = UnityEngine.Time.time + NetHoldSeconds;
+            if (netHeld.Count > 40000)
+            {
+                float now = UnityEngine.Time.time; var old = new List<int>();
+                foreach (var kv in netHeld) if (kv.Value <= now) old.Add(kv.Key);
+                foreach (int k in old) netHeld.Remove(k);
+            }
+        }
 
         void NetMark(int x, int z)
         {
@@ -182,12 +225,14 @@ namespace FPSBase.Mining
                     native[z, x] = nat; loose[z, x] = lo; looseGold[z, x] = go;
                     looseSand[z, x] = sa; looseGravel[z, x] = gr; looseClay[z, x] = cl;
                     trampled[z, x] = tr; packed[z, x] = pk;
+                    HoldForNet(i); // (theirs to settle for now)
                     // a friend's blade cut this away: show it as clods rolling in front of their blade (only for show:
                     // the dirt itself arrives as ground from their game when their clods come to rest)
                     // (gathered into blocks of the map's squares first, like your own blade does: on fine ground one clod
                     // per small square was 16 times as many clods as your own pushing makes)
                     float now = Surf(x, z);
-                    if (was - now > 0.02f && PushClods)
+                    // (and not when they send us their clods as they are: those are drawn instead)
+                    if (was - now > 0.02f && PushClods && !DirtGrains.NetStreaming)
                     {
                         int key = (z / detail) * 65536 + (x / detail);
                         if (netCut.TryGetValue(key, out var b)) { b.bottom = Mathf.Min(b.bottom, now); b.top = Mathf.Max(b.top, was); b.vol += (was - now) * cellArea; netCut[key] = b; }

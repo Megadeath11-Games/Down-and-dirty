@@ -98,6 +98,7 @@ namespace FPSBase.Vehicles
             if (float.IsNaN(netArm)) return;
             arm = NetIO.Ease(arm, netArm, dt); tilt = NetIO.Ease(tilt, netTilt, dt);
             ApplyPose(); UpdateLoadVisual();
+            if (FPSBase.Mining.DirtGrains.NetStreaming) netSpill = 0f; // (they send the clods that really pour out)
             if (netSpill > 1e-5f && bucketTip != null)
             {
                 float give = Mathf.Min(netSpill, Mathf.Max(0.004f, netSpill * Mathf.Clamp01(dt * 6f)));

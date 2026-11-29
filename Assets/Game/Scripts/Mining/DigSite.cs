@@ -961,6 +961,7 @@ namespace FPSBase.Mining
                     if ((budget & 127) == 0 && relaxStop != long.MaxValue && System.Diagnostics.Stopwatch.GetTimestamp() > relaxStop) { budget = 0; break; } // (out of time: the rest waits)
                     int i = active[processed];
                     int x = i % res, z = i / res;
+                    if (netHeld.Count > 0 && NetHeld(i)) continue; // (a friend's game is settling it)
                     RelaxLooks++;
                     CheckWall(x, z);
                     float l = loose[z, x];
@@ -976,6 +977,7 @@ namespace FPSBase.Mining
                     for (int k = 0; k < 8; k++)
                     {
                         int ax = x + nx8[k], az = z + nz8[k];
+                        if (netHeld.Count > 0 && NetHeld(az * res + ax)) { excess[k] = 0f; continue; }
                         float d = s - Held(ax, az) - (k < 4 ? step : step * Diag);
                         excess[k] = d > 0f ? (k < 4 ? d : d * 0.5f) : 0f; // (a diagonal is further: it takes less)
                         total += excess[k];

@@ -882,6 +882,8 @@ namespace FPSBase.Vehicles
         void UpdateBucketVisual()
         {
             if (bucketLoadVisual == null || gMode) return;
+            // (a friend's machine whose bucket's grains they send: those are drawn in it, not a heap)
+            if (NetRemote && FPSBase.Grains.GrainNet.Streamed(NetId)) { if (bucketLoadVisual.gameObject.activeSelf) bucketLoadVisual.gameObject.SetActive(false); return; }
             float f = Mathf.Clamp01(bucketLoad.volume / bucketCapacity);
             bucketLoadVisual.gameObject.SetActive(f > 0.01f);
             // mound grows from a thin layer to a heaped bucket
@@ -1047,6 +1049,7 @@ namespace FPSBase.Vehicles
             swing = Mathf.LerpAngle(swing, netPose[3], 1f - Mathf.Exp(-14f * dt));
             if (thumb != null) thumbAngle = NetIO.Ease(thumbAngle, netPose[4], dt); else bladeAngle = NetIO.Ease(bladeAngle, netPose[4], dt);
             ApplyPose(); UpdateBucketVisual();
+            if (FPSBase.Mining.DirtGrains.NetStreaming) netSpill = 0f; // (they send what really pours out: grains or clods)
             if (netSpill > 1e-5f)
             {
                 float give = Mathf.Min(netSpill, Mathf.Max(0.004f, netSpill * Mathf.Clamp01(dt * 6f)));

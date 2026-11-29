@@ -27,7 +27,26 @@ namespace FPSBase.Vehicles
         public bool GrainBanked => gBankShown;
         /// <summary>(tests) volume that's left the box as grains since it was made (m3).</summary>
         public float GrainPoured { get; private set; }
-        bool GrainBedWanted => GrainBeds && GrainDig.Wanted && bedVolume != null && bedPivot != null && !(this is MixerTruck) && !GooseneckFitted;
+        // (not a friend's truck: its box's grains are on their game, sent here to be drawn)
+        bool GrainBedWanted => GrainBeds && GrainDig.Wanted && !NetRemote && bedVolume != null && bedPivot != null && !(this is MixerTruck) && !GooseneckFitted;
+
+        bool remoteGrainsShown;
+        /// <summary>(a friend's truck) its box's grains as they send them, drawn in it: then not a heap or clods of its own.</summary>
+        void RemoteGrainLook()
+        {
+            bool on = GrainNet.Streamed(NetId);
+            if (on)
+            {
+                if (clumps != null && clumps.enabled) { clumps.ClearSilently(); clumps.enabled = false; }
+                if (!remoteGrainsShown)
+                {
+                    if (bedContents != null) foreach (var r in bedContents.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+                    if (bedMound != null) foreach (var r in bedMound.GetComponentsInChildren<Renderer>(true)) r.enabled = false;
+                }
+            }
+            else if (remoteGrainsShown) ShowLoadAs(false); // (back to its own clods)
+            remoteGrainsShown = on;
+        }
 
         /// <summary>Every grain step, before the solver (GrainPushers.Step): each dump box's steel where it is now.</summary>
         public static void GrainStepAll(GrainSim sim)

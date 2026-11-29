@@ -113,7 +113,9 @@ namespace FPSBase.Vehicles
             gateSwing = NetIO.Ease(gateSwing, netGate, dt);
             if (tailgate != null) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
             UpdateContents();
+            RemoteGrainLook();
             NetWheels();
+            if (FPSBase.Mining.DirtGrains.NetStreaming) netSpill = 0f; // (they send what really pours out: grains or clods)
             if (netSpill > 1e-5f && tailgatePour != null)
             {
                 float give = Mathf.Min(netSpill, Mathf.Max(0.004f, netSpill * Mathf.Clamp01(dt * 6f)));

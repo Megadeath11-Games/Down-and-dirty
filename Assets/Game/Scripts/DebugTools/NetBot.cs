@@ -163,6 +163,8 @@ namespace FPSBase.DebugTools
             }
 
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "country") { yield return Country(); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "grains") { yield return GrainsScript(); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "pile") { yield return PileScript(); yield break; }
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while
             Vector3 p1 = new Vector3(40f, 0f, -170f);
@@ -1511,6 +1513,285 @@ namespace FPSBase.DebugTools
             yield return Sync("water-checked");
             if (host) { yield return Seconds(1f); net.Leave(); }
             yield return End();
+        }
+
+        // ------------------------------------------------------------------ clod for clod (NETBOT_SCRIPT=grains)
+
+        /// <summary>(Nov 28 2026, "i want every clod accurate if he sees it in his bucket i see it in his bucket") the host digs with the 20 t
+        /// on grain dirt, lifts the bucket and holds it: the friend has every grain the host has in it, the same ones, where the host has
+        /// them in it; then the host dumps it: the grains fall on the friend's game too (none made up there), and where they come to rest
+        /// they're where the host has them. And clods poured out by the host are on the friend's game, the same ones in the same places.</summary>
+        /// <summary>
+        /// (Nov 28 2026, "hes trying to push this pile over but it wont move it just keeps respawning") The host pushes a big
+        /// heap with a dozer while the friend's game settles the ground there too (as where its player stands or digs):
+        /// the friend's game leaves the host's heap to the host, sends next to nothing back, the heap ends the same on
+        /// both and stops moving, and nothing backs up.
+        /// </summary>
+        IEnumerator PileScript()
+        {
+            var net = NetSession.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var site = DigSite.Instance;
+            if (host)
+            {
+                net.Host();
+                yield return Expect(() => NetSession.InSession && net.IsHost, 5f, "the host's game is up");
+                Mark("hosted");
+            }
+            else
+            {
+                yield return Wait("hosted");
+                net.JoinLan();
+                yield return Expect(() => NetSession.InSession && !net.IsHost, 20f, "joined the host's game");
+            }
+            yield return Sync("in");
+            yield return Expect(() => GameUI.Instance != null && !GameUI.Instance.InMainMenu, 10f, "in the world");
+            Vector3 st = new Vector3(30f, 0f, -125f); st.y = site.SurfaceY(st) + 0.6f;
+            Vector3 pile = st + new Vector3(0f, 0f, 7f); pile.y = site.SurfaceY(pile);
+            Me.PlaceAt(VehicleDealer.GroundAt(st + new Vector3(-8f, 0f, 4f)) + Vector3.up * 0.3f, 0f);
+            Bulldozer dz = null;
+            if (host)
+            {
+                dealer.DevDeliver(Listing(dealer, "Medium Dozer")); yield return Frames(30);
+                dz = Newest(typeof(Bulldozer)) as Bulldozer;
+                var rb = dz.GetComponent<Rigidbody>();
+                rb.isKinematic = true; dz.transform.SetPositionAndRotation(st, Quaternion.identity); rb.position = st; rb.rotation = Quaternion.identity; rb.isKinematic = false;
+                Physics.SyncTransforms();
+                site.Deposit(pile, new MaterialLoad(14f, 0f), 1.2f);
+            }
+            yield return Seconds(9f); // the heap slumps on the host and goes out
+            yield return Sync("heap");
+            float v0 = site.NetTestVolume(pile, 9f);
+            Share("v0", v0.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            yield return Sync("v0");
+            float hv0 = float.Parse(File.ReadAllText(Path.Combine(dir, "host.val.v0")), System.Globalization.CultureInfo.InvariantCulture);
+            Check(Mathf.Abs(v0 - hv0) < 0.3f && hv0 > 8f, $"the heap is on both games ({v0:0.0} m³ here, {hv0:0.0} on the host's)");
+            long sent0 = NetSession.TerrainSentCells, skips0 = DigSite.NetHeldSkips;
+            int worstBacklog = 0;
+            if (host)
+            {
+                dz.Interact(Me); yield return Frames(10);
+                dz.SetBlade(-0.1f);
+                Controls.TestHeld[GameAction.DriveForward] = 0.6f;
+                for (float t = 0f; t < 9f; t += Time.deltaTime) { worstBacklog = Mathf.Max(worstBacklog, NetSession.Backlog); yield return null; }
+                Controls.TestHeld.Clear();
+                dz.SetBlade(0.4f);
+                yield return Seconds(1f);
+                dz.Exit(); yield return Frames(10);
+            }
+            else
+            {
+                // this game settles the heap too all the while (the old fight: each undoing the other's)
+                for (float t = 0f; t < 10f; t += 0.25f) { site.NetTestStir(pile, 8f); worstBacklog = Mathf.Max(worstBacklog, NetSession.Backlog); yield return Seconds(0.25f); }
+            }
+            yield return Sync("pushed");
+            for (float t = 0f; t < 6f; t += 0.25f) { if (!host) site.NetTestStir(pile, 8f); worstBacklog = Mathf.Max(worstBacklog, NetSession.Backlog); yield return Seconds(0.25f); }
+            yield return Sync("settled");
+            float va = site.NetTestVolume(pile, 9f);
+            long sentA = NetSession.TerrainSentCells;
+            for (float t = 0f; t < 5f; t += 0.25f) { if (!host) site.NetTestStir(pile, 8f); yield return Seconds(0.25f); }
+            float vb = site.NetTestVolume(pile, 9f);
+            long sentB = NetSession.TerrainSentCells;
+            float sum = 0f; int n = 0;
+            for (float a = -3f; a <= 14f; a += 0.5f)
+                for (float b = -4f; b <= 4f; b += 0.5f) { sum += site.SurfaceY(new Vector3(pile.x + b, 0f, st.z + a)); n++; }
+            Share("sum", sum.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
+            Share("sent", (sentA - sent0).ToString());
+            Info($"{role}: sent {sentA - sent0} ground cells during the push, {sentB - sentA} in the 5 s after; left {DigSite.NetHeldSkips - skips0} cells to the friend; heap {v0:0.00} -> {va:0.00} -> {vb:0.00} m³; most messages waiting {worstBacklog}");
+            yield return Sync("measured");
+            float hsum = float.Parse(File.ReadAllText(Path.Combine(dir, $"{other}.val.sum")), System.Globalization.CultureInfo.InvariantCulture);
+            long hsent = long.Parse(File.ReadAllText(Path.Combine(dir, $"{other}.val.sent")));
+            Check(Mathf.Abs(sum - hsum) / n < 0.01f, $"the pushed heap is the same on both games (on average {Mathf.Abs(sum - hsum) / n * 100f:0.0} cm apart)");
+            Check(Mathf.Abs(vb - va) < 0.15f, $"and it's stopped moving: not caving in and building back ({va:0.00} then {vb:0.00} m³)");
+            if (!host)
+            {
+                Check(hsent > 200 && sentA - sent0 < hsent / 20 + 50, $"your game leaves the host's heap to the host: it sends next to nothing back ({sentA - sent0} cells, the host {hsent})");
+                Check(Mathf.Abs(va - v0) < Mathf.Max(1.5f, v0 * 0.15f), $"no dirt made up: the heap's still about the size it was ({v0:0.0} then {va:0.0} m³)");
+            }
+            Check(worstBacklog == 0 && NetSession.Backlog == 0, $"nothing backs up on the way ({worstBacklog} messages waiting at most)");
+            yield return Sync("done");
+        }
+
+        IEnumerator GrainsScript()
+        {
+            var net = NetSession.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var site = DigSite.Instance;
+            if (host)
+            {
+                net.Host();
+                yield return Expect(() => NetSession.InSession && net.IsHost, 5f, "the host's game is up");
+                Mark("hosted");
+            }
+            else
+            {
+                yield return Wait("hosted");
+                net.JoinLan();
+                yield return Expect(() => NetSession.InSession && !net.IsHost, 20f, "joined the host's game");
+            }
+            yield return Sync("in");
+            yield return Expect(() => GameUI.Instance != null && !GameUI.Instance.InMainMenu, 10f, "in the world");
+            Vector3 at = new Vector3(30f, 0f, -120f); at.y = site.SurfaceY(at);
+            Me.PlaceAt(VehicleDealer.GroundAt(at + new Vector3(-6f, 0f, -8f)) + Vector3.up * 0.3f, 0f);
+            MiniExcavator ex = null;
+            if (host)
+            {
+                int exL = Listing(dealer, "20 t"); if (exL < 0) exL = Listing(dealer, "Excavator");
+                dealer.DevDeliver(exL); yield return Frames(5);
+                ex = Newest(typeof(MiniExcavator)) as MiniExcavator;
+                var rb = ex.GetComponent<Rigidbody>();
+                rb.isKinematic = true; ex.transform.SetPositionAndRotation(at, Quaternion.LookRotation(Vector3.right)); rb.position = at; rb.rotation = Quaternion.LookRotation(Vector3.right);
+                Physics.SyncTransforms();
+                ex.fuel = ex.fuelCapacity;
+                ex.SetPose(10f, -70f, 0f, 0f);
+                Share("ex", ex.NetId.ToString());
+            }
+            int exId = ex != null ? ex.NetId : 0;
+            if (!host) { yield return Get("ex"); exId = int.Parse(got ?? "0"); }
+            yield return Expect(() => ById(exId) != null, 10f, "the host's excavator is on both games");
+            if (!host) ex = ById(exId) as MiniExcavator;
+            yield return Sync("placed");
+            // ---------------- dig a bucketful and lift it
+            if (host)
+            {
+                ex.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                Check(ex.GrainMode, "with a friend in the game the bucket's on grain dirt");
+                for (float t = 0f; t < 6f && !site.IsUnderground(ex.bucketTip.position + Vector3.down * 0.25f * ex.sizeScale); t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+                for (float t = 0f; t < 5f && ex.GrainToolNow != null && ex.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg < ex.bucketCapacity * 0.98f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }); yield return null; }
+                for (float t = 0f; t < 2.5f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
+                ex.TestControl(new MiniExcavator.Inputs());
+                yield return Seconds(2.5f);
+                Info($"host: {ex.GrainToolNow?.Inside ?? 0} grains in the lifted bucket, {FPSBase.Grains.GrainNet.SentGrains} grains sent so far");
+            }
+            yield return Sync("lifted");
+            // both read now: the host's grains in its bucket (in the bucket's own frame), the friend's of the host's
+            string BucketGrains()
+            {
+                var sb = new StringBuilder();
+                var piv = ex != null ? ex.bucketPivot : null;
+                if (piv == null) return "";
+                if (host)
+                {
+                    var sim = FPSBase.Grains.GrainSim.I; var gt = ex.GrainToolNow;
+                    if (sim == null || gt == null) return "";
+                    sim.Snapshot(out var gp, out var gs);
+                    var q0 = Quaternion.Inverse(gt.rot);
+                    for (int i = 0; i < sim.HighWater; i++)
+                    {
+                        if ((gs[i] & 1u) == 0u || !sim.SlotAlive(i)) continue;
+                        Vector3 l = q0 * ((Vector3)gp[i] - gt.pos);
+                        if (l.x > gt.capMin.x && l.x < gt.capMax.x && l.z > gt.capMin.z && l.z < gt.capMax.z && l.y > gt.capMin.y - gt.heapAbove && l.y < gt.capMax.y)
+                            sb.Append(i).Append(':').Append(V(piv.InverseTransformPoint(gp[i]))).Append('|');
+                    }
+                }
+                else
+                {
+                    var l = new List<(int slot, Vector3 p, bool carried)>(); FPSBase.Grains.GrainNet.Ghosts(l);
+                    foreach (var (slot, p, carried) in l) if (carried) sb.Append(slot).Append(':').Append(V(piv.InverseTransformPoint(p))).Append('|');
+                }
+                return sb.ToString();
+            }
+            Share("bucket", BucketGrains());
+            yield return Sync("bucket-shared");
+            if (!host)
+            {
+                var mine = ParseSlots(File.ReadAllText(Path.Combine(dir, "join.val.bucket")));
+                var theirs = ParseSlots(File.ReadAllText(Path.Combine(dir, "host.val.bucket")));
+                int same = 0, missing = 0; float worst = 0f, sum = 0f;
+                foreach (var kv in theirs)
+                {
+                    if (!mine.TryGetValue(kv.Key, out var m)) { missing++; continue; }
+                    same++; float d = Vector3.Distance(m, kv.Value); worst = Mathf.Max(worst, d); sum += d;
+                }
+                int extra = 0; foreach (var k in mine.Keys) if (!theirs.ContainsKey(k)) extra++;
+                Info($"bucket: host {theirs.Count} grains, here {mine.Count}: {same} the same ones, {missing} missing, {extra} extra; apart in the bucket {(same > 0 ? sum / same : 0f):0.000} m on average, {worst:0.000} at most");
+                Check(theirs.Count > 200 && missing <= theirs.Count / 50 && extra <= theirs.Count / 50, $"every grain in the host's lifted bucket is in it on your game, the same ones ({same} of {theirs.Count}; {missing} missing, {extra} extra)");
+                Check(same > 0 && worst < 0.05f, $"each where the host has it in the bucket (at most {worst * 100f:0.0} cm off)");
+                Check(FPSBase.Grains.GrainNet.Streamed(exId), "the host's bucket shows its grains here, not a heap");
+            }
+            yield return Sync("bucket-checked");
+            // ---------------- the host dumps it
+            int visualBefore = DirtGrains.Live - DirtGrains.NetOwnCount;
+            int maxGhosts = 0, maxVisual = 0;
+            for (float t = 0f; t < 5f; t += Time.deltaTime)
+            {
+                if (host) ex.TestControl(new MiniExcavator.Inputs { bucket = t < 2.5f ? 0.5f : 0f, boom = 0f });
+                else { maxGhosts = Mathf.Max(maxGhosts, FPSBase.Grains.GrainNet.GhostCount); maxVisual = Mathf.Max(maxVisual, DirtGrains.Live - DirtGrains.NetOwnCount); }
+                yield return null;
+            }
+            if (host) ex.TestControl(new MiniExcavator.Inputs());
+            if (!host) Check(maxVisual == 0, $"no clods made up here for the host's dump ({maxVisual})");
+            yield return Seconds(1f);
+            yield return Sync("dumped");
+            // where the dumped grains lie still now (the host's copy and the friend's), and the ground
+            string AllGrains()
+            {
+                var sb = new StringBuilder();
+                if (host)
+                {
+                    var sim = FPSBase.Grains.GrainSim.I; if (sim == null) return "";
+                    sim.Snapshot(out var gp, out var gs);
+                    for (int i = 0; i < sim.HighWater; i++) if ((gs[i] & 1u) != 0u && (gs[i] & 2u) != 0u && sim.SlotAlive(i)) sb.Append(i).Append(':').Append(V(gp[i])).Append('|');
+                }
+                else
+                {
+                    var l = new List<(int slot, Vector3 p, bool carried)>(); FPSBase.Grains.GrainNet.Ghosts(l);
+                    foreach (var (slot, p, carried) in l) if (!carried) sb.Append(slot).Append(':').Append(V(p)).Append('|');
+                }
+                return sb.ToString();
+            }
+            Share("lying", AllGrains());
+            yield return Sync("lying-shared");
+            if (!host)
+            {
+                var mine = ParseSlots(File.ReadAllText(Path.Combine(dir, "join.val.lying")));
+                var theirs = ParseSlots(File.ReadAllText(Path.Combine(dir, "host.val.lying")));
+                int same = 0, close = 0;
+                foreach (var kv in theirs) if (mine.TryGetValue(kv.Key, out var m)) { same++; if (Vector3.Distance(m, kv.Value) < 0.04f) close++; }
+                Info($"dumped: the host has {theirs.Count} grains lying still, here {mine.Count}; {same} the same ones, {close} within 4 cm; most grains seen here during the dump {maxGhosts}");
+                Check(maxGhosts > 200, $"the host's dump falls on your game too ({maxGhosts} grains)");
+                Check(theirs.Count == 0 || close >= theirs.Count * 0.95f, $"the dumped grains lie where they lie on the host's game ({close} of {theirs.Count} within 4 cm)");
+            }
+            yield return Sync("dump-checked");
+            // ---------------- clods: the host pours some out
+            Vector3 pourAt = at + new Vector3(-4f, 3f, 4f);
+            if (host) DirtGrains.Pour(pourAt, new MaterialLoad(0.4f, 0f), null);
+            yield return Seconds(0.6f);
+            yield return Sync("poured");
+            string Clods()
+            {
+                var sb = new StringBuilder(); var l = new List<(uint id, Vector3 p)>();
+                if (host) DirtGrains.NetOwn(l); else DirtGrains.NetGhosts(l);
+                foreach (var (id, p) in l) sb.Append(id).Append(':').Append(V(p)).Append('|');
+                return sb.ToString();
+            }
+            Share("clods", Clods());
+            yield return Sync("clods-shared");
+            if (!host)
+            {
+                var mine = ParseSlots(File.ReadAllText(Path.Combine(dir, "join.val.clods")));
+                var theirs = ParseSlots(File.ReadAllText(Path.Combine(dir, "host.val.clods")));
+                int same = 0; float worst = 0f;
+                foreach (var kv in theirs) if (mine.TryGetValue(kv.Key, out var m)) { same++; worst = Mathf.Max(worst, Vector3.Distance(m, kv.Value)); }
+                Info($"clods: host {theirs.Count} in the air or rolling, here {mine.Count}, {same} the same ones, at most {worst:0.00} m apart (read a frame or two apart)");
+                Check(theirs.Count > 3 && same >= theirs.Count * 0.9f, $"the host's poured clods are on your game, the same ones ({same} of {theirs.Count})");
+                Check(worst < 0.6f, $"and where the host has them ({worst:0.00} m at most, moving)");
+            }
+            yield return Sync("clods-checked");
+            if (host) { yield return Seconds(1f); net.Leave(); }
+            yield return End();
+        }
+
+        static Dictionary<int, Vector3> ParseSlots(string s)
+        {
+            var d = new Dictionary<int, Vector3>();
+            foreach (var e in s.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                int c = e.IndexOf(':'); if (c < 0) continue;
+                if (long.TryParse(e.Substring(0, c), out long k)) d[(int)k] = PV(e.Substring(c + 1));
+            }
+            return d;
         }
 
         IEnumerator End()

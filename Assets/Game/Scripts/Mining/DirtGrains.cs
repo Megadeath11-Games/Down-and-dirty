@@ -33,6 +33,7 @@ namespace FPSBase.Mining
             public Transform ignore;
             public byte cat;
             public bool visual, clod;
+            public uint id;       // (multiplayer) its number for friends, given when it's first sent
             public bool pushed;   // cut by a blade: part of the heap rolling in front of it
             public bool lip;      // shaved off onto a bucket's lip by its cutting edge (it rides in over the edge)
             public float shoved;  // seconds since a blade last shoved it
@@ -1005,6 +1006,7 @@ namespace FPSBase.Mining
                 c.load = each; c.r = r; c.clod = false;
                 c.v = bounceV + Vector3.ProjectOnPlane(Random.insideUnitSphere, n) * 1.6f + n * Random.Range(0.3f, 1.2f);
                 c.rot = Random.rotation; c.spinAxis = Random.onUnitSphere;
+                if (k > 0) c.id = 0; // (a new clod: a number of its own)
                 if (k == 0) g[i] = c; else g[count++] = c;
             }
         }
@@ -1138,8 +1140,9 @@ namespace FPSBase.Mining
 
         void Draw()
         {
-            if (count == 0) return;
+            if (count == 0 && nfriends.Count == 0) return;
             foreach (var l in lists) l.Clear();
+            NetDrawGhosts(); // (a friend's clods, as they have them)
             for (int i = 0; i < count; i++)
             {
                 ref Grain q = ref g[i];

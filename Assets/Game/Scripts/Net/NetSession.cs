@@ -350,6 +350,7 @@ namespace FPSBase.Net
             if (!InSession) return;
             bool wasClient = !IsHost;
             Send(Begin(MsgBye), true, null);
+            GrainsForgetAll();
             if (lan != null) { lan.Dispose(); lan = null; lanEntered = false; }
             else
             {
@@ -415,6 +416,7 @@ namespace FPSBase.Net
                 }
             NaturePeerLeft(p);
             FPSBase.World.RiverWater.Forget(p.m_SteamID);
+            GrainsForget(p);
             CloseSession(p);
         }
 
@@ -623,6 +625,8 @@ namespace FPSBase.Net
                 case MsgMap: if (!IsHost) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); break;
                 case MsgLots: FPSBase.World.PropertyMarket.Instance?.Read(r); break;
                 case MsgWater: ReadWater(from, r); break;
+                case MsgGrains: ReadGrains(from, r); break;
+                case MsgClods: ReadClods(from, r); break;
                 case MsgBye: break;
             }
         }
@@ -653,6 +657,7 @@ namespace FPSBase.Net
             SitesTick(dt);
             NatureTick(dt);
             WaterTick(dt);
+            GrainsTick(dt);
             ShowRemotes(Time.deltaTime);
         }
 
@@ -1318,6 +1323,7 @@ namespace FPSBase.Net
                 if (s != null) SendCells(FPSBase.World.CountryGround.NetIndex(key), s, s.TakeChangedCells(true), to);
             }
             SendWaterTo(to);
+            GrainsResend();
             SendPiles(to, true);
             if (IsHost) { SendPlants(to); SendJobs(to); }
             foreach (var kv in spawnedListing) if (kv.Key != null) SendSpawn(kv.Key, kv.Value, to);

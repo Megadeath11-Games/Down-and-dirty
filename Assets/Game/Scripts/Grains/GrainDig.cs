@@ -7,7 +7,9 @@ namespace FPSBase.Grains
     public static class GrainDig
     {
         /// <summary>The grain dirt can run here (switched on, the graphics card can compute, and not in a game with friends: each game's grains are its own, so the dirt would come out different on each).</summary>
-        public static bool Wanted => GrainSim.Wanted && !WithFriends;
+        // (Nov 28 2026, "i want every clod accurate if he sees it in his bucket i see it in his bucket") with friends too: each game's grains are
+        // its own machines', and it sends them to the others (GrainNet), who draw them where it has them
+        public static bool Wanted => GrainSim.Wanted;
         static float friendsAt = -9f; static bool friends;
         /// <summary>A friend is in the game with you (a multiplayer world on your own counts as single player here). Looked up once a second.</summary>
         public static bool WithFriends

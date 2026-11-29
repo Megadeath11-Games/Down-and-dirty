@@ -191,6 +191,7 @@ namespace FPSBase.Mining
 
         void Collapse(int x, int z, bool asGrains)
         {
+            if (netHeld.Count > 0 && NetHeld(z * res + x)) return; // (caving on a friend's game: it comes as ground)
             float lowest = LowestNeighbour(x, z, out int lk);
             float d = native[z, x] - lowest;
             float step = WallStep(x, z, out _, out _);
@@ -474,6 +475,7 @@ namespace FPSBase.Mining
         {
             float l = loose[z, x], p = packed[z, x];
             if (l < 0.01f || p >= want - 0.005f) return;
+            if (netHeld.Count > 0 && NetHeld(z * res + x)) return;
             float p2 = p + (want - p) * 0.3f;
             float l2 = l / (1f - CompactShrink * p) * (1f - CompactShrink * p2);
             float k = l2 / l;

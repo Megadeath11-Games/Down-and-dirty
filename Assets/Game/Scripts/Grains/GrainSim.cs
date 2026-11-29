@@ -1282,6 +1282,35 @@ namespace FPSBase.Grains {
       return false;
     }
     static uint Hash(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x; }
+    // ---- (Nov 28 2026, multiplayer: "i want every clod accurate if he sees it in his bucket i see it in his bucket") the latest copy of the
+    // grains, for sending to friends (GrainNet), and how each slot's clod looks (so it's drawn the same on their game)
+    /// <summary>The latest read-back copy: grains in it, their places, speeds and states, its physics time and how many copies so far.</summary>
+    public int NetCopy(out Vector4[] pos, out Vector4[] vel, out uint[] state, out float t, out int reads) {
+      pos = drawPos; vel = drawVel; state = drawState; t = drawT; reads = DrawReads; return inited ? drawN : 0;
+    }
+    /// <summary>The carrying containers in the latest copy, where they were when it was read.</summary>
+    public void NetCopyTools(List<(GrainTool t, Vector3 p, Quaternion q)> into) {
+      into.Clear(); foreach (var ts in drawTools) if (ts.t != null && ts.t.active) into.Add((ts.t, ts.p, ts.q));
+    }
+    /// <summary>A slot holds a grain now (not one killed since the copy was read).</summary>
+    public bool SlotAlive(int i) => alive != null && i >= 0 && i < alive.Length && alive[i];
+    /// <summary>How the clod of grain slot `i` is turned and sized (its matrix with no place), as drawn.</summary>
+    public static Matrix4x4 LookOf(int i) {
+      uint h = Hash((uint)i * 2654435761u + 17u), h2 = Hash(h ^ 0x9e3779b9u);
+      if (ChipLook) {
+        float sxz = GrainR * 1.25f, sy = GrainR * 2.0f;
+        var crot = Quaternion.Euler((h & 31u) - 15f, (h >> 5) % 360u, ((h >> 14) & 31u) - 15f);
+        float csz = 0.85f + 0.3f * ((h >> 20) & 255u) / 255f;
+        return Matrix4x4.TRS(Vector3.zero, crot, new Vector3(sxz, sy, sxz) * csz);
+      }
+      var rot = Quaternion.Euler((h & 511u) * (360f / 512f), ((h >> 9) & 511u) * (360f / 512f), ((h >> 18) & 511u) * (360f / 512f));
+      float sz = 0.8f + 0.45f * (h2 & 255u) / 255f;
+      if (((h2 >> 8) % 6u) == 0u) sz *= ClodBig;
+      float r = GrainR * ClodSize * sz;
+      return Matrix4x4.TRS(Vector3.zero, rot, new Vector3(r * 1.1f, r * 0.85f, r));
+    }
+    /// <summary>How far below its grain's centre a clod is drawn (m).</summary>
+    public static float DrawDropM => DrawDrop * GrainR;
     void LateUpdate() { CatchStep(); DrawNow(); }
 
     // ---- (FPS-BaseBuilder) trucks and hoppers: this game's beds and hoppers aren't steel the grains know, so a grain falling

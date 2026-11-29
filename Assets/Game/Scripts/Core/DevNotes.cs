@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 90  ·  Nov 28, 2026", title = "Multiplayer: every clod the same on both games",
+                body =
+                "• In a game with friends the dirt is now the same clod for clod. What's in your friend's bucket on their screen is in it on yours: the same clods, in the same places in the bucket (in a test, 603 of 603, none more than half a centimetre out), riding with it as it swings. When they dump it, the same clods fall the same way and lie where they lie on their game; the clods off a dozer's blade, a loader's bucket, a truck's tailgate or a caving trench wall are the ones their game has, too." + "\n" +
+                "• Multiplayer now has the grain dirt single player has: digging with an excavator, the bucket's load is real grains, and a truck box holds them, as on your own. Before, with a friend in the game, it went back to the old clods, and each game made up its own for the other's machines (a heap in their bucket, and clods poured out of it from how much had gone), so what you saw was never what they saw." + "\n" +
+                "• How: each game runs the dirt of the machines it's running and sends it to the others fifteen times a second, only what's changed (a clod lying still is sent once, one riding in a bucket only when it shifts in it, one in the air only when it's no longer where its speed and gravity would have it), and the others draw it as it is, moving it on between messages the same way. Where it comes to rest it turns into ground, and the ground is sent as before." + "\n" +
+                "• Fixed: a heap your friend pushed wouldn't go, caving in and building itself back, and dirt seemed to come from nowhere. Both games were settling the same heap (its dirt sliding, its walls caving) and sending it to each other, each undoing what the other did, and a wall that caved on both landed twice. Now ground a friend's game has just sent is theirs to settle for a moment: your game leaves it be. In a test, while one game pushed a heap the other sent back 1,541 squares to its 51,940, the heap ended the same on both and stayed put." + "\n" +
+                "• Fixed: after digging a while together everything got later and later, till the dirt seemed not to sync at all. That fight sent the heap back and forth without end, and the messages piled up behind it. And if the connection does fill up, the clods now wait their turn: the ground goes first, the clods catch up after.",
+            },
             new Post { date = "Update 89  ·  Nov 28, 2026", title = "Multiplayer: the country's dirt and the rivers' water shared",
                 body =
                 "• No more towers in multiplayer. Each piece of dig ground out in the country goes by where it is, but it was also being counted in with the mine's grounds by its place among whichever pieces each game had made, and the two games had made different ones. So a friend's digging was written into the wrong piece on your game: spikes and pits stood up out of the ground (and out of the rivers), and their real digging didn't show where it was. Now a piece of country ground is always the same piece on both games. (A save made with pieces of country ground had the same mix-up on loading: fixed too.)" + "\n" +
@@ -699,6 +707,13 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Multiplayer: your friend pushes a big heap over with a dozer or excavator: it moves, and doesn't cave in and build itself back up",
+            "Multiplayer: dig together for 10+ minutes: things your friend does still show up on your game straight away (no growing delay)",
+            "Multiplayer: your friend fills an excavator bucket and holds it up: the clods in it on your screen are the same as on theirs (compare with a screenshot each)",
+            "Multiplayer: your friend swings and dumps the bucket: the clods fall and land the same way on both screens, and no extra clods appear",
+            "Multiplayer: your friend dumps into a truck box: the load in the box looks the same on both screens",
+            "Multiplayer: your friend pushes dirt with a dozer: the clods rolling off the blade are the same on both screens",
+            "Multiplayer: dig with the excavator yourself with a friend in the game: the bucket's load is grains, as in single player",
             "Multiplayer: have your friend dig out in the country and by a river: no spiky towers come up anywhere, and their holes are where they dug them",
             "Multiplayer: push dirt with a dozer while your friend watches: no big round blob builds up in front of the blade on their screen",
             "Multiplayer: your friend digs far off from you; then go over there: their digging is all there and the game didn't stutter while they dug",

@@ -20,12 +20,15 @@ namespace FPSBase.Grains
     public static class GrainNet
     {
         public const int MaxPerMessage = 6000;
+        /// <summary>How far (mm) a grain in a bucket or box shifts in it before it's sent again: a big bucket's load shuffling
+        /// by millimetres as it's dug was most of what went (a 70 t's ~290 KB a second), and a centimetre is too little to see.</summary>
+        public static int InBucketMM = 10;
         static readonly Vector3 G = new Vector3(0f, -9.81f, 0f);
 
         /// <summary>Where a grain in flight is `dt` after it was at `p` going at `v` (the same on both games): not below the ground.</summary>
         public static Vector3 Predict(Vector3 p, Vector3 v, float dt)
         {
-            dt = Mathf.Clamp(dt, 0f, 0.35f);
+            dt = Mathf.Clamp(dt, 0f, 1.5f); // (long enough to land: a falling grain stopped in the air when a message was late)
             Vector3 q = p + v * dt + 0.5f * dt * dt * G;
             if (q.y < p.y)
             {
@@ -43,7 +46,8 @@ namespace FPSBase.Grains
         static readonly List<(GrainTool t, Vector3 p, Quaternion q)> copyTools = new();
         static readonly Dictionary<VehicleBase, Transform[]> paths = new();
         /// <summary>(tests) grains sent and taken in, all told.</summary>
-        public static long SentGrains, ReadGrains;
+        public static long SentGrains, ReadGrains, SentGone, ReadGone, WriteCalls, WriteStale;
+        public static int SentCount => sent.Count;
 
         /// <summary>A friend joined (or our copies were lost): everything again from scratch.</summary>
         public static void ResendAll() { resetNext = true; }
@@ -74,7 +78,25 @@ namespace FPSBase.Grains
                 return true;
             }
             int n = sim.NetCopy(out var pos, out var vel, out var st, out float ct, out int reads);
-            if (reads == lastReads && !resetNext) return false;
+            WriteCalls++;
+            if (reads == lastReads && !resetNext)
+            {
+                WriteStale++;
+                // (no new copy: the grains have all gone into the ground and the copying stopped. Those that went still
+                // have to go from the friends' games, or they hang there where they were last: Nov 28 2026, "lots of
+                // clods arent going back to being earth")
+                if (sent.Count == 0) return false;
+                List<int> gone = null;
+                foreach (var k in sent.Keys) if (!sim.SlotAlive(k)) (gone ??= new List<int>()).Add(k);
+                if (gone == null) return false;
+                foreach (var k in gone) sent.Remove(k);
+                SentGone += gone.Count;
+                w.Write(false); w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f); w.Write((ushort)0);
+                var rr = new MemoryStream(); var rrw = new BinaryWriter(rr);
+                rrw.Write(0); rrw.Write(gone.Count); foreach (int k in gone) WriteSlot(rrw, k); rrw.Flush();
+                WritePacked(w, rr);
+                return true;
+            }
             lastReads = reads; hadSim = true;
             bool reset = resetNext; resetNext = false;
             if (reset) sent.Clear();
@@ -119,7 +141,7 @@ namespace FPSBase.Grains
                 if (fi >= 0)
                 {
                     short lx = Q(l.x * 1000f), ly = Q(l.y * 1000f), lz = Q(l.z * 1000f);
-                    if (had && s0.frame == framesOut[fi].netId && s0.soil == soil && Mathf.Abs(s0.x - lx) <= 3 && Mathf.Abs(s0.y - ly) <= 3 && Mathf.Abs(s0.z - lz) <= 3) continue;
+                    if (had && s0.frame == framesOut[fi].netId && s0.soil == soil && Mathf.Abs(s0.x - lx) <= InBucketMM && Mathf.Abs(s0.y - ly) <= InBucketMM && Mathf.Abs(s0.z - lz) <= InBucketMM) continue;
                     s = new Sent { frame = framesOut[fi].netId, x = lx, y = ly, z = lz, soil = soil };
                     WriteSlot(rw, i); rw.Write((byte)(soil | 8)); rw.Write((byte)fi); rw.Write(lx); rw.Write(ly); rw.Write(lz);
                 }
@@ -154,7 +176,7 @@ namespace FPSBase.Grains
                 foreach (var k in sent.Keys) if (k >= n) (past ??= new List<int>()).Add(k);
                 if (past != null) foreach (var k in past) { sent.Remove(k); removed.Add(k); }
             }
-            rw.Write(removed.Count);
+            rw.Write(removed.Count); SentGone += removed.Count;
             foreach (int k in removed) WriteSlot(rw, k);
             rw.Flush();
             long end = raw.Position; raw.Position = countAt; rw.Write(entries); rw.Flush(); raw.Position = end;
@@ -251,6 +273,7 @@ namespace FPSBase.Grains
             }
             int nr = br.ReadInt32();
             for (int e = 0; e < nr; e++) sd.g.Remove(ReadSlot(br));
+            ReadGone += nr;
             ReadGrains += n;
             EnsureDrawer();
         }

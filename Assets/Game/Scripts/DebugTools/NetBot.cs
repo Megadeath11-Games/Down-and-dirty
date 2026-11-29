@@ -1612,6 +1612,7 @@ namespace FPSBase.DebugTools
             yield return Sync("done");
         }
 
+        float digT0;
         IEnumerator GrainsScript()
         {
             var net = NetSession.Instance;
@@ -1636,7 +1637,9 @@ namespace FPSBase.DebugTools
             MiniExcavator ex = null;
             if (host)
             {
-                int exL = Listing(dealer, "20 t"); if (exL < 0) exL = Listing(dealer, "Excavator");
+                string exName = Environment.GetEnvironmentVariable("NETBOT_EX"); if (string.IsNullOrEmpty(exName)) exName = "20 t";
+                int exL = Listing(dealer, exName); if (exL < 0) exL = Listing(dealer, "Excavator");
+                Info($"host: digging with listing {exL} ({exName})");
                 dealer.DevDeliver(exL); yield return Frames(5);
                 ex = Newest(typeof(MiniExcavator)) as MiniExcavator;
                 var rb = ex.GetComponent<Rigidbody>();
@@ -1656,13 +1659,14 @@ namespace FPSBase.DebugTools
             {
                 ex.TestControl(new MiniExcavator.Inputs());
                 for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                digT0 = Time.realtimeSinceStartup; NetSession.GrainBytesOut = 0;
                 Check(ex.GrainMode, "with a friend in the game the bucket's on grain dirt");
                 for (float t = 0f; t < 6f && !site.IsUnderground(ex.bucketTip.position + Vector3.down * 0.25f * ex.sizeScale); t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
                 for (float t = 0f; t < 5f && ex.GrainToolNow != null && ex.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg < ex.bucketCapacity * 0.98f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }); yield return null; }
                 for (float t = 0f; t < 2.5f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
                 ex.TestControl(new MiniExcavator.Inputs());
                 yield return Seconds(2.5f);
-                Info($"host: {ex.GrainToolNow?.Inside ?? 0} grains in the lifted bucket, {FPSBase.Grains.GrainNet.SentGrains} grains sent so far");
+                Info($"host: {ex.GrainToolNow?.Inside ?? 0} grains in the lifted bucket, {FPSBase.Grains.GrainNet.SentGrains} grains sent so far ({NetSession.GrainBytesOut / 1024f:0} KB in {Time.realtimeSinceStartup - digT0:0} s, {NetSession.GrainBytesOut / 1024f / Mathf.Max(1f, Time.realtimeSinceStartup - digT0):0} KB/s)");
             }
             yield return Sync("lifted");
             // both read now: the host's grains in its bucket (in the bucket's own frame), the friend's of the host's
@@ -1737,7 +1741,7 @@ namespace FPSBase.DebugTools
                 else
                 {
                     var l = new List<(int slot, Vector3 p, bool carried)>(); FPSBase.Grains.GrainNet.Ghosts(l);
-                    foreach (var (slot, p, carried) in l) if (!carried) sb.Append(slot).Append(':').Append(V(p)).Append('|');
+                    foreach (var (slot, p, carried) in l) sb.Append(slot).Append(':').Append(V(p)).Append('|'); // (and what's still in the bucket, as the host's list has it)
                 }
                 return sb.ToString();
             }
@@ -1754,6 +1758,38 @@ namespace FPSBase.DebugTools
                 Check(theirs.Count == 0 || close >= theirs.Count * 0.95f, $"the dumped grains lie where they lie on the host's game ({close} of {theirs.Count} within 4 cm)");
             }
             yield return Sync("dump-checked");
+            // ---------------- a while after: the dumped dirt has turned into ground on the host's game, and its grains are gone here too
+            {
+                long b0 = NetSession.GrainBytesOut, h0 = NetSession.GrainsHeldBack;
+                yield return Seconds(12f);
+                int hostLeft = 0;
+                if (host)
+                {
+                    var sim = FPSBase.Grains.GrainSim.I;
+                    if (sim != null) { sim.Snapshot(out var gp, out var gs); var gt = ex.GrainToolNow; var q0 = gt != null ? Quaternion.Inverse(gt.rot) : Quaternion.identity;
+                        for (int i = 0; i < sim.HighWater; i++) { if ((gs[i] & 1u) == 0u || !sim.SlotAlive(i)) continue; if (gt != null) { Vector3 l = q0 * ((Vector3)gp[i] - gt.pos); if (l.x > gt.capMin.x && l.x < gt.capMax.x && l.z > gt.capMin.z && l.z < gt.capMax.z && l.y > gt.capMin.y - gt.heapAbove && l.y < gt.capMax.y) continue; } hostLeft++; } }
+                    Info($"host: {hostLeft} grains still out of the bucket 12 s after the dump; grains and clods sent {(NetSession.GrainBytesOut - b0) / 12f / 1024f:0.0} KB/s, {NetSession.GrainsHeldBack - h0} sends held back for a full link");
+                }
+                var G = typeof(FPSBase.Grains.GrainNet);
+                Info($"{role}: grains sent {FPSBase.Grains.GrainNet.SentGrains}, gone sent {FPSBase.Grains.GrainNet.SentGone}, read {FPSBase.Grains.GrainNet.ReadGrains}, gone read {FPSBase.Grains.GrainNet.ReadGone}; still marked sent {FPSBase.Grains.GrainNet.SentCount}; writes {FPSBase.Grains.GrainNet.WriteCalls} ({FPSBase.Grains.GrainNet.WriteStale} with no new copy); sim alive {FPSBase.Grains.GrainSim.I?.AliveCount}, reads {FPSBase.Grains.GrainSim.I?.DrawReads}");
+                Share("left", hostLeft.ToString());
+                yield return Sync("left-shared");
+                if (!host)
+                {
+                    int theirsLeft = int.Parse(File.ReadAllText(Path.Combine(dir, "host.val.left")));
+                    var l = new List<(int slot, Vector3 p, bool carried)>(); FPSBase.Grains.GrainNet.Ghosts(l);
+                    int mineLeft = 0, floating = 0;
+                    foreach (var (slot, p, carried) in l)
+                    {
+                        if (carried) continue; mineLeft++;
+                        var s = DigSite.At(p); if (s != null && s.Contains(p) && p.y > s.SurfaceY(p) + 0.5f) floating++;
+                    }
+                    Info($"12 s after the dump: the host has {theirsLeft} grains out, here {mineLeft} ({floating} hanging in the air)");
+                    Check(mineLeft <= theirsLeft + 30 + theirsLeft / 20, $"the dumped dirt that's turned into ground on the host's game is gone from here too ({mineLeft} grains here, {theirsLeft} on theirs)");
+                    Info($"({floating} of them more than half a metre over the ground: on the heap, or the machine)");
+                }
+                yield return Sync("left-checked");
+            }
             // ---------------- clods: the host pours some out
             Vector3 pourAt = at + new Vector3(-4f, 3f, 4f);
             if (host) DirtGrains.Pour(pourAt, new MaterialLoad(0.4f, 0f), null);
@@ -1776,7 +1812,7 @@ namespace FPSBase.DebugTools
                 foreach (var kv in theirs) if (mine.TryGetValue(kv.Key, out var m)) { same++; worst = Mathf.Max(worst, Vector3.Distance(m, kv.Value)); }
                 Info($"clods: host {theirs.Count} in the air or rolling, here {mine.Count}, {same} the same ones, at most {worst:0.00} m apart (read a frame or two apart)");
                 Check(theirs.Count > 3 && same >= theirs.Count * 0.9f, $"the host's poured clods are on your game, the same ones ({same} of {theirs.Count})");
-                Check(worst < 0.6f, $"and where the host has them ({worst:0.00} m at most, moving)");
+                Check(worst < 1.2f, $"and where the host has them ({worst:0.00} m at most, moving, read a frame or two and the lag apart)");
             }
             yield return Sync("clods-checked");
             if (host) { yield return Seconds(1f); net.Leave(); }

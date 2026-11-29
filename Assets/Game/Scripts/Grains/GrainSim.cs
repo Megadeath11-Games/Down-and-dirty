@@ -1256,7 +1256,7 @@ namespace FPSBase.Grains {
     /// <summary>(tests) and that grain's drawn place in this tool's frame as drawn (TrackedLocal).</summary>
     public GrainTool TrackTool; public Vector3 TrackedLocal;
     struct ToolSnap { public GrainTool t; public Vector3 p; public Quaternion q; }
-    ToolSnap[] drawTools = new ToolSnap[0];
+    ToolSnap[] drawTools = new ToolSnap[0], netTools = new ToolSnap[0];
     readonly List<Matrix4x4[]>[] batches = new List<Matrix4x4[]>[4]; readonly int[] batchN = new int[4];
     /// <summary>(tests) read-backs that arrived for drawing, and grains in the last frame drawn.</summary>
     public int DrawReads, DrawnLast;
@@ -1265,7 +1265,10 @@ namespace FPSBase.Grains {
       drawBusy = true; int n = hw; Vector3 so = origin; int pend = SmoothFall ? 3 : 2, got = 0, sn = stepNo; float tt = Time.fixedTime;
       var pp = new Vector4[n]; var ss = new uint[n]; var vv = SmoothFall ? new Vector4[n] : null;
       var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && t.carry && !t.first) { t.DrawPose(out var dp, out var dq); ts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
-      void Done() { if (++got < pend) return; drawPos = pp; drawState = ss; drawVel = vv ?? new Vector4[0]; drawT = tt; drawN = n; drawTools = ts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
+      // (multiplayer: every bucket and box a machine owns, carrying or not: an open bucket's load still rides in it on the friends' games,
+      // or it hung in the air where the bucket had been. Nov 28 2026, "with the 70 ton the clods are super glitchy")
+      var nts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && !t.first && t.hasOwner && t.follow != null && t.capMax.x > t.capMin.x) { t.DrawPose(out var dp, out var dq); nts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
+      void Done() { if (++got < pend) return; drawPos = pp; drawState = ss; drawVel = vv ?? new Vector4[0]; drawT = tt; drawN = n; drawTools = ts.ToArray(); netTools = nts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
       if (vv != null) AsyncGPUReadback.Request(bVel[cur], n * 16, 0, (r) => { if (!r.hasError && inited) r.GetData<Vector4>().CopyTo(vv); Done(); });
       AsyncGPUReadback.Request(bPos[cur], n * 16, 0, (r) => { if (!r.hasError && inited) { r.GetData<Vector4>().CopyTo(pp); for (int q = 0; q < n; q++) { pp[q].x += so.x; pp[q].y += so.y; pp[q].z += so.z; } } Done(); });
       AsyncGPUReadback.Request(bState, n * 4, 0, (r) => { if (!r.hasError && inited) r.GetData<uint>().CopyTo(ss); Done(); });
@@ -1290,7 +1293,7 @@ namespace FPSBase.Grains {
     }
     /// <summary>The carrying containers in the latest copy, where they were when it was read.</summary>
     public void NetCopyTools(List<(GrainTool t, Vector3 p, Quaternion q)> into) {
-      into.Clear(); foreach (var ts in drawTools) if (ts.t != null && ts.t.active) into.Add((ts.t, ts.p, ts.q));
+      into.Clear(); foreach (var ts in netTools) if (ts.t != null && ts.t.active) into.Add((ts.t, ts.p, ts.q));
     }
     /// <summary>A slot holds a grain now (not one killed since the copy was read).</summary>
     public bool SlotAlive(int i) => alive != null && i >= 0 && i < alive.Length && alive[i];

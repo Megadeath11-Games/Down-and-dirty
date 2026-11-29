@@ -21,13 +21,15 @@ namespace FPSBase.Net
             // still to go: only what's sent is remembered as sent)
             if (LinkBusy()) { GrainsHeldBack++; return; }
             var w = Begin(MsgGrains);
-            if (FPSBase.Grains.GrainNet.Write(w)) Send(w, true, null);
+            if (FPSBase.Grains.GrainNet.Write(w)) { GrainBytesOut += w.BaseStream.Length; Send(w, true, null); }
             var wc = Begin(MsgClods);
-            if (FPSBase.Mining.DirtGrains.NetWrite(wc)) Send(wc, true, null);
+            if (FPSBase.Mining.DirtGrains.NetWrite(wc)) { GrainBytesOut += wc.BaseStream.Length; Send(wc, true, null); }
         }
 
         /// <summary>(tests) times the clods waited for a full link.</summary>
         public static long GrainsHeldBack;
+        /// <summary>(tests) bytes of grains and clods sent.</summary>
+        public static long GrainBytesOut;
 
         /// <summary>
         /// Messages are waiting to go to a friend (ours, or Steam's own queue more than about a fifth of a second deep):

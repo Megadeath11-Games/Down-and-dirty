@@ -56,6 +56,10 @@ namespace FPSBase.Grains
             foreach (var v in VehicleBase.All)
             {
                 if (v == null || !v.isActiveAndEnabled) continue;
+                // (a friend's machine: it moves here in steps, as its places come over the network, and steel jumping
+                // into the grains flung them everywhere. Our grains are ours to push: Nov 28 2026, "the grains just fly
+                // everwhere when digging with the 70 ton")
+                if (v.NetRemote) continue;
                 Vector3 vp = v.transform.position;
                 if (!sim.Covers(vp, -6f)) continue;
                 var ex = v as MiniExcavator;

@@ -31,7 +31,7 @@ namespace FPSBase.Mining
 
         static Vector3 PredictClod(Vector3 p, Vector3 v, float dt)
         {
-            dt = Mathf.Clamp(dt, 0f, 0.35f);
+            dt = Mathf.Clamp(dt, 0f, 1.5f); // (long enough to land: a falling clod stopped in the air when a message was late)
             Vector3 q = p + v * dt + 0.5f * dt * dt * Gv;
             if (q.y < p.y)
             {

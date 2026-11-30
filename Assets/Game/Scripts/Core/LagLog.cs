@@ -14,8 +14,48 @@ namespace FPSBase.Core
         public static double GrainStepMs, GrainDrawMs, SiteUpdMs, SiteLateMs, ClodMs, ExcavMs;
         /// <summary>(Nov 29 2026) the country's scenery trees and rocks made real round you (CountryNature).</summary>
         public static double NatureMs;
+        /// <summary>(Nov 29 2026) the landscape dig ground's slowest step in the frame, if it was a slow one (for the lag log).</summary>
+        public static string CountryWhat = "";
         public static long T() => System.Diagnostics.Stopwatch.GetTimestamp();
         public static double Since(long t0) => (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+    }
+
+    /// <summary>(Nov 29 2026, "check the log": driving, the grass growing ahead and the dig ground being made landed in the same frames,
+    /// 20-30 ms and 10-25 ms) the jobs done as you move into new ground take turns: one of them a frame. One that waited goes first next time.</summary>
+    /// <summary>(Nov 29 2026, "bunny hopping at 24 fps": the grains took 5 ms a physics step on foot, nothing being dug) how many grains
+    /// there are, how many awake, and how many of the steps since the last line had nothing to do.</summary>
+    static class GrainsCount
+    {
+        static int idle0, steps0;
+        public static string Now()
+        {
+            var g = FPSBase.Grains.GrainSim.I;
+            if (g == null) return "";
+            int idle = g.IdleSkips - idle0, steps = FPSBase.Grains.GrainPerf.PhysSteps - steps0;
+            idle0 = g.IdleSkips; steps0 = FPSBase.Grains.GrainPerf.PhysSteps;
+            return $"; grains {g.AliveCount} ({g.AwakeCount} awake), {idle} of {steps} grain steps idle since the last line, last step {g.StepMs:0.0} ms";
+        }
+    }
+
+    public static class MoveJobs
+    {
+        public const int Country = 0, Grass = 1;
+        /// <summary>(tests) false: the old way, each does its own whenever.</summary>
+        public static bool Spread = true;
+        static int frame = -1, owner = -1;
+        static readonly int[] lastTurn = { -10, -10 }, lastAsked = { -10, -10 };
+        /// <summary>May `who` do its work this frame? (Asking counts as wanting to.)</summary>
+        public static bool Turn(int who)
+        {
+            if (!Spread) return true;
+            int f = Time.frameCount, other = 1 - who;
+            lastAsked[who] = f;
+            if (frame == f) return owner == who;
+            // the other wanted it last frame and didn't get it, and we did: it goes first
+            if (lastAsked[other] == f - 1 && lastTurn[other] < f - 1 && lastTurn[who] == f - 1) return false;
+            frame = f; owner = who; lastTurn[who] = f;
+            return true;
+        }
     }
 
     /// <summary>
@@ -127,8 +167,8 @@ namespace FPSBase.Core
                         + $"{V(F.Steps):0} physics steps; memory clean-up {gcs1}; "
                         + $"network: ground out {V(F.NSend):0.0} ms / in {V(F.NRead):0.0} ms, {V(F.Out) / 1024f:0.0} KB out, {V(F.In) / 1024f:0.0} KB in, {NetSession.Backlog} waiting; "
                         + $"in {(me != null ? me.displayName : "nothing (on foot)")}, {DirtGrains.Live} clods");
-                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {V(F.Fix):0.0} ms, physics engine {V(F.Phys):0.0} ms, frame scripts {V(F.Upd):0.0} ms, drawing and waiting {V(F.Rest):0.0} ms; graphics card {Ms(V(F.Gpu))}, render thread {Ms(V(F.Render))}; map picture {V(F.Map):0.0} ms, river water {V(F.Water):0.0} ms, landscape dig ground {V(F.Country):0.0} ms, grass {V(F.Grass):0.0} ms, trees and rocks made real {V(F.Nature):0.0} ms");
-                    Debug.Log($"[Lag]   the dig: grain steps {V(F.GrStep):0.0} ms, grain drawing {V(F.GrDraw):0.0} ms, dig ground frame {V(F.SiteUpd):0.0} ms, dig ground redraw {V(F.SiteLate):0.0} ms, clods {V(F.Clod):0.0} ms, excavators {V(F.Excav):0.0} ms");
+                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {V(F.Fix):0.0} ms, physics engine {V(F.Phys):0.0} ms, frame scripts {V(F.Upd):0.0} ms, drawing and waiting {V(F.Rest):0.0} ms; graphics card {Ms(V(F.Gpu))}, render thread {Ms(V(F.Render))}; map picture {V(F.Map):0.0} ms, river water {V(F.Water):0.0} ms, landscape dig ground {V(F.Country):0.0} ms{(V(F.Country) > 5 && LagParts.CountryWhat.Length > 0 ? $" (slowest step: {LagParts.CountryWhat})" : "")}, grass {V(F.Grass):0.0} ms, trees and rocks made real {V(F.Nature):0.0} ms");
+                    Debug.Log($"[Lag]   the dig: grain steps {V(F.GrStep):0.0} ms, grain drawing {V(F.GrDraw):0.0} ms, dig ground frame {V(F.SiteUpd):0.0} ms, dig ground redraw {V(F.SiteLate):0.0} ms, clods {V(F.Clod):0.0} ms, excavators {V(F.Excav):0.0} ms{GrainsCount.Now()}");
                 }
             }
             if ((sumTimer += Time.unscaledDeltaTime) >= SummaryEvery)
@@ -143,6 +183,7 @@ namespace FPSBase.Core
                 sFixed = sPhys = sUpd = sRest = sGpu = sRender = wGpu = 0; nGpu = 0;
             }
             Snap();
+            if (Time.unscaledTime - lastLine > 1f) LagParts.CountryWhat = "";
         }
     }
 }

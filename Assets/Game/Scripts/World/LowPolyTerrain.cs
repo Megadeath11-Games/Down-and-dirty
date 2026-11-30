@@ -322,6 +322,7 @@ namespace FPSBase.World
 
         /// <summary>One patch of tufts: everywhere on the terrain that's grass (not under the dirt fields, roads, buildings
         /// or water, not on rock), about as thick as the dirt field's.</summary>
+        static readonly List<Vector4> grassSpots = new(1023);
         (Bounds, List<Matrix4x4>) MakeGrassPatch(Vector2Int key)
         {
             var terrain = grassTerrain;
@@ -333,6 +334,9 @@ namespace FPSBase.World
             int n = Mathf.Min(1023, Mathf.RoundToInt(GrassChunk * GrassChunk * GrassDensity));
             float minY = float.MaxValue, maxY = float.MinValue;
             bool gen = WorldGen.Generated;
+            // (Nov 29 2026, "check the log": a patch was 20-30 ms in a frame while driving, a ray down for each tuft one at a time)
+            // the spots first, then all their rays down at once, run alongside on the other cores
+            var spots = grassSpots; spots.Clear();
             for (int k = 0; k < n; k++)
             {
                 float x = cx + (float)rng.NextDouble() * GrassChunk, z = cz + (float)rng.NextDouble() * GrassChunk;
@@ -347,10 +351,26 @@ namespace FPSBase.World
                 if (data.GetInterpolatedNormal(u, v).y < 0.8f) continue; // rock
                 if (gen && (WorldGen.OnHighway(x, z, 1f) || WorldGen.WaterEdge(x, z) < 1.5f || WorldGen.OnForestRoad(x, z, 0.5f))) continue;
                 float y = terrain.SampleHeight(new Vector3(x, 0f, z)) + tp.y;
-                // something else on the ground here (a road, a building, a pad)
-                if (Physics.Raycast(new Vector3(x, y + 6f, z), Vector3.down, out var hit, 7f, ~0, QueryTriggerInteraction.Ignore) && !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > y - 0.2f) continue;
-                minY = Mathf.Min(minY, y); maxY = Mathf.Max(maxY, y);
-                list.Add(Matrix4x4.TRS(new Vector3(x, y, z), Quaternion.Euler(0f, rot, 0f), Vector3.one * s));
+                spots.Add(new Vector4(x, y, z, s + Mathf.Floor(rot) * 4f)); // (size 0.7-1.4 and the turn packed in one: w = s + 4 * whole degrees)
+            }
+            if (spots.Count > 0)
+            {
+                var cmds = new Unity.Collections.NativeArray<RaycastCommand>(spots.Count, Unity.Collections.Allocator.TempJob);
+                var hits = new Unity.Collections.NativeArray<RaycastHit>(spots.Count, Unity.Collections.Allocator.TempJob);
+                var qp = new QueryParameters(~0, false, QueryTriggerInteraction.Ignore, false);
+                for (int k = 0; k < spots.Count; k++) cmds[k] = new RaycastCommand(new Vector3(spots[k].x, spots[k].y + 6f, spots[k].z), Vector3.down, qp, 7f);
+                RaycastCommand.ScheduleBatch(cmds, hits, 32, 1).Complete();
+                for (int k = 0; k < spots.Count; k++)
+                {
+                    var sp = spots[k]; float y = sp.y;
+                    // something else on the ground here (a road, a building, a pad)
+                    var hit = hits[k];
+                    if (hit.collider != null && !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > y - 0.2f) continue;
+                    float rot = Mathf.Floor(sp.w / 4f), s = sp.w - rot * 4f;
+                    minY = Mathf.Min(minY, y); maxY = Mathf.Max(maxY, y);
+                    list.Add(Matrix4x4.TRS(new Vector3(sp.x, y, sp.z), Quaternion.Euler(0f, rot, 0f), Vector3.one * s));
+                }
+                cmds.Dispose(); hits.Dispose();
             }
             TuftRenderer.Shuffle(list, key.x * 7919 + key.y * 104729);
             if (list.Count == 0) { minY = maxY = tp.y; }
@@ -380,10 +400,12 @@ namespace FPSBase.World
                     for (int i = ci - ring; i <= ci + ring && made < 3; i++)
                     {
                         if (madeThisFrame > 0 && budget.Elapsed.TotalMilliseconds > GrassBudgetMs) { made = 3; break; }
+                        if (madeThisFrame > 0 && FPSBase.Core.MoveJobs.Spread) { made = 3; break; } // (Nov 29 2026: one a frame)
                         if (Mathf.Max(Mathf.Abs(i - ci), Mathf.Abs(j - cj)) != ring || i < i0 || i > i1 || j < j0 || j > j1) continue;
                         var key = new Vector2Int(i, j);
                         if (grass.ContainsKey(key)) continue;
                         if (new Vector2((i + 0.5f) * GrassChunk - cp.x, (j + 0.5f) * GrassChunk - cp.z).magnitude > reach) continue;
+                        if (!FPSBase.Core.MoveJobs.Turn(FPSBase.Core.MoveJobs.Grass)) { made = 3; break; } // (the dig ground's turn this frame)
                         grass[key] = MakeGrassPatch(key); made++; madeThisFrame++;
                     }
             var planes = TuftRenderer.Planes(cam);

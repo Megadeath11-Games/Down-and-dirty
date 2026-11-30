@@ -1192,10 +1192,13 @@ namespace FPSBase.Mining
                 owedTurn = false;
             }
             // then one piece the camera got nearer to (or further from), nearest first (two if the frame is quiet)
-            bool spent = SharedFlush && built == 0 && frameBuilt > 0 && frameMs > maxMs; // (one that's had its turn still does its one, as before)
             frameMs += flushWatch.Elapsed.TotalMilliseconds; frameBuilt += built;
-            if (chunkLodStale == null || spent) return;
+            // (Nov 29 2026, "check the log": driving, every piece of the landscape's dig ground redrew one or two of its bits finer or coarser
+            // each frame, outside the shared time: 35 ms frames. They share it now; past it, only a bit close to you (under 25 m) is redrawn)
+            bool spent = SharedFlush && frameBuilt > 0 && frameMs > maxMs;
+            if (chunkLodStale == null) return;
             int lodBuilt = 0, lodMax = built == 0 ? 2 : 1;
+            flushWatch.Restart();
             while (lodBuilt < lodMax)
             {
                 int bi = -1, bj = -1; float bd = float.MaxValue;
@@ -1208,8 +1211,10 @@ namespace FPSBase.Mining
                         if (dd < bd) { bd = dd; bi = i; bj = j; }
                     }
                 if (bi < 0) break;
+                if ((spent || SharedFlush && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs && frameBuilt + lodBuilt > 0) && bd > 25f * 25f) break;
                 RebuildChunk(bi, bj, eye); lodBuilt++;
             }
+            frameMs += flushWatch.Elapsed.TotalMilliseconds; frameBuilt += lodBuilt;
         }
 
         /// <summary>Let all the dirt settle and redraw everything right now (used by the automated test).</summary>

@@ -77,6 +77,7 @@ namespace FPSBase.World
             if (DigSite.Instance == null || LowPolyTerrain.Live.Count == 0) return;
             // (a piece being made goes on every frame, a step a frame; between pieces, a look round every 0.08 s)
             bool busy = making != null || landDue.Count > 0;
+            if (busy && Spread && !FPSBase.Core.MoveJobs.Turn(FPSBase.Core.MoveJobs.Country)) return; // (the grass's turn this frame)
             if (!busy && (tick -= Time.unscaledDeltaTime) > 0f) return;
             if (!busy) tick = 0.08f;
             var cam = TuftRenderer.ActiveCamera();
@@ -88,6 +89,18 @@ namespace FPSBase.World
             double ms = sw.Elapsed.TotalMilliseconds;
             FPSBase.Core.LagParts.CountryMs += ms;
             if (ms > slowMs) { slowMs = ms; SlowStep = $"{stepName} {ms:0.0} ms"; }
+            if (ms > 5.0) FPSBase.Core.LagParts.CountryWhat = stepName;
+        }
+
+        // (Nov 29 2026) the rays down for what can't be dug, sent off in the frame's scripts and gathered at its end: they run alongside
+        void LateUpdate()
+        {
+            if (making == null || !making.rays) return;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            HardEnd(making);
+            double ms = sw.Elapsed.TotalMilliseconds;
+            making.ms += ms; FPSBase.Core.LagParts.CountryMs += ms;
+            if (ms > 5.0) FPSBase.Core.LagParts.CountryWhat = "what can't be dug (the rays back)";
         }
 
         // (Nov 29 2026, "i still get hitches running or driving fast") a piece of dig ground was made all in one frame as you came
@@ -100,7 +113,13 @@ namespace FPSBase.World
             public float[,] hs; public float baseY, sizeY, cell; public int res, hn;
             public bool[,] hard; public TerrainData td;
             public System.Func<float, float, bool> hardAt; public DigSite.CountryPrep prep;
-            public void Drop() { if (td != null) Destroy(td); td = null; }
+            // the rays down, sent off and not gathered yet
+            public bool rays; public Unity.Jobs.JobHandle job; public Unity.Collections.NativeArray<RaycastCommand> cmds; public Unity.Collections.NativeArray<RaycastHit> hits; public float[] gys;
+            public void Drop()
+            {
+                if (rays) { job.Complete(); cmds.Dispose(); hits.Dispose(); rays = false; }
+                if (td != null) Destroy(td); td = null;
+            }
         }
         static Making making;
         /// <summary>(tests) the slowest step so far, and what it was.</summary>
@@ -345,7 +364,7 @@ namespace FPSBase.World
         static void Prep(Making m)
         {
             if (m.stage == 0) { Heights(m); return; }
-            if (m.stage == 1) { Hard(m); return; }
+            if (m.stage == 1) { if (!m.rays) HardBegin(m); else HardEnd(m); return; }
             m.prep ??= new DigSite.CountryPrep();
             DigSite.PrepCountry(m.prep, m.stage - 2, new Vector3(m.o.x, m.baseY, m.o.y), m.res, m.cell, m.hs, m.sizeY, m.baseY, m.own, m.holes, m.hardAt);
             if (++m.stage == 4) m.hs = null;
@@ -376,16 +395,14 @@ namespace FPSBase.World
             m.hs = hs; m.baseY = baseY; m.sizeY = sizeY; m.cell = cell; m.res = res; m.stage = 1;
         }
 
-        /// <summary>What can't be dug, and the piece's ground to make it from.</summary>
-        static void Hard(Making m)
+        /// <summary>What can't be dug: the rays down sent off (gathered at the end of the frame, or straight away when it's wanted now).</summary>
+        static void HardBegin(Making m)
         {
             var tw = System.Diagnostics.Stopwatch.StartNew();
             var o = m.o; var hs = m.hs; float baseY = m.baseY, sizeY = m.sizeY, cell = m.cell; int res = m.res;
             // what can't be dug: under roads, buildings, trees, rocks, posts (anything solid standing on the ground), the highway
             const float hc = 0.5f;
             int hn = Mathf.RoundToInt(Span / hc) + 1;
-            var hard = new bool[hn, hn];
-            bool gen = WorldGen.Generated;
             // (all the rays down at once, run alongside: one at a time they were 90 ms a piece by the town)
             var cmds = new Unity.Collections.NativeArray<RaycastCommand>(hn * hn, Unity.Collections.Allocator.TempJob);
             var hits = new Unity.Collections.NativeArray<RaycastHit>(hn * hn, Unity.Collections.Allocator.TempJob);
@@ -399,7 +416,21 @@ namespace FPSBase.World
                     gys[z * hn + x] = gy;
                     cmds[z * hn + x] = new RaycastCommand(new Vector3(wx, gy + 40f, wz), Vector3.down, qp, 41f);
                 }
-            RaycastCommand.ScheduleBatch(cmds, hits, 64, 1).Complete();
+            m.job = RaycastCommand.ScheduleBatch(cmds, hits, 64, 1);
+            m.cmds = cmds; m.hits = hits; m.gys = gys; m.hn = hn; m.rays = true;
+            HardMs += tw.Elapsed.TotalMilliseconds;
+        }
+
+        /// <summary>The rays back: what can't be dug, and the piece's ground to make it from.</summary>
+        static void HardEnd(Making m)
+        {
+            var tw = System.Diagnostics.Stopwatch.StartNew();
+            m.job.Complete();
+            var o = m.o; var hs = m.hs; float sizeY = m.sizeY; int res = m.res, hn = m.hn;
+            var cmds = m.cmds; var hits = m.hits; var gys = m.gys; m.rays = false; m.gys = null;
+            const float hc = 0.5f;
+            var hard = new bool[hn, hn];
+            bool gen = WorldGen.Generated;
             for (int z = 0; z < hn; z++)
                 for (int x = 0; x < hn; x++)
                 {

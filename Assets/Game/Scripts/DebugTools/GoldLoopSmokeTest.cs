@@ -78,7 +78,7 @@ namespace FPSBase.DebugTools
                         else if (v == "curl0") MiniExcavator.CurlCarries = false;
                         else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
                         else if (v == "flush0") DigSite.SharedFlush = false;
-                        else if (v == "country1") { FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; }
+                        else if (v == "country1") { FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; FPSBase.Core.MoveJobs.Spread = false; }
                         else if (v == "beach0") { BodyDirt.Squash = false; MiniExcavator.HouseResist = false; }
                         else if (v == "froad0") FPSBase.World.WorldGen.ForestRoadsOn = false;
                         else if (v == "stone0") FPSBase.World.RiverWater.RealStones = false;
@@ -220,13 +220,13 @@ namespace FPSBase.DebugTools
                         case "soil": yield return SoilTests(); break;
                         case "washfuel": yield return WashFuelTests(); break;
                         case "fasttravel": yield return FastTravelTests(); break;
-                        case "fasttravelold": FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; yield return FastTravelTests(); FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; break;
+                        case "fasttravelold": FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; FPSBase.Core.MoveJobs.Spread = false; yield return FastTravelTests(); FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; break;
                         case "slosh": yield return SloshTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
-                    FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true;
+                    FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; FPSBase.Core.MoveJobs.Spread = true;
                     MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
@@ -11449,6 +11449,8 @@ namespace FPSBase.DebugTools
             {
                 ("running (7 m/s)", new Vector2(gb.xMin + 0.25f * gb.width, gb.yMin + 0.3f * gb.height), new Vector2(gb.xMin + 0.75f * gb.width, gb.yMin + 0.3f * gb.height), 7f, 12f),
                 ("driving fast (25 m/s)", new Vector2(gb.xMin + 0.2f * gb.width, gb.yMin + 0.7f * gb.height), new Vector2(gb.xMin + 0.8f * gb.width, gb.yMin + 0.6f * gb.height), 25f, 12f),
+                // (Nov 29 2026, "bunny hopping at like 850 speed": far faster than any machine; only written down, not checked)
+                ("bunny hopping (60 m/s)", new Vector2(gb.xMin + 0.15f * gb.width, gb.yMin + 0.5f * gb.height), new Vector2(gb.xMin + 0.85f * gb.width, gb.yMin + 0.45f * gb.height), 60f, 10f),
             };
             var sw = new System.Diagnostics.Stopwatch();
             foreach (var run in runs)
@@ -11490,7 +11492,8 @@ namespace FPSBase.DebugTools
                 { var CGt = FPSBase.World.CountryGround.Made - made0; log.AppendLine($"INFO    each piece made: {(FPSBase.World.CountryGround.MakeMs - mk0) / Mathf.Max(1, CGt):0.0} ms in all (heights {(FPSBase.World.CountryGround.HeightsMs - hs0) / Mathf.Max(1, CGt):0.0}, what can't be dug {(FPSBase.World.CountryGround.HardMs - hd0) / Mathf.Max(1, CGt):0.0}, the piece itself {(FPSBase.World.CountryGround.WakeMs - wk0) / Mathf.Max(1, CGt):0.0}; the hills round it {(FPSBase.World.CountryGround.LandMs - ld0) / Mathf.Max(1, CGt):0.0})"); }
                 log.AppendLine($"INFO    the slowest step of making one: {FPSBase.World.CountryGround.SlowStep}"); FPSBase.World.CountryGround.ResetSlowStep();
                 for (int k = 0; k < frames.Count && k < 8; k++) log.AppendLine($"INFO    {frames[k].ms:0} ms: {frames[k].what}");
-                if (FPSBase.World.CountryGround.Spread && FPSBase.World.CountryNature.Spread)
+                if (FPSBase.Grains.GrainSim.I != null) log.AppendLine($"INFO    grains: {FPSBase.Grains.GrainSim.I.AliveCount} ({FPSBase.Grains.GrainSim.I.AwakeCount} awake), last step {FPSBase.Grains.GrainSim.I.StepMs:0.0} ms");
+                if (FPSBase.World.CountryGround.Spread && FPSBase.World.CountryNature.Spread && run.speed < 50f)
                     Check(over50 <= 1, $"{run.name}: no stutters from moving into new ground ({over50} frames over 50 ms, worst {(frames.Count > 0 ? frames[0].ms : 0f):0} ms)");
                 Check(FPSBase.World.CountryGround.Made - made0 > 0, $"{run.name}: the dig ground's made as you go ({FPSBase.World.CountryGround.Made - made0} pieces)");
             }

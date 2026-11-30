@@ -24,8 +24,7 @@ namespace FPSBase.Core
                 "• The big rocks lying about in the country are real rocks now, up to about 6 m across, at granite's weight. A small excavator can't budge a big one; the 150 t shovel can." + "\n" +
                 "• Forest roads: bridges meet the road with no gap or step, roads climb hills in long, gentle lines without zig-zags, a road that branches off another follows the ground and joins it cleanly, and grass no longer pokes up through them. A road that would have to switch back on itself to get up a hill isn't laid any more, so a few lots don't get one." + "\n" +
                 "• The highway's painted lines no longer look dotted in the distance or flicker as you move." + "\n" +
-                "• The cab screen's purple edge is now black, and the screen sits on a small black mount on the dash in every machine." + "
-" +
+                "• The cab screen's purple edge is now black, and the screen sits on a small black mount on the dash in every machine." + "\n" +
                 "• Fewer stutters going fast across the country. The grass growing ahead of you and the dig ground being made used to land in the same frame; now they take turns, and the grass checks where its tufts go all at once on the other cores. What can't be dug under a new piece is worked out alongside the frame too, and the dig ground getting finer or coarser as you come and go now shares the redraw time with everything else (it could take 25-35 ms on its own). In the test, a 60 m/s run across the map went from 39 frames over 50 ms (worst 95) to 1 (worst 51), driving at 25 m/s from 8 (worst 78) to none (worst 33). The lag log now also says how many grains there are and how many are awake."
             },
             new Post { date = "Update 95  ·  Nov 29, 2026", title = "Forest roads to the land, a look at each lot, and excavators that don't beach",

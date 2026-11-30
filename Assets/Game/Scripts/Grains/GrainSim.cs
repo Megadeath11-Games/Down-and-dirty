@@ -18,6 +18,12 @@ namespace FPSBase.Grains {
     /// <summary>(Nov 28 2026) A carrying container clear of the ground (a lifted bucket): its load is packed in, every supported grain in its cavity
     /// settles at once and rides with the steel (a swing or a jolt doesn't shake it loose and tumble it about). Needs carry and hold.</summary>
     public bool packed;
+    /// <summary>(Nov 29 2026, "i want the bucket to not lock the clods just hold them in there with a resistance") The container holds its
+    /// load with a force, not a lock: every supported grain in its hold region stays awake and is pulled toward moving with the steel by
+    /// at most resistAcc (m/s2 a grain; 0 = no hold at all). Nothing in it sleeps or rides rigidly, so there's no moment it's all let go.</summary>
+    public bool resist; public float resistAcc;
+    /// <summary>Where the tool was at the start of the last substep of the step before (so the solver knows how the steel's speed changed).</summary>
+    internal Vector3 subPos; internal Quaternion subRot = Quaternion.identity; internal bool subOk;
     /// <summary>(agent exc3) Dirt next to this tool but outside its cavity box and the heap above the rim has no cohesion, so what clings to the outside of a lifted bucket falls (the tool's own load keeps its cohesion).</summary>
     public bool shed;
     /// <summary>(exc5) A curved container: the cavity box's upper (+y) face is a parabolic roof, y <= lid.x + lid.y z + lid.z z^2 in the tool frame, so the carry assist, hold, shed and load count do not reach the steel's outside under the belly. Off = the plain box.</summary>
@@ -263,7 +269,7 @@ namespace FPSBase.Grains {
     /// <summary>(Nov 29 2026) The overflow lying on a lifted bucket's packed load comes to rest moving with the bucket, not the world (off: flung when a swing stops).</summary>
     public static bool OverflowNear = true;
     struct TP { public Vector4 p0, p1, q0, q1; }
-    struct TI { public Vector4 capMin, capMax, misc, lid; }
+    struct TI { public Vector4 capMin, capMax, misc, lid, soft, pp, pq; }
     struct BL { public Vector4 c, h, q; }
 
     // ------------------------------------------------------------ CPU bookkeeping
@@ -406,7 +412,7 @@ namespace FPSBase.Grains {
       bArgs = new ComputeBuffer(4, 4, ComputeBufferType.IndirectArguments);
       bGround = new ComputeBuffer(GN * GN, 4); bGroundRise = new ComputeBuffer(GN * GN, 4);
       GrainGround.OnFineCell -= OnFineCellChanged; GrainGround.OnFineCell += OnFineCellChanged;
-      bTools = new ComputeBuffer(MaxTools, 64); bBoxes = new ComputeBuffer(MaxBoxes, 48); bPoses = new ComputeBuffer(MaxSub * MaxTools, 64);
+      bTools = new ComputeBuffer(MaxTools, 112); bBoxes = new ComputeBuffer(MaxBoxes, 48); bPoses = new ComputeBuffer(MaxSub * MaxTools, 64);
       bToolAcc = new ComputeBuffer(MaxTools * 32, 4);
       bSpawnData = new ComputeBuffer(4096 * 2, 16); bSpawnSlot = new ComputeBuffer(4096, 4); bKillData = new ComputeBuffer(4096, 16);
       bSettleList = new ComputeBuffer(2048, 16); bSettleCnt = new ComputeBuffer(1, 4);
@@ -690,7 +696,7 @@ namespace FPSBase.Grains {
         cs.SetInt("count", hw); cs.SetInt("ageSteps", Substeps); cs.Dispatch(kAge, (hw + 255) / 256, 1, 1);
         RequestStats();
         if (SettleEnabled && (GRef || stepNo % 2 == 0) && settleReqPending == 0) RequestSettle(Substeps);
-        foreach (var t in tools) { t.posPrev = t.pos; t.rotPrev = t.rot; }
+        foreach (var t in tools) { t.posPrev = t.pos; t.rotPrev = t.rot; t.subOk = false; }
         SnapStep();
         GrainPerf.Add(GrainPerf.Readback, pT); GrainPerf.Add(GrainPerf.Step, pS);
         sw.Stop(); StepMs = (float)sw.Elapsed.TotalMilliseconds;
@@ -776,16 +782,22 @@ namespace FPSBase.Grains {
         ti[t] = new TI {
           capMin = new Vector4(tool.capMin.x, tool.capMin.y, tool.capMin.z, tool.friction),
           capMax = new Vector4(tool.capMax.x, tool.capMax.y, tool.capMax.z, tool.heapAbove),
-          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f)),
-          lid = new Vector4(tool.lid.x, tool.lid.y, tool.lid.z, tool.mound ? tool.rimY : tool.lid.w)
+          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f) + (on && tool.resist ? 512f : 0f)),
+          lid = new Vector4(tool.lid.x, tool.lid.y, tool.lid.z, tool.mound ? tool.rimY : tool.lid.w),
+          soft = new Vector4(on && tool.resist ? Mathf.Max(0f, tool.resistAcc) : 0f, 0f, 0f, 0f)
         };
         Vector3 pp = tool.posPrev - origin, pc = tool.pos - origin; Quaternion qp = tool.rotPrev, qc = tool.rot;
         if ((pc - pp).sqrMagnitude > 0.36f || Quaternion.Angle(qp, qc) > 40f) { pp = pc; qp = qc; if (tool.active && !tool.first) TeleportsSeen++; }       // a jump (the arm placed by a test or a teleport; 0.6 m in one tick is 36 m/s, no real arm does that): not motion
         Vector3 last = pp; Quaternion lastQ = qp;
+        // (the start of the step before's last substep; none known, or the tool jumped: it stood where this step starts)
+        { Vector3 sp = tool.subOk ? tool.subPos - origin : pp; Quaternion sq = tool.subOk ? tool.subRot : qp;
+          if ((sp - pp).sqrMagnitude > 0.36f) { sp = pp; sq = qp; }
+          ti[t].pp = sp; ti[t].pq = new Vector4(sq.x, sq.y, sq.z, sq.w); }
         for (int s = 0; s < S; s++) {
           float f = (s + 1f) / S;
           Vector3 pos = Vector3.Lerp(pp, pc, f); Quaternion q = Quaternion.Slerp(qp, qc, f);
           tp[s * MaxTools + t] = new TP { p0 = last, p1 = pos, q0 = new Vector4(lastQ.x, lastQ.y, lastQ.z, lastQ.w), q1 = new Vector4(q.x, q.y, q.z, q.w) };
+          if (s == S - 1) { tool.subPos = last + origin; tool.subRot = lastQ; tool.subOk = true; }
           last = pos; lastQ = q;
         }
       }

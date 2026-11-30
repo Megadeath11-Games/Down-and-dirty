@@ -37,6 +37,7 @@ namespace FPSBase.Vehicles
             var sim = GrainSim.I;
             if (sim == null) { GrainsOff(); return; }
             GrainPose(out var p, out var q);
+            if (ArmSmooth) ArmPoseSmooth(ref p, ref q);
             // only the machine being worked moves the grain window (two pulling it about would throw each other's dirt away)
             if ((Occupied || testInputs.HasValue) && !sim.Covers(p, 10f)) { GrainGround.Site = DigSite.At(p); sim.Center(p); }
             if (!sim.Covers(p, 0f)) { GrainsOff(); return; }
@@ -44,8 +45,9 @@ namespace FPSBase.Vehicles
             if (gTool.BankedTotal > 0) sim.QueueRestore(gTool, gTool.Banked);
             // held in an upright bucket; tipped (the mouth turned down) or opened past the dump angle, it's free to pour out.
             // Bucket steel is smooth: dirt slides off it
-            Vector3 mouthW = bucketPivot.rotation * (gFrame * Vector3.down);
+            Vector3 mouthW = q * Vector3.down;
             float mouthUp = Vector3.Dot(mouthW, Vector3.up);
+            MouthUp = mouthUp; TeethUp = (q * Vector3.forward).y;
             // (Nov 29 2026, "the jitter it happened when I swung right after I dug while still curling in") a bucket being curled in holds
             // its load against its back even while its mouth still faces forward: it carries it. Only carried once the mouth faced up, the
             // load in a bucket curling in from the cut was let go on slick steel as if it were being dumped, and a swing threw it about
@@ -75,7 +77,30 @@ namespace FPSBase.Vehicles
             // (Nov 29 2026) packed too once it's stopped cutting, low by the bank or not: curled in out of the cut and swung at once, the
             // load was still solved loose (the teeth not yet 0.3 m clear of the ground) and rattled about in the bucket with the swing
             bool outOfCut = PackOutOfCut && Time.time - gCutAt > 0.3f;
-            gTool.packed = gTool.carry && PackedLoads && !tipping && (outOfCut || tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
+            bool lifted = PackedLoads && (outOfCut || tipSite == null || bucketTip.position.y > tipSite.SurfaceY(bucketTip.position) + 0.3f);
+            gTool.packed = gTool.carry && lifted && !tipping;
+            // (Nov 29 2026, "i want the bucket to not lock the clods just hold them in there with a resistance. so they dont like pop when i
+            // reach that point when they are unlocked. the clods that dont get locked kinda of jitter when swinging or curling") the load
+            // isn't locked to the bucket and let go at one angle: every clod in it is held by a force, four times its weight in a bucket
+            // that's upright or anywhere near (it rides round a swing as one), less and less once the mouth is tipped right over toward
+            // the dump, none once it faces down. So the first clods start to slide, from still, where their weight first beats the hold, and the pour builds as
+            // the bucket opens. Curled in tight (the teeth up, the mouth toward the machine) it holds for longer, as it did
+            gTool.resist = ResistHold;
+            if (ResistHold)
+            {
+                float teethUp = TeethUp;
+                float s = teethUp >= 0f ? Mathf.Clamp01((mouthUp + 0.3f) / 0.5f) : Mathf.Clamp01((mouthUp - ResistGone) / (ResistFull - ResistGone));
+                float hg = ResistG * s * s;
+                // (in the cut and curling up out of it the hold is as strong as lifted: at about a clod's own weight, a bucket curled up
+                // through the dirt came out with a third of what the old carry brought up)
+                if (!lifted) hg = Mathf.Min(hg, ResistDigG);
+                if (curlingIn) hg = Mathf.Max(hg, ResistDigG);
+                // (opened right out past the dump angle it holds nothing, whichever way the arm has the mouth facing; fading over 20 degrees)
+                hg *= Mathf.Clamp01((dumpAngle + 20f - bucket) / 20f);
+                gTool.resistAcc = hg * Physics.gravity.magnitude;
+                gTool.packed = false;
+                HoldG = hg;
+            }
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
@@ -97,8 +122,94 @@ namespace FPSBase.Vehicles
         /// <summary>The tool's frame: on the bucket, its -y out of the mouth and +z along the teeth (the way Nakusp's grains expect a container).</summary>
         void GrainPose(out Vector3 pos, out Quaternion rot) { pos = bucketPivot.position; rot = bucketPivot.rotation * gFrame; }
 
+        /// <summary>(tests) false: the clods see the bucket where the arm's angles put it this frame (the old way).</summary>
+        public static bool ArmSmooth = true;
+        /// <summary>(tests) how upright the bucket's mouth is (1 = straight up) and its teeth (above 0 = pointing up), as the clods see it.</summary>
+        public float MouthUp { get; private set; }
+        public float TeethUp { get; private set; }
+        // (Nov 29 2026, "the clods that dont get locked kinda of jitter when swinging or curling") the arm's angles change once a drawn
+        // frame; the clods step 50 times a second. So the clods saw the bucket move a frame's worth in one of their steps and not at all in
+        // the next (at 25 frames a second: double speed, stopped, double speed, stopped; at 60: one step in five at double speed), and
+        // every clod that wasn't locked to the steel was knocked about by it. They see the arm now as it was one frame ago, moved evenly
+        // from that frame's angles to the next's: the arm's angles of the last few frames are kept with their times, and each step takes
+        // the angles for its own time less a frame. The load is drawn moved on to where the bucket's drawn (as before), so nothing trails
+        const int JN = 8;
+        readonly float[] jT = new float[JN]; readonly Vector4[] jA = new Vector4[JN]; int jCount, jNext; float jLag, jAt, jUse, jNowAt = -1f; Vector4 jNow;
+        void LateUpdate() { if (gMode) JointSample(); }
+        void JointSample()
+        {
+            var a = new Vector4(boom, swing, stick, bucket); float t = Time.time;
+            if (jCount > 0)
+            {
+                int last = (jNext + JN - 1) % JN; float d = t - jT[last]; Vector4 da = a - jA[last];
+                if (d <= 1e-6f) { jA[last] = a; return; }
+                // (placed by a test, or a long stop: not a move to follow through)
+                if (Mathf.Abs(da.x) > 20f || Mathf.Abs(da.y) > 20f || Mathf.Abs(da.z) > 20f || Mathf.Abs(da.w) > 20f || d > 0.5f) { jCount = 0; jLag = 0f; jAt = 0f; jUse = 0f; }
+                // (a frame behind, and a bit: the longest of the last few frames and a fifth, so a frame that comes late doesn't leave
+                // a step with nowhere new to go)
+                else { float want = d * 1.2f + 0.002f; jLag = Mathf.Min(0.3f, want > jLag ? want : Mathf.Lerp(jLag, want, 0.03f)); }
+            }
+            jT[jNext] = t; jA[jNext] = a; jNext = (jNext + 1) % JN; if (jCount < JN) jCount++;
+        }
+        /// <summary>The bucket's pin and frame for this physics step's own time, less a frame (see above); left as given if there's no history yet.</summary>
+        void ArmPoseSmooth(ref Vector3 pos, ref Quaternion rot)
+        {
+            if (jCount < 2 || upper == null || boomPivot == null || stickPivot == null) return;
+            int newest = (jNext + JN - 1) % JN, oldest = (jNext + JN - jCount) % JN;
+            // (falling further behind is taken up a tenth of a step at a time: all at once, the bucket stood still for that step)
+            jUse = jUse <= 0f ? jLag : Mathf.MoveTowards(jUse, jLag, 0.1f * Time.fixedDeltaTime);
+            // (and after a frame that came late, it makes the time up at half speed again, not in one jump: a big bucket's steel going a
+            // frame's worth in one step is 20 m/s, and nothing rides that)
+            float ts = Mathf.Max(jAt, Time.time - jUse);
+            if (jAt > 0f) ts = Mathf.Min(ts, jAt + 1.5f * Time.fixedDeltaTime);
+            ts = Mathf.Clamp(ts, jT[oldest], jT[newest]); jAt = ts;
+            Vector4 a = jA[newest];
+            for (int k = 0; k + 1 < jCount; k++)
+            {
+                int i0 = (oldest + k) % JN, i1 = (oldest + k + 1) % JN;
+                if (ts <= jT[i1]) { a = Vector4.Lerp(jA[i0], jA[i1], Mathf.InverseLerp(jT[i0], jT[i1], ts)); break; }
+            }
+            jNow = a; jNowAt = Time.time;
+            if (!ChainPose(bucketPivot, a, out var cp, out var cq)) return;
+            pos = cp; rot = cq * gFrame;
+        }
+        /// <summary>Where a part of the arm is with the arm at those angles (boom, swing, stick, bucket): from the part up the arm to the machine.</summary>
+        bool ChainPose(Transform leaf, Vector4 a, out Vector3 pos, out Quaternion rot)
+        {
+            Vector3 p = Vector3.zero; Quaternion q = Quaternion.identity; Transform t = leaf;
+            for (; t != null && t != transform; t = t.parent)
+            {
+                Quaternion lr = t == bucketPivot ? Quaternion.Euler(-a.w, 0f, 0f) : t == stickPivot ? Quaternion.Euler(-a.z, 0f, 0f) : t == boomPivot ? Quaternion.Euler(-a.x, 0f, 0f) : t == upper ? Quaternion.Euler(0f, a.y, 0f) : t.localRotation;
+                p = t.localPosition + lr * Vector3.Scale(t.localScale, p); q = lr * q;
+            }
+            pos = default; rot = default;
+            if (t == null) return false;
+            pos = transform.TransformPoint(p); rot = transform.rotation * q;
+            return true;
+        }
+        /// <summary>For the rest of this machine's steel that pushes clods (its stick and boom): where that part is at the same moment the
+        /// bucket's clods see the bucket, so the arm's parts stay together for them. False: use the part where it is.</summary>
+        public bool GrainFramePose(Transform frame, out Vector3 pos, out Quaternion rot)
+        {
+            pos = default; rot = default;
+            if (!gMode || !ArmSmooth || jNowAt != Time.time || frame == null) return false;
+            return ChainPose(frame, jNow, out pos, out rot);
+        }
+        /// <summary>(tests) how far the bucket's pin worked out from the arm's angles is from where it really is (m, and degrees), right now.</summary>
+        public Vector2 ArmPoseError()
+        {
+            int c = jCount; float lag = jLag, at = jAt; var t0 = jT[0]; var a0 = jA[0]; var t1 = jT[1]; var a1 = jA[1]; int nx = jNext;
+            float use = jUse, nowAt = jNowAt; Vector4 now = jNow;
+            jCount = 2; jNext = 2; jT[0] = Time.time - 1f; jT[1] = Time.time + 1f; jA[0] = jA[1] = new Vector4(boom, swing, stick, bucket); jAt = 0f; jLag = 0f; jUse = 0f;
+            Vector3 p = Vector3.one * 1e6f; Quaternion q = Quaternion.identity;
+            ArmPoseSmooth(ref p, ref q);
+            jCount = c; jLag = lag; jAt = at; jT[0] = t0; jA[0] = a0; jT[1] = t1; jA[1] = a1; jNext = nx; jUse = use; jNowAt = nowAt; jNow = now;
+            return new Vector2((p - bucketPivot.position).magnitude, Quaternion.Angle(q, bucketPivot.rotation * gFrame));
+        }
+
         void GrainsOn()
         {
+            jCount = 0; jAt = 0f; jLag = 0f; jUse = 0f;
             var site = DigSite.At(bucketTip.position);
             if (site == null) return;
             GrainGround.Site = site;
@@ -299,6 +410,17 @@ namespace FPSBase.Vehicles
             sim.Emit(pAt, Mathf.Max(site.Cell, hw * 0.6f), pAt.y + Mathf.Max(0.1f, hw * 0.3f), pushed); GrainCut += pushed.volume;
         }
 
+        /// <summary>(tests) false: a lifted bucket's load is locked to it (asleep, rigid) and let go all at once as it tips (the old way).</summary>
+        public static bool ResistHold = true;
+        /// <summary>The hold's force in an upright bucket and in the cut, in clod weights; how upright the mouth is (1 = straight up) where the hold is whole and where it's gone, tipping toward the dump.</summary>
+        // (whole down to 0.35, 70 degrees over: a bucket curled right in on a raised boom and a stick held out has its mouth at 0.4 to 0.5,
+        // and the locked load rode there; fading from 0.7 it dribbled away on the way to the truck)
+        // (four clod weights, not two and a half: the heap of a load that isn't locked gives a little under what lands and slides on it,
+        // and the bucket came up out of a cut with a seventh less; and it fades right round to the mouth facing a bit down, so the
+        // weight of the clods beats it at a different moment for each)
+        public static float ResistG = 4f, ResistDigG = 4f, ResistFull = 0.35f, ResistGone = -0.3f;
+        /// <summary>(tests) the hold's force now, in clod weights.</summary>
+        public float HoldG { get; private set; }
         /// <summary>(tests) false: a bucket carries its load only once its mouth faces up, even while it's being curled in (the old way).</summary>
         public static bool CurlCarries = true;
         /// <summary>(tests) false: the load packs only once the teeth are 0.3 m clear of the ground (the old way), not as soon as it's stopped cutting.</summary>

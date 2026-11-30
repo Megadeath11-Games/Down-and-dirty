@@ -63,7 +63,10 @@ namespace FPSBase.Grains
             {
                 var p = parts[i];
                 if (p.frame == null || p.owner == null || p.tool == null || !p.tool.active) { if (p.tool != null) sim.RemoveTool(p.tool); parts.RemoveAt(i); continue; }
-                p.tool.Set(p.frame.position, p.frame.rotation);
+                // (an excavator in the grains: its stick and boom where they are at the moment its bucket's clods see the bucket, see
+                // MiniExcavator.ArmSmooth; else the arm's parts were a frame apart for the clods)
+                if (p.owner is MiniExcavator mex && mex.GrainFramePose(p.frame, out var fp, out var fq)) p.tool.Set(fp, fq);
+                else p.tool.Set(p.frame.position, p.frame.rotation);
                 // steel appearing round grains throws them out: a part only becomes steel where no grain is
                 if (p.tool.boxes.Count == 0 && !sim.AnyIn(p.tool, p.boxes, GrainSim.GrainR)) p.tool.SetBoxes(p.boxes);
                 if (p.tool.boxes.Count > 0) { PartCount++; BoxCount += p.boxes.Count; }

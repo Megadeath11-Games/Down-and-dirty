@@ -53,7 +53,7 @@ float4 mat0[4];   // muS, muD, rest, cohesion
 float4 mat1[4];   // invMass, muRoll
 
 struct ToolPose { float4 p0; float4 p1; float4 q0; float4 q1; };
-struct ToolInfo { float4 capMin; float4 capMax; float4 misc; float4 lid; };   // cavity box capMin..capMax (the carry assist works inside it); capMax.w = how far the load count reaches out of the mouth (the heap above the rim: the mouth is the -y side); misc: boxStart, boxCount, reach, carry flag
+struct ToolInfo { float4 capMin; float4 capMax; float4 misc; float4 lid; float4 soft; float4 pp; float4 pq; };   // soft.x: RESIST's force (m/s2); pp, pq: where the tool was at the start of the last substep of the step before (RESIST: how its speed changed)   // cavity box capMin..capMax (the carry assist works inside it); capMax.w = how far the load count reaches out of the mouth (the heap above the rim: the mouth is the -y side); misc: boxStart, boxCount, reach, carry flag
 struct BoxL { float4 c; float4 h; float4 q; };
 
 // ---------------------------------------------------------------- buffers (read-only twins are SRVs of the same memory)
@@ -80,6 +80,31 @@ bool MoundOK(ToolInfo ti, float3 l, float m) {
   return d <= 0.7 * max(edge, 0.0) + m;
 }
 bool LidOK(ToolInfo ti, float3 l, float m) { if (!MoundOK(ti, l, m)) return false; if ((((uint)(ti.misc.w + 0.5)) & 16u) == 0u) return true; return l.y <= ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z + m; }
+// (Nov 29 2026, "i want the bucket to not lock the clods just hold them in there with a resistance. so they dont like pop when i reach
+// that point when they are unlocked") RESIST (tool flag 512): the container doesn't put its load to sleep and carry it rigidly. Every
+// supported grain in its hold region stays awake and is pulled toward moving with the steel by a force of at most soft.x (m/s2 a grain),
+// set by the owner: strong in an upright bucket (it cancels the grain's weight and a swing's pull, so the load rides as one), weaker as
+// the bucket tips, so the load starts to slide from standing still when its weight first beats the hold and pours faster as the hold
+// fades. Locked, the whole load was let go in one step (the pop), and the grains that weren't locked (the heap's top, the ones by the
+// lip) were solved loose against locked ones carried past them (the jitter). The hold fades out over two radii past the region's edge:
+// a grain on the edge isn't held one step and loose the next.
+// The steel's own starts and stops are not what the hold is measured against: a held grain takes the change in the steel's speed under it
+// whole (the house starts and stops its swing in one step, 4 to 6 m/s at the bucket: no force a grain's weight or two would keep up with
+// that, and a locked load never had to), so the force is all there for the grain's weight and what the other grains push it with.
+bool IsSoft(ToolInfo ti) { return (((uint)(ti.misc.w + 0.5)) & 512u) != 0u; }
+// how far a grain at l (the tool's frame) is outside the hold region (0 = in it; far off if the tool holds nothing now)
+float SoftD(ToolInfo ti, float3 l) {
+  if (ti.soft.x <= 0.0 || any(ti.capMax.xyz <= ti.capMin.xyz)) return 1.0e6;
+  float d = length(max(max(ti.capMin.xyz - l, l - ti.capMax.xyz), 0.0));
+  uint fl = (uint)(ti.misc.w + 0.5);
+  if ((fl & 256u) != 0u) {
+    float dm = ti.lid.w - l.y;
+    if (dm > 0.0) { float edge = min(min(l.x - ti.capMin.x, ti.capMax.x - l.x), min(l.z - ti.capMin.z, ti.capMax.z - l.z)); d = max(d, (dm - 0.7 * max(edge, 0.0)) * 0.82); }
+  }
+  if ((fl & 16u) != 0u) d = max(d, l.y - (ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z));
+  return d;
+}
+float SoftW(ToolInfo ti, float3 l) { return saturate(1.0 - SoftD(ti, l) / (2.0 * rad)); }   // how much of the hold's force it gets
 StructuredBuffer<BoxL> boxes;
 
 // ---------------------------------------------------------------- helpers
@@ -185,6 +210,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
   if ((st & ST_ALIVE) == 0u) { key[i] = NONE; return; }
   float3 p = posInR[i].xyz;
   float3 v = velInR[i].xyz;
+  bool woke = (st & ST_ASLEEP) != 0u;   // (if it gets past the sleepers' part below, it was woken just now: it starts at the steel's speed already)
   // ground that rose under a grain this step carries it up (once per step, first substep). The lift is kept in pred.w so the velocity
   // pass does not turn it into speed: rising ground lifts dirt, it does not throw it.
   float lift = 0.0;
@@ -202,7 +228,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       uint flw = (uint)(tiw.misc.w + 0.5);
       // HOLD (flag 4, with carry 1): a rested load inside the cavity of a container that holds it rides rigidly with the container, asleep, at no cost,
       // until the container lets go (carry off), something touches it, or the owner clears the flag (the reference's "held" grains). Runs every substep, also in tick mode.
-      if ((flw & 5u) == 5u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {
+      if ((flw & 5u) == 5u && (flw & 512u) == 0u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {   // (RESIST: nothing rides asleep; a sleeper in it is woken below as the steel moves, at the steel's speed)
         float3 lw = qrot(qinv(tpw.q0), p - tpw.p0.xyz);
         if (all(lw >= tiw.capMin.xyz) && all(lw <= tiw.capMax.xyz) && LidOK(tiw, lw, 0.0)) {
           if (lastSub != 0u) InterlockedAdd(toolAcc[tw * 32 + 7], 1);      // the load count the readback reports (asleep grains are not in the Velocity pass). (bank2) counted in the LAST substep with the Velocity count: at substep 0 a held grain that a neighbour woke later in the step was counted twice
@@ -241,9 +267,9 @@ void Predict(uint3 id : SV_DispatchThreadID) {
     // (a sleeper in a carrying container wakes moving with it, not standing still in the world)
     for (uint tz = 0; tz < toolCount; tz++) {
       ToolPose tpz = toolPoses[subIdx * MAXT + tz]; ToolInfo tiz = tools[tz];
-      if (tiz.misc.y < 0.5 || (((uint)(tiz.misc.w + 0.5)) & 5u) != 5u || LetGo(p, tz)) continue;
+      if (tiz.misc.y < 0.5 || (!IsSoft(tiz) && (((uint)(tiz.misc.w + 0.5)) & 5u) != 5u) || LetGo(p, tz)) continue;
       float3 lz = qrot(qinv(tpz.q0), p - tpz.p0.xyz);
-      if (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0)) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
+      if (IsSoft(tiz) ? SoftD(tiz, lz) < 3.0 * rad : (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
     }
   }
   float3 vfree = v + float3(0, -grav, 0) * dt;
@@ -253,6 +279,28 @@ void Predict(uint3 id : SV_DispatchThreadID) {
   // the tool point under it, is blended toward moving with the tool. Collisions stay on for every grain. The blend's impulse goes to the tool.
   for (uint ta = 0; ta < toolCount; ta++) {
     ToolPose tp = toolPoses[subIdx * MAXT + ta]; ToolInfo ti = tools[ta];
+    if (ti.misc.y > 0.5 && IsSoft(ti)) {
+      // RESIST: pulled toward moving with the steel under it, by no more than the hold's force (what's left over it slides with)
+      if (ti.soft.x <= 0.0 || ((st & ST_SUP) == 0u && NeedSup(ti))) continue;
+      if (LetGo(p, ta)) break;
+      float3 ls = qrot(qinv(tp.q0), p - tp.p0.xyz);
+      // (the overflow lying on the load, up to three radii out, gets none of the force but still takes the steel's starts and stops:
+      // left standing by a swing that starts at 4 m/s, it was dragged across the top of the heap and stirred it up)
+      float ds = SoftD(ti, ls); if (ds >= 3.0 * rad) continue;
+      float ws = saturate(1.0 - ds / (2.0 * rad));
+      float3 vts = ((tp.p1.xyz + qrot(tp.q1, ls)) - p) * invDt;
+      // (the steel's speed under it a substep ago: the pose before this one's start)
+      float3 pb = ti.pp.xyz; float4 qb = ti.pq;
+      if (subIdx > 0u) { ToolPose tb = toolPoses[(subIdx - 1u) * MAXT + ta]; pb = tb.p0.xyz; qb = tb.q0; }
+      float3 vtb = (p - (pb + qrot(qb, ls))) * invDt;
+      float3 va = vfree + (woke ? float3(0, 0, 0) : (vts - vtb) * (saturate(3.0 - ds / rad) * saturate(ti.soft.x / grav)));
+      float3 dvs = vts - va;
+      float dvl = length(dvs), dvm = ti.soft.x * ws * dt;
+      if (dvl > dvm) dvs *= dvm / dvl;
+      vn = va + dvs; pr = p + vn * dt;
+      AccTool(ta, -grainMass * (vn - vfree), pr - tp.p1.xyz, 0u);
+      break;
+    }
     if (ti.misc.y < 0.5 || ((uint)(ti.misc.w + 0.5) & 1u) == 0u || ((st & ST_SUP) == 0u && NeedSup(ti))) continue;
     if (LetGo(p, ta)) break;
     float3 l = qrot(qinv(tp.q0), p - tp.p0.xyz);
@@ -613,7 +661,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
   }
   float3 emaIn = float3(velInR[i].w, posInR[i].w, loc[i].w);
     float3 vHold = float3(0, 0, 0);      // a load held by a container is "still" when it moves with the container
-    bool inHold = false, holdPacked = false;
+    bool inHold = false, holdPacked = false, holdSoft = false;
     // (Nov 29 2026, "when swinging it feels like the dirt that is overflow lags behind then gets slingshot off when i stop swinging") the
     // overflow on a packed load, past the mound, lying on the held heap: at rest it's at rest on the heap, moving with the bucket, not the
     // world's zero. Braked against the world, it dragged behind on a swing, gathered the swing's speed off the heap's friction, and was flung
@@ -621,12 +669,22 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     float3 vNear = float3(0, 0, 0); bool nearHold = false;
     for (uint th = 0; th < toolCount; th++) {
       ToolPose tph = toolPoses[subIdx * MAXT + th]; ToolInfo tih = tools[th];
-      if (tih.misc.y < 0.5 || (((uint)(tih.misc.w + 0.5)) & 5u) != 5u || (NeedSup(tih) && (st & ST_SUP) == 0u)) continue;
+      if (tih.misc.y < 0.5 || (!IsSoft(tih) && (((uint)(tih.misc.w + 0.5)) & 5u) != 5u) || (NeedSup(tih) && (st & ST_SUP) == 0u)) continue;
       float3 lh = qrot(qinv(tph.q1), x - tph.p1.xyz);
+      if (IsSoft(tih)) {
+        // RESIST: "still" for a grain it holds is moving with the steel; so it is for the overflow lying against the load
+        if (tih.soft.x <= 0.0) continue;
+        if (SoftW(tih, lh) > 0.0) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inHold = !LetGo(x, th); holdSoft = inHold; break; }
+        if (!nearHold && OverflowNear != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
+        continue;
+      }
       if (all(lh >= tih.capMin.xyz) && all(lh <= tih.capMax.xyz) && LidOK(tih, lh, 0.0)) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inHold = !LetGo(x, th); holdPacked = (((uint)(tih.misc.w + 0.5)) & 128u) != 0u; break; }
       if (!nearHold && OverflowNear != 0u && (((uint)(tih.misc.w + 0.5)) & 128u) != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
     }
     if (inHold) nearHold = false;
+    // (RESIST: the speed it came into this substep with is the one the hold gave it, the steel's; counted as last substep's plus gravity,
+    // a load riding a bucket that had just started to swing "hit" its own neighbours and the steel at the swing's speed and bounced off them)
+    if (holdSoft) vpre = (predR[i].xyz - p0) * invDt;
   // (Nov 28 2026, "the clods jitter in the bucket and fall out when swinging") how quick a grain is, for waking the sleepers it touches, is
   // its speed relative to the container holding it (the smoothed speed already is): a grain riding a swinging bucket at 3 m/s woke every
   // held grain it touched, so the whole load came awake, tumbled about in the bucket and spilled
@@ -645,7 +703,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
       // (Nov 28 2026) a sleeper held in a container moved with it this substep (Predict carried it): that's its speed. Counted as standing
       // still, it dragged every loose grain touching it back against a swinging bucket, so the load never settled and kept waking itself
       if (sj & ST_ASLEEP) { xj = predR[j].xyz; p0j = posInR[j].xyz + float3(0, predR[j].w, 0); vj = (xj - p0j) * invDt; vprej = vj; }
-      else { xj = iterFin[j].xyz; p0j = posInR[j].xyz + float3(0, predR[j].w, 0); vj = (xj - p0j) * invDt; vprej = velInR[j].xyz + float3(0, -grav, 0) * dt; }   // (Nov 26 2026) the neighbour's ground-rise lift isn't its speed either: counted, friction dragged the grains beside a lifted one up at 4 m/s (a big heap jumped and jittered as it settled)
+      else { xj = iterFin[j].xyz; p0j = posInR[j].xyz + float3(0, predR[j].w, 0); vj = (xj - p0j) * invDt; vprej = holdSoft ? (predR[j].xyz - p0j) * invDt : velInR[j].xyz + float3(0, -grav, 0) * dt; }   // (Nov 26 2026) the neighbour's ground-rise lift isn't its speed either: counted, friction dragged the grains beside a lifted one up at 4 m/s (a big heap jumped and jittered as it settled)
       float3 d = x - xj; float dist = length(d); if (dist < 1e-6) continue;
       float3 n = d / dist;
       if ((sj & ST_SUP) != 0u && n.y > 0.25 && dist < 2.2 * rad) supN = true;
@@ -773,6 +831,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     // (only there: in a truck box being loaded it froze the dirt where it landed, heaped up loose instead of settling down into the box)
     bool packedIn = inHold && holdPacked && (st & ST_SUP) != 0u;
     if (packedIn) still = true;
+    if (holdSoft) still = false;   // (RESIST: held awake; asleep it would be a locked grain again)
     rc = still ? min(rc + (packedIn ? (uint)sleepSteps : 1u), 65535u) : 0u;
     if (!still) { if (spd >= sleepMove) InterlockedAdd(stats[5], 1u); else InterlockedAdd(stats[6], 1u); }
     st = (st & ~REST_MASK) | (rc << REST_SHIFT);
@@ -786,6 +845,10 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
       // the load: grains inside the cavity box (grown upward by the heap allowance)
       if (lastSub != 0u && l.x >= ti.capMin.x && l.y >= ti.capMin.y - ti.capMax.w && l.z >= ti.capMin.z && l.x <= ti.capMax.x && l.y <= ti.capMax.y && l.z <= ti.capMax.z && LidOK(ti, l, 0.0)) InterlockedAdd(toolAcc[tt * 32 + 7], 1);
     }
+    // (RESIST: a grain held and riding quietly with the steel stays "supported". With its weight cancelled it isn't pressed onto the steel
+    // or the grain under it, drifts a hair off them, would count as unsupported, be dropped by the hold, fall back, be held again: a
+    // shiver, and a grain let go for the one substep the steel's speed changed in was left behind by the swing)
+    if (holdSoft && dot(v - vHold, v - vHold) < holdSleepV * holdSleepV) supN = true;
     st = supN ? (st | ST_SUP) : (st & ~ST_SUP);
     if (rc >= sleepSteps) { st |= ST_ASLEEP; v = float3(0, 0, 0); }
     stateW[i] = st;

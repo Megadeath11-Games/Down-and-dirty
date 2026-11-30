@@ -83,6 +83,8 @@ namespace FPSBase.DebugTools
                         else if (v == "froad0") FPSBase.World.WorldGen.ForestRoadsOn = false;
                         else if (v == "stone0") FPSBase.World.RiverWater.RealStones = false;
                         else if (v == "sling0") FPSBase.Grains.GrainSim.OverflowNear = false;
+                        else if (v == "lock1") MiniExcavator.ResistHold = false;
+                        else if (v == "arm0") MiniExcavator.ArmSmooth = false;
                         else if (v == "curlcut0") MiniExcavator.CurlCuts = false;
                         else if (v == "gate0") DumpPickup.GateSwingsFree = false;
                         else if (v == "water1") { FPSBase.World.RiverWater.DrawMin = 0.01f; FPSBase.World.RiverWater.DrawSink = 0f; }
@@ -199,6 +201,7 @@ namespace FPSBase.DebugTools
                         case "exhaust": yield return ExhaustTests(); break;
                         case "grainfall": yield return GrainFallTests(); break;
                         case "riverdig": yield return RiverDigTests(); break;
+                        case "softhold": yield return SoftHoldTests(); break;
                         case "dumppop": MiniExcavator.GentleDump = false; yield return DumpPopTests(); MiniExcavator.GentleDump = true; yield return DumpPopTests(); break;
                         case "hitch": yield return DumpHitchTests(); break;
                         case "lip": yield return BucketLipTests(); break;
@@ -237,6 +240,7 @@ namespace FPSBase.DebugTools
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
                     FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; FPSBase.Core.MoveJobs.Spread = true;
+                    MiniExcavator.ResistHold = true; MiniExcavator.ArmSmooth = true;
                     MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.Grains.GrainSim.OverflowNear = true; MiniExcavator.CurlCuts = true; DumpPickup.GateSwingsFree = true; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
@@ -11440,6 +11444,196 @@ namespace FPSBase.DebugTools
             // (a step a frame grows as the frames slow: no more than half again what it stepped before it let go)
             // (judged for the dump as it is: the old way is run alongside only to compare)
             if (MiniExcavator.GentleDump) Check(drawJump < Mathf.Max(0.06f, drawBefore * 1.5f), $"as drawn, the load slides out smoothly, no jump as it's let go (up to {drawJump:0.000} m in a frame, {drawBefore:0.000} before)");
+            Destroy(e.gameObject);
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            sim.FlushAll();
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
+        }
+
+        /// <summary>The grains of a bucket's load, followed in the bucket's own frame one physics step to the next: how far each moves
+        /// against the steel, how unevenly (the jitter), and how fast.</summary>
+        class LoadProbe
+        {
+            public readonly int[] ids; public readonly bool[] top, held; public float heldMove; public int nHeld;
+            readonly Vector3[] lastL, lastD; readonly bool[] have, haveD;
+            public readonly float[] speeds; public int spN, inNow;
+            public float move, jerk, topMove, topJerk; public int n, nJ, nTop, nTopJ, rev, revN;
+            public LoadProbe(System.Collections.Generic.List<int> set, System.Func<int, bool> isTop, System.Func<int, bool> isHeld)
+            {
+                ids = set.ToArray(); top = new bool[ids.Length]; held = new bool[ids.Length];
+                for (int k = 0; k < ids.Length; k++) { held[k] = isHeld(ids[k]); top[k] = held[k] && isTop(ids[k]); }
+                lastL = new Vector3[ids.Length]; lastD = new Vector3[ids.Length]; have = new bool[ids.Length]; haveD = new bool[ids.Length]; speeds = new float[ids.Length];
+            }
+            public void Reset() { move = jerk = topMove = topJerk = heldMove = 0f; n = nJ = nTop = nTopJ = rev = revN = nHeld = 0; }
+            public void Step(Vector4[] gp, uint[] gs, FPSBase.Grains.GrainTool gt, float fdt)
+            {
+                var inv = Quaternion.Inverse(gt.rot); inNow = 0; spN = 0;
+                for (int k = 0; k < ids.Length; k++)
+                {
+                    int i = ids[k];
+                    Vector3 l = inv * ((Vector3)gp[i] - gt.pos);
+                    if ((gs[i] & 1u) == 0u || l.x < gt.capMin.x - 0.15f || l.x > gt.capMax.x + 0.15f || l.z < gt.capMin.z - 0.15f || l.z > gt.capMax.z + 0.15f || l.y < gt.capMin.y - gt.heapAbove - 0.15f || l.y > gt.capMax.y + 0.15f) { have[k] = haveD[k] = false; continue; }
+                    inNow++;
+                    if (have[k])
+                    {
+                        Vector3 d = l - lastL[k]; float m = d.magnitude;
+                        speeds[spN++] = m / fdt; move += m; n++;
+                        if (top[k]) { topMove += m; nTop++; }
+                        if (held[k]) { heldMove += m; nHeld++; }
+                        if (haveD[k])
+                        {
+                            float j = (d - lastD[k]).magnitude; jerk += j; nJ++;
+                            if (top[k]) { topJerk += j; nTopJ++; }
+                            // (shaking: moving over a millimetre a step against the steel, and back the next)
+                            if (m > 0.001f && lastD[k].magnitude > 0.001f) { revN++; if (Vector3.Dot(d, lastD[k]) < 0f) rev++; }
+                        }
+                        lastD[k] = d; haveD[k] = true;
+                    }
+                    lastL[k] = l; have[k] = true;
+                }
+                System.Array.Sort(speeds, 0, spN);
+            }
+            public float Q(float q) => spN > 0 ? speeds[Mathf.Min(spN - 1, (int)(spN * q))] : 0f;
+            public float Share(float over) { if (spN == 0) return 0f; int c = 0; for (int k = 0; k < spN; k++) if (speeds[k] > over) c++; return (float)c / spN; }
+        }
+
+        // (Nov 29 2026, "i want the bucket to not lock the clods just hold them in there with a resistance. so they dont like pop when i
+        // reach that point when they are unlocked. the clods that dont get locked kinda of jitter when swinging or curling") a full bucket
+        // swung round and stopped dead and swung back, curled out a little and in again, then opened slowly: the load rides still, the
+        // heap on top of it too, and it starts to pour a few clods at a time, from still. `softhold@lock1` runs it locked (the old way)
+        IEnumerator SoftHoldTests()
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("20")) prefab = l.prefab;
+            // (fresh ground each run, in the row the dump test uses)
+            Vector3 at = new Vector3(60f + 14f * dumpPopRuns++, 0f, -130f); at.y = site.SurfaceY(at);
+            var e = Instantiate(prefab, at, Quaternion.LookRotation(Vector3.right)).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>(); rb.isKinematic = true;
+            e.fuel = e.fuelCapacity;
+            e.SetPose(10f, -70f, 0f, 0f);
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            var sim = FPSBase.Grains.GrainSim.I;
+            bool soft = MiniExcavator.ResistHold; string how = (soft ? "held by a force" : "locked, the old way") + (MiniExcavator.ArmSmooth ? "" : ", the arm unsmoothed");
+            // (33 frames a second against the clods' 50 steps: one drawn frame has one step, the next has two, as a slow frame rate does)
+            int vs0 = QualitySettings.vSyncCount, fl0 = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0; Application.targetFrameRate = 33;
+            if (sim == null || !e.GrainMode) { Check(false, "grain dirt and the bucket in it"); Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            for (float t = 0f; t < 6f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale); t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+            for (float t = 0f; t < 5f && e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg < e.bucketCapacity * 0.98f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }); yield return null; }
+            for (float t = 0f; t < 2.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
+            e.TestControl(new MiniExcavator.Inputs());
+            for (float t = 0f; t < 1.5f; t += Time.deltaTime) yield return null;
+            var gt = e.GrainToolNow;
+            var pe = e.ArmPoseError();
+            Check(pe.x < 0.005f && pe.y < 0.2f, $"the bucket's place worked out from the arm's angles is where the bucket is (off by {pe.x * 1000f:0.0} mm, {pe.y:0.00} degrees)");
+            sim.Snapshot(out var gp, out var gs);
+            var inside = new System.Collections.Generic.List<int>(); var depth = new System.Collections.Generic.List<float>();
+            var q0 = Quaternion.Inverse(gt.rot);
+            for (int i = 0; i < sim.HighWater; i++)
+            {
+                if ((gs[i] & 1u) == 0u) continue;
+                Vector3 l = q0 * ((Vector3)gp[i] - gt.pos);
+                if (l.x > gt.capMin.x && l.x < gt.capMax.x && l.z > gt.capMin.z && l.z < gt.capMax.z && l.y > gt.capMin.y - gt.heapAbove && l.y < gt.capMax.y) { inside.Add(i); depth.Add(l.y); }
+            }
+            int asleep0 = 0; foreach (int s in inside) if ((gs[s] & 2u) != 0u) asleep0++;
+            log.AppendLine($"INFO  {how}: {inside.Count} grains in the lifted bucket ({inside.Count * FPSBase.Grains.GrainSim.Vg:0.00} m3 of {e.bucketCapacity:0.00}), {asleep0} of them asleep (riding rigid); hold {e.HoldG:0.00} clod weights, carry {gt.carry}, packed {gt.packed}, bucket {e.BucketAngle:0}, mouth up {e.MouthUp:0.00}, teeth up {e.TeethUp:0.00}");
+            Check(inside.Count > 200, $"{how}: a full bucket lifted ({inside.Count} grains in it)");
+            if (inside.Count < 20) { Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            if (soft) Check(asleep0 < inside.Count / 10, $"{how}: the load isn't locked to the bucket ({asleep0} of {inside.Count} asleep in it)");
+            // (the heap: the quarter of the load nearest the mouth, the -y side)
+            var sorted = new System.Collections.Generic.List<float>(depth); sorted.Sort();
+            float topY = sorted[sorted.Count / 4];
+            var gp0 = gp; var gtq = q0; var gtp = gt.pos;
+            // (held: in the region the bucket holds, under the mound; the rest of what's counted in it is overflow lying on the load)
+            var gt0 = gt;
+            var probe = new LoadProbe(inside, i => (gtq * ((Vector3)gp0[i] - gtp)).y <= topY, i => gt0.UnderMound(gtq * ((Vector3)gp0[i] - gtp)));
+            int heldN = 0; foreach (bool h in probe.held) if (h) heldN++;
+            log.AppendLine($"INFO    {how}: {heldN} of them in the part of the bucket that holds its load, {inside.Count - heldN} lying on top past the mound");
+            float fdt = Time.fixedDeltaTime;
+            float worstTopJerk = 0f, worstTopMove = 0f, worstRev = 0f;
+
+            // ---- round a swing, stopped dead, back again, stopped dead; then curled out a little and back in, twice
+            var moves = new (string tag, MiniExcavator.Inputs inp, float secs)[]
+            {
+                ("swinging out", new MiniExcavator.Inputs { swing = 1f }, 2f),
+                ("stopped dead", new MiniExcavator.Inputs(), 1f),
+                ("swinging back", new MiniExcavator.Inputs { swing = -1f }, 2f),
+                ("stopped dead again", new MiniExcavator.Inputs(), 1f),
+                ("curling out a little", new MiniExcavator.Inputs { bucket = 0.5f }, 0.45f),
+                ("curling back in", new MiniExcavator.Inputs { bucket = -0.5f }, 0.45f),
+                ("curling out again", new MiniExcavator.Inputs { bucket = 0.5f }, 0.45f),
+                ("and back in", new MiniExcavator.Inputs { bucket = -0.5f }, 0.45f),
+                ("at rest", new MiniExcavator.Inputs(), 1f),
+            };
+            foreach (var (tag, inp, secs) in moves)
+            {
+                probe.Reset(); float fastest = 0f; var first = new System.Text.StringBuilder(); int sn = 0; Vector3 lastTool = gt.pos;
+                for (float t = 0f; t < secs; t += fdt)
+                {
+                    e.TestControl(inp); yield return new WaitForFixedUpdate();
+                    gt = e.GrainToolNow; if (gt == null) break;
+                    sim.Snapshot(out gp, out gs);
+                    float m0 = probe.heldMove; int n0 = probe.nHeld;
+                    probe.Step(gp, gs, gt, fdt);
+                    // (the first steps of the move: how far the bucket went, and how far the load it holds slipped in it, each step)
+                    if (sn++ < 10) first.Append($" {(gt.pos - lastTool).magnitude * 1000f:0}/{(probe.nHeld > n0 ? (probe.heldMove - m0) / (probe.nHeld - n0) * 1000f : 0f):0.0}");
+                    lastTool = gt.pos;
+                    fastest = Mathf.Max(fastest, probe.Q(0.99f));
+                }
+                log.AppendLine($"INFO      {tag}, first steps (bucket moved mm / load slipped in it mm):{first}");
+                float tm = probe.nTop > 0 ? probe.topMove / probe.nTop * 1000f : 0f, tj = probe.nTopJ > 0 ? probe.topJerk / probe.nTopJ * 1000f : 0f;
+                float am = probe.n > 0 ? probe.move / probe.n * 1000f : 0f, rv = probe.revN > 20 ? (float)probe.rev / probe.revN : 0f;
+                // (how much of the heap is on the move at all: a few grains rolling off the top are not a heap that shakes)
+                float movingShare = probe.nTopJ > 0 ? (float)probe.revN / Mathf.Max(1, probe.nJ) : 0f;
+                log.AppendLine($"INFO    {how}, {tag}: {probe.inNow} of {inside.Count} still in; against the bucket the heap's grains move {tm:0.00} mm a step, unevenly by {tj:0.00} mm (the whole load {am:0.00} mm, the part it holds {(probe.nHeld > 0 ? probe.heldMove / probe.nHeld * 1000f : 0f):0.00}); {probe.revN} grain-steps over 1 mm ({movingShare * 100f:0.0}% of all), {rv * 100f:0}% of them turning back; fastest {fastest:0.00} m/s; hold {e.HoldG:0.00}, bucket {e.BucketAngle:0}");
+                worstTopJerk = Mathf.Max(worstTopJerk, tj); worstTopMove = Mathf.Max(worstTopMove, tm); worstRev = Mathf.Max(worstRev, movingShare * rv);
+            }
+            int kept = probe.inNow;
+            Check(kept > inside.Count * 0.9f, $"{how}: a full bucket comes round a swing and back, and a curl out and in, with its load ({kept} of {inside.Count} grains still in it)");
+            if (soft)
+            {
+                Check(worstTopMove < 0.6f && worstTopJerk < 0.6f, $"{how}: the heap on top rides with the load through the swing and the curl, no jitter (its grains move up to {worstTopMove:0.00} mm a step against the bucket, unevenly by up to {worstTopJerk:0.00} mm)");
+                Check(worstRev < 0.02f, $"{how}: no grains shaking back and forth in the bucket ({worstRev * 100f:0.0}% of the load's steps at worst)");
+            }
+
+            // ---- opened slowly: how the pour starts
+            probe.Reset();
+            float tOn = -1f, shareOn = 0f, fastOn = 0f, shareJump = 0f, speedJump = 0f, lastShare = 0f, lastQ = 0f, t10 = -1f, t90 = -1f, a10 = 0f, a90 = 0f, aOn = 0f, holdOn = 0f;
+            int inStart = probe.inNow; float clock = 0f; var trace = new System.Text.StringBuilder(); int stepNo = 0;
+            for (float t = 0f; t < 10f; t += fdt)
+            {
+                e.TestControl(new MiniExcavator.Inputs { bucket = 0.35f }); yield return new WaitForFixedUpdate(); clock += fdt;
+                gt = e.GrainToolNow; if (gt == null) break;
+                sim.Snapshot(out gp, out gs);
+                probe.Step(gp, gs, gt, fdt);
+                float share = probe.Share(0.1f), q99 = probe.Q(0.99f);
+                if (stepNo++ % 5 == 0) trace.Append($" [{e.BucketAngle:0} up {e.MouthUp:0.00}/{e.TeethUp:0.00} hold {e.HoldG:0.00}: in {probe.inNow}, moving {share * 100f:0}%, {probe.Q(0.5f):0.00} {probe.Q(0.9f):0.00} {q99:0.00}]");
+                // (the pop: much of the load starting to move in one step, or its fastest grains gaining a lot of speed in one)
+                if (probe.inNow > inStart / 2) { shareJump = Mathf.Max(shareJump, share - lastShare); speedJump = Mathf.Max(speedJump, q99 - lastQ); }
+                lastShare = share; lastQ = q99;
+                if (tOn < 0f && share > 0.1f) { tOn = clock; aOn = e.BucketAngle; holdOn = e.HoldG; }
+                if (tOn >= 0f && clock - tOn <= 0.15f) { shareOn = Mathf.Max(shareOn, share); fastOn = Mathf.Max(fastOn, probe.Q(0.9f)); }
+                int left = inStart - probe.inNow;
+                if (t10 < 0f && left > inStart / 10) { t10 = clock; a10 = e.BucketAngle; }
+                if (t90 < 0f && left > inStart * 9 / 10) { t90 = clock; a90 = e.BucketAngle; }
+                if (t90 > 0f && clock - t90 > 0.3f) break;
+            }
+            e.TestControl(new MiniExcavator.Inputs());
+            QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+            log.AppendLine($"INFO    {how}, opening (bucket angle, mouth up / teeth up, hold: grains in, share moving over 0.1 m/s, half / nine in ten / fastest m/s):{trace}");
+            log.AppendLine($"INFO  {how}, opened slowly: a tenth of the load was sliding by bucket {aOn:0} (hold {holdOn:0.00}); 0.15 s on, {shareOn * 100f:0}% of it was moving, nine in ten of the grains under {fastOn:0.00} m/s; the most that started moving in one step {shareJump * 100f:0}% of the load, the fastest grains gained at most {speedJump:0.00} m/s in a step; a tenth out by bucket {a10:0}, nine tenths by {a90:0} ({t90 - t10:0.00} s)");
+            Check(t90 > 0f, $"{how}: opened, the bucket pours its load out (nine tenths gone by bucket {a90:0})");
+            if (soft)
+            {
+                // (let go all at once, the locked load was moving at 0.5 m/s there, and its fastest grains gained 0.75 to 2 m/s in a step)
+                Check(fastOn < 0.35f, $"{how}: the load starts to slide from still, not let go all at once (0.15 s after a tenth of it was sliding, nine in ten of the grains were under {fastOn:0.00} m/s against the bucket)");
+                Check(speedJump < 0.5f, $"{how}: no pop as it starts to pour (its fastest grains gained at most {speedJump:0.00} m/s against the bucket in a step)");
+                Check(t90 - t10 > 0.5f, $"{how}: it pours out over a while as the bucket opens ({t90 - t10:0.00} s from a tenth gone to nine tenths, bucket {a10:0} to {a90:0})");
+            }
             Destroy(e.gameObject);
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
             sim.FlushAll();

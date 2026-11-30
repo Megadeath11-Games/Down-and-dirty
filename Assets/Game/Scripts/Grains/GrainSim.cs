@@ -260,6 +260,8 @@ namespace FPSBase.Grains {
 
     /// <summary>(exc5) Carry assist and hold only act on grains that are supported (touching the container's steel or resting on a supported grain), so a clump tipped in from a bucket falls through the truck's air instead of freezing in it. `-gnosupport` = the old rule.</summary>
     public static bool SupportGate = !GrainArgs.Flag("-gnosupport");
+    /// <summary>(Nov 29 2026) The overflow lying on a lifted bucket's packed load comes to rest moving with the bucket, not the world (off: flung when a swing stops).</summary>
+    public static bool OverflowNear = true;
     struct TP { public Vector4 p0, p1, q0, q1; }
     struct TI { public Vector4 capMin, capMax, misc, lid; }
     struct BL { public Vector4 c, h, q; }
@@ -797,7 +799,7 @@ namespace FPSBase.Grains {
       cs.SetFloat("maxCorr", MaxCorr); cs.SetFloat("wallCorr", WallCorr); cs.SetFloat("maxSpeed", MaxSpeed);
       cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake); cs.SetFloat("holdSleepV", HoldSleepV);
       cs.SetInt("sleepSteps", Mathf.Max(2, Mathf.RoundToInt(SleepSecs / dt))); cs.SetInt("sleepContacts", SleepContacts);
-      cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0);
+      cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0); cs.SetInt("OverflowNear", OverflowNear ? 1 : 0);
       cs.SetFloat("anchorMax", AnchorMax); cs.SetFloat("grainMass", GrainMass); cs.SetFloat("restThresh", RestThresh); cs.SetFloat("rollV", RollV); cs.SetFloat("sleepW", SleepW);
       cs.SetFloat("gridX0", gx0 - origin.x); cs.SetFloat("gridZ0", gz0 - origin.z); cs.SetFloat("gridCell", GrainGround.FC);
       cs.SetInt("gref", GRef ? 1 : 0); cs.SetFloat("slipDiv", 1f + SlipK); cs.SetFloat("rollK", RollK); cs.SetFloat("settleReach", SettleReach);

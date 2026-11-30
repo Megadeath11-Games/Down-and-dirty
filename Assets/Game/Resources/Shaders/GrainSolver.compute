@@ -35,7 +35,8 @@
 #define ST_SUP 128u    // (exc5) "supported": touching steel, or resting on a supported grain; only supported grains are carried / held by a container (a grain falling through a container's air is not)
 #define ST_NOCOH 64u   // agent exc3: a grain near a "shed" tool but outside its cavity and heap has no cohesion (set in Predict, read in Solve)
 
-uint SupGate;   // (exc5) 1 = carry and hold only for supported grains (default); 0 = the old rule (-gnosupport)
+uint SupGate;
+uint OverflowNear;   // (Nov 29 2026) 1 = the overflow on a packed load comes to rest moving with the bucket (default); 0 = against the world, as before   // (exc5) 1 = carry and hold only for supported grains (default); 0 = the old rule (-gnosupport)
 uint count, sleepSteps, sleepContacts, toolCount, subIdx, gridN, lastSub, settleSteps, settleCap, spawnN, killN;
 float dt, invDt, rad, grav, relaxK, compliance, warm, margin, maxCorr, wallCorr, maxSpeed, sleepMove, sleepWake;
 float holdSleepV;   // (Nov 28 2026) see packedIn in Velocity
@@ -613,12 +614,19 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
   float3 emaIn = float3(velInR[i].w, posInR[i].w, loc[i].w);
     float3 vHold = float3(0, 0, 0);      // a load held by a container is "still" when it moves with the container
     bool inHold = false, holdPacked = false;
+    // (Nov 29 2026, "when swinging it feels like the dirt that is overflow lags behind then gets slingshot off when i stop swinging") the
+    // overflow on a packed load, past the mound, lying on the held heap: at rest it's at rest on the heap, moving with the bucket, not the
+    // world's zero. Braked against the world, it dragged behind on a swing, gathered the swing's speed off the heap's friction, and was flung
+    // off when the bucket stopped. It still slides off the heap's sides by its own weight
+    float3 vNear = float3(0, 0, 0); bool nearHold = false;
     for (uint th = 0; th < toolCount; th++) {
       ToolPose tph = toolPoses[subIdx * MAXT + th]; ToolInfo tih = tools[th];
       if (tih.misc.y < 0.5 || (((uint)(tih.misc.w + 0.5)) & 5u) != 5u || (NeedSup(tih) && (st & ST_SUP) == 0u)) continue;
       float3 lh = qrot(qinv(tph.q1), x - tph.p1.xyz);
       if (all(lh >= tih.capMin.xyz) && all(lh <= tih.capMax.xyz) && LidOK(tih, lh, 0.0)) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inHold = !LetGo(x, th); holdPacked = (((uint)(tih.misc.w + 0.5)) & 128u) != 0u; break; }
+      if (!nearHold && OverflowNear != 0u && (((uint)(tih.misc.w + 0.5)) & 128u) != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
     }
+    if (inHold) nearHold = false;
   // (Nov 28 2026, "the clods jitter in the bucket and fall out when swinging") how quick a grain is, for waking the sleepers it touches, is
   // its speed relative to the container holding it (the smoothed speed already is): a grain riding a swinging bucket at 3 m/s woke every
   // held grain it touched, so the whole load came awake, tumbled about in the bucket and spilled
@@ -715,7 +723,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     // so a heap comes to rest and can sleep instead of creeping
     // tools: the same rules as the floor and the grains. "Touching a tool" means the tool pushed it this substep (tlam); a grain leaves a wall at the
     // wall's own speed, not faster; friction counts the wall's push plus the speed the grain came in with.
-    float3 vref = vHold;   // (Nov 28 2026) at rest in a carrying container is moving with it (it was the world's zero: a load on a swing was braked against the bucket)
+    float3 vref = nearHold ? vNear : vHold;   // (Nov 28 2026) at rest in a carrying container is moving with it (it was the world's zero: a load on a swing was braked against the bucket)
     if (tlamR[i] > 0.0) {
       float ltp = tlamR[i];
       for (uint tc = 0; tc < toolCount; tc++) {

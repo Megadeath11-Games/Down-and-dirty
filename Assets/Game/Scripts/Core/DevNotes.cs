@@ -13,6 +13,21 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 96  ·  Nov 29, 2026", title = "A water truck, a line truck, crashes that count, and tailgates that swing",
+                body =
+                "• New at the dealer: a 2,000 gallon water truck. It's about the size of the 10 t dump truck, on a single rear axle with duals, with a 7,570 L steel tank, a 3 inch pump off the engine (about 1,500 L a minute) and 30 m of hose on a reel at the back. Get out and look at the pump panel at the back on the right. Take the hose off the reel, walk it to a creek, a pond or another water truck's hatch and drop it in (press the interact key with nothing in front of you). Then set the pump to suck in or pump out from the panel. Set the reel to free-wheel to walk the hose out, lock it to keep it where it is, or retract to wind it back in. A full tank weighs 7.5 t more." + "\n" +
+                "• New at the dealer: a line truck (a digger derrick) with a rack of four 40 ft poles. Park it, swing the boom with the arrow keys, run it out and in with E and Q, put the boom tip over the spot and press R. It digs the hole 6 ft deep with its auger, picks a pole off the rack and stands it in. A pole within 70 m of the highway's power line, or of a pole that's already wired, gets its three wires run to it by itself, so you can run power out pole by pole. R over a pole pulls it back onto the rack. The truck won't drive with the boom off its cradle. Buy more poles from the truck's menu." + "\n" +
+                "• Trees now care how fast you hit them. A 10 t truck that just leans on a tree from a stop doesn't uproot it. Crash into one at speed and it goes over, the truck loses speed and gets knocked off its line. Same for every machine: the heavier and faster, the bigger the tree it can take down." + "\n" +
+                "• An unlatched tailgate now swings on its hinge like a real one. It hangs straight down as the box tips, swings out slowly, sways when you stop or start, and gets pushed open by the load coming out. Latched, it stays shut." + "\n" +
+                "• The bucket curls in properly when it's buried. Before, a bucket pushed down into the dirt could get stuck and wouldn't curl, so you lost most of the load lifting it out. Now it curls through the dirt about as fast as in the air and comes up full." + "\n" +
+                "• Stopping a swing with a heaped bucket no longer flings the dirt off the top. It used to trail behind and then shoot off the bucket the moment the swing stopped." + "\n" +
+                "• The big rocks lying about in the country are real rocks now, up to about 6 m across, at granite's weight. A small excavator can't budge a big one; the 150 t shovel can." + "\n" +
+                "• Forest roads: bridges meet the road with no gap or step, roads climb hills in long, gentle lines without zig-zags, a road that branches off another follows the ground and joins it cleanly, and grass no longer pokes up through them. A road that would have to switch back on itself to get up a hill isn't laid any more, so a few lots don't get one." + "\n" +
+                "• The highway's painted lines no longer look dotted in the distance or flicker as you move." + "\n" +
+                "• The cab screen's purple edge is now black, and the screen sits on a small black mount on the dash in every machine." + "
+" +
+                "• Fewer stutters going fast across the country. The grass growing ahead of you and the dig ground being made used to land in the same frame; now they take turns, and the grass checks where its tufts go all at once on the other cores. What can't be dug under a new piece is worked out alongside the frame too, and the dig ground getting finer or coarser as you come and go now shares the redraw time with everything else (it could take 25-35 ms on its own). In the test, a 60 m/s run across the map went from 39 frames over 50 ms (worst 95) to 1 (worst 51), driving at 25 m/s from 8 (worst 78) to none (worst 33). The lag log now also says how many grains there are and how many are awake."
+            },
             new Post { date = "Update 95  ·  Nov 29, 2026", title = "Forest roads to the land, a look at each lot, and excavators that don't beach",
                 body =
                 "• Dirt forest roads now run out to most of the lots for sale off the highway. Each one is made with the map: it leaves the highway (or branches off another forest road), winds round the steep hills, fords the creeks, crosses the rivers on timber bridges, runs along the lot lines and stops at the lot's edge. Lots up hills too steep for a road have none, and their page on the phone says so. They're cut into the hillside, so you can drive them in a 3/4 ton and go looking for land. The lot's For Sale sign stands beside the road where it ends. They're on the map (M) as light brown tracks." + "\n" +
@@ -759,6 +774,25 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Bunny hop or drive flat out across the open country: the frame rate holds, no stutters as new ground comes in",
+            "Buy the water truck: get out and look at the pump panel at the back on the right side",
+            "Take the hose off the reel and walk it to a creek; drop it in the water and set the pump to suck in: the tank fills",
+            "Set the pump to pump out with the hose on the ground: water comes out the end, and the tank goes down",
+            "Put one water truck's hose in another's hatch: it sucks the water across, or pumps it across",
+            "Free-wheel the reel and walk the hose out, then lock it and walk on: it pulls out of your hands; retract winds it back in",
+            "Buy the line truck: park near the highway, swing the boom out and press R: it digs, then stands a pole in",
+            "A pole set near the highway's power line gets wired to it; set another one up to 70 m on and it's wired too",
+            "Set a pole far from any line: it says it isn't wired and how far off the line is",
+            "R with the boom tip over a pole pulls it back onto the rack; buy more poles from the truck's menu",
+            "Try to drive the line truck with the boom out: it won't go until it's stowed",
+            "Lean on a tree with the 10 t truck from a stop: it stays standing. Hit one at 40 km/h: it goes over and you get knocked off line",
+            "Tip a dump truck with the tailgate unlatched: the gate swings out slowly and hangs straight down; latched it stays shut",
+            "Push the excavator's bucket down into the dirt and curl: it curls right in and comes up full",
+            "Swing with a heaped bucket and stop hard: the dirt stays on the bucket",
+            "Push a big country rock with a small excavator (it won't move) and with the 150 t shovel (it does)",
+            "Drive the forest roads: no gaps at the bridges, no zig-zags up the hills, branches meet cleanly, no grass in the dirt",
+            "Look down the highway: the painted lines are solid lines into the distance, no flicker",
+            "Look at the cab screen in a few machines: a black edge, on a black mount on the dash",
             "Start a new generated map and drive off the highway down a forest road: it runs to a lot's edge and the For Sale sign stands beside it",
             "Drive a forest road in the 3/4 ton: no trees or rocks on it, and it's not too steep to climb",
             "Look at the map (M): the forest roads show as light brown tracks",

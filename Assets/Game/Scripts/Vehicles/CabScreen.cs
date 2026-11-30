@@ -233,23 +233,43 @@ namespace FPSBase.Vehicles
                 box.transform.SetParent(mount, false);
                 box.transform.localPosition = new Vector3(0f, 0f, 0.015f);
                 box.transform.localScale = new Vector3(size.x + 0.025f, size.y + 0.025f, 0.03f);
-                var mr = cc != null ? cc.GetComponent<MeshRenderer>() : null;
-                Material dark = null;
-                if (mr != null) foreach (var m in mr.sharedMaterials) if (m != null && (dark == null || m.name.ToLower().Contains("dark"))) dark = m;
-                if (dark != null) box.GetComponent<MeshRenderer>().sharedMaterial = dark;
+                // (Nov 29 2026, "fix the purple outline of the screen, make it so that its black and make sure it fits on the dash") its own
+                // black plastic, always: borrowed from the cab's panel it was sometimes the default material, which the game hasn't got (purple)
+                Material dark = HousingBlack();
+                box.GetComponent<MeshRenderer>().sharedMaterial = dark;
                 var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 Destroy(arm.GetComponent<Collider>());
                 arm.name = "Screen Arm";
                 arm.transform.SetParent(mount, false);
                 arm.transform.localPosition = new Vector3(0f, -size.y * 0.5f - 0.04f, 0.03f);
                 arm.transform.localScale = new Vector3(0.03f, 0.08f, 0.03f);
-                if (dark != null) arm.GetComponent<MeshRenderer>().sharedMaterial = dark;
+                arm.GetComponent<MeshRenderer>().sharedMaterial = dark;
+                // (and a little black pod it stands on, set down on the dash, so it doesn't float)
+                var pod = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                Destroy(pod.GetComponent<Collider>());
+                pod.name = "Screen Pod";
+                pod.transform.SetParent(mount, false);
+                pod.transform.localPosition = new Vector3(0f, -size.y * 0.5f - 0.1f, 0.04f);
+                pod.transform.localScale = new Vector3(size.x * 0.75f, 0.05f, 0.12f);
+                pod.GetComponent<MeshRenderer>().sharedMaterial = dark;
             }
             face = new GameObject("Screen Face").transform;
             face.SetParent(mount, false);
             face.localPosition = new Vector3(0f, 0f, -0.002f);
             BuildCanvas();
             BuildRearCamera();
+        }
+
+        static Material housingBlack;
+        static Material HousingBlack()
+        {
+            if (housingBlack != null) return housingBlack;
+            var sh = Shader.Find("HDRP/Lit") ?? Shader.Find("Standard");
+            housingBlack = new Material(sh) { name = "Cab screen housing" };
+            housingBlack.color = new Color(0.025f, 0.025f, 0.028f);
+            if (housingBlack.HasProperty("_BaseColor")) housingBlack.SetColor("_BaseColor", new Color(0.025f, 0.025f, 0.028f));
+            if (housingBlack.HasProperty("_Smoothness")) housingBlack.SetFloat("_Smoothness", 0.35f);
+            return housingBlack;
         }
 
         void BuildCanvas()

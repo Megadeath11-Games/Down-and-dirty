@@ -378,6 +378,8 @@ namespace FPSBase.EditorTools
 
             DumpPickup pk;
             if (s.mixer) pk = BuildMixerBody(root, s, fm, paint, accent, id, chassisY, front, railX, cabBack);
+            else if (s.water) pk = BuildWaterBody(root, s, fm, paint, accent, id, chassisY, bedFloor, front, railX, cabBack);
+            else if (s.line) pk = BuildDerrickBody(root, s, fm, paint, accent, id, chassisY, bedFloor, front, railX, cabBack);
             else
             {
             // --- dump box hinged at the back: ribbed sides, top rails, a cab protector, hoist ram, tailgate
@@ -432,7 +434,7 @@ namespace FPSBase.EditorTools
             pk.tailgate = gateHinge;
             }
             // (a mixer's pulled and stopped as if loaded: a full drum is 8 m³ of concrete, about 19 t)
-            float pullMass = s.mass + (s.mixer ? s.capacity * 1800f : 0f);
+            float pullMass = s.mass + LoadKg(s);
             pk.displayName = s.name;
             pk.fuelCapacity = s.fuel; pk.fuel = s.fuel * 0.6f; pk.idleBurn = s.workBurn * 0.12f; pk.workBurn = s.workBurn;
             pk.capacity = s.capacity; pk.topSpeedKmh = s.topSpeed;
@@ -445,7 +447,7 @@ namespace FPSBase.EditorTools
             int n = s.axles.Length * 2;
             pk.wheels = new WheelCollider[n];
             pk.wheelVisuals = new Transform[n];
-            float perWheel = (s.mass + (s.mixer ? s.capacity * 1800f : 0f)) / n;
+            float perWheel = (s.mass + LoadKg(s)) / n;
             for (int i = 0; i < n; i++)
             {
                 float side = i % 2 == 0 ? -1f : 1f;
@@ -470,8 +472,207 @@ namespace FPSBase.EditorTools
                 pk.wheelVisuals[i] = v;
             }
             CabInterior(seat, CabStyle.Truck, CabMatsFrom(fm, paint), id);
-            pk.vehicleCamera = VehicleCam(t, t, seat, L * 1.5f, s.cabH + 1.2f + (s.mining ? 2.5f : 0f) + (s.mixer ? 1.4f : 0f));
+            pk.vehicleCamera = VehicleCam(t, t, seat, L * 1.5f, s.cabH + 1.2f + (s.mining ? 2.5f : 0f) + (s.mixer || s.water || s.line ? 1.4f : 0f));
             return root;
+        }
+
+        /// <summary>What a body carries when full (it's pulled and stopped as if loaded): concrete 1.8 t/m³, water 1 t/m³, the derrick's poles.</summary>
+        /// <summary>
+        /// (Nov 29 2026) The line truck's body: a utility body with lockers down both sides, a digger derrick on a turret at the back (a
+        /// 3-section telescopic boom, 6 m in and 14 m out, that stows forward on a cradle over the cab), a 24 inch auger hung off the tip,
+        /// two outriggers at the back, and a rack of four 40 ft wooden poles down the left side (they hang out past the back, flagged).
+        /// </summary>
+        static LineTruck BuildDerrickBody(GameObject root, TruckSpec s, FleetMats fm, Material paint, Material accent, string id, float chassisY, float bedFloor, float front, float railX, float cabBack)
+        {
+            var t = root.transform;
+            float W = s.width, z0 = cabBack - 0.1f, z1 = -front + 0.15f, BL = z0 - z1, zc = (z0 + z1) / 2f;
+            float deckY = chassisY + 0.3f, lockH = 1.05f, topY = deckY + lockH;
+            var wood = fm.Paint(new Color(0.36f, 0.26f, 0.17f));
+            var g = new Geo();
+            g.Box(fm.dark, new Vector3(0f, deckY - 0.06f, zc), new Vector3(W - 0.05f, 0.12f, BL)); // the body floor
+            foreach (int sd in new[] { -1, 1 })
+            {
+                // the lockers, their doors and handles
+                g.Box(paint, new Vector3(sd * (W / 2f - 0.28f), deckY + lockH / 2f, zc), new Vector3(0.56f, lockH, BL));
+                int doors = Mathf.Max(3, Mathf.RoundToInt(BL / 1.3f));
+                for (int i = 0; i < doors; i++)
+                {
+                    float dz = z1 + BL * (i + 0.5f) / doors;
+                    g.Box(paint, new Vector3(sd * (W / 2f + 0.01f), deckY + lockH / 2f, dz), new Vector3(0.02f, lockH - 0.1f, BL / doors - 0.08f));
+                    g.Box(fm.chrome, new Vector3(sd * (W / 2f + 0.025f), deckY + lockH * 0.62f, dz + BL / doors * 0.3f), new Vector3(0.03f, 0.04f, 0.14f));
+                }
+                g.Box(accent, new Vector3(sd * (W / 2f - 0.28f), topY + 0.02f, zc), new Vector3(0.58f, 0.04f, BL)); // locker tops
+                g.Box(accent, new Vector3(sd * (W / 2f - 0.2f), s.wheelR * 2f + 0.16f, (s.axles[1] + s.axles[2]) / 2f), new Vector3(0.5f, 0.05f, Mathf.Abs(s.axles[1] - s.axles[2]) + s.wheelR * 2.2f));
+            }
+            // the cradle over the back of the cab the boom stows on
+            float pivotY = topY + 0.95f, tz = z1 + 1.3f;
+            g.Box(fm.dark, new Vector3(0f, (deckY + pivotY - 0.3f) / 2f, z0 - 0.15f), new Vector3(0.14f, pivotY - 0.3f - deckY, 0.14f));
+            g.Box(accent, new Vector3(0f, pivotY - 0.3f, z0 - 0.15f), new Vector3(0.7f, 0.08f, 0.2f));
+            // the pedestal the turret sits on
+            g.Cyl(paint, new Vector3(0f, (deckY + topY) / 2f, tz), Quaternion.identity, 0.55f, 0.55f, topY - deckY, 20);
+            // the pole rack down the left over the lockers: three uprights and the bunks
+            float rackX = -(W / 2f - 0.3f), rackY = topY + 0.22f;
+            foreach (float rz in new[] { z1 + 0.4f, zc, z0 - 0.5f })
+            {
+                g.Box(fm.dark, new Vector3(rackX, topY + 0.25f, rz), new Vector3(0.62f, 0.06f, 0.1f));
+                foreach (int sd in new[] { -1, 1 }) g.Box(fm.dark, new Vector3(rackX + sd * 0.3f, topY + 0.35f, rz), new Vector3(0.05f, 0.55f, 0.08f));
+            }
+            g.Attach(t, id + "_DerrickBody");
+            ColBox(t, "Body Collider", new Vector3(0f, deckY + lockH / 2f, zc), new Vector3(W, lockH, BL));
+
+            // the poles on the rack (40 ft = 12.2 m, out past the back) with a red flag on their ends
+            var rack = Marker(t, "Pole Rack", new Vector3(rackX, rackY + 0.15f, z0 - 0.6f - 6.1f));
+            for (int i = 0; i < 4; i++)
+            {
+                var gp = new Geo();
+                Vector3 c = new Vector3((i % 2 == 0 ? -0.13f : 0.13f), (i / 2) * 0.26f, 0f);
+                gp.Cyl(wood, c, AxisFwd, 0.14f, 0.12f, FPSBase.World.PowerLine.PoleLength, 10);
+                gp.Box(fm.red, c + new Vector3(0f, -0.1f, -6.15f), new Vector3(0.3f, 0.3f, 0.02f));
+                var pn = Marker(rack, "Pole " + i, Vector3.zero);
+                gp.Attach(pn, id + "_RackPole" + i);
+            }
+            // the turret, the boom (3 sections), the tip sheave
+            var turret = Marker(t, "Derrick Turret", new Vector3(0f, topY, tz));
+            var gt = new Geo();
+            gt.Cyl(fm.dark, new Vector3(0f, 0.08f, 0f), Quaternion.identity, 0.6f, 0.6f, 0.16f, 20); // the slew ring
+            gt.Box(paint, new Vector3(0f, 0.5f, -0.1f), new Vector3(0.75f, 0.8f, 0.9f)); // the turret's upright
+            gt.Box(fm.dark, new Vector3(-0.55f, 0.55f, -0.2f), new Vector3(0.3f, 0.6f, 0.45f)); // the operator's control station
+            gt.Box(fm.red, new Vector3(-0.71f, 0.72f, -0.2f), new Vector3(0.03f, 0.12f, 0.3f));
+            gt.Cyl(fm.chrome, new Vector3(0f, 0.25f, 0.75f), Quaternion.Euler(-60f, 0f, 0f), 0.08f, 0.08f, 1.2f, 10); // the lift cylinder
+            gt.Attach(turret, id + "_Turret");
+            var boomT = Marker(turret, "Derrick Boom", new Vector3(0f, pivotY - topY, 0f));
+            var gbm = new Geo();
+            gbm.Box(accent, new Vector3(0f, 0f, 2.7f), new Vector3(0.46f, 0.5f, 6.0f));
+            gbm.Cyl(fm.pin, Vector3.zero, AxisLat, 0.12f, 0.12f, 0.6f, 10);
+            gbm.Attach(boomT, id + "_Boom1");
+            var ext = Marker(boomT, "Boom Section 2", Vector3.zero);
+            var gx = new Geo(); gx.Box(paint, new Vector3(0f, 0f, 3.0f), new Vector3(0.38f, 0.41f, 5.6f)); gx.Attach(ext, id + "_Boom2");
+            var ext2 = Marker(ext, "Boom Section 3", Vector3.zero);
+            var gx2 = new Geo();
+            gx2.Box(accent, new Vector3(0f, 0f, 3.2f), new Vector3(0.3f, 0.33f, 5.6f));
+            gx2.Cyl(fm.dark, new Vector3(0f, 0f, 6.05f), AxisLat, 0.22f, 0.22f, 0.3f, 14); // the tip sheave
+            gx2.Attach(ext2, id + "_Boom3");
+            var tip = Marker(ext2, "Boom Tip", new Vector3(0f, -0.2f, 6.1f));
+            // the auger: hung plumb off the tip (it's set each frame), a kelly bar, the 24 in flight and its pilot point
+            var auger = Marker(t, "Auger", new Vector3(0f, pivotY, z0 + 0.4f));
+            var aspin = Marker(auger, "Auger Spin", Vector3.zero);
+            var ga = new Geo();
+            ga.Cyl(fm.dark, new Vector3(0f, -0.15f, 0f), Quaternion.identity, 0.16f, 0.16f, 0.3f, 12); // the drive head
+            ga.Cyl(fm.chrome, new Vector3(0f, -0.55f, 0f), Quaternion.identity, 0.06f, 0.06f, 0.6f, 8);
+            ga.Cyl(fm.dark, new Vector3(0f, -1.55f, 0f), Quaternion.identity, 0.09f, 0.09f, 1.5f, 10);
+            for (int i = 0; i < 14; i++)
+                ga.Box(fm.wear, new Vector3(Mathf.Cos(i * 1.05f) * 0.17f, -0.9f - i * 0.1f, Mathf.Sin(i * 1.05f) * 0.17f), new Vector3(0.3f, 0.03f, 0.2f), Quaternion.Euler(0f, -i * 60f, 18f));
+            ga.Cyl(fm.dark, new Vector3(0f, -2.3f, 0f), Quaternion.identity, 0.02f, 0.12f, 0.2f, 8); // the pilot point
+            ga.Attach(aspin, id + "_Auger");
+            // a pole on the line (shown while one's being set or pulled)
+            var lift = Marker(t, "Pole On The Line", Vector3.zero);
+            var gl = new Geo();
+            gl.Cyl(wood, Vector3.zero, Quaternion.identity, 0.14f, 0.12f, FPSBase.World.PowerLine.PoleLength, 10);
+            gl.Box(wood, new Vector3(0f, FPSBase.World.PowerLine.PoleLength * 0.5f - (FPSBase.World.PowerLine.Above - FPSBase.World.PowerLine.ArmY), 0f), new Vector3(2.6f, 0.11f, 0.09f));
+            gl.Attach(lift, id + "_LiftPole");
+            // the outriggers at the back corners (come down when the boom's off its cradle)
+            var outs = new Transform[2];
+            for (int k = 0; k < 2; k++)
+            {
+                int sd = k == 0 ? -1 : 1;
+                float L = chassisY + 0.1f;
+                var o = Marker(t, "Outrigger " + k, new Vector3(sd * (W / 2f + 0.12f), chassisY + 0.1f, z1 + 0.55f));
+                var go = new Geo();
+                go.Box(accent, new Vector3(0f, -L * 0.5f, 0f), new Vector3(0.16f, L, 0.16f));
+                go.Box(fm.dark, new Vector3(0f, -L + 0.03f, 0f), new Vector3(0.42f, 0.06f, 0.42f));
+                go.Attach(o, id + "_Outrigger" + k);
+                outs[k] = o;
+                var gb = new Geo(); gb.Box(fm.dark, new Vector3(sd * -0.12f, chassisY + 0.1f, z1 + 0.55f), new Vector3(0.36f, 0.22f, 0.22f)); gb.Attach(t, id + "_OutriggerBox" + k);
+            }
+
+            var lt = root.AddComponent<LineTruck>();
+            lt.turret = turret; lt.boom = boomT; lt.boomExt = ext; lt.boomExt2 = ext2; lt.boomTip = tip;
+            lt.auger = auger; lt.augerSpin = aspin; lt.rackPoles = rack; lt.liftPole = lift; lt.outriggers = outs;
+            return lt;
+        }
+
+        static float LoadKg(TruckSpec s) => s.mixer ? s.capacity * 1800f : s.water ? s.capacity * 1000f : s.line ? 2000f : 0f;
+
+        /// <summary>
+        /// (Nov 29 2026) The water truck's body: a 2,000 US gallon (7.57 m³) steel tank with baffles on a subframe, a hatch and a walkway on top,
+        /// a ladder at the back, a 3 inch self-priming pump off the power take-off under the tank, a spray bar across the back, a hose reel with
+        /// 30 m of 3 inch hose at the back, and the pump panel at the back on the kerb (right) side.
+        /// </summary>
+        static WaterTruck BuildWaterBody(GameObject root, TruckSpec s, FleetMats fm, Material paint, Material accent, string id, float chassisY, float bedFloor, float front, float railX, float cabBack)
+        {
+            var t = root.transform;
+            float W = s.width, z0 = cabBack - 0.15f, z1 = -front + 1.05f, TL = z0 - z1;
+            float R = Mathf.Sqrt(s.capacity / (Mathf.PI * TL)) + 0.02f, tankY = bedFloor + R + 0.04f, zc = (z0 + z1) / 2f;
+            var g = new Geo();
+            foreach (int sd in new[] { -1, 1 })
+                g.Box(fm.dark, new Vector3(sd * railX, chassisY + 0.22f, zc), new Vector3(0.16f, 0.16f, TL)); // subframe
+            for (int i = 0; i < 4; i++) g.Box(fm.dark, new Vector3(0f, (chassisY + tankY - R * 0.7f) / 2f + 0.1f, z1 + 0.3f + i * (TL - 0.6f) / 3f), new Vector3(R * 1.5f, tankY - R * 0.7f - chassisY, 0.12f)); // saddles
+            g.Cyl(accent, new Vector3(0f, tankY, zc), AxisFwd, R, R, TL, 26); // the tank
+            g.Cyl(paint, new Vector3(0f, tankY, z0 + 0.05f), AxisFwd, R * 0.97f, R * 0.97f, 0.1f, 26); // dished heads
+            g.Cyl(paint, new Vector3(0f, tankY, z1 - 0.05f), AxisFwd, R * 0.97f, R * 0.97f, 0.1f, 26);
+            for (int i = 1; i < 4; i++) g.Cyl(paint, new Vector3(0f, tankY, z1 + i * TL / 4f), AxisFwd, R + 0.015f, R + 0.015f, 0.08f, 26); // baffle bands
+            // the hatch and the walkway on top
+            Vector3 hatchAt = new Vector3(0f, tankY + R + 0.08f, zc + TL * 0.2f);
+            g.Cyl(fm.dark, hatchAt, Quaternion.identity, 0.3f, 0.3f, 0.14f, 18);
+            g.Cyl(fm.chrome, hatchAt + Vector3.up * 0.08f, Quaternion.identity, 0.26f, 0.26f, 0.03f, 18);
+            g.Box(fm.wear, new Vector3(0f, tankY + R + 0.02f, zc - TL * 0.15f), new Vector3(0.5f, 0.04f, TL * 0.55f));
+            foreach (int sd in new[] { -1, 1 })
+                Rail(g, fm.rail, new Vector3(sd * 0.3f, tankY + R + 0.75f, z1 + 0.2f), new Vector3(sd * 0.3f, tankY + R + 0.75f, zc + TL * 0.32f), 0.025f);
+            for (int i = 0; i < 4; i++) foreach (int sd in new[] { -1, 1 })
+                Rail(g, fm.rail, new Vector3(sd * 0.3f, tankY + R + 0.02f, z1 + 0.2f + i * (TL * 0.45f)), new Vector3(sd * 0.3f, tankY + R + 0.75f, z1 + 0.2f + i * (TL * 0.45f)), 0.022f);
+            // the ladder up the back on the left
+            Vector3 l0 = new Vector3(-W * 0.3f, chassisY - 0.1f, -front + 0.14f), l1 = new Vector3(-W * 0.3f, tankY + R + 0.05f, z1 - 0.1f);
+            foreach (float o in new[] { -0.2f, 0.2f }) Rail(g, fm.chrome, l0 + Vector3.right * o, l1 + Vector3.right * o, 0.025f);
+            for (int i = 1; i < 10; i++) g.Box(fm.dark, Vector3.Lerp(l0, l1, i / 10f), new Vector3(0.4f, 0.03f, 0.05f));
+            // the pump (a 3 inch self-priming centrifugal off the PTO) and its pipes under the tank's back end
+            Vector3 pumpAt = new Vector3(W * 0.12f, chassisY + 0.1f, z1 + 0.5f);
+            g.Cyl(paint, pumpAt, AxisLat, 0.2f, 0.2f, 0.22f, 16);
+            g.Box(fm.dark, pumpAt + new Vector3(-0.2f, -0.05f, 0f), new Vector3(0.18f, 0.25f, 0.3f));
+            g.Cyl(fm.dark, pumpAt + new Vector3(0f, 0f, 0.9f), AxisFwd, 0.04f, 0.04f, 1.6f, 8); // the PTO shaft
+            g.Cyl(fm.chrome, pumpAt + new Vector3(0.2f, 0.22f, 0f), Quaternion.identity, 0.05f, 0.05f, 0.4f, 10); // up into the tank
+            // the spray bar across the back (and side sprays), under the tank
+            g.Cyl(fm.chrome, new Vector3(0f, chassisY - 0.1f, -front + 0.2f), AxisLat, 0.045f, 0.045f, W * 0.9f, 10);
+            foreach (float x in new[] { -0.9f, -0.3f, 0.3f, 0.9f }) g.Box(fm.dark, new Vector3(x * W * 0.5f, chassisY - 0.16f, -front + 0.16f), new Vector3(0.12f, 0.06f, 0.08f));
+            // the hose reel at the back, over the bumper
+            float reelY = chassisY + 0.72f, reelZ = -front + 0.5f, rr = 0.42f;
+            foreach (int sd in new[] { -1, 1 })
+            {
+                g.Box(fm.dark, new Vector3(sd * 0.55f, (reelY + chassisY) / 2f, reelZ), new Vector3(0.06f, reelY - chassisY + 0.1f, 0.3f)); // reel stands
+                g.Cyl(paint, new Vector3(sd * 0.48f, reelY, reelZ), AxisLat, rr, rr, 0.04f, 20); // flanges
+            }
+            g.Cyl(fm.dark, new Vector3(0f, reelY, reelZ), AxisLat, rr * 0.78f, rr * 0.78f, 0.9f, 20); // the hose wound on it
+            g.Cyl(fm.chrome, new Vector3(0.6f, reelY, reelZ), AxisLat, 0.06f, 0.06f, 0.12f, 8); // the reel's swivel
+            g.Box(fm.chrome, new Vector3(0f, reelY - rr - 0.02f, reelZ - 0.32f), new Vector3(0.26f, 0.08f, 0.08f)); // the roller guide
+            // the pump panel at the back on the kerb side: a box with gauges and levers
+            Vector3 panelAt = new Vector3(W / 2f - 0.02f, chassisY + 0.75f, -front + 1.45f);
+            g.Box(fm.dark, panelAt, new Vector3(0.14f, 0.62f, 0.75f));
+            g.Box(fm.wear, panelAt + new Vector3(0.075f, 0f, 0f), new Vector3(0.02f, 0.56f, 0.69f));
+            foreach (float z in new[] { -0.2f, 0.05f, 0.25f })
+                g.Cyl(fm.chrome, panelAt + new Vector3(0.09f, 0.14f, z), AxisLat, 0.055f, 0.055f, 0.03f, 12); // gauges
+            foreach (float z in new[] { -0.2f, 0f, 0.2f })
+                g.Box(fm.red, panelAt + new Vector3(0.12f, -0.14f, z), new Vector3(0.12f, 0.03f, 0.03f)); // the valve levers
+            // fenders over the duals, mud flaps
+            foreach (int sd in new[] { -1, 1 })
+                g.Box(accent, new Vector3(sd * (W / 2f - 0.2f), s.wheelR * 2f + 0.14f, s.axles[1]), new Vector3(0.52f, 0.05f, s.wheelR * 2.4f));
+            g.Attach(t, id + "_WaterBody");
+            ColBox(t, "Tank Collider", new Vector3(0f, tankY, zc), new Vector3(R * 2f, R * 2f, TL));
+            ColBox(t, "Reel Collider", new Vector3(0f, reelY, reelZ), new Vector3(1.1f, rr * 2f, rr * 2f));
+
+            var wt = root.AddComponent<WaterTruck>();
+            wt.tankCapacity = s.capacity;
+            wt.reel = Marker(t, "Hose Reel", new Vector3(0f, reelY, reelZ));
+            var outAt = Marker(t, "Hose Out", new Vector3(0f, reelY - rr - 0.02f, reelZ - 0.4f));
+            outAt.localRotation = Quaternion.Euler(30f, 180f, 0f);
+            wt.reelOut = outAt;
+            wt.hatch = Marker(t, "Fill Hatch", hatchAt);
+            wt.pumpAt = Marker(t, "Pump", pumpAt);
+            var pgo = new GameObject("Pump Panel");
+            pgo.transform.SetParent(t, false);
+            pgo.transform.localPosition = panelAt + new Vector3(0.06f, 0f, 0f);
+            var pc = pgo.AddComponent<BoxCollider>(); pc.isTrigger = true; pc.size = new Vector3(0.3f, 0.7f, 0.85f);
+            pgo.AddComponent<WaterPanel>().truck = wt;
+            wt.panel = pgo.transform;
+            return wt;
         }
 
         /// <summary>

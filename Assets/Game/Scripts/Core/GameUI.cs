@@ -60,6 +60,8 @@ namespace FPSBase.Core
                 FPSBase.Vehicles.MotorGrader => new[] { "Motor grader", "Driving" },
                 FPSBase.Vehicles.MiniExcavator => new[] { "Excavator (Realistic)", "Excavator blade", "Excavator chain" },
                 FPSBase.Vehicles.MixerTruck => new[] { "Concrete mixer truck", "Driving" },
+                FPSBase.Vehicles.WaterTruck => new[] { "Dump truck", "Driving" },
+                FPSBase.Vehicles.LineTruck => new[] { "Concrete mixer truck", "Dump truck", "Driving" },
                 FPSBase.Vehicles.DumpPickup => new[] { "Dump truck", "Driving" },
                 _ => new[] { "Driving" },
             };

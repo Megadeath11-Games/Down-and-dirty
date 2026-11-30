@@ -884,12 +884,18 @@ namespace FPSBase.Vehicles
                 // stop the ram that helps most, then the next, until it's out of the ground again
                 float[] now = { boom, swing, stick, bucket }, was = { boom0, swing0, stick0, bucket0 };
                 var held = new bool[4];
+                // (Nov 29 2026, "the bucket curl is too weak. i can stick my bucket down in the dirt but am unable to curl inwards before i lift")
+                // curling in, the bucket's dragged mouth first through the dirt: that's how it cuts, so the curl is never the ram that's held
+                // (held, the bucket didn't move, so the next frame saw no mouth-first motion, cut nothing, and held it again: it was stuck for
+                // good). Only far into ground it can't cut (bedrock) does it stop
+                if (CurlCuts && bucketIn < -0.05f && pen < 0.3f * sizeScale) held[3] = false;
+                bool curlFree = CurlCuts && bucketIn < -0.05f && pen < 0.3f * sizeScale;
                 for (int round = 0; round < 4 && pen > stallAt; round++)
                 {
                     int best = -1; float bestPen = pen;
                     for (int j = 0; j < 4; j++)
                     {
-                        if (held[j] || now[j] == was[j]) continue;
+                        if (held[j] || now[j] == was[j] || (j == 3 && curlFree)) continue;
                         SetJoints(j, was, now, held);
                         float p = Penetration(out _);
                         if (p < bestPen - 1e-4f) { bestPen = p; best = j; }
@@ -899,6 +905,7 @@ namespace FPSBase.Vehicles
                 }
                 SetJoints(-1, was, now, held);
                 pen = Penetration(out _);
+                if (held[3]) CurlHeld++;
                 strainAmount = 0.8f; Stalls++; stalledNow = true;
                 if (shellLocal != null && shellHasPrev)
                 {
@@ -1121,6 +1128,10 @@ namespace FPSBase.Vehicles
         /// <summary>Which part is furthest into the ground (for the test).</summary>
         public string PenetrationBy { get; private set; } = "";
         public int Stalls { get; private set; }
+        /// <summary>(tests) frames the bucket's curl was held still by the ground (a ram stalled against what it can't cut).</summary>
+        public int CurlHeld { get; private set; }
+        /// <summary>(tests) false: the ground can hold the curl still like any other ram (it then could stay stuck buried).</summary>
+        public static bool CurlCuts = true;
         public int TeethPoints { get { int k = 0; if (shellTooth != null) foreach (var b in shellTooth) if (b) k++; return k; } }
 
         void DigResistance()

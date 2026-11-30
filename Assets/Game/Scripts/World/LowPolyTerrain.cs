@@ -349,7 +349,7 @@ namespace FPSBase.World
                 // a few bare patches (as on the field: about one in eight)
                 if (Mathf.PerlinNoise(x * 0.06f + 3f, z * 0.06f + 9f) < 0.2f) continue;
                 if (data.GetInterpolatedNormal(u, v).y < 0.8f) continue; // rock
-                if (gen && (WorldGen.OnHighway(x, z, 1f) || WorldGen.WaterEdge(x, z) < 1.5f || WorldGen.OnForestRoad(x, z, 0.5f))) continue;
+                if (gen && (WorldGen.OnHighway(x, z, 1f) || WorldGen.WaterEdge(x, z) < 1.5f || WorldGen.OnForestRoad(x, z, 1.2f))) continue; // (no tuft's blades reach in over the dirt)
                 float y = terrain.SampleHeight(new Vector3(x, 0f, z)) + tp.y;
                 spots.Add(new Vector4(x, y, z, s + Mathf.Floor(rot) * 4f)); // (size 0.7-1.4 and the turn packed in one: w = s + 4 * whole degrees)
             }

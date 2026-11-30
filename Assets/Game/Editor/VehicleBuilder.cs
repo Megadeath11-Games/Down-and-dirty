@@ -54,7 +54,7 @@ namespace FPSBase.EditorTools
                 }
         }
 
-        class VehiclePrefabs { public GameObject mini, pickup, dumpTruck, hauler, miningHauler, mixer, dozer, loader, grader, bowser, tilt7, goose10, dump5, dump10, loader15, loader30; public GameObject[] excavators, dozers, skids, semis; }
+        class VehiclePrefabs { public GameObject mini, pickup, dumpTruck, hauler, miningHauler, mixer, water, lineTruck, dozer, loader, grader, bowser, tilt7, goose10, dump5, dump10, loader15, loader30; public GameObject[] excavators, dozers, skids, semis; }
 
         class ExcavatorSpec
         {
@@ -63,7 +63,7 @@ namespace FPSBase.EditorTools
 
         class TruckSpec
         {
-            public string name, id; public int paintHex = 0xd4d4d0, accentHex = 0x1e293b; public bool mining, mixer;
+            public string name, id; public int paintHex = 0xd4d4d0, accentHex = 0x1e293b; public bool mining, mixer, water, line;
             public float length, width, wheelR, hood, cab, cabH, bedL, bedW, bedH, capacity, mass, fuel, workBurn, topSpeed;
             public float[] axles;
         }
@@ -93,6 +93,20 @@ namespace FPSBase.EditorTools
                     name = "Concrete Mixer Truck", id = "Mixer8", paintHex = 0xf1f1ec, accentHex = 0xd9480f, mixer = true,
                     length = 9.2f, width = 2.5f, wheelR = 0.55f, hood = 1.05f, cab = 1.9f, cabH = 1.6f,
                     capacity = 8f, mass = 12500f, fuel = 300f, workBurn = 34f, topSpeed = 80f, axles = new[] { 3.0f, -1.55f, -2.9f }
+                }, fm, tm, vm.dirt)),
+                // (Nov 29 2026) a 2,000 US gal water truck on a single rear axle with duals (a 33,000 lb GVWR class 8 chassis, 200 in wheelbase)
+                water = SavePrefab(BuildFleetTruck(new TruckSpec
+                {
+                    name = "Water Truck 2000 gal", id = "Water2000", paintHex = 0xe9e9e4, accentHex = 0x1d4ed8, water = true,
+                    length = 8.4f, width = 2.5f, wheelR = 0.52f, hood = 1.1f, cab = 1.9f, cabH = 1.6f,
+                    capacity = 7.57f, mass = 9600f, fuel = 300f, workBurn = 30f, topSpeed = 95f, axles = new[] { 2.95f, -2.15f }
+                }, fm, tm, vm.dirt)),
+                // a tandem digger derrick line truck (a 54,000 lb GVWR chassis, a 3-section boom to 14 m, a 24 in auger, four 40 ft poles on the rack)
+                lineTruck = SavePrefab(BuildFleetTruck(new TruckSpec
+                {
+                    name = "Line Truck (Digger Derrick)", id = "Derrick", paintHex = 0xf5f5f0, accentHex = 0xeab308, line = true,
+                    length = 10.4f, width = 2.55f, wheelR = 0.53f, hood = 1.15f, cab = 2.0f, cabH = 1.65f,
+                    capacity = 4f, mass = 17500f, fuel = 380f, workBurn = 36f, topSpeed = 90f, axles = new[] { 3.6f, -1.75f, -3.1f }
                 }, fm, tm, vm.dirt)),
                 dozer = SavePrefab(BuildDozer(vm)),
                 loader = SavePrefab(BuildModelLoader(LoaderFleet[0], fm, tm, vm.dirt)),

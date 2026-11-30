@@ -756,9 +756,11 @@ namespace FPSBase.World
             for (int i = 0; i < NZ; i += 2) line.Add(P(i + Z0, 0f, 0.04f));
             if ((NZ - 1) % 2 != 0) line.Add(P(NZ - 1 + Z0, 0f, 0.04f));
             road.Ribbon(asphalt, line, 0f, HighwayHalf, 0f);
-            road.Ribbon(paintW, line, HighwayHalf - 0.5f, 0.07f, 0.015f);
-            road.Ribbon(paintW, line, -HighwayHalf + 0.5f, 0.07f, 0.015f);
-            for (int i = 0; i + 2 < line.Count; i += 4) road.Ribbon(paintY, line.GetRange(i, 3), 0f, 0.08f, 0.015f);
+            // (Nov 29 2026, "the road lines look dotted as you get farther away and flicker when moving the camera") 4 cm up off the asphalt,
+            // not 1.5: that close the two fought over which was in front far off, and the lines came and went. A real line's width, 15 cm
+            road.Ribbon(paintW, line, HighwayHalf - 0.5f, 0.075f, 0.04f);
+            road.Ribbon(paintW, line, -HighwayHalf + 0.5f, 0.075f, 0.04f);
+            for (int i = 0; i + 2 < line.Count; i += 4) road.Ribbon(paintY, line.GetRange(i, 3), 0f, 0.075f, 0.04f);
             // bridges: a deck slab and girders under the road, railings, piers down to the river bed
             foreach (var span in BridgeSpans)
             {
@@ -932,7 +934,7 @@ namespace FPSBase.World
             natureAdded.Clear();
             DropTiles();
             X0 = -300f; Z0 = -300f; W = 1200f; H = 600f; ResX = 1025; ResZ = 513; farOut = 430f;
-            Current = default; height = null; riverD = null; hwX = hwY = null; Rivers.Clear(); BridgeSpans.Clear(); PowerPoles.Clear(); built = null;
+            Current = default; height = null; riverD = null; hwX = hwY = null; Rivers.Clear(); BridgeSpans.Clear(); PowerPoles.Clear(); PowerLine.Clear(); built = null;
         }
     }
 }

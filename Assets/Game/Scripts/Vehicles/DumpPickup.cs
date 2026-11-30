@@ -61,7 +61,12 @@ namespace FPSBase.Vehicles
         public int gateSetting;
         /// <summary>What the tailgate chains are set to, in words (the cab screen).</summary>
         public string GateName => GateNames[Mathf.Clamp(gateSetting, 0, GateNames.Length - 1)];
-        float gateSwing;
+        float gateSwing, gateVel;
+        /// <summary>(tests) how far the tailgate's swung out from the box (degrees), and how fast.</summary>
+        public float GateSwing => gateSwing;
+        public float GateSwingSpeed => gateVel;
+        /// <summary>(tests) false: the tailgate opens on a set schedule with the box's tilt, as before, not hanging free by its own weight.</summary>
+        public static bool GateSwingsFree = true;
         /// <summary>Volume poured out of the tailgate so far (m3).</summary>
         public float Poured { get; private set; }
         public float Tilt => tilt;
@@ -546,13 +551,52 @@ namespace FPSBase.Vehicles
         /// </summary>
         Vector3 lastPourAt; bool pourTrail;
 
+        /// <summary>
+        /// (Nov 29 2026, "when dumping with any truck the tailgate doesn't follow gravity if its unlatched it should swing like a real loose
+        /// tailgate slowly open") an unlatched gate is a heavy plate hanging from its top hinge: it swings to hang plumb as the box tips, slow
+        /// to start (its weight), past it a little and back, damped by the hinge, and comes to rest against the box or at the end of its chains
+        /// with a clank. The load sliding back against it shoves it open further; a bump or a stop on the road rocks it. Latched it doesn't move
+        /// </summary>
+        void GateHang(float gate, bool flowing, float dt)
+        {
+            float lim = gate * tailgateMaxSwing;
+            if (lim <= 0.01f) { gateSwing = Mathf.MoveTowards(gateSwing, 0f, 120f * dt); gateVel = 0f; return; }
+            // which way is down, in the hinge's frame: the gate (its +x swing turns its bottom out the back, to -z) hangs plumb at this angle
+            Vector3 gl = tailgate.parent.InverseTransformDirection(Vector3.down);
+            float plumb = Mathf.Atan2(-gl.z, -gl.y) * Mathf.Rad2Deg;
+            // (a plate on its top edge: ω² = 3g / 2L)
+            float hang = tailgateHeight > 0.05f ? tailgateHeight : Mathf.Max(0.4f, bedInnerSize.y);
+            float k = 1.5f * Physics.gravity.magnitude / hang;
+            float acc = k * Mathf.Sin((plumb - gateSwing) * Mathf.Deg2Rad) * Mathf.Rad2Deg;
+            // (the truck's own lurches: braking or a stop swings it out the back, speeding up shuts it)
+            if (gateRb == null) gateRb = GetComponent<Rigidbody>();
+            if (gateRb != null && !gateRb.isKinematic)
+            {
+                Vector3 a = (gateRb.linearVelocity - gatePrevVel) / Mathf.Max(1e-3f, dt); gatePrevVel = gateRb.linearVelocity;
+                float along = Vector3.Dot(Vector3.ClampMagnitude(a, 15f), tailgate.parent.forward);
+                acc += k * (-along / Physics.gravity.magnitude) * Mathf.Cos(gateSwing * Mathf.Deg2Rad) * Mathf.Rad2Deg * 0.5f;
+            }
+            // (the load leaning on it, sliding back as the box tips: a steady shove out)
+            if (flowing) acc += k * 0.35f * Mathf.Rad2Deg * Mathf.Clamp01(load.volume / Mathf.Max(0.1f, capacity) * 2f);
+            acc -= 2.2f * gateVel; // (the hinge pins: rusty, a slow heavy swing that settles)
+            gateVel += acc * dt;
+            gateSwing += gateVel * dt;
+            if (gateSwing < 0f) { gateSwing = 0f; if (gateVel < 0f) gateVel = -gateVel * 0.2f; }       // (against the box)
+            if (gateSwing > lim) { gateSwing = lim; if (gateVel > 0f) gateVel = -gateVel * 0.15f; }    // (the chains snap tight)
+        }
+        Vector3 gatePrevVel; Rigidbody gateRb;
+
         void DumpStep(float dt)
         {
             float gate = GateSettings[Mathf.Clamp(gateSetting, 0, GateSettings.Length - 1)];
             bool flowing = tilt > pourStartTilt && !load.IsEmpty && gate > 0f;
             // the gate hangs from its top hinge: the load pushes it open when tipped, it swings shut as the box comes down
-            float want = tilt > pourStartTilt * 0.6f ? gate * tailgateMaxSwing * Mathf.Clamp01((tilt - pourStartTilt * 0.6f) / 12f) : 0f;
-            gateSwing = Mathf.MoveTowards(gateSwing, want, 90f * dt);
+            if (GateSwingsFree && tailgate != null && tailgate.parent != null) GateHang(gate, flowing, dt);
+            else
+            {
+                float want = tilt > pourStartTilt * 0.6f ? gate * tailgateMaxSwing * Mathf.Clamp01((tilt - pourStartTilt * 0.6f) / 12f) : 0f;
+                gateSwing = Mathf.MoveTowards(gateSwing, want, 90f * dt);
+            }
             if (tailgate != null) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
             GrainVisuals();
             if (gBedOn) { pourTrail = false; return; }   // grains: the load slides out by itself

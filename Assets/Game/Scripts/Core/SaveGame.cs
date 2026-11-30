@@ -115,6 +115,7 @@ namespace FPSBase.Core
                     WriteLots(w);
                     FPSBase.World.CountryGround.Write(w); // (the worked country dig ground)
                     FPSBase.World.RiverWater.Write(w); // (water left changed: a river dammed, a ditch filled)
+                    WritePoles(w); // (the line truck's poles)
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -183,7 +184,17 @@ namespace FPSBase.Core
                 var tanks = v.GetComponentsInChildren<FuelTank>(true);
                 w.Write(tanks.Length);
                 foreach (var t in tanks) w.Write(t.liters);
-                if (v is MixerTruck mx)
+                if (v is WaterTruck wt)
+                {
+                    w.Write((byte)5); // 5 = the water in the tank
+                    w.Write(wt.Water);
+                }
+                else if (v is LineTruck lt)
+                {
+                    w.Write((byte)6); // 6 = the poles on the rack
+                    w.Write(lt.Stock);
+                }
+                else if (v is MixerTruck mx)
                 {
                     w.Write((byte)4); // 4 = concrete in the drum and its age
                     w.Write(mx.Concrete); w.Write(mx.Age);
@@ -377,6 +388,22 @@ namespace FPSBase.Core
             if (m != null) m.Read(r);
         }
 
+        const int PolesTag = 0x504F4C45; // "POLE": the power poles the line truck's set. Older saves end before it (none).
+
+        static void WritePoles(BinaryWriter w)
+        {
+            if (FPSBase.World.PowerLine.Poles.Count == 0) return;
+            w.Write(PolesTag);
+            FPSBase.World.PowerLine.Write(w);
+        }
+
+        static void ReadPoles(BinaryReader r)
+        {
+            long at = r.BaseStream.Position;
+            if (r.BaseStream.Length - at < 8 || r.ReadInt32() != PolesTag) { r.BaseStream.Position = at; FPSBase.World.PowerLine.Clear(); return; }
+            FPSBase.World.PowerLine.Read(r);
+        }
+
         const int SitesTag = 0x53495445; // "SITE": the houses being built (which plan, where, the pad height, the stage). Older saves end before it.
 
         static void WriteSites(BinaryWriter w)
@@ -487,6 +514,8 @@ namespace FPSBase.Core
                     else if (extra == 2) { lowState = r.ReadByte(); lp = RV3(r); lq = RQ(r); }
                     float mixM3 = 0f, mixAge = 0f;
                     if (extra == 4) { mixM3 = r.ReadSingle(); mixAge = r.ReadSingle(); }
+                    float waterM3 = extra == 5 ? r.ReadSingle() : 0f;
+                    int rackPoles = extra == 6 ? r.ReadInt32() : -1;
 
                     VehicleBase v = null;
                     if (scene) { foreach (var x in VehicleBase.All) if (x.NetId == id) { v = x; break; } }
@@ -512,6 +541,8 @@ namespace FPSBase.Core
                         if (!bed.IsEmpty) pk.Receive(bed);
                     }
                     if (v is MixerTruck mxr && extra == 4) mxr.SetConcrete(mixM3, mixAge);
+                    if (v is WaterTruck wtr && extra == 5) wtr.SetWater(waterM3);
+                    if (v is LineTruck ltr && extra == 6) ltr.SetStock(rackPoles);
                     if (v is SemiTruck semi && extra == 2) lowboys.Add((semi, lowState, lp, lq));
                 }
             }
@@ -561,6 +592,7 @@ namespace FPSBase.Core
                 ReadLots(r);
                 FPSBase.World.CountryGround.Read(r);
                 FPSBase.World.RiverWater.Read(r);
+                ReadPoles(r);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

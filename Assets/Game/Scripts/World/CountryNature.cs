@@ -21,7 +21,9 @@ namespace FPSBase.World
         /// <summary>Country trees are numbered from here (KnockTree.index); country rocks are numbered below zero (Boulder.NetId).</summary>
         public const int TreeIndexBase = 100000;
         /// <summary>Rocks bigger than this (radius, m) stay put as scenery: outcrops, not boulders.</summary>
-        public static float MaxRockRadius = 2.2f;
+        // (Nov 29 2026, "make sure these big rocks are also simulated so i can try to move them ... my 5 ton cant move it but a 150ton can")
+        // up to 3 m across the middle: real rocks, 2.6 t a cubic metre (one 3 m across is about 30 t). Bigger is bedrock showing
+        public static float MaxRockRadius = 3.2f;
         /// <summary>(tests) how many became real so far.</summary>
         public static int TreesMade, RocksMade;
         /// <summary>(Nov 29 2026, "i still get hitches running or driving fast") false: the old way, all that came in range made real at once.</summary>

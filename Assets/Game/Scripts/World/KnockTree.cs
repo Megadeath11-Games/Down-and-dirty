@@ -23,7 +23,13 @@ namespace FPSBase.World
 
         // roots: the turning force at the foot (N m) a tree of size 1 holds before it starts to go (bigger trees hold
         // with the cube of their size: their root plate and trunk are both wider)
-        public const float RootMoment = 30000f;
+        // (Nov 29 2026) 70 kN m: a 35 cm pine's root plate, about what a winch test pulls one over at (was 30 kN m: a truck idling into one
+        // pushed it over)
+        public const float RootMoment = 70000f;
+        /// <summary>(tests) false: a hit at speed pushes no harder than a slow shove (the old way: a tree stopped a truck dead at any speed).</summary>
+        public static bool ImpactFells = true;
+        /// <summary>(tests) the last hit at speed: the energy it brought, what the roots took, and whether it went over.</summary>
+        public static float LastHitEnergy, LastHitNeeded; public static bool LastHitFelled;
         public const float FallLean = 9f;           // degrees of torn-root lean past which it goes over
         public const float WoodDensity = 900f;      // green wood, kg/m^3
         public const float BranchStrength = 4e7f;     // (2.5e7 before Nov 28 2026: half the branches snapped on an ordinary fall)
@@ -244,7 +250,7 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ standing: pushed on
 
-        void OnCollisionEnter(Collision c) => Hit(c);
+        void OnCollisionEnter(Collision c) { if (!Down && ImpactFells) Impact(c); Hit(c); }
         void OnCollisionStay(Collision c) => Hit(c);
 
         static readonly List<ContactPoint> contacts = new();
@@ -272,12 +278,75 @@ namespace FPSBase.World
                 Vector3 axisPt = basePos + up * Vector3.Dot(rel, up);
                 Vector3 dir = axisPt - k.point; dir -= up * Vector3.Dot(dir, up);
                 if (dir.sqrMagnitude < 1e-6f) continue;
-                // (as hard as a machine can lean on it: not more than about its weight's worth)
-                float F = Mathf.Min(J / dt, mass * 9.81f * 0.6f);
+                // (as hard as a machine can lean on it: what its wheels or tracks can push with, on dirt: a truck's tyres about a third of its
+                // weight, tracks two thirds; an arm about two thirds of the machine's weight. Driven slowly into a tree, a truck just spins)
+                float F = Mathf.Min(J / dt, mass * 9.81f * PushShare(vb));
                 m += Vector3.Cross(rel, dir.normalized * F);
             }
             m.y = 0f;
             pushMoment += m;
+        }
+
+        static float PushShare(FPSBase.Vehicles.VehicleBase vb)
+        {
+            if (vb == null) return 0.6f;
+            if (vb is FPSBase.Vehicles.DumpPickup || vb is FPSBase.Vehicles.SemiTruck || vb is FPSBase.Vehicles.FrontLoader || vb is FPSBase.Vehicles.MotorGrader) return 0.3f;
+            return 0.65f;
+        }
+
+        /// <summary>
+        /// (Nov 29 2026, "account for speed when hitting trees rocks etc. if i hit a tree from a dead stop and just accelerate into it obviously i
+        /// wont knock it down with the 10 ton dump truck but if i crash at speed into it it should get knocked over and throw me off course")
+        /// a machine that runs into it brings its weight times its speed: if that's more than the roots can take (their strength over the
+        /// lean that tears them), it goes over, and the machine goes on through slowed by what it took, turned aside about where it hit. Not
+        /// enough, and it stops the machine and leans the tree over a little for good
+        /// </summary>
+        void Impact(Collision c)
+        {
+            var rb = c.rigidbody;
+            if (rb == null || rb.isKinematic) return;
+            var vb = rb.GetComponentInParent<FPSBase.Vehicles.VehicleBase>();
+            if (vb != null && vb.NetRemote) return;
+            if (rb.mass < 300f) return;
+            c.GetContacts(contacts);
+            if (contacts.Count == 0) return;
+            Vector3 p = Vector3.zero; foreach (var k in contacts) p += k.point; p /= contacts.Count;
+            Vector3 up = transform.up;
+            Vector3 into = basePos + up * Vector3.Dot(p - basePos, up) - p; into.y = 0f;
+            if (into.sqrMagnitude < 1e-6f) return;
+            into.Normalize();
+            // (the machine's speed before the hit: the physics has already stopped it against the trunk this step)
+            Vector3 v = c.relativeVelocity; if (Vector3.Dot(v, into) < 0f) v = -v;
+            float vn = Vector3.Dot(v, into);
+            if (vn < 0.8f) return;
+            float E = 0.5f * rb.mass * vn * vn;
+            float h = Mathf.Clamp(Vector3.Dot(p - basePos, up), 0.3f, height * 0.8f);
+            // (the roots tear through a quarter of a radian; a hit up the trunk has more leverage on them)
+            // (a grown tree's roots take a lot to tear out: a 10 t truck at a walking pace leans on it, at 40 km/h it goes over)
+            float need = RootStrength * 1.5f * Mathf.Clamp(1.2f / h, 0.5f, 2f);
+            LastHitEnergy = E; LastHitNeeded = need;
+            Vector3 axis = Vector3.Cross(Vector3.up, into).normalized;
+            if (E < need)
+            {
+                LastHitFelled = false;
+                // (a knock that shook the roots: it leans for good, a share of the way to going over)
+                leanVec += axis * (FallLean * 0.7f * (E / need) * (E / need));
+                if (inTile) { inTile = false; ShowOwn(true); Tiles.Dirty(this); }
+                Pose(); NetLeanDirty = true;
+                return;
+            }
+            LastHitFelled = true;
+            float left = 1f - need / E;
+            float I = trunkMass * height * height / 3f;
+            Fall(axis, Mathf.Clamp(Mathf.Sqrt(2f * (E - need) * 0.3f / Mathf.Max(1f, I)), 0.3f, 2f));
+            // the machine goes on through, slowed, and slewed round about where it struck (hit off its middle, it's turned toward that side)
+            Vector3 keep = v - into * vn + into * (vn * Mathf.Sqrt(left));
+            rb.linearVelocity = new Vector3(keep.x, rb.linearVelocity.y, keep.z);
+            Vector3 arm = p - rb.worldCenterOfMass; arm.y = 0f;
+            float lost = rb.mass * vn * (1f - Mathf.Sqrt(left));
+            Vector3 yaw = Vector3.Cross(arm, -into * lost); yaw.x = yaw.z = 0f;
+            rb.AddTorque(yaw * 0.6f, ForceMode.Impulse);
+            if (Body != null) Body.linearVelocity = into * (vn * 0.3f);
         }
 
         void FixedUpdate()

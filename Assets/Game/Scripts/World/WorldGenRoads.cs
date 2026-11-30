@@ -15,6 +15,7 @@ namespace FPSBase.World
     {
         public const float ForestRoadHalf = 2.6f;
         const float ForestRoadBlend = 5f, RoadGrid = 3f;
+        // (the cut reaches the bed's flat, 2.6 m past the dirt, then the blend)
         /// <summary>The forest roads: each from where it leaves the highway (or the road it branches off) to the lot's edge, a point every 2 m at the road's height.</summary>
         public static readonly List<List<Vector3>> ForestRoads = new();
         /// <summary>(tests) lots the roads couldn't reach (past water all round, or up a cliff).</summary>
@@ -38,6 +39,10 @@ namespace FPSBase.World
         public static float ForestReach;
         /// <summary>How far in from a lot's edge a road may run along its line, where there's no way round (m).</summary>
         public const float Easement = 3.5f;
+        /// <summary>The steepest a road's way is laid up a hill (its height is then evened out along it, no steeper than 30 %).</summary>
+        const float MaxPathGrade = 0.42f;
+        /// <summary>(tests) roads not laid because they'd have doubled back on themselves.</summary>
+        public static int ForestHairpins;
         /// <summary>The forest roads' bridges: which road, and the stretch of its points (from, to) the deck runs over.</summary>
         public static readonly List<(int road, int a, int b)> ForestBridges = new();
         /// <summary>A bridge deck's height over the water (m).</summary>
@@ -50,7 +55,7 @@ namespace FPSBase.World
 
         static void PlanForestRoads(List<PropertyMarket.Lot> lots, List<PropertyMarket.Lot> crown)
         {
-            ForestRoads.Clear(); ForestBridges.Clear(); ForestRoadMisses = 0; froadD = null;
+            ForestRoads.Clear(); ForestBridges.Clear(); ForestRoadMisses = 0; ForestHairpins = 0; froadD = null;
             if (lots == null || lots.Count == 0 || !ForestRoadsOn) return;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             int nx = Mathf.FloorToInt(W / RoadGrid) + 1, nz = Mathf.FloorToInt(H / RoadGrid) + 1, nn = nx * nz;
@@ -149,10 +154,13 @@ namespace FPSBase.World
                     // (a knight's move: not past a corner of something in the way)
                     if (d >= 8) { int mi = ci + dx[d] / 2, mj = cj + dz[d] / 2; if (blocked[mj * nx + mi]) continue; }
                     float len = RoadGrid * Mathf.Sqrt(dx[d] * dx[d] + dz[d] * dz[d]), g = Mathf.Abs(y[nk] - y[k]) / len;
-                    if (g > 0.3f && !(bank[nk] || bank[k] || ford[nk] || ford[k] || span[nk] || span[k]) && !anyGrade) continue; // (too steep for a road)
-                    if (g > 0.3f) g = 0.3f;
+                    // (Nov 29 2026, "just make it slowly climb it no zig zags": a road may climb a steep hill straight on rather than in hairpins;
+                    // steepness still costs, so it climbs slantwise across a hill where it can)
+                    if (g > MaxPathGrade && !(bank[nk] || bank[k] || ford[nk] || ford[k] || span[nk] || span[k]) && !anyGrade) continue; // (too steep for a road)
+                    if (g > MaxPathGrade) g = MaxPathGrade;
                     // (steep costs: a road takes the long way round a hill; a ford costs more)
-                    float step = len * (1f + 40f * g * g + (g > 0.14f ? 4f : 0f) + (ford[nk] ? 12f : 0f) + (easement[nk] ? 8f : 0f) + (span[nk] ? 30f : 0f));
+                    // (a river's bridged straight across, never run along: every metre over the water is dear)
+                    float step = len * (1f + 25f * g * g + (g > 0.2f ? 2f : 0f) + (ford[nk] ? 12f : 0f) + (easement[nk] ? 8f : 0f) + (span[nk] ? 90f : 0f));
                     float nc = cst + step;
                     if (nc >= dist[nk]) continue;
                     dist[nk] = nc; prev[nk] = k; Push(nc, nk);
@@ -185,19 +193,57 @@ namespace FPSBase.World
                     }
                 if (bestK < 0) { ForestRoadMisses++; continue; }
                 // the way back from the lot to the highway, or to where it meets a road already made
-                var cells = new List<Vector2>(); int joinRoad = -1;
+                // (Nov 29 2026, "the dirt roads when they y off look weird they dont follow the terrain at all and overlap") it joins where it
+                // first comes within a few metres of a road already made, right onto that road's middle: not on beside it, overlapping it
+                var cells = new List<Vector2>(); int joinRoad = -1; Vector2 joinAt = default;
+                var rawCells = new List<int>();
                 for (int k = bestK; k >= 0; k = prev[k])
                 {
-                    cells.Add(new Vector2(GX(k % nx), GZ(k / nx)));
-                    if (onRoad.TryGetValue(k, out var hit)) { joinRoad = hit.road; break; }
+                    cells.Add(new Vector2(GX(k % nx), GZ(k / nx))); rawCells.Add(k);
+                    int ki = k % nx, kj = k / nx; bool hitIt = false;
+                    for (int dj = -2; dj <= 2 && !hitIt; dj++)
+                        for (int di = -2; di <= 2 && !hitIt; di++)
+                        {
+                            int qi = ki + di, qj = kj + dj; if (qi < 0 || qj < 0 || qi >= nx || qj >= nz) continue;
+                            if (onRoad.TryGetValue(qj * nx + qi, out var hit)) { joinRoad = hit.road; var jp = ForestRoads[hit.road][hit.at]; joinAt = new Vector2(jp.x, jp.z); hitIt = true; }
+                        }
+                    if (hitIt) break;
                 }
+                if (joinRoad >= 0) { if (Vector2.Distance(cells[cells.Count - 1], joinAt) < 1f) cells.RemoveAt(cells.Count - 1); cells.Add(joinAt); }
                 cells.Reverse(); // (from the join to the lot)
+                if (cells.Count < 2) { ForestRoadMisses++; continue; }
                 // straight out from the lot's edge to the first grid point (no corner cut across it)
                 Vector2 last = cells[cells.Count - 1];
                 Vector2 foot = edge + outDir * Mathf.Max(margin, Vector2.Dot(last - edge, outDir));
                 if (Vector2.Distance(foot, last) > 0.5f) cells.Add(foot);
-                // smoothed (the grid's corners cut), then a point every 2 m
-                for (int pass = 0; pass < 3; pass++)
+                // straightened: from each point on, as far as a straight line runs clear (up to 15 m, no steeper than the way it took), so the
+                // grid's little zig-zags go; then smoothed into long curves, then a point every 2 m
+                bool LineClear(Vector2 a, Vector2 b)
+                {
+                    float l = Vector2.Distance(a, b);
+                    if (Mathf.Abs(GroundY(b.x, b.y) - GroundY(a.x, a.y)) > l * MaxPathGrade * 0.8f) return false;
+                    for (float t = 0f; t <= l; t += 1f)
+                    {
+                        Vector2 p = Vector2.Lerp(a, b, l > 0f ? t / l : 0f);
+                        int gi = Mathf.RoundToInt((p.x - X0) / RoadGrid), gj = Mathf.RoundToInt((p.y - Z0) / RoadGrid);
+                        if (gi < 0 || gj < 0 || gi >= nx || gj >= nz) return false;
+                        int gk = gj * nx + gi;
+                        if ((blocked[gk] && !net[gk]) || easement[gk]) return false; // (and only along a lot line where the way did)
+                    }
+                    return true;
+                }
+                {
+                    var keep = new List<Vector2> { cells[0] };
+                    int at = 0;
+                    while (at < cells.Count - 1)
+                    {
+                        int next = at + 1;
+                        for (int j = at + 2; j < cells.Count && Vector2.Distance(cells[at], cells[j]) <= 15f; j++) if (LineClear(cells[at], cells[j])) next = j;
+                        keep.Add(cells[next]); at = next;
+                    }
+                    cells = keep;
+                }
+                for (int pass = 0; pass < 4; pass++)
                 {
                     var sm = new List<Vector2> { cells[0] };
                     for (int i = 0; i + 1 < cells.Count; i++) { sm.Add(Vector2.Lerp(cells[i], cells[i + 1], 0.25f)); sm.Add(Vector2.Lerp(cells[i], cells[i + 1], 0.75f)); }
@@ -218,32 +264,37 @@ namespace FPSBase.World
                 var hy = new float[pts.Count];
                 for (int i = 0; i < pts.Count; i++) hy[i] = GroundY(pts[i].x, pts[i].y);
                 // the bridges: where it's over a river, from bank to bank (out to dry ground each side), its deck level over the water
-                var fixedY = new bool[pts.Count]; var bridges = new List<(int a, int b)>();
+                var fixedY = new bool[pts.Count]; var bridges = new List<(int a, int b)>(); int lastB = -1;
                 for (int i = 0; i < pts.Count; i++)
                 {
                     float we = WaterEdge(pts[i].x, pts[i].y);
                     if (we >= 0.5f || RiverDistance(pts[i].x, pts[i].y) - we <= 3.6f) continue;
                     int a = i, b = i;
                     while (b + 1 < pts.Count && (WaterEdge(pts[b + 1].x, pts[b + 1].y) < 0.5f && RiverDistance(pts[b + 1].x, pts[b + 1].y) - WaterEdge(pts[b + 1].x, pts[b + 1].y) > 3.6f)) b++;
-                    while (a > 0 && WaterEdge(pts[a].x, pts[a].y) < 3f && i - a < 8) a--;
-                    while (b + 1 < pts.Count && WaterEdge(pts[b].x, pts[b].y) < 3f && b - i < 16) b++;
+                    while (a > 0 && WaterEdge(pts[a].x, pts[a].y) < 3.5f && i - a < 20) a--;
+                    while (b + 1 < pts.Count && WaterEdge(pts[b].x, pts[b].y) < 3.5f && b - i < 40) b++;
                     if (a < 2) { i = b; continue; } // (not off the highway straight onto a bridge)
+                    // (two that meet are one bridge)
+                    if (a <= lastB + 2 && bridges.Count > 0) { a = bridges[bridges.Count - 1].a; bridges.RemoveAt(bridges.Count - 1); }
+                    lastB = b;
+                    // (a bridge runs straight from bank to bank: one deck, no joints on a bend)
+                    for (int q = a + 1; q < b; q++) pts[q] = Vector2.Lerp(pts[a], pts[b], (q - a) / (float)(b - a));
                     float deck = Mathf.Max(GroundY(pts[a].x, pts[a].y), GroundY(pts[b].x, pts[b].y));
                     for (int q = a; q <= b; q++) deck = Mathf.Max(deck, WaterLevel(pts[q].x, pts[q].y) + BridgeClear);
                     for (int q = a; q <= b; q++) { hy[q] = deck; fixedY[q] = true; }
                     bridges.Add((a, b));
                     i = b;
                 }
-                for (int pass = 0; pass < 4; pass++)
+                for (int pass = 0; pass < 6; pass++)
                 {
                     var o = (float[])hy.Clone();
-                    for (int i = 1; i + 1 < pts.Count; i++) { if (fixedY[i]) continue; float s = 0f; int n = 0; for (int w = -5; w <= 5; w++) { int q = Mathf.Clamp(i + w, 0, pts.Count - 1); s += o[q]; n++; } hy[i] = s / n; }
+                    for (int i = 1; i + 1 < pts.Count; i++) { if (fixedY[i]) continue; float s = 0f; int n = 0; for (int w = -8; w <= 8; w++) { int q = Mathf.Clamp(i + w, 0, pts.Count - 1); s += o[q]; n++; } hy[i] = s / n; }
                 }
                 Vector2 j0 = pts[0];
                 float joinY = OnHighway(j0.x, j0.y, 5f) ? HighwayY(j0.y) - 0.05f : hy[0];
                 if (joinRoad >= 0) { float bd = float.MaxValue; foreach (var q in ForestRoads[joinRoad]) { float dd = (q.x - j0.x) * (q.x - j0.x) + (q.z - j0.y) * (q.z - j0.y); if (dd < bd) { bd = dd; joinY = q.y; } } }
                 hy[0] = joinY; fixedY[0] = true;
-                const float maxGrade = 0.2f;
+                const float maxGrade = 0.3f;
                 // (never steeper than that, the join and the bridge decks held where they are: the ground's built up or cut down to them)
                 for (int pass = 0; pass < 3; pass++)
                 {
@@ -252,23 +303,53 @@ namespace FPSBase.World
                 }
                 // (and once more from the join on, so it comes off the highway or the other road at that grade too)
                 for (int i = 1; i < pts.Count; i++) { if (fixedY[i]) continue; float run = Vector2.Distance(pts[i], pts[i - 1]) * maxGrade; hy[i] = Mathf.Clamp(hy[i], hy[i - 1] - run, hy[i - 1] + run); }
+                // (held at both ends, the join and a bridge too close to it, it can't be laid no steeper than a pickup climbs: not laid)
+                {
+                    float worst = 0f;
+                    for (int i = 1; i < pts.Count; i++) worst = Mathf.Max(worst, Mathf.Abs(hy[i] - hy[i - 1]) / Mathf.Max(0.1f, Vector2.Distance(pts[i], pts[i - 1])));
+                    if (worst > 0.34f) { if (RoadDiag) Debug.Log($"[Map] too steep to lay ({worst * 100f:0} %), from {pts[0]}"); ForestRoadMisses++; continue; }
+                }
                 var road = new List<Vector3>(pts.Count);
                 for (int i = 0; i < pts.Count; i++) road.Add(new Vector3(pts[i].x, hy[i], pts[i].y));
+                // (no hairpins: a road that has to double back on itself up a hill isn't laid; the lot's left without one)
+                {
+                    bool hairpin = false;
+                    // (its last few metres, turning in off a lot line to the gate, and where it comes off another road, are a corner: fine)
+                    int hpAt = -1;
+                    // (a bend's fine; turning back on itself, more than 110 degrees in 32 m, is a switchback)
+                    for (int i = 8; i + 10 < pts.Count && !hairpin; i++)
+                    {
+                        Vector2 u = pts[i] - pts[i - 8], v = pts[Mathf.Min(pts.Count - 1, i + 8)] - pts[i];
+                        if (u.sqrMagnitude > 1f && v.sqrMagnitude > 1f && Vector2.Angle(u, v) > 110f) { hairpin = true; hpAt = i; }
+                    }
+                    if (hairpin)
+                    {
+                        if (RoadDiag) Debug.Log($"[Map] hairpin at point {hpAt} of {pts.Count} ({pts[hpAt]}, ground {GroundY(pts[hpAt].x, pts[hpAt].y):0.0}, from {GroundY(pts[0].x, pts[0].y):0.0} to {GroundY(edge.x, edge.y):0.0})");
+                        ForestRoadMisses++; ForestHairpins++; continue;
+                    }
+                }
                 int ri = ForestRoads.Count;
                 ForestRoads.Add(road);
                 foreach (var (a, b) in bridges) ForestBridges.Add((ri, a, b));
                 l.gate = edge; l.gateDir = -outDir; // (the way the road comes in: into the lot)
-                // the later lots join it where their way back meets it
+                // the later lots join it where their way back meets it (its smoothed line, and the grid way it was laid along)
                 for (int i = 0; i < pts.Count; i++)
                 {
                     int gi = Mathf.RoundToInt((pts[i].x - X0) / RoadGrid), gj = Mathf.RoundToInt((pts[i].y - Z0) / RoadGrid);
                     if (gi >= 0 && gj >= 0 && gi < nx && gj < nz) onRoad.TryAdd(gj * nx + gi, (ri, i));
                 }
+                foreach (int k in rawCells)
+                {
+                    if (onRoad.ContainsKey(k)) continue;
+                    Vector2 kp = new Vector2(GX(k % nx), GZ(k / nx)); int bi = 0; float bd = float.MaxValue;
+                    for (int i = 0; i < pts.Count; i++) { float d = (pts[i] - kp).sqrMagnitude; if (d < bd) { bd = d; bi = i; } }
+                    if (bd < 36f) onRoad.TryAdd(k, (ri, bi));
+                }
                 Stamp(road, bestD, roadY);
             }
             // cut into the ground: a level bed the road's width, its banks blended into the hill. Through a creek only cut, never filled:
             // the road fords it, the creek runs on over it
-            float reach = ForestRoadHalf + ForestRoadBlend;
+            float reach = ForestRoadHalf + 2.6f + ForestRoadBlend;
             for (int z = 0; z < ResZ; z++)
                 for (int x = 0; x < ResX; x++)
                 {
@@ -276,7 +357,10 @@ namespace FPSBase.World
                     if (d >= reach) continue;
                     float wx = X0 + x * Cell, wz = Z0 + z * Cell;
                     if (OutsideRect(new Vector2(wx, wz), Field) < 2f || OnHighway(wx, wz, CorridorHalf - HighwayHalf + 2f) || Protected(wx, wz) > 0.5f) continue;
-                    float k = d <= ForestRoadHalf ? 1f : 1f - Mathf.SmoothStep(0f, 1f, (d - ForestRoadHalf) / ForestRoadBlend);
+                    // (flat a drawn ground triangle out past the dirt's edge: the low-poly ground is drawn every other height point, and a
+                    // triangle reaching from under the road out to the bank stuck up through the dirt on a hillside, "the grass sticks into them")
+                    const float bed = ForestRoadHalf + 2.6f;
+                    float k = d <= bed ? 1f : 1f - Mathf.SmoothStep(0f, 1f, (d - bed) / ForestRoadBlend);
                     float to = Mathf.Lerp(height[z, x], roadY[z, x] - 0.02f, k);
                     // (in the water, only ever cut: a creek's forded and runs on over it, a river runs on under its bridge)
                     height[z, x] = WaterEdge(wx, wz) < 1f ? Mathf.Min(height[z, x], to) : to;
@@ -293,7 +377,7 @@ namespace FPSBase.World
         /// <summary>The road's distance and height at each height point near it (the nearest stretch of road wins).</summary>
         static void Stamp(List<Vector3> road, float[,] bestD, float[,] roadY)
         {
-            float reach = ForestRoadHalf + ForestRoadBlend;
+            float reach = ForestRoadHalf + 2.6f + ForestRoadBlend;
             for (int s = 0; s + 1 < road.Count; s++)
             {
                 Vector3 a = road[s], b = road[s + 1];
@@ -331,43 +415,39 @@ namespace FPSBase.World
                     {
                         kit.Ribbon(dirt, line, 0f, ForestRoadHalf - 0.3f, 0f);
                         // (two worn wheel tracks of lighter gravel)
-                        kit.Ribbon(verge, line, 0.9f, 0.28f, 0.01f);
-                        kit.Ribbon(verge, line, -0.9f, 0.28f, 0.01f);
+                        kit.Ribbon(verge, line, 0.9f, 0.28f, 0.035f);
+                        kit.Ribbon(verge, line, -0.9f, 0.28f, 0.035f);
                     }
                     line.Clear();
                 }
                 for (int i = 0; i < rd.Count; i++) { if (over[i]) { Flush(); continue; } line.Add(rd[i] + Vector3.up * 0.07f); }
                 Flush();
             }
-            // the bridges: a plank deck on log stringers, a rail each side, solid (a box to drive on for each stretch)
+            // the bridges: one straight plank deck from bank to bank, its top level with the road's dirt where it meets it, on log
+            // stringers, a low rail each side, a sill log under each end set into the bank; solid (one box to drive on)
             var solid = new GameObject("Forest road bridges"); solid.transform.SetParent(parent, false);
+            const float top = 0.07f, thick = 0.24f;
             foreach (var (road, a, b) in ForestBridges)
             {
                 var rd = ForestRoads[road];
-                for (int i = a; i < b; i++)
+                Vector3 p = rd[a] + Vector3.up * top, q = rd[b] + Vector3.up * top; Vector3 d = q - p;
+                if (new Vector2(d.x, d.z).sqrMagnitude < 1e-4f) continue;
+                var rot = Quaternion.LookRotation(d.normalized);
+                // (a little onto the road at each end, under its dirt: no gap, no step)
+                float len = d.magnitude + 1.2f;
+                Vector3 c = (p + q) * 0.5f + rot * Vector3.down * (thick * 0.5f);
+                kit.Box(timber, c, new Vector3(ForestRoadHalf * 2f, thick, len), rot);
+                foreach (int sd in new[] { -1, 1 })
                 {
-                    Vector3 p = rd[i], q = rd[i + 1]; Vector3 d = q - p; d.y = 0f;
-                    if (d.sqrMagnitude < 1e-4f) continue;
-                    var rot = Quaternion.LookRotation(d.normalized);
-                    Vector3 c = (p + q) * 0.5f;
-                    float len = d.magnitude + 0.3f;
-                    kit.Box(timber, c + Vector3.down * 0.12f, new Vector3(ForestRoadHalf * 2f, 0.24f, len), rot);
-                    foreach (int sd in new[] { -1, 1 })
-                    {
-                        Vector3 s = rot * Vector3.right * sd;
-                        kit.Box(timber, c + s * (ForestRoadHalf - 0.1f) + Vector3.up * 0.45f, new Vector3(0.18f, 0.18f, len), rot);
-                        kit.Box(timber, c + s * (ForestRoadHalf * 0.6f) + Vector3.down * 0.55f, new Vector3(0.45f, 0.45f, len), rot);
-                    }
-                    var deck = new GameObject("Deck"); deck.transform.SetParent(solid.transform, false);
-                    deck.transform.SetPositionAndRotation(c + Vector3.down * 0.12f, rot);
-                    var bc = deck.AddComponent<BoxCollider>(); bc.size = new Vector3(ForestRoadHalf * 2f, 0.24f, len);
+                    Vector3 s = rot * Vector3.right * sd;
+                    kit.Box(timber, c + s * (ForestRoadHalf - 0.1f) + rot * Vector3.up * 0.4f, new Vector3(0.16f, 0.16f, len - 2.4f), rot);
+                    kit.Box(timber, c + s * (ForestRoadHalf * 0.6f) + rot * Vector3.down * 0.4f, new Vector3(0.42f, 0.42f, len - 0.6f), rot);
                 }
-                // (a post at each end, down to the bank)
-                foreach (int e in new[] { a, b })
-                {
-                    Vector3 p = rd[e]; float g = GroundY(p.x, p.z);
-                    if (p.y - g > 0.3f) kit.Box(timber, new Vector3(p.x, (p.y + g) * 0.5f - 0.2f, p.z), new Vector3(ForestRoadHalf * 2f, p.y - g, 0.6f), Quaternion.identity);
-                }
+                foreach (var e in new[] { p, q })
+                    kit.Box(timber, e + Vector3.down * (thick + 0.35f), new Vector3(ForestRoadHalf * 2f + 0.4f, 0.5f, 0.6f), rot);
+                var deck = new GameObject("Deck"); deck.transform.SetParent(solid.transform, false);
+                deck.transform.SetPositionAndRotation(c, rot);
+                var bc = deck.AddComponent<BoxCollider>(); bc.size = new Vector3(ForestRoadHalf * 2f, thick, len);
             }
         }
     }

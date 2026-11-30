@@ -15,6 +15,8 @@ namespace FPSBase.Core
         public bool travel = true;
         [Tooltip("Where the player lands, relative to the marker.")]
         public Vector3 arriveOffset = new Vector3(0f, 0f, -6f);
+        [Tooltip("Shown on the compass strip too (else only on the map).")]
+        public bool compass = true;
 
         void OnEnable() => all.Add(this);
         void OnDisable() => all.Remove(this);

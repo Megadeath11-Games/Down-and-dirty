@@ -185,6 +185,7 @@ namespace FPSBase.Core
                     if (FPSBase.World.PropertyMarket.CrownAt(wx, wz)) c = Color.Lerp(c, new Color(0.5f, 0.42f, 0.66f), 0.3f); // (crown land)
                     if (FPSBase.World.WorldGen.WaterEdge(wx, wz) < 0.3f) c = new Color(0.2f, 0.42f, 0.58f);
                     if (FPSBase.World.WorldGen.OnHighway(wx, wz, 0f)) c = new Color(0.22f, 0.22f, 0.24f);
+                    else if (FPSBase.World.WorldGen.OnForestRoad(wx, wz, 0.5f)) c = new Color(0.62f, 0.5f, 0.34f);
                 }
             }
             else if (DigSite.IsSiteCollider(h.collider))

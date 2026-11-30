@@ -18,6 +18,11 @@ namespace FPSBase.World
     public partial class RiverWater : MonoBehaviour
     {
         public const float C = 0.5f;                 // a square's side (m)
+        /// <summary>(Nov 29 2026, "the water is flowing over the dirt but the dirt is higher then the water just by a hair. and it only happens
+        /// sometimes") water shallower than this isn't drawn (m). A square's ground is read at its middle, and dug dirt is bumpier than half a
+        /// metre: a film of 1 to 2 cm running over it was drawn as a sheet the dirt poked through, blue smudges on dirt as high as the water.
+        /// (It still runs and wets; it's only not drawn.) Was 1 cm.</summary>
+        public static float DrawMin = 0.025f, DrawSink = 0.01f;
         public const int ChunkCells = 48;            // squares a side of one piece of the window
         public const float ChunkM = C * ChunkCells;  // 24 m
         const int Blk = 16;
@@ -124,7 +129,7 @@ namespace FPSBase.World
             pieces.Clear();
             foreach (var f in far) if (f.go != null) { var mf = f.go.GetComponent<MeshFilter>(); if (mf != null) Destroy(mf.sharedMesh); Destroy(f.go); }
             far.Clear(); farAt.Clear();
-            stones.Clear();
+            stones.Clear(); stoneIds.Clear(); realBed.Clear();
             ClearNet();
             if (Instance != null) Instance.placed = false;
         }
@@ -787,10 +792,11 @@ namespace FPSBase.World
                         int x = x0 + vx + dx, z = z0 + vz + dz;
                         if (x < -1 || z < -1 || x > N || z > N) continue;
                         int i = I(x, z);
-                        if (h[i] > 0.01f && g[i] < OffMap) { sum += g[i] + h[i]; n++; }
+                        if (h[i] > DrawMin && g[i] < OffMap) { sum += g[i] + h[i]; n++; }
                     }
                 vIndex[vi] = mv.Count;
-                mv.Add(new Vector3(ox + vx * C, n > 0 ? sum / n : 0f, oz + vz * C));
+                // (a centimetre down: a corner's top is the wet squares' round it averaged, a hair over the dirt on a bump between them)
+                mv.Add(new Vector3(ox + vx * C, n > 0 ? sum / n - DrawSink : 0f, oz + vz * C));
                 return vIndex[vi];
             }
             for (int z = 0; z < ChunkCells; z++)
@@ -798,7 +804,7 @@ namespace FPSBase.World
                 {
                     int i = I(x0 + x, z0 + z);
                     drawnH[i] = h[i];
-                    if (h[i] <= 0.01f) continue;
+                    if (h[i] <= DrawMin) continue;
                     int a = V(x, z), b = V(x + 1, z), c = V(x, z + 1), d = V(x + 1, z + 1);
                     mt.Add(a); mt.Add(c); mt.Add(d); mt.Add(a); mt.Add(d); mt.Add(b);
                 }
@@ -906,8 +912,91 @@ namespace FPSBase.World
         // ------------------------------------------------------------------ stones in the beds
 
         static readonly Dictionary<Vector2Int, List<Matrix4x4>> stones = new();
+        // (the stones' numbers, the same order: a stone's number is the same on every game, from where it lies)
+        static readonly Dictionary<Vector2Int, List<int>> stoneIds = new();
         static readonly List<Vector2Int> stoneDrop = new();
         float stoneTick;
+
+        // (Nov 29 2026, "the rocks are not movable or simulated in the river beds") the bigger stones in a bed near you (or the machine
+        // you're in) are real rocks, as the country's boulders are: shove them, roll them, dig them out and load them. The little ones
+        // stay drawn (thousands of them), and go when the bed's dug.
+        /// <summary>(tests) false: the bed's stones are only drawn (the old way).</summary>
+        public static bool RealStones = true;
+        /// <summary>Stones this big and up (their size, about their width, m) near you become real rocks.</summary>
+        public static float RealSize = 0.34f;
+        /// <summary>How near you they become real (m).</summary>
+        public static float RealReach = 16f;
+        /// <summary>A bed stone's rock number starts here (below zero, like the country's rocks; far below theirs).</summary>
+        public const int BedIdBase = -1000000000;
+        /// <summary>The bed stones made real (here or on a friend's game): never drawn again (one that's been dug out and sold stays gone).</summary>
+        static readonly HashSet<int> realBed = new();
+        static readonly HashSet<int> realNow = new();
+        static float stoneR = -1f;
+        public static int RealMade;
+        static int BedId(Vector2Int k, int s) => BedIdBase - ((((k.x + 128) & 255) << 19) | (((k.y + 128) & 255) << 11) | (s & 2047));
+        static Vector2Int BedChunk(int id) { int v = BedIdBase - id; return new Vector2Int(((v >> 19) & 255) - 128, ((v >> 11) & 255) - 128); }
+        public static bool IsBedStone(int id) => id <= BedIdBase && id > BedIdBase - (1 << 27);
+        /// <summary>(tests) the drawn stones, and their numbers.</summary>
+        public static IEnumerable<(Vector3 at, float size, int id)> DrawnStones()
+        {
+            foreach (var kv in stones)
+            {
+                var ids = stoneIds.TryGetValue(kv.Key, out var l) ? l : null;
+                for (int i = 0; i < kv.Value.Count; i++) yield return (kv.Value[i].GetColumn(3), kv.Value[i].lossyScale.x, ids != null && i < ids.Count ? ids[i] : 0);
+            }
+        }
+
+        /// <summary>The big stones near the eye become real rocks, and the drawn copies of any that are real (made here or sent by a friend) go.</summary>
+        void RealNear(Vector3 eye)
+        {
+            if (stoneR < 0f) stoneR = Mathf.Max(0.05f, Mathf.Min(stoneMesh.bounds.extents.x, stoneMesh.bounds.extents.z));
+            realNow.Clear();
+            foreach (var b in Boulder.All) if (b != null && IsBedStone(b.NetId)) { realNow.Add(b.NetId); realBed.Add(b.NetId); }
+            int made = 0;
+            var c = new Vector2Int(Mathf.FloorToInt(eye.x / ChunkM), Mathf.FloorToInt(eye.z / ChunkM));
+            float r2 = RealReach * RealReach;
+            var me = FPSBase.Vehicles.VehicleBase.LastDriven; Vector3 m = me != null && me.Occupied ? me.transform.position : eye;
+            foreach (var kv in stones)
+            {
+                if (!stoneIds.TryGetValue(kv.Key, out var ids)) continue;
+                bool near = Mathf.Abs(kv.Key.x - c.x) <= 1 && Mathf.Abs(kv.Key.y - c.y) <= 1;
+                var l = kv.Value;
+                for (int i = l.Count - 1; i >= 0; i--)
+                {
+                    int id = ids[i];
+                    bool real = realNow.Contains(id);
+                    if (!real && near && made < 6 && RealStones)
+                    {
+                        Vector3 p = l[i].GetColumn(3); float size = l[i].lossyScale.x;
+                        float dx = p.x - eye.x, dz = p.z - eye.z, mx = p.x - m.x, mz = p.z - m.z;
+                        if (size >= RealSize && (dx * dx + dz * dz < r2 || mx * mx + mz * mz < r2))
+                        {
+                            // (sat in the bed as the drawn one was: its foot a little down in the gravel)
+                            float r = size * stoneR, gy = p.y + size * 0.35f;
+                            var rock = Boulder.Country(id, new Vector3(p.x, gy + 0.6f * r * 0.85f, p.z), l[i].rotation, r, new Vector3(1f, 0.6f, 1f), (id & 3));
+                            if (rock != null) { real = true; realBed.Add(id); made++; RealMade++; }
+                        }
+                    }
+                    if (real) { l.RemoveAt(i); ids.RemoveAt(i); }
+                }
+            }
+            // playing alone: one left lying as it was, far behind you, is a drawn stone again (so a long drive down a river doesn't fill
+            // the game with rocks). Moved, it stays real where it's been left
+            if (!FPSBase.Net.NetSession.InSession)
+            {
+                drop.Clear();
+                foreach (var b in Boulder.All)
+                {
+                    if (b == null || !IsBedStone(b.NetId) || b.Held) continue;
+                    var k = BedChunk(b.NetId);
+                    if (Mathf.Abs(k.x - c.x) <= 3 && Mathf.Abs(k.y - c.y) <= 3) continue;
+                    Vector3 d = b.transform.position - b.Born; d.y = 0f;
+                    if (d.sqrMagnitude < 0.05f * 0.05f) drop.Add(b);
+                }
+                foreach (var b in drop) { realBed.Remove(b.NetId); StonesChanged((BedChunk(b.NetId).x + 0.5f) * ChunkM, (BedChunk(b.NetId).y + 0.5f) * ChunkM); b.NetRemove(); }
+            }
+        }
+        static readonly List<Boulder> drop = new();
 
         void Stones(Vector3 eye)
         {
@@ -929,11 +1018,13 @@ namespace FPSBase.World
                     {
                         var k = new Vector2Int(i, j);
                         if (stones.ContainsKey(k)) continue;
-                        stones[k] = MakeStones(k); made++;
+                        var ids = new List<int>();
+                        stones[k] = MakeStones(k, ids); stoneIds[k] = ids; made++;
                     }
                 stoneDrop.Clear();
                 foreach (var k in stones.Keys) if (Mathf.Abs(k.x - c.x) > 6 || Mathf.Abs(k.y - c.y) > 6) stoneDrop.Add(k);
-                foreach (var k in stoneDrop) stones.Remove(k);
+                foreach (var k in stoneDrop) { stones.Remove(k); stoneIds.Remove(k); }
+                RealNear(eye);
             }
             var rp = new RenderParams(stoneMat) { shadowCastingMode = ShadowCastingMode.Off };
             foreach (var l in stones.Values)
@@ -941,9 +1032,10 @@ namespace FPSBase.World
                     Graphics.RenderMeshInstanced(rp, stoneMesh, 0, l, Mathf.Min(1023, l.Count - s), s);
         }
 
-        static List<Matrix4x4> MakeStones(Vector2Int k)
+        static List<Matrix4x4> MakeStones(Vector2Int k, List<int> ids)
         {
             var l = new List<Matrix4x4>();
+            int sn = 0;
             float x0 = k.x * ChunkM, z0 = k.y * ChunkM;
             var rng = new System.Random(k.x * 92821 ^ k.y * 68917 ^ 31);
             for (float z = z0; z < z0 + ChunkM; z += 1f)
@@ -956,12 +1048,14 @@ namespace FPSBase.World
                     {
                         float px = x + (float)rng.NextDouble(), pz = z + (float)rng.NextDouble();
                         float size = 0.12f + (float)(rng.NextDouble() * rng.NextDouble()) * 0.5f;
+                        var rot = Quaternion.Euler((float)rng.NextDouble() * 30f, (float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 30f);
+                        int id = BedId(k, sn++);
+                        if (realBed.Contains(id)) continue; // (a real rock now, or gone)
                         float gy = Ground(px, pz);
                         if (gy > 1e3f) continue;
                         // (none where the bed's been dug out or filled in)
                         if (LowPolyTerrain.DrawnHeightAt(px, pz, out float dy) && Mathf.Abs(gy - dy) > 0.2f) continue;
-                        var rot = Quaternion.Euler((float)rng.NextDouble() * 30f, (float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 30f);
-                        l.Add(Matrix4x4.TRS(new Vector3(px, gy - size * 0.35f, pz), rot, new Vector3(size, size * 0.6f, size)));
+                        l.Add(Matrix4x4.TRS(new Vector3(px, gy - size * 0.35f, pz), rot, new Vector3(size, size * 0.6f, size))); ids.Add(id);
                     }
                 }
             return l;
@@ -976,7 +1070,7 @@ namespace FPSBase.World
             if (dirtyStones.Count == 0) return;
             stoneDrop.Clear();
             foreach (var kv in dirtyStones) if (Time.time > kv.Value) stoneDrop.Add(kv.Key);
-            foreach (var key in stoneDrop) { dirtyStones.Remove(key); stones.Remove(key); }
+            foreach (var key in stoneDrop) { dirtyStones.Remove(key); stones.Remove(key); stoneIds.Remove(key); }
         }
         static readonly Dictionary<Vector2Int, float> dirtyStones = new();
         public static void StonesChanged(float x, float z) => dirtyStones[new Vector2Int(Mathf.FloorToInt(x / ChunkM), Mathf.FloorToInt(z / ChunkM))] = Time.time + 1f;

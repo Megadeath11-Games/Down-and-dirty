@@ -79,6 +79,10 @@ namespace FPSBase.DebugTools
                         else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
                         else if (v == "flush0") DigSite.SharedFlush = false;
                         else if (v == "country1") { FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; }
+                        else if (v == "beach0") { BodyDirt.Squash = false; MiniExcavator.HouseResist = false; }
+                        else if (v == "froad0") FPSBase.World.WorldGen.ForestRoadsOn = false;
+                        else if (v == "stone0") FPSBase.World.RiverWater.RealStones = false;
+                        else if (v == "water1") { FPSBase.World.RiverWater.DrawMin = 0.01f; FPSBase.World.RiverWater.DrawSink = 0f; }
                         else if (v == "fullold") { MiniExcavator.FullDrag = 0.85f; MiniExcavator.FullStall = 3f; }
                     }
                     if (vary.Length > 0) log.AppendLine($"INFO  ---- {part} with {vary}");
@@ -208,6 +212,8 @@ namespace FPSBase.DebugTools
                         case "perfsave": yield return PerfSaveTests(); break;
                         case "settlewatch": yield return SettleWatchTests(); break;
                         case "grainstab": yield return GrainStabTests(); break;
+                        case "beached": yield return BeachedTests(); break;
+                        case "bedrocks": yield return BedRockTests(); break;
                         case "countrynature": yield return CountryNatureTests(); break;
                         case "pull": yield return PullTests(); break;
                         case "handoff": yield return HandoffTests(); break;
@@ -221,7 +227,7 @@ namespace FPSBase.DebugTools
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
                     FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true;
-                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
+                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
                 yield break;
@@ -5759,6 +5765,186 @@ namespace FPSBase.DebugTools
             FPSBase.Grains.GrainArgs.GrainDirt = false;
         }
 
+        // (Nov 29 2026, "the rocks are not movable or simulated in the river beds...") a river's bed: the big stones near you are real rocks
+        IEnumerator BedRockTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 4242; ms.hills = 0.7f; ms.cliffs = 0.4f; ms.mountains = 0.8f; ms.rivers = 3;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var rivers = FPSBase.World.WorldGen.Rivers;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            Vector3 p = default; bool got = false;
+            foreach (var rv in rivers)
+            {
+                if (rv.creek || got) continue;
+                for (int j = 20; j < rv.path.Count - 40 && !got; j += 4)
+                {
+                    var q = rv.path[j];
+                    if (FPSBase.World.WorldGen.Protected(q.x, q.z) > 0.01f || Mathf.Abs(q.x - FPSBase.World.WorldGen.HighwayX(q.z)) < 90f) continue;
+                    if (q.x < gb.xMin + 90f || q.x > gb.xMax - 90f || q.z < gb.yMin + 90f || q.z > gb.yMax - 90f) continue;
+                    p = q; got = true;
+                }
+            }
+            Check(got, "a stretch of river out in the country to test on");
+            if (!got) yield break;
+            p.y = FPSBase.World.WorldGen.GroundY(p.x, p.z);
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            int made0 = FPSBase.World.RiverWater.RealMade;
+            for (int i = 0; i < 240; i++)
+            {
+                if (cam != null) cam.transform.SetPositionAndRotation(p + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f)));
+                FPSBase.World.CountryGround.Step(p);
+                yield return null;
+            }
+            FPSBase.World.RiverWater.Place(p);
+            yield return null;
+            var real = new System.Collections.Generic.List<Boulder>();
+            foreach (var b in Boulder.All) if (b != null && FPSBase.World.RiverWater.IsBedStone(b.NetId)) real.Add(b);
+            int drawn = 0, twins = 0;
+            var ids = new System.Collections.Generic.HashSet<int>(); foreach (var b in real) ids.Add(b.NetId);
+            foreach (var (at, size, id) in FPSBase.World.RiverWater.DrawnStones()) { drawn++; if (ids.Contains(id)) twins++; }
+            {
+                int big = 0, bigNear = 0; float maxS = 0f; var eyeC = TuftRenderer.ActiveCamera();
+                foreach (var (at, size, id) in FPSBase.World.RiverWater.DrawnStones()) { maxS = Mathf.Max(maxS, size); if (size >= FPSBase.World.RiverWater.RealSize) { big++; if (Vector2.Distance(new Vector2(at.x, at.z), new Vector2(p.x, p.z)) < 16f) bigNear++; } }
+                log.AppendLine($"INFO  (drawn: {big} big enough, {bigNear} of them within 16 m; the biggest {maxS:0.00}; the eye at {(eyeC != null ? eyeC.transform.position.ToString() : "none")}, {cam?.name})");
+            }
+            // (stood by the nearest big stone in the bed)
+            {
+                Vector3 nb = p; float nd = float.MaxValue;
+                foreach (var (at, size, id) in FPSBase.World.RiverWater.DrawnStones()) if (size >= FPSBase.World.RiverWater.RealSize) { float dd = (at - p).sqrMagnitude; if (dd < nd) { nd = dd; nb = at; } }
+                if (nd < float.MaxValue)
+                {
+                    p = nb;
+                    for (int i = 0; i < 90; i++) { if (cam != null) cam.transform.SetPositionAndRotation(p + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f))); FPSBase.World.CountryGround.Step(p); yield return null; }
+                }
+                real.Clear(); foreach (var b in Boulder.All) if (b != null && FPSBase.World.RiverWater.IsBedStone(b.NetId)) real.Add(b);
+                ids.Clear(); foreach (var b in real) ids.Add(b.NetId);
+                drawn = 0; twins = 0; foreach (var (at, size, id) in FPSBase.World.RiverWater.DrawnStones()) { drawn++; if (ids.Contains(id)) twins++; }
+            }
+            log.AppendLine($"INFO  by the river at {p}: {real.Count} of its stones real rocks ({FPSBase.World.RiverWater.RealMade - made0} made), {drawn} little ones drawn");
+            Check(real.Count >= 5, $"the big stones in the bed near you are real rocks ({real.Count})");
+            Check(drawn > 50, $"the little ones still drawn ({drawn})");
+            Check(twins == 0, $"none drawn twice ({twins})");
+            if (real.Count == 0) yield break;
+            // lying still in the bed, then shoved
+            yield return new WaitForSeconds(1f);
+            Boulder rock = real[0]; float bestD = float.MaxValue;
+            foreach (var b in real) { float d = (b.transform.position - p).sqrMagnitude; if (d < bestD) { bestD = d; rock = b; } }
+            Vector3 r0 = rock.transform.position; var rrb = rock.GetComponent<Rigidbody>();
+            float settled = (rock.transform.position - rock.Born).magnitude;
+            Check(settled < 0.35f, $"one lies still where it was in the bed ({settled:0.00} m from it)");
+            for (int i = 0; i < 20; i++) { rrb.AddForce(Vector3.right * rrb.mass * 30f); yield return new WaitForFixedUpdate(); }
+            for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+            float moved = Vector3.Distance(rock.transform.position, r0);
+            log.AppendLine($"INFO  a {rrb.mass:0} kg bed rock shoved: it moved {moved:0.00} m");
+            Check(moved > 0.3f, $"and shoved, it moves ({moved:0.00} m)");
+            // the bed's stones laid again (the ground changed there): the real one isn't drawn back in
+            FPSBase.World.RiverWater.StonesChanged(r0.x, r0.z);
+            for (int i = 0; i < 120; i++) { if (cam != null) cam.transform.SetPositionAndRotation(p + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f))); yield return null; }
+            twins = 0; foreach (var (at, size, id) in FPSBase.World.RiverWater.DrawnStones()) if (id == rock.NetId) twins++;
+            Check(twins == 0, "laid again, the moved one isn't drawn back where it was");
+            if (player != null) { player.enabled = true; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = true; }
+            if (vcam != null) vcam.enabled = true;
+        }
+
+        // (Nov 29 2026, "the excavators stil get stuck to easily ... its currently beached on two little peaks of dirt ... it needs to deform the
+        // ground if your dragging your belly or if u hit a hill with your counter weight you should feel the hydralics stop and have to give it
+        // more swing to push the dirt out of the way with the counter weight") the 50 t and 70 t left on two humps of dirt under the belly, then
+        // driven on; and swung round into a bank behind the house
+        static int beachRuns;
+        IEnumerator BeachedTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            foreach (var which in new[] { "50 t", "70 t" })
+            {
+                GameObject prefab = null;
+                foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains(which)) prefab = l.prefab;
+                if (prefab == null) { log.AppendLine($"INFO  no {which} excavator"); continue; }
+                var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                var rb = e.GetComponent<Rigidbody>();
+                // (its own ground)
+                Vector3 at = Vector3.zero; int bk = beachRuns++;
+                foreach (var cand in new[] { new Vector3(70f + 30f * bk, 0f, -140f), new Vector3(70f + 30f * bk, 0f, -100f), new Vector3(-40f - 30f * bk, 0f, -100f) })
+                    if (site.Contains(cand + Vector3.forward * 12f) && site.Contains(cand - Vector3.forward * 12f) && site.Contains(cand + Vector3.right * 12f) && site.Contains(cand - Vector3.right * 12f)) { at = cand; break; }
+                at.y = site.SurfaceY(at);
+                Check(site.Contains(at + Vector3.forward * 12f) && site.Contains(at - Vector3.forward * 12f), $"{which}: dig ground there ({at})");
+                // two humps of loose dirt between the tracks, a few metres apart, as high as the belly's clearance and a bit
+                float len = 0f; foreach (var col in e.GetComponentsInChildren<Collider>()) if (!col.isTrigger) len = Mathf.Max(len, col.bounds.extents.z);
+                Vector3 h1 = at + Vector3.forward * 1.2f * e.sizeScale, h2 = at - Vector3.forward * 1.2f * e.sizeScale;
+                for (int k = 0; k < 6; k++) { site.Deposit(h1, new MaterialLoad(0.35f * e.sizeScale, 0f), 0.6f * e.sizeScale); site.Deposit(h2, new MaterialLoad(0.35f * e.sizeScale, 0f), 0.6f * e.sizeScale); }
+                site.SettleNow();
+                float hump0 = Mathf.Max(site.SurfaceY(h1), site.SurfaceY(h2)) - at.y;
+                // dropped onto them (the belly on the humps), and let settle
+                rb.isKinematic = true;
+                e.transform.SetPositionAndRotation(at + Vector3.up * (hump0 + 0.6f), Quaternion.identity); rb.position = e.transform.position; rb.rotation = Quaternion.identity;
+                e.SetPose(30f, -60f, -30f, 0f); e.fuel = e.fuelCapacity; Physics.SyncTransforms();
+                e.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+                rb.isKinematic = false;
+                for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) yield return new WaitForFixedUpdate();
+                var susp = e.suspension;
+                log.AppendLine($"INFO  {which}: humps {hump0:0.00} m high under the belly; it sits {e.transform.position.y - at.y:0.00} m up, {(susp != null ? susp.Touching : -1)} of {(susp != null ? susp.Contacts : -1)} track points on the ground");
+                // driven on
+                Vector3 p0 = e.transform.position; float shoved0 = BodyDirt.Shoved;
+                for (float t = 0f; t < 8f; t += Time.fixedDeltaTime) { e.TestControl(new MiniExcavator.Inputs { tracks = 1f }); yield return new WaitForFixedUpdate(); }
+                e.TestControl(new MiniExcavator.Inputs());
+                Vector3 d = e.transform.position - p0; d.y = 0f;
+                float hump1 = Mathf.Max(site.SurfaceY(h1), site.SurfaceY(h2)) - at.y;
+                log.AppendLine($"INFO  {which}: driven 8 s it went {d.magnitude:0.0} m; the humps {hump0:0.00} -> {hump1:0.00} m; {BodyDirt.Shoved - shoved0:0.00} m3 shoved by the body; {(susp != null ? susp.Touching : -1)} track points down");
+                Check(d.magnitude > 2.5f, $"{which}: beached on two humps of dirt, it squashes them and drives off ({d.magnitude:0.0} m in 8 s)");
+                // the house swung round into a bank: a heap behind it, to its right
+                rb.isKinematic = true; yield return new WaitForFixedUpdate();
+                Vector3 bAt = e.transform.position; bAt.y = site.SurfaceY(bAt);
+                e.transform.SetPositionAndRotation(bAt + Vector3.up * 0.3f, Quaternion.identity); rb.position = e.transform.position; rb.rotation = Quaternion.identity;
+                e.SetPose(30f, -60f, -30f, 0f); Physics.SyncTransforms();
+                // (a bank of unbroken ground the back of the house comes round into, 60 degrees on: the machine down in a pit dug round it, the
+                // pit's wall standing a little higher than the bottom of the counterweight. A heap of loose dirt that high runs out under the tracks)
+                float rear = e.HouseReach;
+                float cwBottom = float.MaxValue; foreach (var col in e.upper.GetComponentsInChildren<Collider>()) { if (col.isTrigger || col.transform.IsChildOf(e.boomPivot)) continue; cwBottom = Mathf.Min(cwBottom, col.bounds.min.y); }
+                Bounds under = new Bounds(bAt, Vector3.zero); foreach (var col in e.GetComponentsInChildren<Collider>()) { if (col.isTrigger || col.transform.IsChildOf(e.upper)) continue; under.Encapsulate(col.bounds); }
+                float deep = cwBottom - (bAt.y + 0.3f) + 0.6f, gy0 = bAt.y;
+                Vector3 axis = bAt;
+                site.TestCut(bAt, rear + 3f, rear + 3f, (x, z) =>
+                {
+                    Vector3 d = new Vector3(x - axis.x, 0f, z - axis.z);
+                    bool tracks = Mathf.Abs(d.x) < under.extents.x + 0.4f && Mathf.Abs(d.z) < under.extents.z + 0.4f;
+                    float ang = Vector3.SignedAngle(Vector3.back, d, Vector3.up); // (the swing angle the back of the house points here at)
+                    bool wall = ang > 20f && ang < 150f && d.magnitude > rear * 0.55f;
+                    return tracks || !wall ? gy0 - deep : 1e4f;
+                });
+                site.SettleNow();
+                bAt.y = gy0 - deep;
+                e.transform.SetPositionAndRotation(bAt + Vector3.up * 0.3f, Quaternion.identity); rb.position = e.transform.position; rb.rotation = Quaternion.identity;
+                Physics.SyncTransforms();
+                cwBottom -= deep;
+                Vector3 bank = bAt + Quaternion.Euler(0f, 60f, 0f) * Vector3.back * rear * 0.9f;
+                log.AppendLine($"INFO  {which}: the counterweight reaches {rear:0.0} m behind, its bottom {cwBottom - bAt.y:0.00} m up; the bank there {site.SurfaceY(bank) - bAt.y:0.00} m up; the house feels the dirt at {e.HousePointCount} points");
+                rb.isKinematic = false;
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  {which}: the house feels: {e.HouseProbe()}");
+                // half a stick: it stops at the bank (the swing stalls)
+                float s0 = e.SwingAngle; float heldMax = 0f; float tiltMax = 0f;
+                for (float t = 0f; t < 4f; t += Time.fixedDeltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 0.4f }); yield return new WaitForFixedUpdate(); heldMax = Mathf.Max(heldMax, e.HouseHeld); tiltMax = Mathf.Max(tiltMax, Vector3.Angle(e.transform.up, Vector3.up)); }
+                float half = e.SwingAngle - s0;
+                log.AppendLine($"INFO  {which}: after half a stick ({half:0} deg): {e.HouseProbe()}");
+                // the stick all the way: it shoves the dirt out of the way and comes round
+                for (float t = 0f; t < 10f; t += Time.fixedDeltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return new WaitForFixedUpdate(); heldMax = Mathf.Max(heldMax, e.HouseHeld); tiltMax = Mathf.Max(tiltMax, Vector3.Angle(e.transform.up, Vector3.up)); }
+                e.TestControl(new MiniExcavator.Inputs());
+                float full = e.SwingAngle - s0 - half;
+                log.AppendLine($"INFO  {which}: swung into the bank: half a stick {half:0} deg in 4 s, then the full stick {full:0} deg in 10 s; held back up to {heldMax:0.00}; the machine tipped up to {tiltMax:0.0} deg; the bank now {site.SurfaceY(bank) - bAt.y:0.00} m up");
+                Check(heldMax > 0.3f, $"{which}: the counterweight hitting the bank holds the swing back ({heldMax:0.00})");
+                Check(half < 70f, $"{which}: a little swing won't push it through ({half:0} deg)");
+                Check(full + half > 120f, $"{which}: full swing shoves the dirt out of the way and comes round ({full + half:0} deg in all)");
+                Check(tiltMax < 12f, $"{which}: without throwing the machine about ({tiltMax:0.0} deg)");
+                Destroy(e.gameObject);
+                yield return new WaitForFixedUpdate();
+            }
+        }
+
         // (Nov 29 2026, "my frames dip to like 20 when digging") digging where four of the landscape's dig ground pieces meet: each redrew
         // its own two or three pieces a frame, 5 to 7 in all at 2.5 ms each. Now they share the few milliseconds, and none is left out
         IEnumerator SharedFlushTests()
@@ -10394,7 +10580,9 @@ namespace FPSBase.DebugTools
         IEnumerator LandTests()
         {
             var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+            FPSBase.World.WorldGen.RoadDiag = true;
             FPSBase.World.WorldGen.Generate(ms);
+            FPSBase.World.WorldGen.RoadDiag = false;
             yield return null;
             var mk = FPSBase.World.PropertyMarket.Instance;
             Check(mk != null && mk.Lots.Count >= 60, $"land for sale all over the map ({(mk != null ? mk.Lots.Count : 0)} lots)");
@@ -10415,6 +10603,102 @@ namespace FPSBase.DebugTools
             Check(!overlap, "no lot for sale is on crown land");
             // the sign: what's on it, and buying from it
             var lot = mk.Lots.Find(l => l.owner == 0 && !l.frontage) ?? mk.Lots[0];
+            // (Nov 29 2026) the phone's Show property lines: a blue line on the ground round the lot's edges
+            {
+                mk.ShowOutline(lot); yield return null;
+                var ol = mk.Outline;
+                int on = 0; float worstOff = 0f; var r = lot.r;
+                if (ol != null && ol.enabled)
+                    for (int i = 0; i < ol.positionCount; i++)
+                    {
+                        Vector3 q = ol.GetPosition(i);
+                        float edge = Mathf.Min(Mathf.Min(Mathf.Abs(q.x - r.xMin), Mathf.Abs(q.x - r.xMax)), Mathf.Min(Mathf.Abs(q.z - r.yMin), Mathf.Abs(q.z - r.yMax)));
+                        if (edge < 0.05f) on++;
+                        worstOff = Mathf.Max(worstOff, Mathf.Abs(q.y - 0.3f - FPSBase.World.WorldGen.GroundY(q.x, q.z)));
+                    }
+                Check(ol != null && ol.enabled && ol.positionCount > 20 && on == ol.positionCount, $"Show property lines: a line round the lot's edges ({(ol != null ? ol.positionCount : 0)} points, {on} on the edge)");
+                Check(worstOff < 1.5f, $"along the ground ({worstOff:0.00} m off it at most)");
+                mk.ShowOutline(null); yield return null;
+                Check(ol == null || !ol.enabled, "and Hide takes it away");
+            }
+            // (Nov 29 2026, "there should be dirt forest service roads that are proc generated with the map that go to each property. not on
+            // to the property its self but just to the edge and place the buy sign next to it") the forest roads
+            {
+                var roads = FPSBase.World.WorldGen.ForestRoads;
+                int back = 0, gated = 0, gateOnEdge = 0, signBy = 0, joined = 0; float worstIn = 0f, worstGrade = 0f, worstOff = 0f; string worstAt = "";
+                foreach (var l in mk.Lots) if (!l.frontage) { back++; if (l.gate.HasValue) gated++; }
+                log.AppendLine($"INFO  {roads.Count} forest roads; {gated} of {back} lots off the highway have one to them ({FPSBase.World.WorldGen.ForestRoadMisses} out of reach), worked out in {FPSBase.World.WorldGen.ForestRoadMs:0} ms");
+                Check(FPSBase.World.WorldGen.ForestRoadMs < 3000, $"worked out quick enough when the map's made ({FPSBase.World.WorldGen.ForestRoadMs:0} ms)");
+                // (the rest are up hills too steep for a road: their pages say there's no road to them)
+                Check(back > 0 && gated >= back * 0.65f, $"a forest road runs out to most lots off the highway ({gated} of {back})");
+                foreach (var l in mk.Lots)
+                {
+                    if (!l.gate.HasValue) continue;
+                    var g = l.gate.Value; var r = l.r;
+                    float edge = Mathf.Min(Mathf.Min(Mathf.Abs(g.x - r.xMin), Mathf.Abs(g.x - r.xMax)), Mathf.Min(Mathf.Abs(g.y - r.yMin), Mathf.Abs(g.y - r.yMax)));
+                    if (edge < 0.6f && FPSBase.World.WorldGen.ForestRoadDistance(g.x - l.gateDir.x * 3f, g.y - l.gateDir.y * 3f) < FPSBase.World.WorldGen.ForestRoadHalf) gateOnEdge++;
+                    if (l.sign != null)
+                    {
+                        Vector3 sp = l.sign.transform.position;
+                        float toGate = Vector2.Distance(new Vector2(sp.x, sp.z), g), off = FPSBase.World.WorldGen.ForestRoadDistance(sp.x, sp.z);
+                        if (toGate < FPSBase.World.WorldGen.ForestRoadHalf + 5f && off > FPSBase.World.WorldGen.ForestRoadHalf + 0.3f) signBy++;
+                    }
+                }
+                Check(gateOnEdge == gated, $"each runs right to its lot's edge ({gateOnEdge} of {gated})");
+                Check(signBy == gated, $"and the lot's For Sale sign stands beside the road where it ends, off it ({signBy} of {gated})");
+                foreach (var rd in roads)
+                {
+                    var a = rd[0];
+                    bool hw = FPSBase.World.WorldGen.OnHighway(a.x, a.z, 6f);
+                    bool other = false;
+                    foreach (var rd2 in roads) { if (rd2 == rd) continue; foreach (var q in rd2) if ((q - a).sqrMagnitude < 8f * 8f) { other = true; break; } if (other) break; }
+                    if (hw || other) joined++;
+                    for (int i = 0; i < rd.Count; i++)
+                    {
+                        var p = rd[i];
+                        // (not over anyone's lot: only its last few metres come up to the edge)
+                        foreach (var l in mk.Lots) { var r = l.r; if (r.Contains(new Vector2(p.x, p.z))) worstIn = Mathf.Max(worstIn, Mathf.Min(Mathf.Min(p.x - r.xMin, r.xMax - p.x), Mathf.Min(p.z - r.yMin, r.yMax - p.z))); }
+                        if (i > 0) { float run = Vector2.Distance(new Vector2(p.x, p.z), new Vector2(rd[i - 1].x, rd[i - 1].z)); if (run > 0.5f && Mathf.Abs(p.y - rd[i - 1].y) / run > worstGrade) { worstGrade = Mathf.Abs(p.y - rd[i - 1].y) / run; worstAt = $"{p} (point {i} of {rd.Count})"; } }
+                        if (i % 5 == 0 && !FPSBase.World.WorldGen.OnHighway(p.x, p.z, 8f) && FPSBase.World.WorldGen.WaterEdge(p.x, p.z) > 4f) worstOff = Mathf.Max(worstOff, Mathf.Abs(FPSBase.World.WorldGen.GroundY(p.x, p.z) - p.y));
+                    }
+                }
+                Check(roads.Count > 0 && joined == roads.Count, $"each comes off the highway or another forest road ({joined} of {roads.Count})");
+                Check(worstIn < FPSBase.World.WorldGen.Easement + 0.6f, $"none runs across a lot: only along a lot line, where there's no way round ({worstIn:0.00} m in at most)");
+                Check(worstGrade < 0.3f, $"none too steep for a pickup ({worstGrade * 100f:0} % at the steepest{(worstGrade >= 0.3f ? $", at {worstAt}" : "")})");
+                Check(FPSBase.World.WorldGen.ForestBridges.Count > 0, $"timber bridges carry them over the rivers ({FPSBase.World.WorldGen.ForestBridges.Count})");
+                {
+                    int solidN = 0; foreach (var bc in FindObjectsByType<BoxCollider>(FindObjectsSortMode.None)) if (bc.name == "Deck") solidN++;
+                    Check(solidN > 0, $"and they're solid to drive over ({solidN} deck pieces)");
+                }
+                Check(worstOff < 0.6f, $"cut into the ground: the ground's at the road's height along it ({worstOff:0.00} m off at most)");
+                // no trees or rocks on them
+                int onRoad = 0;
+                var nature = GameObject.Find("Nature");
+                if (nature != null) foreach (Transform t in nature.transform) if (t.gameObject.activeSelf && (t.name == "Pine" || t.name == "Tree" || t.name == "Boulder" || t.name == "Bush") && FPSBase.World.WorldGen.OnForestRoad(t.position.x, t.position.z, 0.5f)) onRoad++;
+                Check(onRoad == 0, $"no trees or rocks stand on them ({onRoad})");
+                MeshFilter dmf = null;
+                foreach (var mf in FindObjectsByType<MeshFilter>(FindObjectsSortMode.None)) if (mf.name.StartsWith("Forest roads") && mf.sharedMesh != null && (dmf == null || mf.sharedMesh.vertexCount > dmf.sharedMesh.vertexCount)) dmf = mf;
+                Check(dmf != null && dmf.sharedMesh != null && dmf.sharedMesh.vertexCount > 100, $"drawn as dirt tracks ({(dmf != null && dmf.sharedMesh != null ? dmf.sharedMesh.vertexCount : 0)} points)");
+                // (Nov 29 2026, "remove the property from the compass at the top")
+                int onCompass = 0;
+                foreach (var m in FPSBase.Core.MapMarker.All) if (m.compass && m.GetComponentInParent<FPSBase.World.LotSign>() != null) onCompass++;
+                Check(onCompass == 0, $"the lots aren't on the compass ({onCompass})");
+                // (Nov 29 2026, "add preview of the lots along with key features and cons" / "a top down view of the lot with a blue property line")
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var pv = FPSBase.World.PropertyMarket.MakePreview(lot);
+                double pvMs = sw.Elapsed.TotalMilliseconds;
+                int blue = 0, roadPx = 0;
+                if (pv.tex != null) foreach (var c in pv.tex.GetPixels32()) { if (c.b > 200 && c.r < 80) blue++; }
+                var gl = mk.Lots.Find(l => l.gate.HasValue);
+                var pv2 = gl != null ? FPSBase.World.PropertyMarket.MakePreview(gl) : null;
+                if (pv2 != null && pv2.tex != null) foreach (var c in pv2.tex.GetPixels32()) { if (Mathf.Abs(c.r - 0.62f * 255 * 0.9f) < 60 && c.g > c.b + 15 && c.r > c.g + 10) roadPx++; }
+                log.AppendLine($"INFO  the phone's picture of {lot.name}: made in {pvMs:0} ms, {blue} blue pixels of its edges; for it: {string.Join("; ", pv.good)}; against it: {string.Join("; ", pv.bad)}");
+                Check(pv.tex != null && pv.tex.width == FPSBase.World.PropertyMarket.PreviewRes && blue > FPSBase.World.PropertyMarket.PreviewRes * 2, $"the phone shows the lot from above, its edges in blue ({blue} blue pixels)");
+                Check(pv.good.Count > 0 && pv.bad.Count > 0, "with what it's got going for it and against it");
+                Check(pvMs < 400, $"made quick enough not to hitch the phone ({pvMs:0} ms)");
+                if (pv2 != null) { log.AppendLine($"INFO  {gl.name}: for it: {string.Join("; ", pv2.good)}; against it: {string.Join("; ", pv2.bad)}"); Check(pv2.good.Exists(s => s.Contains("forest road")), "a lot with a forest road to it says so"); }
+                if (pv.tex != null) Destroy(pv.tex); if (pv2 != null && pv2.tex != null) Destroy(pv2.tex);
+            }
             var sign = lot.sign != null ? lot.sign.GetComponent<FPSBase.World.LotSign>() : null;
             Material face = null;
             if (lot.sign != null) foreach (var mr in lot.sign.GetComponentsInChildren<MeshRenderer>()) if (mr.sharedMaterial != null && mr.sharedMaterial.GetTexture("_BaseColorMap") != null) face = mr.sharedMaterial;

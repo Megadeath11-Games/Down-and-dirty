@@ -258,6 +258,94 @@ namespace FPSBase.Vehicles
         public static bool SwingResist = true;
         /// <summary>How much the dirt round the bucket held the swing back last frame (0 free .. 1 buried).</summary>
         public float SwingHeld { get; private set; }
+        /// <summary>(Nov 29 2026, "if u hit a hill with your counter weight you should feel the hydralics stop and have to give it more swing to
+        /// push the dirt out of the way") how hard the dirt in the way of the back of the house holds the swing back now (0..1).</summary>
+        public float HouseHeld { get; private set; }
+        /// <summary>(tests) false: the house swings through dirt as if it weren't there (the old way).</summary>
+        public static bool HouseResist = true;
+        /// <summary>(tests) dirt the back of the house has shoved out of its way (m3).</summary>
+        public float HouseShoved;
+        /// <summary>(tests) the points round the house's steel it feels the dirt at.</summary>
+        public int HousePointCount { get { HousePoints(); return houseLocal != null ? houseLocal.Length : 0; } }
+        /// <summary>(tests) how far out from the turntable the house's steel reaches (m), and how low its bottom is in its own frame.</summary>
+        public float HouseReach { get { HousePoints(); float r = 0f; if (houseLocal != null) foreach (var p in houseLocal) r = Mathf.Max(r, new Vector2(p.x, p.z).magnitude); return r; } }
+        /// <summary>(tests) what the house feels swung each way, and the most dirt over any of its points where they are.</summary>
+        public string HouseProbe()
+        {
+            HousePoints();
+            var site = DigSite.At(upper.position);
+            float most = -99f, lo = 99f, hi = -99f; int inSite = 0;
+            if (houseLocal != null && site != null)
+            {
+                var m = upper.localToWorldMatrix;
+                foreach (var lp in houseLocal) { Vector3 p = m.MultiplyPoint3x4(lp); lo = Mathf.Min(lo, p.y); hi = Mathf.Max(hi, p.y); if (!site.Contains(p)) continue; inSite++; most = Mathf.Max(most, site.SurfaceY(p) - p.y); }
+            }
+            return $"swung + {HouseBuried(1f, 0f):0.00}, swung - {HouseBuried(-1f, 0f):0.00}; {inSite} points on the dig ground, from {lo:0.00} to {hi:0.00} up, the dirt over them by {most:0.00} m at most; site {(site != null ? site.name : "none")}";
+        }
+        Vector3[] houseLocal; Collider[] houseCols;
+
+        /// <summary>The house's steel (not the arm): the bottom corners and edges of its boxes, in the house's frame.</summary>
+        void HousePoints()
+        {
+            if (houseLocal != null || upper == null) return;
+            var pts = new System.Collections.Generic.List<Vector3>();
+            var cols = new System.Collections.Generic.List<Collider>();
+            foreach (var bc in upper.GetComponentsInChildren<Collider>())
+            {
+                if (bc.isTrigger || (boomPivot != null && bc.transform.IsChildOf(boomPivot))) continue;
+                // (its box in its own frame: a box's own, a mesh's bounds, a capsule's or sphere's outline)
+                Vector3 c, h;
+                if (bc is BoxCollider bx) { c = bx.center; h = bx.size * 0.5f; }
+                else if (bc is MeshCollider mc && mc.sharedMesh != null) { c = mc.sharedMesh.bounds.center; h = mc.sharedMesh.bounds.extents; }
+                else if (bc is CapsuleCollider cc) { c = cc.center; h = Vector3.one * cc.radius; h[cc.direction] = cc.height * 0.5f; }
+                else if (bc is SphereCollider sc) { c = sc.center; h = Vector3.one * sc.radius; }
+                else continue;
+                cols.Add(bc);
+                // the bottom face (its -y in its own frame) and the lower half of its sides: what meets a bank as it comes round
+                for (int ix = -2; ix <= 2; ix++)
+                    for (int iz = -2; iz <= 2; iz++)
+                    {
+                        if (Mathf.Abs(ix) != 2 && Mathf.Abs(iz) != 2) continue; // (the rim only)
+                        foreach (float fy in new[] { -1f, -0.4f })
+                            pts.Add(upper.InverseTransformPoint(bc.transform.TransformPoint(c + new Vector3(h.x * ix * 0.5f, h.y * fy, h.z * iz * 0.5f))));
+                    }
+            }
+            houseLocal = pts.ToArray(); houseCols = cols.ToArray();
+        }
+
+        /// <summary>How much dirt stands in the way of the back and sides of the house swung this way (0..1), and shoves some aside if `shove` (m a step of unbroken ground).</summary>
+        float HouseBuried(float swingDir, float shove)
+        {
+            HousePoints();
+            if (houseLocal == null || houseLocal.Length == 0) return 0f;
+            var site = DigSite.At(upper.position);
+            if (site == null) return 0f;
+            Vector3 axis = upper.position, up = transform.up; float sgn = Mathf.Sign(swingDir);
+            float ahead = Mathf.Max(0.3f * sizeScale, 3f * site.Cell);
+            float sum = 0f; int n = 0;
+            var m = upper.localToWorldMatrix;
+            for (int i = 0; i < houseLocal.Length; i++)
+            {
+                Vector3 p = m.MultiplyPoint3x4(houseLocal[i]);
+                Vector3 r = p - axis; r -= up * Vector3.Dot(r, up);
+                if (r.sqrMagnitude < 0.25f) continue; // (by the turntable: barely moves)
+                Vector3 tan = Vector3.Cross(up, r).normalized * sgn; tan.y = 0f;
+                Vector3 q = p + tan * ahead;
+                n++;
+                if (!site.Contains(q)) continue;
+                float over = site.SurfaceY(q) - p.y;
+                if (over <= 0.02f) continue;
+                bool hard = site.NativeY(q) > p.y + 0.02f;
+                sum += hard ? 1f : Mathf.Clamp01(over / (0.35f * sizeScale)) * 0.9f;
+                if (shove > 0f)
+                {
+                    float moved = site.Spread(p + tan * (ahead * 0.5f), tan, Mathf.Max(0.35f, 0.25f * sizeScale), p.y - 0.03f, 0.4f + 0.15f * sizeScale, shove, out _);
+                    HouseShoved += moved;
+                }
+            }
+            // (a few points deep in a bank is a counterweight against it: it doesn't take the whole rim)
+            return n > 0 ? Mathf.Clamp01(sum / 4f) : 0f;
+        }
 
         /// <summary>
         /// How much dirt stands right beside the bucket the way it's swinging (`swingDir` +1 / -1; 0: either side,
@@ -740,6 +828,20 @@ namespace FPSBase.Vehicles
                 SwingHeld = Mathf.Clamp01((f - 0.15f) / 0.6f);
                 swingIn *= 1f - 0.95f * SwingHeld;
                 if (SwingHeld > 0.2f) strainAmount = Mathf.Max(strainAmount, 0.5f + 0.4f * SwingHeld);
+            }
+            // the back of the house swung into a bank: the swing motor stalls against it (the relief valve groans). Give it the full stick and it
+            // shoves the dirt out of the way, slowly; half a stick and it just stops there
+            HouseHeld = 0f;
+            if (HouseResist && Mathf.Abs(swingIn) > 0.01f && upper != null)
+            {
+                float hard = Mathf.Clamp01((Mathf.Abs(swingIn) - 0.5f) / 0.5f);
+                float f = HouseBuried(swingIn, hard > 0f ? 0.004f * sizeScale * hard : 0f);
+                HouseHeld = Mathf.Clamp01((f - 0.05f) / 0.45f);
+                if (HouseHeld > 0f)
+                {
+                    swingIn *= 1f - HouseHeld * (1f - 0.55f * hard);
+                    strainAmount = Mathf.Max(strainAmount, 0.5f + 0.4f * HouseHeld);
+                }
             }
             if (HeapDrag > 0.1f) strainAmount = Mathf.Max(strainAmount, 0.4f + 0.4f * HeapDrag);
             // (each function as quick as the player has set it in the settings)

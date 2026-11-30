@@ -13,6 +13,17 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 95  ·  Nov 29, 2026", title = "Forest roads to the land, a look at each lot, and excavators that don't beach",
+                body =
+                "• Dirt forest roads now run out to most of the lots for sale off the highway. Each one is made with the map: it leaves the highway (or branches off another forest road), winds round the steep hills, fords the creeks, crosses the rivers on timber bridges, runs along the lot lines and stops at the lot's edge. Lots up hills too steep for a road have none, and their page on the phone says so. They're cut into the hillside, so you can drive them in a 3/4 ton and go looking for land. The lot's For Sale sign stands beside the road where it ends. They're on the map (M) as light brown tracks." + "\n" +
+                "• The phone's Property page now shows a picture of the lot from above, with its edges in blue, the sign as a red dot, and you as a white one when you're close. Under it there's a list of what the lot has going for it and against it: a road to it or none, water, flat or steep ground, size, trees, boulders, crown land next door." + "\n" +
+                "• A Show property lines button on the lot's page draws a blue line on the ground all the way round its edges, so you can see where your land stops. Press it again to hide it." + "\n" +
+                "• The lots are gone from the compass at the top of the screen. They're still on the map and the phone." + "\n" +
+                "• An excavator beached on a couple of humps of dirt now squashes them. When its weight is on its belly and not its tracks, the dirt under it gets pushed out to the sides, so it settles back onto its tracks and drives off." + "\n" +
+                "• Swing the back of the house into a bank and the counterweight now hits it. The swing stalls and the hydraulics groan. A little stick just stops there; give it the full stick and it shoves the dirt out of the way, slowly, and comes round." + "\n" +
+                "• The bigger stones in the river beds are real rocks now. Near you they can be shoved, rolled, dug out and loaded, like the boulders out in the country. The little ones are still just gravel." + "\n" +
+                "• Fixed water sometimes showing over dirt that was a hair higher than it. A thin film of 1 or 2 cm running over bumpy dug dirt was drawn as a sheet the dirt poked through. It's still there, and it still runs and wets things; it just isn't drawn."
+            },
             new Post { date = "Update 94  ·  Nov 29, 2026", title = "No more frame drops digging with a full bucket",
                 body =
                 "• No more stutters running or driving fast across the country. All the land round you can be dug, and as you moved into new ground the game made the next 28 m piece of dig ground in a single frame: 60 to 110 ms, a hitch every time you crossed into one. Now each piece is made a step a frame (its heights, what can't be dug, the river bed and rock faces, crown land, then the piece itself, then the hills round it), the longest step about 10 ms. The trees and rocks that turn real as you come near are done a few at a time too. In the test, carrying the camera across the map at a run went from 18 frames over 50 ms (worst 127) to none (worst 33), and at a fast drive from 58 (worst 115) to none (worst 40)." + "\n" +
@@ -748,6 +759,16 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Start a new generated map and drive off the highway down a forest road: it runs to a lot's edge and the For Sale sign stands beside it",
+            "Drive a forest road in the 3/4 ton: no trees or rocks on it, and it's not too steep to climb",
+            "Look at the map (M): the forest roads show as light brown tracks",
+            "Open the phone's Property page and pick a lot: a picture from above with its edges in blue, and what's for and against it",
+            "On a lot's page, press Show property lines: a blue line on the ground round its edges; press again to hide it",
+            "The compass at the top doesn't show the lots any more",
+            "Rest an excavator's belly on a hump of dirt and drive: it squashes the hump and drives off",
+            "Swing the back of an excavator into a bank: it stalls with a little stick, and full stick shoves through",
+            "Drive a machine into a river bed: the bigger stones get shoved about, and you can dig them out and load them",
+            "Dig near a river: no blue water showing on dirt that's higher than the water",
             "Run, and drive something fast, across the open country (away from the mine): no stutters as you go into new ground",
             "Out in the country, dig a ditch somewhere you've just driven to: it digs, and the grass and rock faces are where they should be",
             "With a friend: they dig and dump into your truck. On your game it's clods in the box straight away, and on theirs too",

@@ -450,7 +450,7 @@ namespace FPSBase.Core
                 if (Mathf.Abs(Mathf.DeltaAngle(yaw, bearing)) > half) return;
                 marks.Add((X(bearing), $"{label}  {(dist >= 1000f ? $"{dist / 1000f:0.0} km" : $"{dist:0} m")}", col));
             }
-            foreach (var m in MapMarker.All) Mark(m.transform.position, m.label, m.color);
+            foreach (var m in MapMarker.All) if (m.compass) Mark(m.transform.position, m.label, m.color);
             var last = FPSBase.Vehicles.VehicleBase.LastDriven;
             if (last != null && !ReferenceEquals(last, ActiveVehicle)) Mark(last.transform.position, last.displayName, new Color(0.55f, 0.85f, 1f));
 

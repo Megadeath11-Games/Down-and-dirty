@@ -36,6 +36,8 @@ namespace FPSBase.World
             public float Acres => Area / Acre;
             /// <summary>Crown land: kept by the Crown, not for sale, and no digging on it.</summary>
             public bool crown;
+            /// <summary>Where its forest road reaches its edge, and the way the road comes in (none for a highway lot, or one no road reaches).</summary>
+            public Vector2? gate; public Vector2 gateDir;
         }
 
         public const float Acre = 4046.86f;
@@ -77,12 +79,39 @@ namespace FPSBase.World
             return m;
         }
 
+        /// <summary>The lots and crown land planned as the map's made, before its forest roads are cut (they go out to them).</summary>
+        public static List<Lot> PlannedLots, PlannedCrown;
+        public static void PlanLots()
+        {
+            PlannedLots = new List<Lot>(); PlannedCrown = new List<Lot>();
+            PlanInto(PlannedLots, PlannedCrown);
+        }
+
         void Layout()
         {
             foreach (var l in Lots) { if (l.sign != null) Destroy(l.sign); if (l.stakes != null) Destroy(l.stakes); }
             foreach (var l in Crown) if (l.sign != null) Destroy(l.sign);
             if (roadRoot != null) Destroy(roadRoot);
             Lots.Clear(); Crown.Clear();
+            if (PlannedLots != null) { Lots.AddRange(PlannedLots); Crown.AddRange(PlannedCrown); PlannedLots = PlannedCrown = null; }
+            else PlanInto(Lots, Crown);
+            int n = 0;
+            foreach (var l in Lots)
+            {
+                l.id = n++;
+                Vector2 c = l.r.center;
+                string where = l.frontage ? $"Highway {10 + WorldGen.Current.seed % 80}, {(c.y >= 0f ? "north" : "south")}" :
+                    (c.x < 0f ? "West" : c.x > 450f ? "East" : "Ridge") + (l.creek ? " Creek" : c.y >= 0f ? " Hills North" : " Hills South");
+                l.name = $"Lot {l.id + 1}, {where}";
+                MakeSign(l);
+            }
+            foreach (var c in Crown) MakeSign(c);
+            Debug.Log($"[Property] {Lots.Count} lots for sale ({Lots.FindAll(l => l.frontage).Count} on the highway, {Lots.FindAll(l => l.Acres < 2f).Count} under 2 acres, {Lots.FindAll(l => l.Acres >= 10f).Count} of 10 acres or more, {Lots.FindAll(l => l.gate.HasValue).Count} with a forest road to them), {Crown.Count} pieces of crown land");
+        }
+
+        /// <summary>The lots and the crown land, laid out from the map's seed on the ground as it is.</summary>
+        static void PlanInto(List<Lot> Lots, List<Lot> Crown)
+        {
             // (Nov 28 2026, "make the property for sale all differnt sizes measured in acres and prices and locations etc. with
             // some being crown land you cannot buy and cannot dig there")
             var rng = new System.Random(WorldGen.Current.seed * 31 + 7);
@@ -106,7 +135,7 @@ namespace FPSBase.World
                     float len = R(40f, 150f), depth = R(50f, 220f);
                     if (z + len > b.yMax - 10f) break;
                     float edge = WorldGen.HighwayX(z + len / 2f) + side * (WorldGen.HighwayHalf + 20f);
-                    TryAdd(side > 0 ? new Rect(edge, z, depth, len) : new Rect(edge - depth, z, depth, len), true, rng); // (a highway lot may come nearer the start area)
+                    TryAdd(Lots, Crown, side > 0 ? new Rect(edge, z, depth, len) : new Rect(edge - depth, z, depth, len), true, rng); // (a highway lot may come nearer the start area)
                     z += len + R(6f, 30f);
                 }
             // out in the country: from half an acre to forty, the big ones laid out first (else the small ones fill every gap)
@@ -117,20 +146,8 @@ namespace FPSBase.World
                 if (t >= 1200 && t < 2600 && Lots.FindAll(l => l.Acres >= 6f && l.Acres < 15f).Count >= 25) continue;
                 float a = acres * Acre, asp = R(0.6f, 1.7f), w = Mathf.Sqrt(a * asp), h = a / w;
                 if (w > b.width - 20f || h > b.height - 20f) continue;
-                TryAdd(new Rect(R(b.xMin + 4f, b.xMax - 4f - w), R(b.yMin + 4f, b.yMax - 4f - h), w, h), false, rng);
+                TryAdd(Lots, Crown, new Rect(R(b.xMin + 4f, b.xMax - 4f - w), R(b.yMin + 4f, b.yMax - 4f - h), w, h), false, rng);
             }
-            int n = 0;
-            foreach (var l in Lots)
-            {
-                l.id = n++;
-                Vector2 c = l.r.center;
-                string where = l.frontage ? $"Highway {10 + WorldGen.Current.seed % 80}, {(c.y >= 0f ? "north" : "south")}" :
-                    (c.x < 0f ? "West" : c.x > 450f ? "East" : "Ridge") + (l.creek ? " Creek" : c.y >= 0f ? " Hills North" : " Hills South");
-                l.name = $"Lot {l.id + 1}, {where}";
-                MakeSign(l);
-            }
-            foreach (var c in Crown) MakeSign(c);
-            Debug.Log($"[Property] {Lots.Count} lots for sale ({Lots.FindAll(l => l.frontage).Count} on the highway, {Lots.FindAll(l => l.Acres < 2f).Count} under 2 acres, {Lots.FindAll(l => l.Acres >= 10f).Count} of 10 acres or more), {Crown.Count} pieces of crown land");
         }
 
         /// <summary>Clear of the start area, the town and their roads, and the highway (`hwPad` off it), all on the map.</summary>
@@ -149,7 +166,7 @@ namespace FPSBase.World
             return true;
         }
 
-        void TryAdd(Rect r, bool frontage, System.Random rng)
+        static void TryAdd(List<Lot> Lots, List<Lot> Crown, Rect r, bool frontage, System.Random rng)
         {
             if (!Clear(r, frontage ? 0.45f : 0.15f, 10f)) return;
             foreach (var c in Crown) if (c.r.Overlaps(r)) return;
@@ -261,18 +278,28 @@ namespace FPSBase.World
                 l.sign = croot;
                 return;
             }
-            // the sign at the front of the lot (the highway side for a highway lot)
+            // the sign at the front of the lot (the highway side for a highway lot); (Nov 29 2026) by the end of its forest road, facing the road
             Vector2 c = l.r.center;
-            Vector2 at = c;
-            if (l.frontage) at = new Vector2(WorldGen.HighwayX(c.y) < c.x ? l.r.xMin + 2f : l.r.xMax - 2f, c.y);
-            var root = Board(transform, new Vector3(at.x, WorldGen.FootY(at.x, at.y), at.y),
-                l.frontage ? Quaternion.LookRotation(WorldGen.HighwayX(c.y) < c.x ? Vector3.left : Vector3.right) : Quaternion.identity, l.owner == 0 ? matSale : matSold, Face(l));
+            Vector2 at = c; Quaternion faceRot = Quaternion.identity;
+            if (l.frontage) { at = new Vector2(WorldGen.HighwayX(c.y) < c.x ? l.r.xMin + 2f : l.r.xMax - 2f, c.y); faceRot = Quaternion.LookRotation(WorldGen.HighwayX(c.y) < c.x ? Vector3.left : Vector3.right); }
+            else if (l.gate.HasValue)
+            {
+                Vector2 g = l.gate.Value, side = new Vector2(l.gateDir.y, -l.gateDir.x);
+                // beside the road where it ends, on the lot's side of its edge, the board turned to the road
+                // (whichever side is clear of the road, and any other road passing by)
+                at = g + side * (WorldGen.ForestRoadHalf + 1.2f) + l.gateDir * 1.5f;
+                for (int tries = 0; tries < 6 && WorldGen.ForestRoadDistance(at.x, at.y) < WorldGen.ForestRoadHalf + 0.8f; tries++)
+                    at = g + side * ((tries % 2 == 0 ? -1f : 1f) * (WorldGen.ForestRoadHalf + 1.2f + tries)) + l.gateDir * (1.5f + tries);
+                Vector2 toRoad = g - at; faceRot = Quaternion.LookRotation(new Vector3(-l.gateDir.x - toRoad.normalized.x * 0.5f, 0f, -l.gateDir.y - toRoad.normalized.y * 0.5f));
+            }
+            var root = Board(transform, new Vector3(at.x, WorldGen.FootY(at.x, at.y), at.y), faceRot, l.owner == 0 ? matSale : matSold, Face(l));
             root.name = $"For Sale: {l.name}";
             root.AddComponent<LotSign>().lot = l;
             var mk = root.AddComponent<MapMarker>();
             mk.label = l.owner == 0 ? $"For sale ${l.price:N0}, {l.Acres:0.#} ac" : l.owner == Me ? "Your land" : "Sold";
             mk.color = l.owner == 0 ? new Color(0.9f, 0.3f, 0.25f) : new Color(0.3f, 0.85f, 0.35f);
             mk.travel = false;
+            mk.compass = false; // (Nov 29 2026, "remove the property from the compass at the top": on the map, M, and the phone)
             l.sign = root;
             if (l.owner == 0) return;
             // bought: orange stakes at the corners
@@ -411,6 +438,7 @@ namespace FPSBase.World
             if (seg < 8f) { l.roadLen += seg; DrawRoad(prev, p); }
             // linked: it reaches the highway (or a linked road on the next lot)
             if (Mathf.Abs(p.x - WorldGen.HighwayX(p.z)) < WorldGen.HighwayHalf + 30f) l.roadLinked = true;
+            if (WorldGen.ForestRoadDistance(p.x, p.z) < 14f) l.roadLinked = true; // (or its forest road)
             if (!l.roadLinked)
                 foreach (var o in Lots)
                     if (o != l && o.roadLinked) foreach (var q in o.road) if ((q - p).sqrMagnitude < 12f * 12f) { l.roadLinked = true; break; }
@@ -422,6 +450,72 @@ namespace FPSBase.World
         void LateUpdate()
         {
             if (dirtyTimer > 0f && (dirtyTimer -= Time.deltaTime) <= 0f) Changed?.Invoke();
+            DrawOutline();
+        }
+
+        // ---------------------------------------------------------------- property lines
+        // (Nov 29 2026, "under the property tab add a show property line button ... to show a blue outline of your property. because the
+        // pins are hard to understand") a blue line round the lot's edges, along the ground (as it's dug, too), until it's turned off
+        /// <summary>The lot whose edges are shown (-1: none).</summary>
+        public int OutlineLot { get; private set; } = -1;
+        LineRenderer outline; static Material matOutline; float outlineAt = -9f;
+        /// <summary>(tests) the outline's points now.</summary>
+        public LineRenderer Outline => outline;
+
+        public void ShowOutline(Lot l)
+        {
+            OutlineLot = l != null ? l.id : -1; outlineAt = -9f;
+            if (l != null) GameUI.Toast($"The blue line on the ground is {l.name}'s edge");
+            DrawOutline();
+        }
+
+        static float LineGround(float x, float z)
+        {
+            var s = FPSBase.Mining.DigSite.At(new Vector3(x, 0f, z));
+            if (s != null && s.Contains(new Vector3(x, 0f, z))) return s.SurfaceY(new Vector3(x, 0f, z));
+            return WorldGen.GroundY(x, z);
+        }
+
+        void DrawOutline()
+        {
+            var l = OutlineLot >= 0 && OutlineLot < Lots.Count ? Lots[OutlineLot] : null;
+            if (l == null) { if (outline != null) outline.enabled = false; return; }
+            if (outline == null)
+            {
+                var go = new GameObject("Property Lines");
+                go.transform.SetParent(transform, false);
+                outline = go.AddComponent<LineRenderer>();
+                if (matOutline == null)
+                {
+                    var sh = Shader.Find("HDRP/Unlit") ?? Shader.Find("Unlit/Color") ?? Shader.Find("Sprites/Default");
+                    var c = new Color(0.2f, 0.55f, 1f, 1f);
+                    matOutline = new Material(sh) { name = "Property Lines" };
+                    matOutline.SetColor("_UnlitColor", c); matOutline.color = c;
+                }
+                outline.sharedMaterial = matOutline;
+                outline.loop = true; outline.useWorldSpace = true; outline.widthMultiplier = 0.18f;
+                outline.alignment = LineAlignment.View;
+                outline.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; outline.receiveShadows = false;
+            }
+            outline.enabled = true;
+            // (along the ground once a second: it's dug and filled, and the pieces of ground near you are made as you come)
+            if (Time.time - outlineAt < 1f) return;
+            outlineAt = Time.time;
+            var pts = new List<Vector3>();
+            var r = l.r;
+            Vector2[] corners = { new(r.xMin, r.yMin), new(r.xMax, r.yMin), new(r.xMax, r.yMax), new(r.xMin, r.yMax) };
+            for (int k = 0; k < 4; k++)
+            {
+                Vector2 a = corners[k], b = corners[(k + 1) % 4];
+                int n = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b) / 1.5f));
+                for (int i = 0; i < n; i++)
+                {
+                    Vector2 p = Vector2.Lerp(a, b, i / (float)n);
+                    pts.Add(new Vector3(p.x, LineGround(p.x, p.y) + 0.3f, p.y));
+                }
+            }
+            outline.positionCount = pts.Count;
+            outline.SetPositions(pts.ToArray());
         }
 
         void DrawRoad(Vector3 a, Vector3 b)
@@ -507,6 +601,152 @@ namespace FPSBase.World
         Vector2 scroll;
         bool showMine;
 
+        // (Nov 29 2026, "add preview of the lots along with key features and cons when previewing on your phone" / "add a top down view of the
+        // lot with a blue property line") a picture of the lot from above, looked down on once when it's picked: the ground shaded by its
+        // hills, the rivers, the highway and the forest roads, the trees and rocks that are there, and its edges in blue. What it's got
+        // going for it and against it is read off the same look.
+        public class Preview
+        {
+            public Texture2D tex; public Rect world;
+            public readonly List<string> good = new(), bad = new();
+            public int trees, rocks; public float steep, wet, rise, roadIn;
+        }
+        Preview preview; int previewOf = -1;
+        static readonly RaycastHit[] pHits = new RaycastHit[8];
+        public const int PreviewRes = 128;
+
+        /// <summary>The lot from above, and what's good and bad about it (made once per lot, cached).</summary>
+        public Preview PreviewOf(Lot l)
+        {
+            if (preview != null && previewOf == l.id) return preview;
+            if (preview != null && preview.tex != null) Destroy(preview.tex);
+            preview = MakePreview(l); previewOf = l.id;
+            return preview;
+        }
+
+        public static Preview MakePreview(Lot l)
+        {
+            var p = new Preview();
+            float side = Mathf.Max(l.r.width, l.r.height) * 1.3f + 20f;
+            p.world = new Rect(l.r.center.x - side / 2f, l.r.center.y - side / 2f, side, side);
+            int N = PreviewRes;
+            var px = new Color32[N * N];
+            var hy = new float[N * N];
+            var seen = new HashSet<Collider>();
+            float step = side / N;
+            int inside = 0, steepN = 0, wetN = 0; float lo = float.MaxValue, hi = float.MinValue;
+            for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    float wx = p.world.x + (x + 0.5f) * step, wz = p.world.y + (y + 0.5f) * step;
+                    hy[y * N + x] = WorldGen.Generated ? WorldGen.GroundY(wx, wz) : 0f;
+                }
+            for (int y = 0; y < N; y++)
+                for (int x = 0; x < N; x++)
+                {
+                    float wx = p.world.x + (x + 0.5f) * step, wz = p.world.y + (y + 0.5f) * step;
+                    int i = y * N + x;
+                    float g = hy[i];
+                    // the hills: the slope from the heights round it, lit from the north-west
+                    float dx = (hy[y * N + Mathf.Min(N - 1, x + 1)] - hy[y * N + Mathf.Max(0, x - 1)]) / (2f * step);
+                    float dz = (hy[Mathf.Min(N - 1, y + 1) * N + x] - hy[Mathf.Max(0, y - 1) * N + x]) / (2f * step);
+                    var nrm = new Vector3(-dx, 1f, -dz).normalized;
+                    float slope = Mathf.Sqrt(dx * dx + dz * dz);
+                    Color c = Color.Lerp(new Color(0.34f, 0.5f, 0.22f), new Color(0.44f, 0.5f, 0.28f), Mathf.Clamp01((g - 4f) / 30f));
+                    if (slope > 0.45f) c = Color.Lerp(c, new Color(0.55f, 0.5f, 0.43f), Mathf.Clamp01((slope - 0.45f) / 0.4f));
+                    bool water = WorldGen.Generated && WorldGen.WaterEdge(wx, wz) < 0.3f;
+                    bool on = l.r.Contains(new Vector2(wx, wz));
+                    if (CrownAt(wx, wz) && !on) c = Color.Lerp(c, new Color(0.5f, 0.42f, 0.66f), 0.3f);
+                    // what stands there (trees and rocks, a dig, a house), looked down on
+                    int n = Physics.RaycastNonAlloc(new Vector3(wx, Mathf.Max(g, 0f) + 120f, wz), Vector3.down, pHits, 240f, ~0, QueryTriggerInteraction.Ignore);
+                    Collider top = null; float best = float.MaxValue; Vector3 hitP = default;
+                    for (int k = 0; k < n; k++)
+                    {
+                        var col = pHits[k].collider;
+                        if (col == null || col is TerrainCollider) continue;
+                        var rb = col.attachedRigidbody;
+                        if ((rb != null && !rb.isKinematic) || col.GetComponentInParent<VehicleBase>() != null) continue;
+                        if (pHits[k].distance < best) { best = pHits[k].distance; top = col; hitP = pHits[k].point; }
+                    }
+                    if (top != null)
+                    {
+                        if (FPSBase.Mining.DigSite.IsSiteCollider(top))
+                        {
+                            var site = FPSBase.Mining.DigSite.At(hitP);
+                            float d = site != null ? site.OriginalY(hitP) - hitP.y : 0f;
+                            if (d > 0.06f) c = Color.Lerp(new Color(0.6f, 0.44f, 0.26f), new Color(0.3f, 0.2f, 0.12f), Mathf.Clamp01(d / 7f));
+                            else if (d < -0.06f) c = new Color(0.7f, 0.58f, 0.4f);
+                        }
+                        else if (hitP.y > g + 0.4f)
+                        {
+                            string nm = top.transform.root.name + top.name;
+                            bool tree = nm.Contains("Pine") || nm.Contains("Tree") || nm.Contains("Bush") || nm.Contains("Fir") || nm.Contains("Birch");
+                            bool rock = nm.Contains("Boulder") || nm.Contains("Rock");
+                            c = tree ? new Color(0.12f, 0.3f, 0.12f) : rock ? new Color(0.5f, 0.5f, 0.48f) : new Color(0.62f, 0.6f, 0.56f);
+                            if (on && seen.Add(top)) { if (tree) p.trees++; else if (rock) p.rocks++; }
+                        }
+                    }
+                    if (water) c = new Color(0.2f, 0.42f, 0.58f);
+                    if (WorldGen.Generated && WorldGen.OnHighway(wx, wz, 0f)) c = new Color(0.22f, 0.22f, 0.24f);
+                    else if (WorldGen.Generated && WorldGen.OnForestRoad(wx, wz, 0f)) c = new Color(0.62f, 0.5f, 0.34f);
+                    c *= 0.72f + 0.4f * Mathf.Clamp01(Vector3.Dot(nrm, new Vector3(-0.55f, 1f, 0.45f).normalized));
+                    // (outside the lot, a little dimmer: the lot stands out)
+                    if (!on) c *= 0.78f;
+                    else
+                    {
+                        inside++;
+                        if (slope > 0.45f) steepN++;
+                        if (water) wetN++;
+                        lo = Mathf.Min(lo, g); hi = Mathf.Max(hi, g);
+                    }
+                    c.a = 1f; px[i] = c;
+                }
+            // its edges, in blue, two pixels thick
+            var blue = new Color32(40, 140, 255, 255);
+            int X(float wx) => Mathf.RoundToInt((wx - p.world.x) / step);
+            int Y(float wz) => Mathf.RoundToInt((wz - p.world.y) / step);
+            int x0 = X(l.r.xMin), x1 = X(l.r.xMax), y0 = Y(l.r.yMin), y1 = Y(l.r.yMax);
+            void Dot(int x, int y) { if (x >= 0 && y >= 0 && x < N && y < N) px[y * N + x] = blue; }
+            for (int x = x0; x <= x1; x++) { Dot(x, y0); Dot(x, y0 + 1); Dot(x, y1); Dot(x, y1 - 1); }
+            for (int y = y0; y <= y1; y++) { Dot(x0, y); Dot(x0 + 1, y); Dot(x1, y); Dot(x1 - 1, y); }
+            p.tex = new Texture2D(N, N, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "Lot preview" };
+            p.tex.SetPixels32(px); p.tex.Apply(false);
+
+            p.steep = inside > 0 ? (float)steepN / inside : 0f;
+            p.wet = inside > 0 ? (float)wetN / inside : 0f;
+            p.rise = hi > lo ? hi - lo : 0f;
+            // how far a road has to come in: from the highway, or from the forest road's end at its edge
+            Vector2 c0 = l.r.center;
+            float toHw = Mathf.Max(0f, Mathf.Abs(c0.x - WorldGen.HighwayX(c0.y)) - l.r.width / 2f - WorldGen.HighwayHalf);
+            p.roadIn = l.frontage ? 0f : l.gate.HasValue ? 0f : toHw;
+
+            // what's going for it, and against it
+            float acres = l.Acres;
+            if (l.frontage) p.good.Add("On the highway: trucks pull straight in");
+            else if (l.gate.HasValue) p.good.Add("A forest road runs right to its edge");
+            if (l.creek || p.wet > 0.005f) p.good.Add("Water on it: a creek runs through");
+            if (p.steep < 0.08f && p.rise < 6f) p.good.Add($"Flat: {p.rise:0} m from its low end to its high end, easy to build on");
+            else if (p.rise > 14f) p.good.Add($"Views: it climbs {p.rise:0} m");
+            if (acres >= 10f) p.good.Add($"Big: {acres:0} acres of room to dig");
+            if (p.trees >= 12) p.good.Add($"Wooded: {p.trees} trees" + (p.trees > 40 ? " and more" : ""));
+            if (p.rocks >= 3) p.good.Add($"{p.rocks} boulders on it");
+            if (l.price / Mathf.Max(0.1f, acres) < 9000f) p.good.Add("Cheap for its size");
+
+            if (!l.frontage && !l.gate.HasValue) p.bad.Add($"No road to it: about {Mathf.Max(30f, toHw):0} m to cut in from the highway");
+            if (p.steep > 0.3f) p.bad.Add($"Steep: {p.steep * 100f:0} % of it too steep to drive on easily");
+            else if (p.steep > 0.12f) p.bad.Add($"Some steep ground ({p.steep * 100f:0} % of it)");
+            if (p.wet > 0.08f) p.bad.Add($"{p.wet * 100f:0} % of it under water");
+            if (p.trees > 40) p.bad.Add("Thick bush to clear before you build");
+            if (acres < 2f) p.bad.Add("Small: not much room for spoil piles");
+            bool crownNext = false;
+            foreach (var cl in Instance != null ? Instance.Crown : new List<Lot>())
+                if (cl.r.Overlaps(Rect.MinMaxRect(l.r.xMin - 6f, l.r.yMin - 6f, l.r.xMax + 6f, l.r.yMax + 6f))) { crownNext = true; break; }
+            if (crownNext) p.bad.Add("Crown land next to it: no digging over the line");
+            if (p.good.Count == 0) p.good.Add("Nothing special: a plain piece of country");
+            if (p.bad.Count == 0) p.bad.Add("Nothing much against it");
+            return p;
+        }
+
         public void DrawPage(Rect area)
         {
             var e = Event.current;
@@ -548,6 +788,34 @@ namespace FPSBase.World
             var lot = sel >= 0 && sel < Lots.Count ? Lots[sel] : null;
             if (lot == null) { GUI.Label(new Rect(info.x + 16, info.y + 16, info.width - 32, 80), "Pick a lot to see it.", ShopTheme.Body); return; }
             float x0 = info.x + 20, w = info.width - 40, yy = info.y + 16;
+            // the lot from above, top right, and what's for it and against it under the picture
+            var pv = PreviewOf(lot);
+            float pic = Mathf.Clamp(Mathf.Min(info.width * 0.4f, info.height - 230f), 160f, 330f);
+            var picR = new Rect(info.xMax - 20 - pic, info.y + 16, pic, pic);
+            ShopTheme.Fill(new Rect(picR.x - 3, picR.y - 3, pic + 6, pic + 6), ShopTheme.Deep);
+            if (pv.tex != null) GUI.DrawTexture(picR, pv.tex, ScaleMode.StretchToFill, false);
+            {
+                // (north up; the sign's red dot; where you are, if you're in the picture)
+                Vector2 Px(Vector2 wp) => new Vector2(picR.x + (wp.x - pv.world.x) / pv.world.width * pic, picR.yMax - (wp.y - pv.world.y) / pv.world.height * pic);
+                if (lot.sign != null) { var q = Px(new Vector2(lot.sign.transform.position.x, lot.sign.transform.position.z)); ShopTheme.Fill(new Rect(q.x - 4, q.y - 4, 8, 8), new Color(0.9f, 0.15f, 0.12f)); }
+                if (Camera.main != null) { var mp = Camera.main.transform.position; if (pv.world.Contains(new Vector2(mp.x, mp.z))) { var q = Px(new Vector2(mp.x, mp.z)); ShopTheme.Fill(new Rect(q.x - 4, q.y - 4, 8, 8), Color.white); } }
+                GUI.Label(new Rect(picR.x + 6, picR.y + 4, 40, 22), "N ↑", ShopTheme.DimStyle);
+            }
+            float listY = picR.yMax + 10, listX = picR.x, listWd = pic;
+            GUI.Label(new Rect(listX, listY, listWd, 24), "Going for it", ShopTheme.CardName); listY += 24;
+            foreach (var s in pv.good) { GUI.Label(new Rect(listX, listY, listWd, 40), "+  " + s, ShopTheme.DimStyle); listY += ShopTheme.DimStyle.CalcHeight(new GUIContent("+  " + s), listWd) + 2; }
+            listY += 6;
+            GUI.Label(new Rect(listX, listY, listWd, 24), "Against it", ShopTheme.CardName); listY += 24;
+            foreach (var s in pv.bad) { GUI.Label(new Rect(listX, listY, listWd, 40), "–  " + s, ShopTheme.DimStyle); listY += ShopTheme.DimStyle.CalcHeight(new GUIContent("–  " + s), listWd) + 2; }
+            w -= pic + 20; // (the words on the left of it)
+            {
+                bool shown = OutlineLot == lot.id;
+                // (bottom left: the picture and its lists take the right)
+                if (GUI.Button(new Rect(x0, info.yMax - 62, 280, 44), shown ? "Hide property lines" : "Show property lines", shown ? ShopTheme.TabOn : ShopTheme.Tab))
+                    ShowOutline(shown ? null : lot);
+                float lw = info.width - 40 - Mathf.Clamp(Mathf.Min(info.width * 0.4f, info.height - 230f), 160f, 330f) - 20 - 296;
+                if (lw > 120f) GUI.Label(new Rect(x0 + 296, info.yMax - 58, lw, 40), shown ? "Its edges are the blue line on the ground." : "A blue line on the ground round its edges.", ShopTheme.DimStyle);
+            }
             GUI.Label(new Rect(x0, yy, w, 34), lot.name, ShopTheme.Heading); yy += 40;
             float acres = lot.Area / 4047f;
             Vector2 c = lot.r.center;

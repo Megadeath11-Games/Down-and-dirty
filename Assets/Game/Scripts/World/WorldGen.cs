@@ -36,7 +36,7 @@ namespace FPSBase.World
     /// generated map has a main highway north to south past the start area, with bridges over the rivers and a power
     /// line along it. Runs in the live scene when a new world starts, a saved one loads, or a friend joins one.
     /// </summary>
-    public static class WorldGen
+    public static partial class WorldGen
     {
         /// <summary>The settings of the map in play (generated = false for the hand-made one).</summary>
         public static MapSettings Current;
@@ -239,6 +239,9 @@ namespace FPSBase.World
             CarveRivers(prot, creeks, true);
             Rivers.AddRange(creeks);
             FindBridges();
+            // the lots (as they've always been laid out, on the ground as it is now), then the forest roads out to them, cut into it
+            PropertyMarket.PlanLots();
+            PlanForestRoads(PropertyMarket.PlannedLots, PropertyMarket.PlannedCrown);
 
             // into the terrains (on a big map the seven more round them made first, or kept from the last big map)
             var made = TilesFor(s);
@@ -258,7 +261,7 @@ namespace FPSBase.World
                     if (t == null) continue;
                     Vector3 p = t.position;
                     float ny = Protected(p.x, p.z) > 0.999f ? GroundY(p.x, p.z) : FootY(p.x, p.z);
-                    bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && WaterEdge(p.x, p.z) > 3f && Slope(p.x, p.z) < 0.9f;
+                    bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && WaterEdge(p.x, p.z) > 3f && Slope(p.x, p.z) < 0.9f && !OnForestRoad(p.x, p.z, 3f);
                     if (Protected(p.x, p.z) > 0.999f) keep = true;
                     if (!keep) { t.gameObject.SetActive(false); continue; }
                     t.position = new Vector3(p.x, p.y + (ny - y0), p.z);
@@ -386,7 +389,7 @@ namespace FPSBase.World
                     float x = o.x + R(1f, Span - 1f), z = o.z + R(1f, Span - 1f);
                     var (tpl, lift) = kinds[rng.Next(kinds.Count)];
                     float yaw = R(0f, 360f), sc = R(0.85f, 1.2f);
-                    if (OnHighway(x, z, CorridorHalf - HighwayHalf + 6f) || WaterEdge(x, z) < 3f || Slope(x, z) > 0.9f) continue;
+                    if (OnHighway(x, z, CorridorHalf - HighwayHalf + 6f) || WaterEdge(x, z) < 3f || Slope(x, z) > 0.9f || OnForestRoad(x, z, 3f)) continue;
                     var g = Object.Instantiate(tpl.gameObject, root);
                     g.name = tpl.name;
                     g.transform.SetPositionAndRotation(new Vector3(x, FootY(x, z) + lift * sc, z), Quaternion.Euler(0f, yaw, 0f) * tpl.rotation);
@@ -808,6 +811,7 @@ namespace FPSBase.World
             PowerPoles.Clear(); PowerPoles.AddRange(poles);
             // (the rivers' and creeks' water is RiverWater's: drawn far off, run near you)
             road.Build(built.transform, "Highway, bridges and power line");
+            var forest = new MeshKit(); DrawForestRoads(forest, built.transform); forest.Build(built.transform, "Forest roads");
         }
 
         /// <summary>Where the power line's poles stand (for running power to a lot later).</summary>

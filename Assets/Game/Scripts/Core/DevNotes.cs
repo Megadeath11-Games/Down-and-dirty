@@ -13,6 +13,15 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 98  ·  Nov 29, 2026", title = "Culverts, water that washes dirt away, trees you can bury, and a bucket that pours",
+                body =
+                "• Culverts. The block yard now sells concrete culvert pipe in 8 ft sections, 24 inch and 36 inch. Haul them out, lift them with an excavator's chain like the wall blocks, and set them down end to end in a creek bed. Sections lying end to end in a line are one culvert, and the water runs through it from the high end to the low end. Fill your road over the middle and leave both ends sticking out of the dirt. Look at a pipe to see how much water is going through. If an end gets buried it stops and says so. A pipe only carries so much: a 36 inch pipe takes about a cubic metre a second, so a big creek needs two side by side, or the water backs up and runs over the road." + "\n" +
+                "• Running water now washes loose dirt away. Dirt you've dug, dumped or pushed into fast water (quicker than about half a metre a second) is carried off downstream and settles where the water slows. A plain dirt dam holds still water, but once the water runs over the top it cuts the crest down and breaks through. Mix gravel into the dirt and it holds: with a quarter gravel or more it doesn't wash at all, with less it washes slower. Ground that was never dug, like the banks and the river bed, doesn't wash." + "\n" +
+                "• You can bury a fallen tree. Dirt dumped on a tree lying on the ground used to lift it, so it floated up on top. Now the dirt holds it where it lies and covers it. Branches that end up under the dirt are pressed flat and stay flat; ones still sticking out stand as they were. A buried tree stays put until you dig it out: once most of the trunk is clear a machine can shove it or a thumb can pick it up again." + "\n" +
+                "• The root ball a tree tears up when it falls is smaller: about a metre across on an ordinary tree, where it was 1.7 m, and the hole it leaves is smaller to match." + "\n" +
+                "• No more pop when you dump the bucket. The bucket used to freeze its load in place and then let it all go at one angle. Now each clod stays loose and is held in by a force, strong while the bucket is anywhere near upright and fading as the mouth tips over, so the first clods start to slide and the pour builds up. It starts pouring a little later than before." + "\n" +
+                "• The dirt on the bucket no longer shakes when you swing or curl. The arm moved once per drawn frame while the clods are worked out 50 times a second, so they saw the bucket lurch and stall. They now see it move evenly, and a full bucket still carries its load round a swing and a hard stop."
+            },
             new Post { date = "Update 97  ·  Nov 29, 2026", title = "Poles clear of the truck, a pump you can see working, and road lines that don't flicker",
                 body =
                 "• The line truck no longer stands a pole up through itself. With the boom still on its cradle the tip sits over the truck's own body, so pressing R dug the hole under the truck and it got stuck on the pole. Now R does nothing until the boom is swung out to the side, and it won't set a pole on the truck or within about a metre of it. It tells you why." + "\n" +
@@ -780,6 +789,18 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Fill the excavator's bucket and tip it out slowly: the dirt starts to slide and pours, it doesn't all let go with a pop",
+            "Swing and curl with a heaped bucket: the dirt on it rides smoothly, no shaking",
+            "Buy culvert pipe at the block yard: 24 inch and 36 inch sections are on the list",
+            "Lay three or four culvert sections end to end in a creek bed and look at one: it says how much water is running through",
+            "Fill a dirt road over the middle of the culvert, leaving the ends clear: the creek runs through and the road stays dry on top",
+            "Bury one end of the culvert: the water stops, and the pipe says an end's buried",
+            "Build a dam of plain dirt across a creek: once the water runs over the top it cuts through and washes out",
+            "Build the same dam with gravel mixed in (a quarter or more): the water runs over it and it holds",
+            "Knock a tree down and dump dirt along it: it stays where it lies and goes under, it doesn't float up",
+            "Bury a tree with branches on: the branches under the dirt are pressed flat, the ones sticking out stay up",
+            "Dig a buried tree out again: once most of the trunk is clear you can push it or pick it up with the thumb",
+            "Knock a tree over and look at its roots: the root ball is about a metre across, with a smaller hole",
             "In the line truck, press R with the boom still stowed: it won't dig, and says to swing the boom out",
             "Swing the line truck's boom out to the side and press R: the pole goes in clear of the truck and you can drive away",
             "Drop the water truck's hose in water and suck in: the water swirls down into the hose end",

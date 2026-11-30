@@ -17,6 +17,8 @@ namespace FPSBase.City
         public struct Kind
         {
             public string name, note; public Vector3 size; public float kg, price;
+            /// <summary>A culvert pipe section: its bore (m). 0 for a solid block.</summary>
+            public float pipe;
         }
 
         /// <summary>What the landscape supply sells (sizes are x across, y up, z along the block).</summary>
@@ -28,6 +30,10 @@ namespace FPSBase.City
             new Kind { name = "Big block 2.5×2.5×5 ft", note = "the bottom course of a tall wall", size = new Vector3(0.76f, 0.76f, 1.52f), kg = 2120f, price = 175f },
             new Kind { name = "Cap block 1×2×4 ft", note = "a flat top course", size = new Vector3(0.61f, 0.3f, 1.22f), kg = 545f, price = 70f },
             new Kind { name = "Barrier block 3×3×6 ft", note = "the heavy one: bin walls and stockpile bays", size = new Vector3(0.91f, 0.91f, 1.83f), kg = 3650f, price = 260f },
+            // (Nov 29 2026) precast reinforced concrete culvert pipe, 8 ft sections (class III: 264 and 524 lb a foot). Laid end to end in a
+            // creek bed they're one culvert: the water runs through, and a road's filled over the middle with the ends left clear
+            new Kind { name = "Culvert pipe 24 in × 8 ft", note = "a creek crossing: lay them end to end in the bed, fill the road over the middle, leave the ends clear", size = new Vector3(0.76f, 0.76f, 2.44f), kg = 960f, price = 260f, pipe = 0.61f },
+            new Kind { name = "Culvert pipe 36 in × 8 ft", note = "a bigger creek, or two side by side for a small river", size = new Vector3(1.12f, 1.12f, 2.44f), kg = 1900f, price = 480f, pipe = 0.91f },
         };
 
         public int kind;
@@ -70,7 +76,10 @@ namespace FPSBase.City
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
         void OnDisable() { all.Remove(this); Unregister(); }
 
-        public override string Prompt => ChainedTo != null ? $"{Info.name}  (chained down)" : HookedBy != null ? $"{Info.name}  (on the chain)" : $"{Info.name}  ({Info.kg:N0} kg)";
+        public override string Prompt => ChainedTo != null ? $"{Info.name}  (chained down)" : HookedBy != null ? $"{Info.name}  (on the chain)" : Info.pipe > 0f ? $"{Info.name}  ({Info.kg:N0} kg)  ·  {Culvert.Status(this)}" : $"{Info.name}  ({Info.kg:N0} kg)";
+        /// <summary>The squares it holds as a wall: none for a culvert pipe (dirt's filled in round it and over it, it holds none back).</summary>
+        List<int> SolidCells => Info.pipe > 0f ? noCells : restCells;
+        static readonly List<int> noCells = new();
 
         public override void Interact(PlayerInteractor player)
         {
@@ -795,7 +804,7 @@ namespace FPSBase.City
             if (restCells.Count == 0) { regWhy = "no squares under it"; return; }
             regWhy = "held";
             restSite = site;
-            site.AddSolid(this, restCells, top);
+            site.AddSolid(this, SolidCells, top);
             regPos = transform.position; regRot = transform.rotation;
             // set down on loose dirt: its weight presses it in (once per spot it's put down on: it settling a few
             // centimetres into what it pressed doesn't press again)
@@ -811,7 +820,7 @@ namespace FPSBase.City
                     transform.position += Vector3.down * LastSink;
                     if (Body != null) { Body.position = transform.position; Body.linearVelocity = Vector3.zero; }
                     lastPos = transform.position;
-                    site.AddSolid(this, restCells, top - LastSink);
+                    site.AddSolid(this, SolidCells, top - LastSink);
                     regPos = transform.position;
                 }
             }

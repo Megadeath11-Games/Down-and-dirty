@@ -196,7 +196,7 @@ namespace FPSBase.World
                 int x = i % S - 1, z = i / S - 1;
                 if (!ReadyAt(x, z)) continue;
                 float ng = Ground(CellX(x), CellZ(z)), dg = ng - g[i];
-                g[i] = ng;
+                g[i] = ng; erod[i] = Soft(CellX(x), CellZ(z));
                 if (dg > 0f) h[i] = Mathf.Max(0f, h[i] - dg); // (filled: the water there is pushed out of it)
                 Activate(x, z);
             }
@@ -258,6 +258,8 @@ namespace FPSBase.World
             // (the last frame's steps, run alongside it on another core, done before anything here reads the water)
             mStep.Begin(); Join(); mStep.End();
             ApplyRemote(); // (a friend's water)
+            Erode(); // (what the water wore off the loose dirt last step)
+            FPSBase.City.Culvert.Refresh(); SetPipes();
             mFollow.Begin(); Follow(eye); Resample(3000); mFollow.End();
             mMeasure.Begin(); Measure(); mMeasure.End();
             mDraw.Begin(); Draw(eye); mDraw.End();
@@ -297,11 +299,13 @@ namespace FPSBase.World
             var w = Instance;
             if (w == null) return;
             w.Join();
+            FPSBase.City.Culvert.Refresh(true); w.SetPipes(true);
             for (float t = 0f; t < seconds; t += StepDt)
             {
                 if (t < seconds - 5f && t + StepDt >= seconds - 5f) System.Array.Clear(w.edgeOut, 0, w.edgeOut.Length); // (how much gets past: over the last few seconds)
                 int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(w.hMax, 0.1f)) / (0.45f * C)), 1, 8);
                 for (int s = 0; s < n; s++) w.Step(StepDt / n);
+                w.Erode();
                 w.Resample(1 << 20);
             }
             w.Measure(Mathf.Min(5f, seconds), true);
@@ -319,6 +323,8 @@ namespace FPSBase.World
         void Move(Vector2Int o)
         {
             var oldG = (float[])g.Clone(); var oldH = (float[])h.Clone(); var oldFx = (float[])fx.Clone(); var oldFz = (float[])fz.Clone();
+            var oldE = (float[])erod.Clone();
+            System.Array.Clear(erod, 0, erod.Length); System.Array.Clear(wear, 0, wear.Length); washList.Clear();
             var oldReady = (bool[])ready.Clone();
             var oldO = origin; bool was = placed;
             // the pieces leaving
@@ -348,7 +354,7 @@ namespace FPSBase.World
                             for (int x = ci * ChunkCells; x < (ci + 1) * ChunkCells; x++)
                             {
                                 int a = I(x, z), b = I(x + dx, z + dz);
-                                g[a] = oldG[b]; h[a] = oldH[b]; fx[a] = oldFx[b]; fz[a] = oldFz[b];
+                                g[a] = oldG[b]; h[a] = oldH[b]; fx[a] = oldFx[b]; fz[a] = oldFz[b]; erod[a] = oldE[b];
                             }
                         ready[cj * NC + ci] = true;
                     }
@@ -382,7 +388,7 @@ namespace FPSBase.World
                 {
                     int i = I(x, z);
                     float wx = CellX(x), wz = CellZ(z);
-                    g[i] = Ground(wx, wz);
+                    g[i] = Ground(wx, wz); erod[i] = Soft(wx, wz);
                     h[i] = pc != null && pc.stored != null ? pc.stored[(z - cj * ChunkCells) * ChunkCells + (x - ci * ChunkCells)] : Natural(wx, wz, g[i]);
                     if (g[i] > OffMap) h[i] = 0f;
                     fx[i] = fz[i] = 0f;
@@ -584,6 +590,7 @@ namespace FPSBase.World
                             float d = h[i] + dt * (fx[i - 1] - fx[i] + fz[i - S] - fz[i]) / c2;
                             if (d < 1e-4f) d = 0f;
                             h[i] = d;
+                            if (d > 0.03f && erod[i] > 0f) Wear(i, d, dt);
                             if (d > Wet) any = true;
                             if (d > hm) hm = d;
                             if (x == 0) edgeOut[i - 1] += -fx[i - 1] * dt;
@@ -609,6 +616,7 @@ namespace FPSBase.World
                     active[b] = on;
                 }
             foreach (var inl in inlets) foreach (int i in inl.cells) Activate(i % S - 1, i / S - 1);
+            if (pipes.Length > 0) PipeFlow(dt); // (the culverts)
         }
 
         float Face(int a, int b, float f, float dt)

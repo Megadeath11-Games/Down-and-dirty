@@ -15,7 +15,7 @@ namespace FPSBase.World
     /// hard enough (thin ones go first). Down, it's a log: drag it, push it, it digs into the dig field's ground
     /// where it lands and ploughs a furrow where it's dragged. Digging out from under a tree fells it too.
     /// </summary>
-    public class KnockTree : MonoBehaviour
+    public partial class KnockTree : MonoBehaviour
     {
         public static readonly List<KnockTree> All = new();
         /// <summary>(tests) false: no trees are put about at load (the scenery ones near the field stay scenery).</summary>
@@ -30,6 +30,8 @@ namespace FPSBase.World
         public static bool ImpactFells = true;
         /// <summary>(tests) the last hit at speed: the energy it brought, what the roots took, and whether it went over.</summary>
         public static float LastHitEnergy, LastHitNeeded; public static bool LastHitFelled;
+        /// <summary>The torn-up root plate: how wide it is (m, for a tree of size 1) and what it weighs (kg). (tests: 1.4 and 120 before Nov 29 2026.)</summary>
+        public static float RootPlate = 0.85f, RootPlateKg = 50f;
         public const float FallLean = 9f;           // degrees of torn-root lean past which it goes over
         public const float WoodDensity = 900f;      // green wood, kg/m^3
         public const float BranchStrength = 4e7f;     // (2.5e7 before Nov 28 2026: half the branches snapped on an ordinary fall)
@@ -46,7 +48,7 @@ namespace FPSBase.World
         public float PlasticLean => leanVec.magnitude;
         public Rigidbody Body { get; private set; }
         /// <summary>Down and off its stump, lying loose (an excavator's thumb can pick it up).</summary>
-        public bool Loose => Down && Body != null && hinge == null;
+        public bool Loose => Down && Body != null && hinge == null && !(Buried && Cover > 0.35f); // (buried: dig it out first)
         /// <summary>Held in an excavator's thumb and bucket (it goes where the arm goes).</summary>
         [System.NonSerialized] public bool Gripped;
         /// <summary>Where the trunk crosses the plane through `p` square to `n` (a thumb's jaws), and how thick it is there.</summary>
@@ -74,6 +76,10 @@ namespace FPSBase.World
             public Vector3 localPos; public Quaternion localRot; // on the trunk
             public float r, len, mass;
             public bool broken;
+            // under dirt (KnockTreeBury): how far it's pressed flat (0..1) and is being pressed to, held where it lies, where it came to rest
+            public float press, pressTo, restFor, restG;
+            public bool held, haveRest, pressInit;
+            public Vector3 restPos, scale0; public Quaternion restRot, rot0;
         }
 
         float RootStrength => RootMoment * size * size * size;
@@ -203,7 +209,8 @@ namespace FPSBase.World
             t.rootBall = new GameObject("Root plate");
             t.rootBall.transform.SetParent(go.transform, false);
             t.rootBall.transform.localPosition = Vector3.up * (-0.05f * s);
-            t.rootBall.transform.localScale = new Vector3(0.85f, 0.7f, 0.85f) * s;
+            // (Nov 29 2026, "make the root ball smaller"): a 35 cm tree's root plate tears up about a metre across, not 1.7
+            t.rootBall.transform.localScale = new Vector3(0.52f, 0.5f, 0.52f) * s;
             t.rootBall.AddComponent<MeshFilter>().sharedMesh = rootMesh;
             t.rootBall.AddComponent<MeshRenderer>().sharedMaterial = rootMat;
             t.rootBall.SetActive(false);
@@ -250,8 +257,8 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ standing: pushed on
 
-        void OnCollisionEnter(Collision c) { if (!Down && ImpactFells) Impact(c); Hit(c); }
-        void OnCollisionStay(Collision c) => Hit(c);
+        void OnCollisionEnter(Collision c) { if (!Down && ImpactFells) Impact(c); if (Down) BuryTouched(c); Hit(c); }
+        void OnCollisionStay(Collision c) { if (Down) BuryTouched(c); Hit(c); }
 
         static readonly List<ContactPoint> contacts = new();
 
@@ -381,7 +388,7 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (Down) { if (!NetMine) NetFollow(); return; }
+            if (Down) { if (!NetMine) NetFollow(); BuryStep(); return; }
             if (!inField) return;
             if (NetFollower != null && NetFollower()) return; // (a friend's game: the host's game fells the undermined ones)
             if ((checkTimer -= Time.deltaTime) > 0f) return;
@@ -453,10 +460,10 @@ namespace FPSBase.World
             // like a pipe)
             var plate = gameObject.AddComponent<BoxCollider>();
             plate.center = Vector3.up * (0.05f * size);
-            plate.size = new Vector3(1.4f, 0.45f, 1.4f) * size;
+            plate.size = new Vector3(RootPlate, 0.38f, RootPlate) * size;
             plate.sharedMaterial = Bark();
             foreach (var b in branches) { var bc = b.go != null ? b.go.GetComponent<Collider>() : null; if (bc != null) Physics.IgnoreCollision(bc, plate, true); }
-            Body.mass += 120f * size * size * size;
+            Body.mass += RootPlateKg * size * size * size;
             Body.centerOfMass = Vector3.up * (height * 0.33f);
             Body.WakeUp();
             // the root plate tears up the ground at its foot
@@ -464,8 +471,8 @@ namespace FPSBase.World
             if (site != null && site.Contains(basePos))
             {
                 Vector3 tilt = Vector3.Cross(axis, Vector3.up).normalized; // the way it falls; the plate lifts on the far side
-                site.Rip(basePos + Vector3.down * (0.45f * size) - tilt * (0.3f * size), 0.85f * size);
-                Dented += site.Dent(basePos - tilt * (0.35f * size), 0.8f * size, 0.3f * size);
+                site.Rip(basePos + Vector3.down * (0.3f * size) - tilt * (0.2f * size), 0.55f * size);
+                Dented += site.Dent(basePos - tilt * (0.22f * size), 0.5f * size, 0.22f * size);
             }
         }
 
@@ -784,6 +791,7 @@ namespace FPSBase.World
                 else b.go.transform.SetPositionAndRotation(transform.TransformPoint(b.localPos), q * b.localRot);
                 if (b.rb != null) { b.rb.position = b.go.transform.position; b.rb.rotation = b.go.transform.rotation; b.rb.linearVelocity = b.rb.angularVelocity = Vector3.zero; }
             }
+            justLaid = true; buryTick = 0f; // (under the dirt in the save: held there again at once, not pushed up out of it)
             Physics.SyncTransforms();
         }
 

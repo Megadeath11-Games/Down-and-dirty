@@ -30,6 +30,32 @@ namespace FPSBase.EditorTools
                 Vector3 s = kd.size;
                 var go = new GameObject("Concrete " + kd.name.Replace("×", "x"));
                 var g = new Geo();
+                if (kd.pipe > 0f)
+                {
+                    // (Nov 29 2026) a culvert pipe section: the barrel along z, a bell at one end and the spigot at the other, its bore dark
+                    float ro = s.x * 0.5f, ri = kd.pipe * 0.5f, cy = s.y * 0.5f;
+                    g.Cyl(concrete, new Vector3(0f, cy, -0.06f), AxisFwd, ro * 0.93f, ro * 0.93f, s.z - 0.12f, 20);
+                    g.Cyl(worn, new Vector3(0f, cy, s.z * 0.5f - 0.14f), AxisFwd, ro, ro, 0.28f, 20); // the bell
+                    g.Cyl(worn, new Vector3(0f, cy, -s.z * 0.5f + 0.03f), AxisFwd, ro * 0.84f, ro * 0.84f, 0.06f, 20); // the spigot
+                    foreach (int e in new[] { -1, 1 })
+                        g.Cyl(pocket, new Vector3(0f, cy, e * (s.z * 0.5f + 0.002f)), AxisFwd, ri, ri, 0.004f, 20); // the bore, seen from the end
+                    float plh = 0.07f, plw = 0.1f, prr = 0.012f;
+                    g.Box(rebar, new Vector3(-plw / 2f, s.y + plh / 2f - 0.02f, 0f), new Vector3(prr * 2f, plh + 0.04f, prr * 2f));
+                    g.Box(rebar, new Vector3(plw / 2f, s.y + plh / 2f - 0.02f, 0f), new Vector3(prr * 2f, plh + 0.04f, prr * 2f));
+                    g.Box(rebar, new Vector3(0f, s.y + plh, 0f), new Vector3(plw + prr * 2f, prr * 2f, prr * 2f));
+                    g.Attach(go.transform, "ConcreteBlock_" + k);
+                    var peye = Marker(go.transform, "Lifting Eye", new Vector3(0f, s.y + plh, 0f));
+                    var pbc = go.AddComponent<BoxCollider>();
+                    pbc.center = new Vector3(0f, s.y / 2f, 0f); pbc.size = s; pbc.sharedMaterial = grip;
+                    var prb = go.AddComponent<Rigidbody>();
+                    prb.mass = kd.kg; prb.interpolation = RigidbodyInterpolation.Interpolate;
+                    prb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+                    prb.linearDamping = 0.05f; prb.angularDamping = 0.05f;
+                    var pcb = go.AddComponent<ConcreteBlock>();
+                    pcb.kind = k; pcb.eye = peye;
+                    prefabs[k] = SavePrefab(go);
+                    continue;
+                }
                 // the body, with a slight bevel round the top edge (a chamfered form)
                 float bev = Mathf.Min(0.03f, s.y * 0.08f);
                 g.Box(concrete, new Vector3(0f, (s.y - bev) / 2f, 0f), new Vector3(s.x, s.y - bev, s.z));
@@ -131,6 +157,7 @@ namespace FPSBase.EditorTools
             var kinds = ConcreteBlock.Kinds;
             for (int k = 0; k < kinds.Length; k++)
             {
+                if (kinds[k].pipe > 0f) continue; // (the culvert pipes aren't stacked in the stock rows)
                 Vector3 s = kinds[k].size;
                 float x = 7.5f, z = -7.5f + k * 2.9f; // (north of the lane)
                 int courses = k == 5 ? 2 : 3;

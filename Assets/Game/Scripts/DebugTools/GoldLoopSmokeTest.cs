@@ -87,6 +87,9 @@ namespace FPSBase.DebugTools
                         else if (v == "arm0") MiniExcavator.ArmSmooth = false;
                         else if (v == "curlcut0") MiniExcavator.CurlCuts = false;
                         else if (v == "gate0") DumpPickup.GateSwingsFree = false;
+                        else if (v == "erode0") FPSBase.World.RiverWater.Erosion = false;
+                        else if (v == "bury0") FPSBase.World.KnockTree.Burying = false;
+                        else if (v == "root14") { FPSBase.World.KnockTree.RootPlate = 1.4f; FPSBase.World.KnockTree.RootPlateKg = 120f; }
                         else if (v == "water1") { FPSBase.World.RiverWater.DrawMin = 0.01f; FPSBase.World.RiverWater.DrawSink = 0f; }
                         else if (v == "fullold") { MiniExcavator.FullDrag = 0.85f; MiniExcavator.FullStall = 3f; }
                     }
@@ -110,6 +113,9 @@ namespace FPSBase.DebugTools
                         case "watertruck": yield return WaterTruckTests(); break;
                         case "linetruck": yield return LineTruckTests(); break;
                         case "pumppond": yield return PumpPondTests(); break;
+                        case "culvert": yield return CulvertTests(); break;
+                        case "erode": yield return ErodeTests(); break;
+                        case "treebury": yield return TreeBuryTests(); break;
                         case "bedwindow": DumpPickup.BedPullsWindow = false; yield return BedWindowTests(); DumpPickup.BedPullsWindow = true; yield return BedWindowTests(); break;
                         case "bigfill":
                             {
@@ -241,7 +247,7 @@ namespace FPSBase.DebugTools
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
                     FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; FPSBase.Core.MoveJobs.Spread = true;
                     MiniExcavator.ResistHold = true; MiniExcavator.ArmSmooth = true;
-                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.Grains.GrainSim.OverflowNear = true; MiniExcavator.CurlCuts = true; DumpPickup.GateSwingsFree = true; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
+                    MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.Grains.GrainSim.OverflowNear = true; MiniExcavator.CurlCuts = true; DumpPickup.GateSwingsFree = true; FPSBase.World.RiverWater.Erosion = true; FPSBase.World.RiverWater.CulvertsOn = true; FPSBase.World.KnockTree.Burying = true; FPSBase.World.KnockTree.RootPlate = 0.85f; FPSBase.World.KnockTree.RootPlateKg = 50f; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
                 yield break;
@@ -8379,6 +8385,270 @@ namespace FPSBase.DebugTools
             else Check(top1 < top0 - 0.005f, $"and the water's drawn down round the hose ({(top0 - top1) * 100f:0.0} cm, in a big body of water)");
             Check(vol0 - vol1 > w.Water * 0.5f, $"by about what went in the tank ({vol0 - vol1:0.00} m³ less water round it, {w.Water:0.00} m³ in the tank)");
             Destroy(w.gameObject);
+        }
+
+        /// <summary>A stretch of creek on a generated map with water running in it, the water's window put round it: where, which way it
+        /// runs, and the dig ground there. (null site: none found.)</summary>
+        IEnumerator CreekSpot(System.Action<Vector3, Vector3, DigSite> found, int skip = 0)
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 4242; ms.hills = 0.7f; ms.cliffs = 0.4f; ms.mountains = 0.8f; ms.rivers = 3;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            int tries = 0;
+            foreach (var rv in FPSBase.World.WorldGen.Rivers)
+            {
+                if (!rv.creek) continue;
+                for (int j = 3; j < rv.path.Count - 3; j += 2)
+                {
+                    var q = rv.path[j];
+                    if (q.x < gb.xMin + 90f || q.x > gb.xMax - 90f || q.z < gb.yMin + 90f || q.z > gb.yMax - 90f) continue;
+                    if (FPSBase.World.WorldGen.Protected(q.x, q.z) > 0.01f || Mathf.Abs(q.x - FPSBase.World.WorldGen.HighwayX(q.z)) < 60f) continue;
+                    float fall = rv.path[j - 2].y - rv.path[j + 2].y, run = Vector3.Distance(rv.path[j - 2], rv.path[j + 2]);
+                    if (fall < 0.02f || fall > run * 0.12f) continue; // (running, not a waterfall)
+                    if (skip-- > 0) continue;
+                    if (++tries > 6) break;
+                    Vector3 dir = rv.path[j + 1] - rv.path[j - 1]; dir.y = 0f; dir.Normalize();
+                    q.y = FPSBase.World.WorldGen.GroundY(q.x, q.z);
+                    for (int i = 0; i < 60; i++)
+                    {
+                        if (cam != null) cam.transform.SetPositionAndRotation(q + new Vector3(0f, 8f, -12f), Quaternion.LookRotation(new Vector3(0f, -8f, 12f)));
+                        FPSBase.World.CountryGround.Step(q);
+                        yield return null;
+                    }
+                    FPSBase.World.RiverWater.Place(q);
+                    FPSBase.World.RiverWater.Run(45f);
+                    var site = DigSite.At(q);
+                    if (site == null || !site.Contains(q)) { log.AppendLine($"INFO  (looked at {q}: no dig ground there: {(site == null ? "none" : site.name)})"); continue; }
+                    // (the deepest of the bed across it there)
+                    Vector3 side = new Vector3(dir.z, 0f, -dir.x), best = q; float bd = 0f;
+                    for (float o = -6f; o <= 6f; o += 0.5f) { Vector3 c = q + side * o; if (FPSBase.World.RiverWater.DepthAt(c, out float d, out _) && d > bd) { bd = d; best = c; } }
+                    log.AppendLine($"INFO  (looked at {q}: {bd:0.00} m of water, {FPSBase.World.RiverWater.FlowAt(best).magnitude:0.00} m/s, fall {fall:0.00} m)");
+                    if (bd < 0.05f || FPSBase.World.RiverWater.FlowAt(best).magnitude < 0.1f) continue;
+                    best.y = site.SurfaceY(best);
+                    log.AppendLine($"INFO  creek at {best}: {bd:0.00} m deep, running {FPSBase.World.RiverWater.FlowAt(best).magnitude:0.00} m/s, the bed falling {fall:0.00} m over {run:0} m");
+                    found(best, dir, site);
+                    yield break;
+                }
+                if (tries > 6) break;
+            }
+            { int nc = 0, np = 0; float f0 = 0f; foreach (var rv in FPSBase.World.WorldGen.Rivers) if (rv.creek) { nc++; np += rv.path.Count; if (rv.path.Count > 30) f0 = rv.path[8].y - rv.path[20].y; } log.AppendLine($"INFO  (no creek spot: {tries} looked at; {nc} creeks, {np} points, a 12-point fall {f0:0.00} m, bounds {gb})"); }
+            found(Vector3.zero, Vector3.forward, null);
+        }
+
+        /// <summary>Fill across a creek at `p`: `alongHalf` m either way along it, out to the banks, up to `topY`, of dirt with this share of gravel.</summary>
+        IEnumerator FillAcross(DigSite site, Vector3 p, Vector3 dir, float alongHalf, float topY, float gravelF)
+        {
+            Vector3 side = new Vector3(dir.z, 0f, -dir.x);
+            for (int pass = 0; pass < 4; pass++)
+            {
+                for (float a = -alongHalf; a <= alongHalf + 0.01f; a += 0.5f)
+                    foreach (int sd in new[] { -1, 1 })
+                        for (float o = sd > 0 ? 0f : 0.5f; o < 16f; o += 0.5f)
+                        {
+                            Vector3 c = p + dir * a + side * (sd * o);
+                            if (!site.Contains(c)) break;
+                            float need = topY - site.SurfaceY(c);
+                            if (need <= 0.01f) { if (o > 1f) break; continue; }
+                            site.Deposit(c, MaterialLoad.Mix(need * 0.25f, 0f, 0f, gravelF, 0f), 0.35f);
+                        }
+                for (int i = 0; i < 12; i++) yield return null;
+            }
+        }
+
+        /// <summary>(Nov 29 2026, "add working culverts so i can build roads across the water") Four pipe sections laid end to end in a creek
+        /// bed and a road filled over the middle: with the pipes stopped the water backs up behind the fill; with them running it goes
+        /// through; an end buried, it stops.</summary>
+        IEnumerator CulvertTests()
+        {
+            Vector3 p = Vector3.zero, dir = Vector3.forward; DigSite site = null;
+            yield return CreekSpot((a, b, c) => { p = a; dir = b; site = c; });
+            Check(site != null, "a creek with water running in it");
+            if (site == null) yield break;
+            var yard = FPSBase.City.BlockYard.Instance;
+            int kind = -1;
+            for (int k = 0; k < FPSBase.City.ConcreteBlock.Kinds.Length; k++) if (FPSBase.City.ConcreteBlock.Kinds[k].pipe > 0.8f) kind = k;
+            Check(yard != null && kind >= 0 && yard.prefabs.Length > kind && yard.prefabs[kind] != null, "the block yard sells culvert pipe");
+            if (yard == null || kind < 0) yield break;
+            var kd = FPSBase.City.ConcreteBlock.Kinds[kind];
+            FPSBase.World.RiverWater.DepthAt(p, out float dep0, out float top0);
+            var pipes = new System.Collections.Generic.List<FPSBase.City.ConcreteBlock>();
+            for (int s = 0; s < 4; s++)
+            {
+                Vector3 c = p + dir * ((s - 1.5f) * kd.size.z);
+                c.y = site.SurfaceY(c) + 0.01f;
+                var b = FPSBase.City.BlockYard.Spawn(kind, c, Quaternion.LookRotation(dir));
+                b.RestoreSetDown();
+                pipes.Add(b);
+            }
+            for (int i = 0; i < 5; i++) yield return null;
+            FPSBase.City.Culvert.Refresh(true);
+            var run = FPSBase.City.Culvert.RunOf(pipes[0]);
+            Check(FPSBase.City.Culvert.Count == 1 && run != null && run.sections == 4, $"four sections laid end to end are one culvert ({FPSBase.City.Culvert.Count} culverts, {(run != null ? run.sections : 0)} sections, {(run != null ? Vector3.Distance(run.a, run.b) : 0f):0.0} m)");
+            if (run == null) yield break;
+            // the road: filled across over the middle of it, the ends left clear
+            float roadY = Mathf.Max(top0 + 0.9f, p.y + kd.size.y + 0.45f);
+            yield return FillAcross(site, p, dir, 1.5f, roadY, 0.4f);
+            float cover = site.SurfaceY(p) - (pipes[1].transform.position.y + kd.size.y);
+            Check(cover > 0.2f, $"the road's filled over the pipe ({cover:0.00} m of cover)");
+            // (just above the fill, where the water pools behind it, and below it)
+            Vector3 up = p - dir * 4f, down = p + dir * 9f;
+            float Top(Vector3 q) { FPSBase.World.RiverWater.DepthAt(q, out _, out float t); return t; }
+            float Depth(Vector3 q) { FPSBase.World.RiverWater.DepthAt(q, out float d, out _); return d; }
+            float up0 = Top(up), dn0 = Depth(down);
+            // (gravel in the fill, so it's the pipes being looked at here, not the washing)
+            FPSBase.World.RiverWater.CulvertsOn = false;
+            FPSBase.World.RiverWater.Run(40f);
+            for (int i = 0; i < 3; i++) yield return null;
+            float upA = Top(up), dnA = Depth(down), overA = Depth(p);
+            log.AppendLine($"INFO  pipes stopped, 40 s: the water above the road {up0:0.00} -> {upA:0.00} m, below it {dn0:0.00} -> {dnA:0.00} m deep, {overA:0.00} m over the road");
+            Check(upA > up0 + 0.15f && dnA < dn0 * 0.5f + 0.01f, $"with the pipes stopped the creek backs up behind the road ({upA - up0:0.00} m higher) and runs dry below it ({dnA:0.00} m deep)");
+            FPSBase.World.RiverWater.CulvertsOn = true;
+            FPSBase.World.RiverWater.Run(40f);
+            for (int i = 0; i < 3; i++) yield return null;
+            FPSBase.City.Culvert.Refresh(true);
+            float upB = Top(up), dnB = Depth(down), q = FPSBase.World.RiverWater.CulvertFlow;
+            log.AppendLine($"INFO  pipes running, 40 s: {q * 1000f:0} L/s through; the water above the road {upB:0.00} m, below it {dnB:0.00} m deep, {Depth(p):0.00} m over the road; \"{pipes[0].Prompt}\"");
+            Check(q > 0.01f, $"the water runs through the culvert ({q * 1000f:0} L/s)");
+            Check(upB < upA - 0.05f || dnB > dnA + 0.03f, $"and the creek's let through: {upA - upB:0.00} m lower above the road, {dnB - dnA:0.00} m deeper below it");
+            Check(Depth(p) < 0.03f, $"the road's dry on top ({Depth(p):0.00} m of water over it)");
+            // an end buried: nothing goes through
+            Vector3 mouth = run.a + run.outA * 0.75f;
+            for (int k = 0; k < 3; k++)
+            {
+                for (float dz = -1.5f; dz <= 1.5f; dz += 0.5f) for (float dx = -1.5f; dx <= 1.5f; dx += 0.5f)
+                    {
+                        Vector3 c = mouth + new Vector3(dx, 0f, dz);
+                        float need = run.a.y + kd.size.y - site.SurfaceY(c);
+                        if (need > 0f) site.Deposit(c, MaterialLoad.Mix(need * 0.25f, 0f, 0f, 0.4f, 0f), 0.35f);
+                    }
+                for (int i = 0; i < 10; i++) yield return null;
+            }
+            FPSBase.World.RiverWater.Run(8f);
+            for (int i = 0; i < 3; i++) yield return null;
+            FPSBase.City.Culvert.Refresh(true);
+            float qBuried = FPSBase.World.RiverWater.CulvertFlow;
+            log.AppendLine($"INFO  the top end buried: {qBuried * 1000f:0} L/s; \"{pipes[0].Prompt}\"");
+            Check(qBuried < q * 0.3f && pipes[0].Prompt.Contains("buried"), $"an end buried, it stops and says so ({qBuried * 1000f:0} L/s)");
+            foreach (var b in pipes) if (b != null) Destroy(b.gameObject);
+        }
+
+        /// <summary>(Nov 29 2026, "make it so that water can erode a dirt dam unless you have gravel mixed into it") A low dam across a creek,
+        /// the water running over it: with gravel in it, it holds; of plain dirt, the water cuts it down.</summary>
+        IEnumerator ErodeTests()
+        {
+            Vector3 p = Vector3.zero, dir = Vector3.forward; DigSite site = null;
+            yield return CreekSpot((a, b, c) => { p = a; dir = b; site = c; }, 4);
+            Check(site != null, "a creek with water running in it");
+            if (site == null) yield break;
+            FPSBase.World.RiverWater.DepthAt(p, out float dep0, out float top0);
+            float bed = site.SurfaceY(p);
+            Vector3 sideE = new Vector3(dir.z, 0f, -dir.x);
+            // (the dam's ground, square by square, to see where it's cut)
+            var grid = new System.Collections.Generic.List<Vector3>();
+            for (float a = -2.5f; a <= 2.5f; a += 0.5f) for (float o = -5f; o <= 5f; o += 0.5f) grid.Add(p + dir * a + sideE * o);
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float gravel = pass == 0 ? 0.35f : 0f;
+                yield return FillAcross(site, p, dir, 1f, top0 + 0.4f, gravel);
+                float crest0 = site.SurfaceY(p), w0 = FPSBase.World.RiverWater.Washed, over = 0f, fastest = 0f;
+                var was = new float[grid.Count];
+                for (int i = 0; i < grid.Count; i++) was[i] = site.SurfaceY(grid[i]);
+                for (int k = 0; k < 10; k++)
+                {
+                    FPSBase.World.RiverWater.Run(12f);
+                    for (int i = 0; i < 4; i++) yield return null;
+                    if (FPSBase.World.RiverWater.DepthAt(p, out float d, out _)) over = Mathf.Max(over, d);
+                    foreach (var q in grid) if (FPSBase.World.RiverWater.DepthAt(q, out float dq, out _) && dq > 0.03f) fastest = Mathf.Max(fastest, FPSBase.World.RiverWater.FlowAt(q).magnitude);
+                }
+                float crest1 = site.SurfaceY(p), washed = FPSBase.World.RiverWater.Washed - w0;
+                // (the deepest the water cut into it anywhere, and the lowest its crest got across the creek)
+                Vector3 side = sideE; float low = crest1, cut = 0f;
+                for (float o = -3f; o <= 3f; o += 0.5f) low = Mathf.Min(low, site.SurfaceY(p + side * o));
+                for (int i = 0; i < grid.Count; i++) cut = Mathf.Max(cut, was[i] - site.SurfaceY(grid[i]));
+                log.AppendLine($"INFO  a dam {crest0 - bed:0.00} m high of dirt with {gravel * 100f:0} % gravel, 2 min of the creek: water up to {over:0.00} m over it, {fastest:0.0} m/s at the fastest on it; the crest {crest0 - bed:0.00} -> {crest1 - bed:0.00} m (lowest {low - bed:0.00}), cut {cut:0.00} m at the deepest; {washed:0.00} m³ washed off ({FPSBase.World.RiverWater.Settled:0.00} settled further down, {FPSBase.World.RiverWater.WashedAway:0.00} gone down the creek)");
+                if (pass == 0)
+                {
+                    Check(over > 0.02f, $"the creek runs over the dam ({over:0.00} m deep over the crest)");
+                    Check(cut < 0.06f && washed < 0.05f, $"a dam with gravel mixed in holds ({cut * 100f:0} cm cut at the deepest, {washed:0.00} m³ washed)");
+                    site.Wash(p, 18f, 5f); // (taken away again)
+                    for (int i = 0; i < 20; i++) yield return null;
+                    FPSBase.World.RiverWater.Run(30f);
+                }
+                else
+                {
+                    Check(cut > 0.15f && washed > 0.2f, $"a dam of plain dirt is cut into by the water running over it ({cut * 100f:0} cm at the deepest, {(crest0 - low) * 100f:0} cm off the crest, {washed:0.00} m³ washed)");
+                    // (still water doesn't wash: the bank dirt never dug isn't touched)
+                    float bank = site.NativeY(p + side * 12f);
+                    log.AppendLine($"INFO  the bank 12 m off: {bank:0.00} m (never dug: not washed)");
+                }
+            }
+        }
+
+        /// <summary>(Nov 29 2026, "if i try to bury a tree make it so that it gets buried realistically deforming the branches") A felled pine
+        /// lying on the dig field, dirt dumped along it: it stays where it lay and goes under, its branches pressed flat; dug out, it's loose again.</summary>
+        IEnumerator TreeBuryTests()
+        {
+            var site = DigSite.Instance;
+            float[] rose = new float[2];
+            for (int mode = 1; mode >= 0; mode--)
+            {
+                FPSBase.World.KnockTree.Burying = mode == 1;
+                Vector3 foot = new Vector3(40f + 14f * mode, 0f, -70f); foot.y = site.SurfaceY(foot);
+                foreach (var o in new System.Collections.Generic.List<FPSBase.World.KnockTree>(FPSBase.World.KnockTree.All)) if (o != null && (o.Base - foot).sqrMagnitude < 12f * 12f) Destroy(o.gameObject);
+                yield return null;
+                var tree = FPSBase.World.KnockTree.Make(foot, true, 1f, 777, 0f);
+                FPSBase.World.KnockTree.RebuildTiles();
+                // (pushed over: leaning 12 degrees as the roots give, as a machine leaves it)
+                tree.transform.rotation = Quaternion.AngleAxis(12f, Vector3.right) * tree.transform.rotation;
+                tree.Fall(Vector3.right, 0.5f);
+                // (down and lying still for two seconds: a pine comes to rest propped on its branches, then settles as they give)
+                for (float s = 0f, quiet = 0f; s < 30f && quiet < 2f; s += Time.deltaTime)
+                {
+                    bool still = tree.Loose && tree.Body.linearVelocity.sqrMagnitude < 0.01f && tree.Body.angularVelocity.sqrMagnitude < 0.01f;
+                    quiet = still ? quiet + Time.deltaTime : 0f;
+                    yield return null;
+                }
+                Vector3 p0 = tree.transform.position, up = tree.transform.up, side = Vector3.Cross(up, Vector3.up).normalized;
+                Vector3 mid0 = p0 + up * (tree.height * 0.5f);
+                log.AppendLine($"INFO  the pine lies {Vector3.Angle(up, Vector3.up):0} deg over, its middle {mid0.y - site.SurfaceY(mid0):0.00} m over the ground");
+                int attached = 0; foreach (var b in tree.branches) if (b.go != null && !b.broken) attached++;
+                // dirt dumped along it, a few buckets at a time, till there's most of a metre over it
+                for (int go = 0; go < 12; go++)
+                {
+                    for (float s = -0.5f; s <= tree.height + 0.5f; s += 0.5f)
+                        for (float o = -1.5f; o <= 1.5f; o += 0.5f)
+                            site.Deposit(p0 + up * s + side * o, new MaterialLoad(0.1f * 0.25f, 0f), 0.35f);
+                    for (float s = 0f; s < 0.35f; s += Time.deltaTime) yield return null;
+                }
+                for (float s = 0f; s < 2.5f; s += Time.deltaTime) yield return null;
+                Vector3 mid1 = tree.transform.position + tree.transform.up * (tree.height * 0.5f);
+                rose[mode] = mid1.y - mid0.y;
+                float over = site.SurfaceY(mid1) - mid1.y;
+                int pressed = tree.PressedBranches; float flattest = 1f;
+                foreach (var b in tree.branches) if (b.go != null && b.press > 0.5f) flattest = Mathf.Min(flattest, b.go.transform.localScale.y);
+                log.AppendLine($"INFO  {(mode == 1 ? "now" : "before")}: 1.2 m of dirt dumped along a felled pine: its middle went {rose[mode]:0.00} m up, the dirt {over:0.00} m over its middle; buried {tree.Buried}, {tree.Cover * 100f:0} % of the trunk in the dirt; {pressed} of {attached} branches pressed flat (to {flattest:0.00} of their thickness)");
+                if (mode == 1)
+                {
+                    Check(tree.Buried && Mathf.Abs(rose[1]) < 0.1f, $"dirt dumped on a fallen tree: it stays where it lay ({rose[1]:0.00} m up)");
+                    Check(over > 0.3f && tree.Cover > 0.8f, $"and goes under ({over:0.00} m of dirt over its middle, {tree.Cover * 100f:0} % of the trunk in it)");
+                    Check(attached == 0 || (pressed > 0 && flattest < 0.5f), $"its branches under the dirt are pressed flat ({pressed} of {attached}, down to {flattest:0.00} of their thickness)");
+                    Check(!tree.Loose, "buried, it can't be picked up");
+                    // dug out again
+                    for (float s = -0.5f; s <= tree.height + 0.5f; s += 1f) site.Wash(p0 + up * s, 2f, 3f);
+                    for (float s = 0f; s < 1.5f; s += Time.deltaTime) yield return null;
+                    Check(tree.Cover < 0.35f && tree.Loose, $"dug out, it's loose again ({tree.Cover * 100f:0} % in the dirt)");
+                    Check(pressed == 0 || tree.PressedBranches == pressed, $"and the pressed branches stay flat ({tree.PressedBranches})");
+                }
+                else Check(rose[0] > rose[1] + 0.2f, $"(before: it rode up on the dirt, {rose[0]:0.00} m)");
+                Destroy(tree.gameObject);
+                yield return null;
+            }
+            FPSBase.World.KnockTree.Burying = true;
         }
 
         /// <summary>(Nov 29 2026) The line truck: sets a pole under its boom tip; in reach of the highway's line it's wired; pulls one back out.</summary>

@@ -737,11 +737,48 @@ namespace FPSBase.World
             return m;
         }
 
+        /// <summary>The highway's paint repeats every 12 m: a 3 m yellow dash and a 9 m gap (10 ft and 30 ft).</summary>
+        const float PaintRepeat = 12f;
+        static Texture2D highwayPaint;
+
+        /// <summary>The asphalt with its lines painted on: across, the road's whole width (white edge lines 0.5 m in, 15 cm wide); along, 12 m.</summary>
+        static Texture2D HighwayPaint()
+        {
+            if (highwayPaint != null) return highwayPaint;
+            const int W = 512, H = 256;
+            var t = new Texture2D(W, H, TextureFormat.RGBA32, true, false) { name = "Highway paint", wrapModeU = TextureWrapMode.Clamp, wrapModeV = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 16 };
+            var px = new Color32[W * H];
+            var rnd = new System.Random(7);
+            Color asphalt = new Color(0.16f, 0.16f, 0.17f), white = new Color(0.85f, 0.85f, 0.82f), yellow = new Color(0.85f, 0.65f, 0.1f);
+            float full = HighwayHalf * 2f;
+            for (int y = 0; y < H; y++)
+            {
+                float along = (y + 0.5f) / H * PaintRepeat;
+                for (int x = 0; x < W; x++)
+                {
+                    float across = (x + 0.5f) / W * full - HighwayHalf; // (-6.5 .. 6.5 m)
+                    float n = (float)rnd.NextDouble() * 0.03f - 0.015f;
+                    Color c = asphalt + new Color(n, n, n);
+                    // (a line's edge a pixel soft, so it doesn't step)
+                    float edge = Mathf.Abs(Mathf.Abs(across) - (HighwayHalf - 0.5f));
+                    float wk = Mathf.Clamp01((0.075f - edge) / (full / W) + 0.5f);
+                    float yk = along < 3f ? Mathf.Clamp01((0.075f - Mathf.Abs(across)) / (full / W) + 0.5f) : 0f;
+                    c = Color.Lerp(c, white, wk);
+                    c = Color.Lerp(c, yellow, yk);
+                    px[y * W + x] = c;
+                }
+            }
+            t.SetPixels32(px);
+            t.Apply(true, true);
+            return highwayPaint = t;
+        }
+
         static void BuildRoadAndPower(MapSettings s)
         {
             if (built != null) Object.Destroy(built);
             built = new GameObject("Generated Map");
-            var asphalt = Mat("Highway asphalt", new Color(0.16f, 0.16f, 0.17f), 0.25f);
+            var asphalt = Mat("Highway asphalt", Color.white, 0.25f);
+            asphalt.SetTexture("_BaseColorMap", HighwayPaint());
             var paintY = Mat("Highway yellow", new Color(0.85f, 0.65f, 0.1f), 0.3f);
             var paintW = Mat("Highway white", new Color(0.85f, 0.85f, 0.82f), 0.3f);
             var concrete = Mat("Bridge concrete", new Color(0.55f, 0.55f, 0.53f), 0.2f);
@@ -755,12 +792,10 @@ namespace FPSBase.World
             var line = new List<Vector3>();
             for (int i = 0; i < NZ; i += 2) line.Add(P(i + Z0, 0f, 0.04f));
             if ((NZ - 1) % 2 != 0) line.Add(P(NZ - 1 + Z0, 0f, 0.04f));
-            road.Ribbon(asphalt, line, 0f, HighwayHalf, 0f);
-            // (Nov 29 2026, "the road lines look dotted as you get farther away and flicker when moving the camera") 4 cm up off the asphalt,
-            // not 1.5: that close the two fought over which was in front far off, and the lines came and went. A real line's width, 15 cm
-            road.Ribbon(paintW, line, HighwayHalf - 0.5f, 0.075f, 0.04f);
-            road.Ribbon(paintW, line, -HighwayHalf + 0.5f, 0.075f, 0.04f);
-            for (int i = 0; i + 2 < line.Count; i += 4) road.Ribbon(paintY, line.GetRange(i, 3), 0f, 0.075f, 0.04f);
+            // (Nov 29 2026, "the road lines still flicker") the lines are painted into the asphalt's own picture, not strips of their own laid
+            // on it: far off a 15 cm strip is thinner than a pixel, so it's drawn on some pixels and not the next (dotted) and which ones
+            // changes as you move (the flicker). Painted in, the picture's smaller copies for far off blend the line into the asphalt smoothly
+            road.Ribbon(asphalt, line, 0f, HighwayHalf, 0f, PaintRepeat);
             // bridges: a deck slab and girders under the road, railings, piers down to the river bed
             foreach (var span in BridgeSpans)
             {
@@ -831,7 +866,7 @@ namespace FPSBase.World
         /// <summary>A few meshes built from strips, boxes and cylinders, one per material.</summary>
         class MeshKit
         {
-            class Part { public readonly List<Vector3> v = new(); public readonly List<int> t = new(); }
+            class Part { public readonly List<Vector3> v = new(); public readonly List<int> t = new(); public readonly List<Vector2> uv = new(); }
             readonly Dictionary<Material, Part> parts = new();
             Part Of(Material m) { if (!parts.TryGetValue(m, out var p)) parts[m] = p = new Part(); return p; }
 
@@ -854,16 +889,20 @@ namespace FPSBase.World
 
             /// <summary>A flat band along a line of points, `lat` off to the side of it and `half` wide each side, `up` above:
             /// each point's corners shared with the pieces either side (no gaps on a bend).</summary>
-            public void Ribbon(Material m, List<Vector3> pts, float lat, float half, float up)
+            /// <param name="repeat">Above 0: it's given a picture's coordinates, across 0..1 and along one picture every `repeat` metres.</param>
+            public void Ribbon(Material m, List<Vector3> pts, float lat, float half, float up, float repeat = 0f)
             {
                 if (pts.Count < 2) return;
                 var p = Of(m); int i0 = p.v.Count;
+                float run = 0f;
                 for (int i = 0; i < pts.Count; i++)
                 {
                     Vector3 d = pts[Mathf.Min(i + 1, pts.Count - 1)] - pts[Mathf.Max(i - 1, 0)]; d.y = 0f;
                     Vector3 side = new Vector3(d.z, 0f, -d.x).normalized;
                     Vector3 c = pts[i] + side * lat + Vector3.up * up;
+                    if (i > 0) { Vector3 s = pts[i] - pts[i - 1]; s.y = 0f; run += s.magnitude; }
                     p.v.Add(c - side * half); p.v.Add(c + side * half);
+                    if (repeat > 0f) { while (p.uv.Count < p.v.Count - 2) p.uv.Add(Vector2.zero); p.uv.Add(new Vector2(0f, run / repeat)); p.uv.Add(new Vector2(1f, run / repeat)); }
                 }
                 for (int i = 0; i + 1 < pts.Count; i++)
                 {
@@ -916,6 +955,7 @@ namespace FPSBase.World
                     var mesh = new Mesh { name = name + " " + kv.Key.name, indexFormat = IndexFormat.UInt32 };
                     mesh.SetVertices(kv.Value.v);
                     mesh.SetTriangles(kv.Value.t, 0);
+                    if (kv.Value.uv.Count > 0) { while (kv.Value.uv.Count < kv.Value.v.Count) kv.Value.uv.Add(Vector2.zero); mesh.SetUVs(0, kv.Value.uv); }
                     mesh.RecalculateNormals(); mesh.RecalculateBounds();
                     var go = new GameObject(mesh.name);
                     go.transform.SetParent(parent, false);

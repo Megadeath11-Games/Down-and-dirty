@@ -45,7 +45,10 @@ namespace FPSBase.Vehicles
         Transform nozzle; HoseNozzle nozzleI; Collider nozzleCol;
         PlayerInteractor holder; int heldFrame;
         readonly List<Transform> segs = new(); readonly List<Transform> spray = new();
-        static Material hoseMat, waterMat, steelMat;
+        Transform swirl; float swirlOn;
+        /// <summary>(tests) the water's being drawn down into the strainer here this frame.</summary>
+        public bool Swirling => swirl != null && swirl.gameObject.activeSelf;
+        static Material hoseMat, waterMat, steelMat, foamMat, swirlMat;
         const int Segs = 28;
 
         protected override void OnEnable() { base.OnEnable(); All.Add(this); }
@@ -55,6 +58,7 @@ namespace FPSBase.Vehicles
             if (nozzle != null) Destroy(nozzle.gameObject);
             foreach (var s in segs) if (s != null) Destroy(s.gameObject);
             foreach (var s in spray) if (s != null) Destroy(s.gameObject);
+            if (swirl != null) Destroy(swirl.gameObject);
         }
 
         void Start()
@@ -108,6 +112,28 @@ namespace FPSBase.Vehicles
                 s.name = "Water hose";
                 s.GetComponent<MeshRenderer>().sharedMaterial = hoseMat;
                 segs.Add(s.transform);
+            }
+            // (Nov 29 2026, "if its a small pond you should see it go down noticeably") the water drawn down in a swirl over the strainer
+            {
+                var sw = new GameObject("Water hose swirl").transform;
+                for (int k = 0; k < 3; k++)
+                {
+                    var arm = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    Destroy(arm.GetComponent<Collider>());
+                    arm.transform.SetParent(sw, false);
+                    arm.transform.localRotation = Quaternion.Euler(0f, k * 120f, 0f) * Quaternion.Euler(0f, 0f, 0f);
+                    arm.transform.localPosition = arm.transform.localRotation * new Vector3(0.25f, 0f, 0.1f);
+                    arm.transform.localRotation *= Quaternion.Euler(0f, 35f, 0f);
+                    arm.transform.localScale = new Vector3(0.5f, 0.01f, 0.06f);
+                    arm.GetComponent<MeshRenderer>().sharedMaterial = M(ref foamMat, new Color(0.85f, 0.9f, 0.92f), 0.8f);
+                }
+                var hole = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+                Destroy(hole.GetComponent<Collider>());
+                hole.transform.SetParent(sw, false);
+                hole.transform.localScale = new Vector3(0.22f, 0.006f, 0.22f);
+                hole.GetComponent<MeshRenderer>().sharedMaterial = M(ref swirlMat, new Color(0.08f, 0.12f, 0.14f), 0.9f);
+                sw.gameObject.SetActive(false);
+                swirl = sw;
             }
             for (int i = 0; i < 10; i++)
             {
@@ -242,8 +268,10 @@ namespace FPSBase.Vehicles
         {
             if (nozzle == null) return;
             float dt = Time.deltaTime;
+            swirlOn = Mathf.Max(0f, swirlOn - dt);
             if (!NetRemote) HoseStep(dt);
             DrawHose();
+            DrawSwirl(dt);
         }
 
         void HoseStep(float dt)
@@ -301,7 +329,9 @@ namespace FPSBase.Vehicles
                 {
                     float lift = (pumpAt != null ? pumpAt.position.y : transform.position.y) - tip.y;
                     if (lift > suctionLift) PumpWhy = $"too far down: a pump can't lift water more than {suctionLift:0.0} m";
-                    else got = FPSBase.World.RiverWater.TakeAt(tip, 1.2f, Mathf.Min(rate * Mathf.Lerp(1f, 0.5f, lift / suctionLift), room));
+                    // (from the water right round the strainer: it's drawn down there, and the rest of the pond or creek runs in to fill it)
+                    else got = FPSBase.World.RiverWater.TakeAt(tip, 0.5f, Mathf.Min(rate * Mathf.Lerp(1f, 0.5f, lift / suctionLift), room));
+                    if (got > 0f) swirlOn = 0.25f;
                     if (got <= 0f && PumpWhy.Length == 0) PumpWhy = "sucking air: not enough water round the hose end";
                 }
                 else PumpWhy = "the hose end isn't in the water";
@@ -328,6 +358,22 @@ namespace FPSBase.Vehicles
             Water = Mathf.Clamp(Water, 0f, tankCapacity);
             SetMass();
             hydraulicAmount = Mathf.Max(hydraulicAmount, Mathf.Abs(Flow) > 0f ? 0.5f : 0.2f);
+        }
+
+        void DrawSwirl(float dt)
+        {
+            if (swirl == null) return;
+            bool on = swirlOn > 0f && HoseState != Hose.Stowed && (NetRemote ? PumpMode == Pump.Fill && Mathf.Abs(Flow) > 0f : true);
+            Vector3 tip = nozzle.position + nozzle.forward * 0.4f;
+            if (on && FPSBase.World.RiverWater.DepthAt(tip, out _, out float top))
+            {
+                if (!swirl.gameObject.activeSelf) swirl.gameObject.SetActive(true);
+                swirl.position = new Vector3(tip.x, top + 0.012f, tip.z);
+                swirl.Rotate(0f, -260f * dt, 0f, Space.World);
+                float k = 0.9f + 0.1f * Mathf.Sin(Time.time * 9f);
+                swirl.localScale = new Vector3(k, 1f, k);
+            }
+            else if (swirl.gameObject.activeSelf) swirl.gameObject.SetActive(false);
         }
 
         void DrawSpray(bool on, float tFall)

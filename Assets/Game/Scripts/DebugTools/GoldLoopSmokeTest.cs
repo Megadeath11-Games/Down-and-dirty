@@ -107,6 +107,7 @@ namespace FPSBase.DebugTools
                         case "treehit": yield return TreeHitTests(); break;
                         case "watertruck": yield return WaterTruckTests(); break;
                         case "linetruck": yield return LineTruckTests(); break;
+                        case "pumppond": yield return PumpPondTests(); break;
                         case "bedwindow": DumpPickup.BedPullsWindow = false; yield return BedWindowTests(); DumpPickup.BedPullsWindow = true; yield return BedWindowTests(); break;
                         case "bigfill":
                             {
@@ -8279,6 +8280,103 @@ namespace FPSBase.DebugTools
             Destroy(a.gameObject); Destroy(b.gameObject);
         }
 
+        /// <summary>(Nov 29 2026, "the water truck doesnt pull water from its source where the hose is. if its a small pond you should see it go
+        /// down noticeably") On a generated map: the hose put in a pond (a creek's end, or the stillest water near one), the pump sucks, the
+        /// water round the hose goes down and the tank fills by what went.</summary>
+        IEnumerator PumpPondTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 4242; ms.hills = 0.7f; ms.cliffs = 0.4f; ms.mountains = 0.8f; ms.rivers = 3;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            // a small still pond: along the creeks (their ends in hollows first), the window put there and run, the first still water that's a
+            // body of its own under 600 m²
+            var gb = FPSBase.World.WorldGen.Bounds;
+            Vector3 pond = Vector3.zero, hoseAt = Vector3.zero; bool found = false; float pondArea = 0f; int tries = 0;
+            var cands = new System.Collections.Generic.List<Vector3>();
+            foreach (var rv in FPSBase.World.WorldGen.Rivers) if (rv.creek) cands.Add(rv.path[rv.path.Count - 1]);
+            foreach (var rv in FPSBase.World.WorldGen.Rivers) if (rv.creek) for (int j = 10; j < rv.path.Count - 5; j += 25) cands.Add(rv.path[j]);
+            foreach (var c0 in cands)
+            {
+                if (found || tries >= 8) break;
+                var q0 = c0;
+                if (q0.x < gb.xMin + 80f || q0.x > gb.xMax - 80f || q0.z < gb.yMin + 80f || q0.z > gb.yMax - 80f) continue;
+                tries++;
+                q0.y = FPSBase.World.WorldGen.GroundY(q0.x, q0.z);
+                for (int i = 0; i < 40; i++)
+                {
+                    if (cam != null) cam.transform.SetPositionAndRotation(q0 + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f)));
+                    FPSBase.World.CountryGround.Step(q0);
+                    yield return null;
+                }
+                FPSBase.World.RiverWater.Place(q0);
+                FPSBase.World.RiverWater.Run(60f);
+                for (float dz = -14f; dz <= 14f && !found; dz += 2f) for (float dx = -14f; dx <= 14f && !found; dx += 2f)
+                    {
+                        Vector3 q = q0 + new Vector3(dx, 0f, dz);
+                        if (!FPSBase.World.RiverWater.DepthAt(q, out float d, out float tp) || d < 0.2f) continue;
+                        float area = FPSBase.World.RiverWater.PoolAt(q, 40000, out float fast);
+                        if ((area >= 0f && area < 15f) || FPSBase.World.RiverWater.FlowAt(q).magnitude > 0.15f) continue;
+                        pond = q0; hoseAt = new Vector3(q.x, tp - d, q.z); pondArea = area; found = true;
+                    }
+            }
+            Check(found, $"still water by a creek ({tries} places looked at)");
+            if (!found) yield break;
+            float vol0 = FPSBase.World.RiverWater.VolumeNear(hoseAt, 12f);
+            FPSBase.World.RiverWater.DepthAt(hoseAt, out float dep0, out float top0);
+            log.AppendLine($"INFO  pond at {hoseAt}: {pondArea:0} m² of still water, {dep0:0.00} m deep at the hose, {vol0:0.0} m³ of water within 12 m");
+            Check(dep0 > 0.15f, $"the pond's got water in it ({dep0:0.00} m deep)");
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<WaterTruck>() != null) prefab = l.prefab;
+            // the truck parked on dry ground a few metres off
+            Vector3 park = hoseAt;
+            for (float r = 4f; r < 40f; r += 1f)
+            {
+                bool ok = false;
+                for (int k = 0; k < 16 && !ok; k++)
+                {
+                    Vector3 q = hoseAt + new Vector3(Mathf.Cos(k * 0.39f), 0f, Mathf.Sin(k * 0.39f)) * r;
+                    if (FPSBase.World.WorldGen.WaterEdge(q.x, q.z) > 3f && FPSBase.World.WorldGen.Slope(q.x, q.z) < 0.2f) { park = q; ok = true; }
+                }
+                if (ok) break;
+            }
+            park.y = FPSBase.World.WorldGen.GroundY(park.x, park.z) + 1.3f;
+            var w = Instantiate(prefab, park, Quaternion.LookRotation(Vector3.ProjectOnPlane(park - hoseAt, Vector3.up).normalized)).GetComponent<WaterTruck>();
+            w.GetComponent<Rigidbody>().isKinematic = true;
+            for (int i = 0; i < 5; i++) yield return null;
+            w.SetWater(0f);
+            w.SetReel(WaterTruck.Reel.FreeWheel);
+            w.TestPutHose(hoseAt + Vector3.up * 0.1f);
+            w.SetPump(WaterTruck.Pump.Fill);
+            float t0 = Time.time;
+            bool swirled = false;
+            for (float s = 0f; s < 30f; s += Time.deltaTime)
+            {
+                swirled |= w.Swirling;
+                if (cam != null) cam.transform.SetPositionAndRotation(hoseAt + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f)));
+                yield return null;
+            }
+            w.SetPump(WaterTruck.Pump.Off);
+            for (int i = 0; i < 10; i++) yield return null;
+            float vol1 = FPSBase.World.RiverWater.VolumeNear(hoseAt, 12f);
+            FPSBase.World.RiverWater.DepthAt(hoseAt, out float dep1, out float top1);
+            log.AppendLine($"INFO  pumped {Time.time - t0:0} s: {w.Water * 1000f:0} L in the tank ({w.PumpWhy}); the water at the hose {top0:0.000} -> {top1:0.000} m, {vol0:0.00} -> {vol1:0.00} m³ within 12 m");
+            Check(w.Water > 0.3f, $"the hose in the pond, the pump fills the tank ({w.Water * 1000f:0} L in 30 s)");
+            Check(swirled, "the water's seen swirling down into the hose end as it sucks");
+            if (pondArea > 0f)
+            {
+                float want = w.Water / pondArea;
+                Check(top1 < top0 - want * 0.5f, $"and the pond goes down ({(top0 - top1) * 100f:0.0} cm; {w.Water * 1000f:0} L out of {pondArea:0} m² is {want * 100f:0.0} cm)");
+            }
+            else Check(top1 < top0 - 0.005f, $"and the water's drawn down round the hose ({(top0 - top1) * 100f:0.0} cm, in a big body of water)");
+            Check(vol0 - vol1 > w.Water * 0.5f, $"by about what went in the tank ({vol0 - vol1:0.00} m³ less water round it, {w.Water:0.00} m³ in the tank)");
+            Destroy(w.gameObject);
+        }
+
         /// <summary>(Nov 29 2026) The line truck: sets a pole under its boom tip; in reach of the highway's line it's wired; pulls one back out.</summary>
         IEnumerator LineTruckTests()
         {
@@ -8301,6 +8399,7 @@ namespace FPSBase.DebugTools
             bool spot = t.Spot(out var at, out float tipH);
             log.AppendLine($"INFO  boom swung {t.Yaw:0} deg, up {t.Lift:0} deg, out {t.Extend:0.0} m: the tip {tipH:0.0} m over the ground at {at}");
             Check(!t.Stowed && t.Extend > 2.5f, "the boom swings round, comes up and runs out");
+            Check(!t.OverTruck(at, 1.2f), "and the spot under its tip is clear of the truck");
             bool started = t.TestSetOrPull();
             Check(started, "R under the boom tip starts digging the hole");
             for (float s = 0f; s < 14f && t.Phase != 0; s += Time.deltaTime) yield return null;
@@ -8328,6 +8427,14 @@ namespace FPSBase.DebugTools
             t.TestBoom(0f, 0f, 0f);
             for (float s = 0f; s < 10f && !t.Stowed; s += Time.deltaTime) yield return null;
             Check(t.Stowed, "and the boom stows back on its cradle");
+            // (Nov 29 2026, "the pole truck just places a pole in the middle of it") stowed, or swung over its own body, R won't dig
+            Check(!t.TestSetOrPull() && poles.Count == 0, "stowed, R won't set a pole (its tip's over the truck)");
+            t.TestBoom(0f, 6f, 1f);
+            for (float s = 0f; s < 4f; s += Time.deltaTime) yield return null;
+            t.Spot(out var over, out _);
+            Check(t.OverTruck(over, 1.2f) && !t.TestSetOrPull() && poles.Count == 0, "nor with the boom out over the truck's own body");
+            t.TestBoom(0f, 0f, 0f);
+            for (float s = 0f; s < 6f && !t.Stowed; s += Time.deltaTime) yield return null;
             hw.Clear(); hw.AddRange(hwWas);
             FPSBase.World.PowerLine.Clear();
             Destroy(t.gameObject);

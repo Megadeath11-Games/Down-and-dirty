@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 97  ·  Nov 29, 2026", title = "Poles clear of the truck, a pump you can see working, and road lines that don't flicker",
+                body =
+                "• The line truck no longer stands a pole up through itself. With the boom still on its cradle the tip sits over the truck's own body, so pressing R dug the hole under the truck and it got stuck on the pole. Now R does nothing until the boom is swung out to the side, and it won't set a pole on the truck or within about a metre of it. It tells you why." + "\n" +
+                "• The water truck's pump now takes its water from right round the hose end, so the water there is drawn down and the rest runs in to fill it. While it's sucking you see the water swirl down into the hose end. A small pond drops by what you take out of it: a full 7,570 L tank out of a 10 m by 10 m pond is about 7.5 cm. A river or a lake is far too big to see drop." + "\n" +
+                "• The highway's painted lines no longer flicker or look dotted far off. They used to be thin strips laid on the road, thinner than a pixel in the distance. Now they're painted into the road's own surface, so they fade smoothly with distance. The middle line is a 3 m dash every 12 m."
+            },
             new Post { date = "Update 96  ·  Nov 29, 2026", title = "A water truck, a line truck, crashes that count, and tailgates that swing",
                 body =
                 "• New at the dealer: a 2,000 gallon water truck. It's about the size of the 10 t dump truck, on a single rear axle with duals, with a 7,570 L steel tank, a 3 inch pump off the engine (about 1,500 L a minute) and 30 m of hose on a reel at the back. Get out and look at the pump panel at the back on the right. Take the hose off the reel, walk it to a creek, a pond or another water truck's hatch and drop it in (press the interact key with nothing in front of you). Then set the pump to suck in or pump out from the panel. Set the reel to free-wheel to walk the hose out, lock it to keep it where it is, or retract to wind it back in. A full tank weighs 7.5 t more." + "\n" +
@@ -774,6 +780,11 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "In the line truck, press R with the boom still stowed: it won't dig, and says to swing the boom out",
+            "Swing the line truck's boom out to the side and press R: the pole goes in clear of the truck and you can drive away",
+            "Drop the water truck's hose in water and suck in: the water swirls down into the hose end",
+            "Pump a small pond for a while: its water level goes down",
+            "Stand on the highway and look along it while moving the camera: the lines stay solid, no flicker or dots far off",
             "Dig a long trench with the 50 t excavator: the frame rate holds up while the bucket's in the dirt",
             "Bunny hop or drive flat out across the open country: the frame rate holds, no stutters as new ground comes in",
             "Buy the water truck: get out and look at the pump panel at the back on the right side",

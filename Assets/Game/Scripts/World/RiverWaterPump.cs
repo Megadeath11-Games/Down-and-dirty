@@ -63,6 +63,49 @@ namespace FPSBase.World
             return m3;
         }
 
+        /// <summary>(tests) The body of water `p`'s in: the wet squares joined to it (up to `maxCells`), their area (m²) and how fast the
+        /// fastest of them runs (m/s). Area 0: no water there; area -1: more than `maxCells` of it (a river, a big lake).</summary>
+        public static float PoolAt(Vector3 p, int maxCells, out float fastest)
+        {
+            fastest = 0f;
+            var w = Instance;
+            if (w == null || !w.placed) return 0f;
+            w.Join();
+            int cx = Mathf.FloorToInt((p.x - w.origin.x * ChunkM) / C), cz = Mathf.FloorToInt((p.z - w.origin.y * ChunkM) / C);
+            if (cx < 0 || cz < 0 || cx >= N || cz >= N || w.h[I(cx, cz)] <= 0.02f) return 0f;
+            var seen = new System.Collections.Generic.HashSet<int>(); var q = new System.Collections.Generic.Queue<(int, int)>();
+            q.Enqueue((cx, cz)); seen.Add(I(cx, cz));
+            while (q.Count > 0)
+            {
+                var (x, z) = q.Dequeue();
+                if (x <= 0 || z <= 0 || x >= N - 1 || z >= N - 1) return -1f; // (runs off the window: big)
+                fastest = Mathf.Max(fastest, w.Vel(I(x, z)).magnitude);
+                foreach (var (dx, dz) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+                {
+                    int i = I(x + dx, z + dz);
+                    if (w.h[i] <= 0.02f || !seen.Add(i)) continue;
+                    if (seen.Count > maxCells) return -1f;
+                    q.Enqueue((x + dx, z + dz));
+                }
+            }
+            return seen.Count * C * C;
+        }
+
+        /// <summary>(tests) The water within `radius` of `p` (m³).</summary>
+        public static float VolumeNear(Vector3 p, float radius)
+        {
+            var w = Instance;
+            if (w == null || !w.placed) return 0f;
+            w.Join();
+            int cx = Mathf.FloorToInt((p.x - w.origin.x * ChunkM) / C), cz = Mathf.FloorToInt((p.z - w.origin.y * ChunkM) / C);
+            int r = Mathf.CeilToInt(radius / C);
+            float v = 0f;
+            for (int z = cz - r; z <= cz + r; z++)
+                for (int x = cx - r; x <= cx + r; x++)
+                    if (x >= 0 && z >= 0 && x < N && z < N && w.ReadyAt(x, z) && (x - cx) * (x - cx) + (z - cz) * (z - cz) <= r * r) v += w.h[I(x, z)];
+            return v * C * C;
+        }
+
         /// <summary>Is the window running round `p` (so water can be taken or put in there)?</summary>
         public static bool Covers(Vector3 p)
         {

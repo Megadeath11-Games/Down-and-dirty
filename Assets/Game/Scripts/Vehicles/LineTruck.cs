@@ -81,6 +81,10 @@ namespace FPSBase.Vehicles
             if (rb != null && rb.linearVelocity.magnitude > 0.5f) return "stop the truck first";
             if (!HasFuel) return "out of fuel: the derrick runs off the engine";
             Vector3 flat = at - (turret != null ? turret.position : transform.position); flat.y = 0f;
+            // (Nov 29 2026, "the pole truck just places a pole in the middle of it and it gets stuck") stowed, the boom tip's over the truck's
+            // own body: the hole was dug under it and the pole stood up through it. Not on the truck, or within a metre of its sides
+            if (Stowed) return "the boom's stowed: swing it out to the side, raise it and run it out first";
+            if (OverTruck(at, 1.2f)) return "that's under the truck: swing the boom out to the side, clear of it";
             if (flat.magnitude < 2.5f) return "too close in to the truck: swing the boom out";
             if (tipH > AugerLen + 7f) return "the boom tip's too high over the ground: lower the boom";
             if (tipH < AugerLen + 0.3f) return "the boom tip's too low for the auger: raise the boom";
@@ -91,6 +95,15 @@ namespace FPSBase.Vehicles
             if (near >= 0) return "there's a pole there already (R over one pulls it out)";
             foreach (var h in WorldGen.PowerPoles) { Vector3 q = h - at; q.y = 0f; if (q.magnitude < 6f) return "that's on the highway line's pole"; }
             return null;
+        }
+
+        /// <summary>Is `p` on the truck's footprint (its body, `pad` metres more all round)?</summary>
+        public bool OverTruck(Vector3 p, float pad)
+        {
+            var box = GetComponent<BoxCollider>();
+            Vector3 half = box != null ? box.size * 0.5f : new Vector3(1.3f, 0f, 5.2f), c = box != null ? box.center : Vector3.zero;
+            Vector3 l = transform.InverseTransformPoint(p) - c;
+            return Mathf.Abs(l.x) < half.x + pad && Mathf.Abs(l.z) < half.z + pad;
         }
 
         bool SetOrPull()
@@ -168,6 +181,7 @@ namespace FPSBase.Vehicles
         {
             if (Phase == 0) return;
             PhaseT += dt;
+            if ((Phase == 1 || Phase == 2) && OverTruck(hole, 0.5f)) { Phase = 0; PhaseT = 0f; GameUI.Toast("Stopped: the truck's moved over the hole"); return; }
             if (Phase == 1 && PhaseT >= DigTime) { Phase = 2; PhaseT = 0f; Stock--; ShowRack(); GameUI.Toast("Hole dug: the boom picks a pole off the rack and stands it in"); }
             else if (Phase == 2 && PhaseT >= SetTime)
             {

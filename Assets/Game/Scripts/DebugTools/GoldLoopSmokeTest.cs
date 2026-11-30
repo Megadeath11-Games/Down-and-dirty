@@ -78,6 +78,7 @@ namespace FPSBase.DebugTools
                         else if (v == "curl0") MiniExcavator.CurlCarries = false;
                         else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
                         else if (v == "flush0") DigSite.SharedFlush = false;
+                        else if (v == "country1") { FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; }
                         else if (v == "fullold") { MiniExcavator.FullDrag = 0.85f; MiniExcavator.FullStall = 3f; }
                     }
                     if (vary.Length > 0) log.AppendLine($"INFO  ---- {part} with {vary}");
@@ -219,6 +220,7 @@ namespace FPSBase.DebugTools
                         default: log.AppendLine($"INFO  unknown quick test '{part}'"); break;
                     }
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
+                    FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true;
                     MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();

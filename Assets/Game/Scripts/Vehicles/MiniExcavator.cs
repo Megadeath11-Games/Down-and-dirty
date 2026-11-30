@@ -1033,11 +1033,16 @@ namespace FPSBase.Vehicles
         void FixedUpdateCore()
         {
             if (!Occupied && !testInputs.HasValue) { trackInput = turnInput = 0f; }
+            long q0 = Core.LagParts.T(); // (Nov 29 2026, "digging with the 50 ton its still dropping to like 24 fps": which part)
             ToolColliders.IgnorePiles(tools, toolPiles);
+            long q1 = Core.LagParts.T(); Core.LagParts.ExcavPilesMs += Core.LagParts.Since(q0);
             GrainFixed(Time.fixedDeltaTime);
+            long q2 = Core.LagParts.T(); Core.LagParts.ExcavGrainMs += Core.LagParts.Since(q1);
             if (rb.isKinematic) { Overload = 0f; return; }
             suspension.Step();
+            long q3 = Core.LagParts.T(); Core.LagParts.ExcavTrackMs += Core.LagParts.Since(q2);
             DigResistance();
+            Core.LagParts.ExcavDigMs += Core.LagParts.Since(q3);
             float tilt = Vector3.Angle(transform.up, Vector3.up);
             MaxTilt = Mathf.Max(MaxTilt * 0.999f, tilt);
             bool grounded = suspension.Contacts > 0 ? suspension.Touching > 0

@@ -12,6 +12,8 @@ namespace FPSBase.Core
         /// <summary>(Nov 29 2026, "my frames dip to like 20 when digging") the dig's own jobs: the grains' steps and their drawing,
         /// the dig ground's frame work (settling, grass, clumps) and its redraw (pieces, levels, decor), the falling clods, the excavators' physics steps.</summary>
         public static double GrainStepMs, GrainDrawMs, SiteUpdMs, SiteLateMs, ClodMs, ExcavMs;
+        /// <summary>(Nov 29 2026) the excavators' physics step in parts: steel kept off the piles, the bucket in the grains, the tracks, the dig's push back.</summary>
+        public static double ExcavPilesMs, ExcavGrainMs, ExcavTrackMs, ExcavDigMs;
         /// <summary>(Nov 29 2026) the country's scenery trees and rocks made real round you (CountryNature).</summary>
         public static double NatureMs;
         /// <summary>(Nov 29 2026) the landscape dig ground's slowest step in the frame, if it was a slow one (for the lag log).</summary>
@@ -105,11 +107,11 @@ namespace FPSBase.Core
         }
 
         // the counters as they were at the last snapshot (one a frame), and each of the last few frames' share of them
-        enum F { Ms, Fix, Phys, Upd, Rest, Gpu, Render, RbN, Rb, Col, Up, De, Rl, Steps, Gc, NSend, NRead, Out, In, Map, Water, Country, Grass, Nature, GrStep, GrDraw, SiteUpd, SiteLate, Clod, Excav, Count }
+        enum F { Ms, Fix, Phys, Upd, Rest, Gpu, Render, RbN, Rb, Col, Up, De, Rl, Steps, Gc, NSend, NRead, Out, In, Map, Water, Country, Grass, Nature, GrStep, GrDraw, SiteUpd, SiteLate, Clod, Excav, XPiles, XGrain, XTrack, XDig, Count }
         const int Ring = 4;
         readonly double[][] ring = { new double[(int)F.Count], new double[(int)F.Count], new double[(int)F.Count], new double[(int)F.Count] };
         int ringAt;
-        double mp0, wa0, cg0, gr0, na0, gs0, gd0, su0, sl0, cl0, ex0;
+        double mp0, wa0, cg0, gr0, na0, gs0, gd0, su0, sl0, cl0, ex0, xp0, xg0, xt0, xd0;
         double rb0, co0, up0, de0, rl0, ns0, nr0; long out0, in0; int gc0, gc1_0, rbn0; float fixed0;
         float sumTimer, lastLine; int frames, hitches, gcs; float worst, total; long sumOut, sumIn;
 
@@ -117,7 +119,7 @@ namespace FPSBase.Core
         {
             rb0 = DigSite.RebuildMs; co0 = DigSite.ColliderMs; up0 = DigSite.UploadMs; de0 = DigSite.DecorMs; rl0 = DigSite.RelaxMs; rbn0 = DigSite.Rebuilds;
             mp0 = LagParts.MapMs; wa0 = LagParts.WaterMs; cg0 = LagParts.CountryMs; gr0 = LagParts.GrassMs; na0 = LagParts.NatureMs;
-            gs0 = LagParts.GrainStepMs; gd0 = LagParts.GrainDrawMs; su0 = LagParts.SiteUpdMs; sl0 = LagParts.SiteLateMs; cl0 = LagParts.ClodMs; ex0 = LagParts.ExcavMs;
+            gs0 = LagParts.GrainStepMs; gd0 = LagParts.GrainDrawMs; su0 = LagParts.SiteUpdMs; sl0 = LagParts.SiteLateMs; cl0 = LagParts.ClodMs; ex0 = LagParts.ExcavMs; xp0 = LagParts.ExcavPilesMs; xg0 = LagParts.ExcavGrainMs; xt0 = LagParts.ExcavTrackMs; xd0 = LagParts.ExcavDigMs;
             ns0 = NetSession.TerrainSendMs; nr0 = NetSession.TerrainReadMs; out0 = NetSession.BytesOut; in0 = NetSession.BytesIn;
             gc0 = System.GC.CollectionCount(0); gc1_0 = System.GC.CollectionCount(1); fixed0 = Time.fixedTime;
         }
@@ -133,7 +135,7 @@ namespace FPSBase.Core
             r[(int)F.Gc] = System.GC.CollectionCount(0) != gc0 ? (System.GC.CollectionCount(1) != gc1_0 ? 2 : 1) : 0;
             r[(int)F.NSend] = NetSession.TerrainSendMs - ns0; r[(int)F.NRead] = NetSession.TerrainReadMs - nr0; r[(int)F.Out] = NetSession.BytesOut - out0; r[(int)F.In] = NetSession.BytesIn - in0;
             r[(int)F.Map] = LagParts.MapMs - mp0; r[(int)F.Water] = LagParts.WaterMs - wa0; r[(int)F.Country] = LagParts.CountryMs - cg0; r[(int)F.Grass] = LagParts.GrassMs - gr0; r[(int)F.Nature] = LagParts.NatureMs - na0;
-            r[(int)F.GrStep] = LagParts.GrainStepMs - gs0; r[(int)F.GrDraw] = LagParts.GrainDrawMs - gd0; r[(int)F.SiteUpd] = LagParts.SiteUpdMs - su0; r[(int)F.SiteLate] = LagParts.SiteLateMs - sl0; r[(int)F.Clod] = LagParts.ClodMs - cl0; r[(int)F.Excav] = LagParts.ExcavMs - ex0;
+            r[(int)F.GrStep] = LagParts.GrainStepMs - gs0; r[(int)F.GrDraw] = LagParts.GrainDrawMs - gd0; r[(int)F.SiteUpd] = LagParts.SiteUpdMs - su0; r[(int)F.SiteLate] = LagParts.SiteLateMs - sl0; r[(int)F.Clod] = LagParts.ClodMs - cl0; r[(int)F.Excav] = LagParts.ExcavMs - ex0; r[(int)F.XPiles] = LagParts.ExcavPilesMs - xp0; r[(int)F.XGrain] = LagParts.ExcavGrainMs - xg0; r[(int)F.XTrack] = LagParts.ExcavTrackMs - xt0; r[(int)F.XDig] = LagParts.ExcavDigMs - xd0;
             return r;
         }
 
@@ -168,7 +170,7 @@ namespace FPSBase.Core
                         + $"network: ground out {V(F.NSend):0.0} ms / in {V(F.NRead):0.0} ms, {V(F.Out) / 1024f:0.0} KB out, {V(F.In) / 1024f:0.0} KB in, {NetSession.Backlog} waiting; "
                         + $"in {(me != null ? me.displayName : "nothing (on foot)")}, {DirtGrains.Live} clods");
                     Debug.Log($"[Lag]   that frame's time: physics-step scripts {V(F.Fix):0.0} ms, physics engine {V(F.Phys):0.0} ms, frame scripts {V(F.Upd):0.0} ms, drawing and waiting {V(F.Rest):0.0} ms; graphics card {Ms(V(F.Gpu))}, render thread {Ms(V(F.Render))}; map picture {V(F.Map):0.0} ms, river water {V(F.Water):0.0} ms, landscape dig ground {V(F.Country):0.0} ms{(V(F.Country) > 5 && LagParts.CountryWhat.Length > 0 ? $" (slowest step: {LagParts.CountryWhat})" : "")}, grass {V(F.Grass):0.0} ms, trees and rocks made real {V(F.Nature):0.0} ms");
-                    Debug.Log($"[Lag]   the dig: grain steps {V(F.GrStep):0.0} ms, grain drawing {V(F.GrDraw):0.0} ms, dig ground frame {V(F.SiteUpd):0.0} ms, dig ground redraw {V(F.SiteLate):0.0} ms, clods {V(F.Clod):0.0} ms, excavators {V(F.Excav):0.0} ms{GrainsCount.Now()}");
+                    Debug.Log($"[Lag]   the dig: grain steps {V(F.GrStep):0.0} ms, grain drawing {V(F.GrDraw):0.0} ms, dig ground frame {V(F.SiteUpd):0.0} ms, dig ground redraw {V(F.SiteLate):0.0} ms, clods {V(F.Clod):0.0} ms, excavators {V(F.Excav):0.0} ms{(V(F.Excav) > 3 ? $" (kept off the piles {V(F.XPiles):0.0}, the bucket in the grains {V(F.XGrain):0.0}, tracks {V(F.XTrack):0.0}, the dig pushing back {V(F.XDig):0.0})" : "")}{GrainsCount.Now()}");
                 }
             }
             if ((sumTimer += Time.unscaledDeltaTime) >= SummaryEvery)

@@ -119,6 +119,9 @@ namespace FPSBase.Mining
 
         Terrain terrain;
         TerrainData data;
+        // (Nov 29 2026, "digging with the 50 ton its still dropping to like 24 fps": Contains asked the engine for data.size each time, and the
+        // bucket's steel asks it for 10 000 points a physics step: 3-4 ms a step. Kept here; the ground's size never changes once it's set up)
+        Vector3 dataSize;
         int res;
         float cell, cellArea, baseY, sizeY, maxStep;
         Vector3 origin;
@@ -197,6 +200,7 @@ namespace FPSBase.Mining
             origin = transform.position;
             baseY = origin.y;
             sizeY = data.size.y;
+            dataSize = data.size;
             maxStep = cell * Mathf.Tan(reposeAngle * Mathf.Deg2Rad);
 
             if (!countryTile) MatchLandscapeEdge();
@@ -435,8 +439,46 @@ namespace FPSBase.Mining
             Flush(int.MaxValue);
         }
 
+        /// <summary>(Nov 29 2026, "fix those issues": a country piece drawn whole as it woke was 30-40 ms in one frame) set while one is woken
+        /// a step a frame: its bits aren't drawn as it wakes but a few a frame after (BuildSomeChunks), nearest first, and shown together at the end.</summary>
+        public static bool DeferChunksNext;
+        bool[,] chunkUnbuilt; int chunksUnbuilt;
+        /// <summary>Bits of it still to be drawn the first time.</summary>
+        public bool ChunksPending => chunksUnbuilt > 0;
+
+        /// <summary>Draws bits not drawn yet, nearest `eye` first, till `ms` is used (one at least). True once all are, and then they're shown.</summary>
+        public bool BuildSomeChunks(Vector3 eye, double ms)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            while (chunksUnbuilt > 0)
+            {
+                int bi = -1, bj = -1; float bd = float.MaxValue;
+                for (int j = 0; j < chunksZ; j++)
+                    for (int i = 0; i < chunksX; i++)
+                    {
+                        if (!chunkUnbuilt[j, i]) continue;
+                        float dx = origin.x + (i + 0.5f) * chunkCells * cell - eye.x, dz = origin.z + (j + 0.5f) * chunkCells * cell - eye.z;
+                        float d = dx * dx + dz * dz;
+                        if (d < bd) { bd = d; bi = i; bj = j; }
+                    }
+                if (bi < 0) { chunksUnbuilt = 0; break; }
+                RebuildChunk(bi, bj, eye);
+                if (sw.Elapsed.TotalMilliseconds > ms) break;
+            }
+            return chunksUnbuilt == 0;
+        }
+
+        void ChunkBuilt(int ci, int cj)
+        {
+            if (chunkUnbuilt == null || !chunkUnbuilt[cj, ci]) return;
+            chunkUnbuilt[cj, ci] = false;
+            if (--chunksUnbuilt > 0) return;
+            foreach (var g in chunkGo) if (g != null) g.SetActive(true);
+        }
+
         void BuildChunks()
         {
+            bool defer = countryTile && DeferChunksNext;
             int cells = res - 1;
             chunksX = chunksZ = Mathf.CeilToInt(cells / (float)chunkCells);
             chunkDirty = new bool[chunksZ, chunksX];
@@ -463,7 +505,8 @@ namespace FPSBase.Mining
                     chunkGo ??= new GameObject[chunksZ, chunksX];
                     chunkGo[j, i] = go;
                     chunkTufts[j, i] = new List<Matrix4x4>(1023);
-                    RebuildChunk(i, j);
+                    if (defer) { (chunkUnbuilt ??= new bool[chunksZ, chunksX])[j, i] = true; chunksUnbuilt++; go.SetActive(false); }
+                    else RebuildChunk(i, j);
                 }
         }
 
@@ -479,7 +522,7 @@ namespace FPSBase.Mining
                 return true;
             }
             Vector3 p = world - origin;
-            return p.x > edgeMargin && p.z > edgeMargin && p.x < data.size.x - edgeMargin && p.z < data.size.z - edgeMargin;
+            return p.x > edgeMargin && p.z > edgeMargin && p.x < dataSize.x - edgeMargin && p.z < dataSize.z - edgeMargin;
         }
 
         float Surf(int x, int z) => native[z, x] + loose[z, x];
@@ -1331,7 +1374,7 @@ namespace FPSBase.Mining
         void RebuildChunk(int ci, int cj, Vector3 eye)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { RebuildChunkCore(ci, cj, eye); }
+            try { RebuildChunkCore(ci, cj, eye); ChunkBuilt(ci, cj); }
             finally { RebuildMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; Rebuilds++; MyRebuilds++; LastRebuild = (this, ci, cj); }
         }
 

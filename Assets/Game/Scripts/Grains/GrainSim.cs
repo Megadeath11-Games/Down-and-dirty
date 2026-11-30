@@ -678,7 +678,7 @@ namespace FPSBase.Grains {
       // idle step (perf2): nothing awake, no machine active, nothing spawned or removed, the ground did not move this step: only the sleepers' rest count advances
       bool idle = false;
       if (IdleSkip && hw > 0 && WindowValid) {
-        bool busy = spawnSlots.Count > 0 || killData.Count > 0 || upAct.Count > 0 || dirtyNodes.Count > 0 || ghChanges != ghChanges0 || AwakeCount != 0 || mult != 1;
+        bool busy = spawnSlots.Count > 0 || killData.Count > 0 || upAct.Count > 0 || dirtyNodes.Count > 0 || ghChanges != ghChanges0 || AwakeCount != 0 && AliveCount > 0 || mult != 1; // (Nov 29 2026: with none left, the last count of awake ones never came down, so it never went idle)
         foreach (var t in tools) if (t.active) { busy = true; break; }
         if (busy) lastBusyStep = stepNo;
         idle = !busy && statsStepSeen > lastBusyStep;      // a step after the last busy one has been read back with nothing awake

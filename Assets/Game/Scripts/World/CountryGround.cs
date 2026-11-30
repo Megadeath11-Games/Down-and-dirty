@@ -56,7 +56,7 @@ namespace FPSBase.World
             if (Instance != this) return;
             Instance = null;
             tiles.Clear();
-            making?.Drop(); making = null; landDue.Clear();
+            making?.Drop(); making = null; landDue.Clear(); drawing = null;
         }
 
         public static Vector2Int KeyAt(float x, float z) => new Vector2Int(Mathf.FloorToInt(x / Own), Mathf.FloorToInt(z / Own));
@@ -76,7 +76,7 @@ namespace FPSBase.World
         {
             if (DigSite.Instance == null || LowPolyTerrain.Live.Count == 0) return;
             // (a piece being made goes on every frame, a step a frame; between pieces, a look round every 0.08 s)
-            bool busy = making != null || landDue.Count > 0;
+            bool busy = making != null || landDue.Count > 0 || drawing != null;
             if (busy && Spread && !FPSBase.Core.MoveJobs.Turn(FPSBase.Core.MoveJobs.Country)) return; // (the grass's turn this frame)
             if (!busy && (tick -= Time.unscaledDeltaTime) > 0f) return;
             if (!busy) tick = 0.08f;
@@ -126,11 +126,21 @@ namespace FPSBase.World
         public static string SlowStep = ""; static double slowMs; static string stepName;
         public static void ResetSlowStep() { SlowStep = ""; slowMs = 0; }
         static readonly List<Rect> landDue = new();
+        // (Nov 29 2026) the piece just woken, its bits drawn a few a frame (the hills round it are redrawn once they're all done)
+        static DigSite drawing; static Rect drawingRect;
 
         /// <summary>Make (or wake) the nearest missing piece in range, a step a frame, and let go of one well out of it.</summary>
         public static void Step(Vector3 eye)
         {
             if (!Spread) { StepAllAtOnce(eye); return; }
+            if (drawing != null)
+            {
+                stepName = "the piece drawn";
+                // (8 ms of bits a frame: a piece is drawn in two or three frames; less, and the pieces came too slowly to keep up with a fast drive)
+                if (drawing.BuildSomeChunks(eye, 8.0)) { landDue.Add(drawingRect); drawing = null; }
+                return;
+            }
+            drawing = null; // (gone meanwhile)
             // the hills round a piece just made, redrawn on a frame of their own
             if (landDue.Count > 0)
             {
@@ -269,8 +279,10 @@ namespace FPSBase.World
             var k = m.k;
             byte[] stored = t?.stored; int storedCount = t?.storedCount ?? 0;
             if (t != null && t.go != null) DestroyTile(t.go); // (asleep: its drawing kept till now)
-            var site = Wake(m, out var go);
-            t = new Tile { key = k, go = go, site = site };
+            DigSite.DeferChunksNext = !landNow && Spread;
+            DigSite site;
+            try { site = Wake(m, out var go0); t = new Tile { key = k, go = go0, site = site }; }
+            finally { DigSite.DeferChunksNext = false; }
             tiles[k] = t;
             if (stored != null) site.ReadCells(new BinaryReader(new MemoryStream(stored)), storedCount);
             RiverWater.GroundChanged(OwnRect(k)); // (the water there runs on this ground now)
@@ -281,6 +293,7 @@ namespace FPSBase.World
                 LowPolyTerrain.TilesChanged(OwnRect(k));
                 LandMs += sw.Elapsed.TotalMilliseconds;
             }
+            else if (site.ChunksPending) { drawing = site; drawingRect = OwnRect(k); }
             else landDue.Add(OwnRect(k));
             Count();
             return site;
@@ -321,7 +334,7 @@ namespace FPSBase.World
             var rects = new List<Rect>();
             foreach (var t in tiles.Values) if (t.go != null) { DestroyTile(t.go); rects.Add(OwnRect(t.key)); }
             tiles.Clear();
-            making?.Drop(); making = null; landDue.Clear();
+            making?.Drop(); making = null; landDue.Clear(); drawing = null;
             foreach (var r in rects) LowPolyTerrain.TilesChanged(r);
             Count();
         }

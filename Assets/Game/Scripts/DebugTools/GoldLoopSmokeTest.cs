@@ -220,6 +220,7 @@ namespace FPSBase.DebugTools
                         case "perfsave": yield return PerfSaveTests(); break;
                         case "settlewatch": yield return SettleWatchTests(); break;
                         case "grainstab": yield return GrainStabTests(); break;
+                        case "grainstab50": stabMachine = "50 t"; yield return GrainStabTests(); stabMachine = "70 t"; break; // (Nov 29 2026, "digging with the 50 ton its still dropping to like 24 fps")
                         case "beached": yield return BeachedTests(); break;
                         case "bedrocks": yield return BedRockTests(); break;
                         case "countrynature": yield return CountryNatureTests(); break;
@@ -6018,24 +6019,25 @@ namespace FPSBase.DebugTools
 
         // (Nov 29 2026, "my frames dip to like 20 when digging") the dig's jobs, totalled, for a time per frame
         static double[] LagNow() => new[] { FPSBase.Core.LagParts.GrainStepMs, FPSBase.Core.LagParts.GrainDrawMs, FPSBase.Core.LagParts.SiteUpdMs, FPSBase.Core.LagParts.SiteLateMs,
-            FPSBase.Core.LagParts.ClodMs, FPSBase.Core.LagParts.ExcavMs, DigSite.RebuildMs, DigSite.Rebuilds, DigSite.RelaxMs, DigSite.ColliderMs, FPSBase.Core.LagParts.CountryMs, FPSBase.Core.LagParts.GrassMs, DigSite.ColliderSamples, DigSite.ColliderCalls };
+            FPSBase.Core.LagParts.ClodMs, FPSBase.Core.LagParts.ExcavMs, DigSite.RebuildMs, DigSite.Rebuilds, DigSite.RelaxMs, DigSite.ColliderMs, FPSBase.Core.LagParts.CountryMs, FPSBase.Core.LagParts.GrassMs, DigSite.ColliderSamples, DigSite.ColliderCalls,
+            FPSBase.Core.LagParts.ExcavPilesMs, FPSBase.Core.LagParts.ExcavGrainMs, FPSBase.Core.LagParts.ExcavTrackMs, FPSBase.Core.LagParts.ExcavDigMs };
         static string LagSince(double[] a, int frames)
         {
             var b = LagNow(); float f = Mathf.Max(1, frames);
             return $"grain steps {(b[0] - a[0]) / f:0.0}, grain drawing {(b[1] - a[1]) / f:0.0}, dig ground frame {(b[2] - a[2]) / f:0.0} (settling {(b[8] - a[8]) / f:0.0}), dig ground redraw {(b[3] - a[3]) / f:0.0} "
-                + $"({(b[7] - a[7]) / f:0.0} pieces, {(b[6] - a[6]) / f:0.0} ms, collider {(b[9] - a[9]) / f:0.0} for {(b[12] - a[12]) / Mathf.Max(1f, (float)(b[13] - a[13])):0} points a time, {(b[13] - a[13]) / f:0.00} times a frame), clods {(b[4] - a[4]) / f:0.0}, excavators {(b[5] - a[5]) / f:0.0}, landscape {(b[10] - a[10]) / f:0.0}, grass {(b[11] - a[11]) / f:0.0}";
+                + $"({(b[7] - a[7]) / f:0.0} pieces, {(b[6] - a[6]) / f:0.0} ms, collider {(b[9] - a[9]) / f:0.0} for {(b[12] - a[12]) / Mathf.Max(1f, (float)(b[13] - a[13])):0} points a time, {(b[13] - a[13]) / f:0.00} times a frame), clods {(b[4] - a[4]) / f:0.0}, excavators {(b[5] - a[5]) / f:0.0} (kept off the piles {(b[14] - a[14]) / f:0.0}, the bucket in the grains {(b[15] - a[15]) / f:0.0}, tracks {(b[16] - a[16]) / f:0.0}, the dig pushing back {(b[17] - a[17]) / f:0.0}), landscape {(b[10] - a[10]) / f:0.0}, grass {(b[11] - a[11]) / f:0.0}";
         }
 
         // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of clods")
         // the 70 t's arm driven down into the ground with grain dirt on: how deep the steel goes, how many clods it makes, how the frames go
-        static int stabRuns;
+        static int stabRuns; static string stabMachine = "70 t";
         IEnumerator GrainStabTests()
         {
             var site = DigSite.Instance;
             FPSBase.Grains.GrainArgs.GrainDirt = true;
             var dealer = FindFirstObjectByType<VehicleDealer>();
             GameObject prefab = null;
-            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("70 t")) prefab = l.prefab;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains(stabMachine)) prefab = l.prefab;
             var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
             var rb = e.GetComponent<Rigidbody>();
             // (its own ground: not where the grain dig tests dig, at (30, -100))

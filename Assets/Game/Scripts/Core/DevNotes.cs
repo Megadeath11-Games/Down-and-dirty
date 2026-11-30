@@ -25,7 +25,8 @@ namespace FPSBase.Core
                 "• Forest roads: bridges meet the road with no gap or step, roads climb hills in long, gentle lines without zig-zags, a road that branches off another follows the ground and joins it cleanly, and grass no longer pokes up through them. A road that would have to switch back on itself to get up a hill isn't laid any more, so a few lots don't get one." + "\n" +
                 "• The highway's painted lines no longer look dotted in the distance or flicker as you move." + "\n" +
                 "• The cab screen's purple edge is now black, and the screen sits on a small black mount on the dash in every machine." + "\n" +
-                "• Fewer stutters going fast across the country. The grass growing ahead of you and the dig ground being made used to land in the same frame; now they take turns, and the grass checks where its tufts go all at once on the other cores. What can't be dug under a new piece is worked out alongside the frame too, and the dig ground getting finer or coarser as you come and go now shares the redraw time with everything else (it could take 25-35 ms on its own). In the test, a 60 m/s run across the map went from 39 frames over 50 ms (worst 95) to 1 (worst 51), driving at 25 m/s from 8 (worst 78) to none (worst 33). The lag log now also says how many grains there are and how many are awake."
+                "• Fewer stutters going fast across the country. The grass growing ahead of you and the dig ground being made used to land in the same frame; now they take turns, and the grass checks where its tufts go all at once on the other cores. What can't be dug under a new piece is worked out alongside the frame too, and the dig ground getting finer or coarser as you come and go now shares the redraw time with everything else (it could take 25-35 ms on its own). In the test, a 60 m/s run across the map went from 39 frames over 50 ms (worst 95) to 1 (worst 51), driving at 25 m/s from 8 (worst 78) to none (worst 33). The lag log now also says how many grains there are and how many are awake." + "\n" +
+                "• Digging with the big excavators is smoother. Each physics step the machine checks up to 10 000 points of the bucket's steel against the ground, and each check asked the engine for the ground's size: 3-4 ms a step, and a slow frame has three steps. It's kept now; in the test the 50 t digging went from 10 ms a frame for the machine to 4.5, the 70 t to under 2. New ground out in the country is drawn a few bits a frame (the hills stay till it's all there), and the grains go idle once the last of them is gone."
             },
             new Post { date = "Update 95  ·  Nov 29, 2026", title = "Forest roads to the land, a look at each lot, and excavators that don't beach",
                 body =
@@ -773,6 +774,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig a long trench with the 50 t excavator: the frame rate holds up while the bucket's in the dirt",
             "Bunny hop or drive flat out across the open country: the frame rate holds, no stutters as new ground comes in",
             "Buy the water truck: get out and look at the pump panel at the back on the right side",
             "Take the hose off the reel and walk it to a creek; drop it in the water and set the pump to suck in: the tank fills",

@@ -117,6 +117,7 @@ namespace FPSBase.Core
                     FPSBase.World.RiverWater.Write(w); // (water left changed: a river dammed, a ditch filled)
                     WritePoles(w); // (the line truck's poles)
                     WriteCountryRocks(w); // (the country's rocks that have been moved, loosened or taken)
+                    WriteDrivers(w); // (the drivers hired for the dump trucks)
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -420,6 +421,24 @@ namespace FPSBase.Core
             FPSBase.World.CountryNature.Read(r);
         }
 
+        const int DriversTag = 0x44525652; // "DRVR" (Dec 2026): the hired drivers (which truck, their orders, where they dump and park). Older saves end before it (none), and so does one with no drivers.
+
+        static void WriteDrivers(BinaryWriter w)
+        {
+            var ms = new MemoryStream();
+            if (FPSBase.City.HiredDriver.Write(new BinaryWriter(ms), SavedMachines()) == 0) return;
+            w.Write(DriversTag); w.Write((int)ms.Length); w.Write(ms.GetBuffer(), 0, (int)ms.Length);
+        }
+
+        static void ReadDrivers(BinaryReader r, List<VehicleBase> machines)
+        {
+            FPSBase.City.HiredDriver.ClearAll(); // (the drivers in the scene belong to the world being left)
+            long at = r.BaseStream.Position;
+            if (r.BaseStream.Length - at < 8 || r.ReadInt32() != DriversTag) { r.BaseStream.Position = at; return; }
+            var bytes = r.ReadBytes(r.ReadInt32());
+            FPSBase.City.HiredDriver.Read(new BinaryReader(new MemoryStream(bytes)), machines);
+        }
+
         const int SitesTag = 0x53495445; // "SITE": the houses being built (which plan, where, the pad height, the stage). Older saves end before it.
 
         static void WriteSites(BinaryWriter w)
@@ -610,6 +629,7 @@ namespace FPSBase.Core
                 FPSBase.World.RiverWater.Read(r);
                 ReadPoles(r);
                 ReadCountryRocks(r);
+                ReadDrivers(r, machines);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

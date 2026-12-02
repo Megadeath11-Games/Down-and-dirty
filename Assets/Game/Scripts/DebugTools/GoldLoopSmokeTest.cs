@@ -140,7 +140,7 @@ namespace FPSBase.DebugTools
                                 grainDigCut = 1.1f;
                                 break;
                             }
-                        case "grainperf": grainPerf = true; yield return GrainDigTests(false, "Mining Excavator 100 t", 5); grainPerf = false; break;
+                        case "grainperf": grainPerf = true; yield return GrainDigTests(false, "Mining Excavator 100 t", 5); grainPerf = false; log.AppendLine($"INFO  dig dust so far: {FPSBase.World.DigDust.DigMade} puffs where the steel bit, {FPSBase.World.DigDust.LandMade} where dirt landed (bites skipped: {string.Join(",", FPSBase.World.DigDust.Skips)}; far, water, still, full)"); break;
                         case "dirtcompare":
                             yield return DirtCompareShots(false, false); yield return DirtCompareShots(true, false);
                             yield return DirtCompareShots(false, true); yield return DirtCompareShots(true, true);
@@ -188,7 +188,9 @@ namespace FPSBase.DebugTools
                         case "dozercut": yield return DozerCutTests(); break;
                         case "pileresist": yield return PileResistTests(); break;
                         case "trackfx": yield return TrackFxTests(); break;
-                        case "drivers": yield return DriverTests(); break;
+                        case "digdust": yield return DigDustTests(); break;
+                        case "drivers": yield return DriverTests(); yield return DriverSaveTests(); break;
+                        case "driversave": yield return DriverSaveTests(); break;
                         case "roads": yield return RoadPaintTests(); break;
                         case "dozercutold": Bulldozer.LowestAhead = false; yield return DozerCutTests(); Bulldozer.LowestAhead = true; break;
                         case "paints": yield return PaintTests(); break;
@@ -1186,6 +1188,121 @@ namespace FPSBase.DebugTools
             FrontLoader.PileResistOn = true;
         }
 
+        /// <summary>(Dec 2026) the dust off the digging: where an excavator's teeth and a dozer's blade bite the ground, where a dumped bucket
+        /// lands, and none off a machine sitting still.</summary>
+        IEnumerator DigDustTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var pi = FindFirstObjectByType<PlayerInteractor>();
+            Check(FPSBase.World.DigDust.Instance != null, "the dust off the digging is running");
+            // (you, standing by to watch: it's only made near you; a test before this may have left the camera somewhere else)
+            IEnumerator StandBy(Vector3 at)
+            {
+                Vector3 me = at + new Vector3(-9f, 0f, -7f); me.y = site.SurfaceY(me) + 0.05f;
+                if (pi != null) pi.PlaceAt(me, 0f);
+                for (int i = 0; i < 3; i++) yield return null;
+                var cam = TuftRenderer.ActiveCamera();
+                if (cam != null && (cam.transform.position - at).sqrMagnitude > 40f * 40f)
+                {
+                    log.AppendLine($"INFO  dig dust: the camera '{cam.name}' was {(cam.transform.position - at).magnitude:0} m off, put by the machine");
+                    cam.transform.position = me + Vector3.up * 1.7f;
+                }
+            }
+            string Why() => $"skipped: {string.Join(",", FPSBase.World.DigDust.Skips)}, cam {(TuftRenderer.ActiveCamera() ? TuftRenderer.ActiveCamera().name : "none")}";
+            GameObject exPf = null, dzPf = null;
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null) continue;
+                if (exPf == null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("20") && !l.name.Contains("High")) exPf = l.prefab;
+                if (dzPf == null && !l.hidden && l.name.Contains("Medium Dozer")) dzPf = l.prefab;
+            }
+            // an excavator: digging, sitting still with its bucket in the dirt, then dumping from up high
+            if (exPf == null) Check(false, "a 20 t excavator at the dealer");
+            else
+            {
+                var e = Instantiate(exPf, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                var rb = e.GetComponent<Rigidbody>();
+                Vector3 at = new Vector3(8f, 0f, -112f);
+                if (!site.Contains(at)) log.AppendLine($"INFO  dig dust spot {at} is off the dig site");
+                at.y = site.SurfaceY(at);
+                rb.isKinematic = true;
+                e.transform.SetPositionAndRotation(at, Quaternion.identity);
+                e.SetPose(10f, -70f, 0f, 0f);
+                e.bucketLoad = default; e.fuel = e.fuelCapacity;
+                Physics.SyncTransforms();
+                yield return StandBy(at);
+                for (int i = 0; i < 5; i++) yield return null;
+                System.Array.Clear(FPSBase.World.DigDust.Skips, 0, FPSBase.World.DigDust.Skips.Length);
+                for (float t = 0f; t < 6f && !site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale); t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { boom = -1f });
+                    yield return null;
+                }
+                int d0 = FPSBase.World.DigDust.DigMade;
+                for (float t = 0f; t < 4f && e.bucketLoad.volume < e.bucketCapacity * 0.98f; t += Time.deltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f });
+                    yield return null;
+                }
+                int dug = FPSBase.World.DigDust.DigMade - d0;
+                log.AppendLine($"INFO  {e.displayName} digging: {dug} puffs of dust where the teeth bit, {e.bucketLoad.volume:0.00} m3 in the bucket ({Why()})");
+                Check(dug > 2, $"{e.displayName}: digging puts up dust where the teeth bite ({dug} puffs)");
+                // sitting still, the bucket in the dirt: nothing
+                e.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 10; i++) yield return null;
+                int s0 = FPSBase.World.DigDust.DigMade;
+                for (float t = 0f; t < 1.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs()); yield return null; }
+                Check(FPSBase.World.DigDust.DigMade - s0 == 0, $"{e.displayName}: no dust while it sits still with its bucket in the dirt ({FPSBase.World.DigDust.DigMade - s0} puffs)");
+                // curl, lift it high and dump it: dust where it lands
+                for (float t = 0f; t < 4f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
+                float high = e.bucketTip.position.y - site.SurfaceY(e.bucketTip.position), had = e.bucketLoad.volume;
+                int l0 = FPSBase.World.DigDust.LandMade;
+                for (float t = 0f; t < 3f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { bucket = 1f }); yield return null; }
+                e.TestControl(new MiniExcavator.Inputs());
+                for (float t = 0f; t < 2.5f; t += Time.deltaTime) yield return null;
+                int landed = FPSBase.World.DigDust.LandMade - l0;
+                log.AppendLine($"INFO  {e.displayName} dumping {had:0.00} m3 from {high:0.0} m up: {landed} puffs where it landed, {e.bucketLoad.volume:0.00} m3 left in the bucket");
+                Check(landed > 0, $"{e.displayName}: a bucket dumped from {high:0.0} m puts up dust where it lands ({landed} puffs)");
+                e.TestControl(null);
+                Destroy(e.gameObject);
+                yield return null;
+            }
+            // a dozer: sitting still with its blade on the ground, then pushing with the blade down
+            if (dzPf == null) Check(false, "a Medium Dozer at the dealer");
+            else
+            {
+                Vector3 st = new Vector3(40f, 0f, -118f);
+                if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 16f)) log.AppendLine($"INFO  dig dust dozer spot {st} is off the dig site");
+                st.y = site.SurfaceY(st);
+                var d = Instantiate(dzPf, st + Vector3.up * 0.3f, Quaternion.identity).GetComponent<Bulldozer>();
+                var drb = d.GetComponent<Rigidbody>(); drb.isKinematic = false;
+                d.fuel = d.fuelCapacity;
+                d.SetBlade(0.3f);
+                yield return StandBy(st + Vector3.forward * 6f);
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                d.SetBlade(0f);
+                for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                int s0 = FPSBase.World.DigDust.DigMade;
+                for (float t = 0f; t < 1.5f; t += Time.deltaTime) yield return null;
+                Check(FPSBase.World.DigDust.DigMade - s0 == 0, $"{d.displayName}: no dust while it sits still with its blade on the ground ({FPSBase.World.DigDust.DigMade - s0} puffs)");
+                System.Array.Clear(FPSBase.World.DigDust.Skips, 0, FPSBase.World.DigDust.Skips.Length);
+                int d0 = FPSBase.World.DigDust.DigMade;
+                d.TestDrive(1f);
+                for (float t = 0f; t < 5f; t += Time.deltaTime)
+                {
+                    d.SetBlade(Mathf.MoveTowards(d.BladeHeight, d.bladeRange.x, 0.5f * Time.deltaTime));
+                    yield return null;
+                }
+                d.TestDrive(0f);
+                int pushed = FPSBase.World.DigDust.DigMade - d0;
+                log.AppendLine($"INFO  {d.displayName} pushing with the blade down: {pushed} puffs of dust off the blade, {d.HeapVolume:0.0} m3 in front of it ({Why()})");
+                Check(pushed > 3, $"{d.displayName}: pushing with the blade down puts up dust along its edge ({pushed} puffs)");
+                Destroy(d.gameObject);
+                yield return null;
+            }
+        }
+
         /// <summary>(Dec 2026) what the tracks and tyres kick up off the dirt, the new sounds (dirt landing, splashes), and walking up a steep dug bank.</summary>
         IEnumerator TrackFxTests()
         {
@@ -1246,6 +1363,9 @@ namespace FPSBase.DebugTools
                 Check(FPSBase.World.Sfx.AskedOf[(int)FPSBase.World.Sfx.Kind.Thud] - t0 > 0, $"dirt dropped from 5 m lands with a thud ({FPSBase.World.Sfx.AskedOf[(int)FPSBase.World.Sfx.Kind.Thud] - t0} thuds)");
             }
 
+            // the dust off the digging
+            yield return DigDustTests();
+
             // walking up a steep dug bank (52 degrees: a bank cut with an excavator, steeper than the 45 you could walk up before)
             var pi = FindFirstObjectByType<PlayerInteractor>();
             var mover = pi != null ? pi.GetComponent<FPSBase.Player.SourceMovement>() : null;
@@ -1302,6 +1422,21 @@ namespace FPSBase.DebugTools
             t.fuel = t.fuelCapacity;
             for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
             park = t.transform.position;
+            FPSBase.City.HiredDriver.TraceMax = 300;
+            {
+                // (what the look for pits makes of the ground as it lies: the squares it won't drive that it did before)
+                var sb = new StringBuilder(); int nb = 0;
+                for (float z = -120f; z <= 44f; z += 4f) for (float x = -40f; x <= 100f; x += 4f)
+                {
+                    Vector3 q0 = new Vector3(x, 0f, z);
+                    FPSBase.City.RoutePlanner.PitCheck = false; FPSBase.City.RoutePlanner.Forget(); bool was = FPSBase.City.RoutePlanner.CostAt(q0) >= 20f;
+                    FPSBase.City.RoutePlanner.PitCheck = true; FPSBase.City.RoutePlanner.Forget(); bool now = FPSBase.City.RoutePlanner.CostAt(q0) >= 20f;
+                    if (now && !was) { nb++; if (nb <= 60) sb.Append($" ({x:0},{z:0})"); }
+                }
+                FPSBase.City.RoutePlanner.Forget();
+                log.AppendLine($"INFO  squares on the field and round the plant the look for pits shuts, nothing dug yet: {nb}{sb}");
+                if (System.Environment.GetEnvironmentVariable("PIT_OLD") != null) { FPSBase.City.RoutePlanner.PitCheck = false; log.AppendLine("INFO  PIT_OLD: the look for pits is off for the trips"); }
+            }
             float money0 = Economy.Instance != null ? Economy.Instance.Money : 0f;
             var d = FPSBase.City.HiredDriver.Hire(t);
             Check(d != null && d.havePark && FPSBase.City.HiredDriver.Of(t) == d, $"a driver is hired for the {t.displayName} ({d?.driverName})");
@@ -1325,6 +1460,10 @@ namespace FPSBase.DebugTools
                     yield return null;
                 }
                 log.AppendLine($"INFO  {what}: {Time.time - t0:0} s, {d.state}, '{d.Status}', route {d.route.Count} points, {d.Replans} replans, planning {FPSBase.City.RoutePlanner.LastMs:0} ms ({FPSBase.City.RoutePlanner.LastExpanded} squares)");
+                // (the other machines standing about the plant: one at the foot of its ramp is in the driver's way)
+                foreach (var ov in VehicleBase.All)
+                    if (ov != null && ov != t && (ov.transform.position - new Vector3(60f, 0f, 25f)).magnitude < 45f)
+                        log.AppendLine($"INFO      by the plant: {ov.displayName} at {ov.transform.position:F0}, {(ov.GetComponent<Rigidbody>() is Rigidbody orb ? orb.linearVelocity.magnitude : 0f):0.0} m/s");
                 foreach (var tl in d.Trace) log.AppendLine($"INFO      {tl}");
                 d.Trace.Clear();
             }
@@ -1397,7 +1536,128 @@ namespace FPSBase.DebugTools
             d.LetGo();
             yield return null;
             Check(FPSBase.City.HiredDriver.Of(t) == null, "letting the driver go");
+            // (Dec 2026: a driver drove into a pit dug in the field) a pit narrower than the 4 m between the planner's looks at the
+            // ground, dug right between four of them: the way across goes round it
+            {
+                Vector3 pit = Vector3.zero; bool have = false;
+                foreach (var o in new[] { new Vector3(-26f, 0f, -6f), new Vector3(-22f, 0f, 14f), new Vector3(26f, 0f, -10f), new Vector3(-34f, 0f, 2f), new Vector3(22f, 0f, 18f) })
+                {
+                    Vector3 c = park + o; c.x = Mathf.Round(c.x / 4f) * 4f + 2f; c.z = Mathf.Round(c.z / 4f) * 4f + 2f; c.y = site.SurfaceY(c);
+                    bool ok = true;
+                    for (int j = -2; j <= 2 && ok; j++) for (int i = -4; i <= 4 && ok; i++)
+                    { Vector3 q = c + new Vector3(i * 4f, 0f, j * 4f); if (!site.Contains(q) || Mathf.Abs(site.SurfaceY(q) - c.y) > 0.35f) ok = false; }
+                    if (ok) { pit = c; have = true; break; }
+                }
+                if (!have) log.AppendLine("INFO  (no flat spot on the field for the pit test: left out)");
+                else
+                {
+                    var dug = new System.Collections.Generic.List<MaterialLoad>();
+                    for (float dep = 0.2f; dep < 1.9f; dep += 0.2f)
+                        for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++)
+                            dug.Add(DigSite.DigAnywhere(pit + new Vector3(i * 0.6f, -dep, j * 0.6f), 0.7f, 5f));
+                    yield return new WaitForFixedUpdate(); yield return new WaitForFixedUpdate();
+                    Physics.SyncTransforms();
+                    float deep = pit.y - site.SurfaceY(pit), wide = 0f;
+                    for (float x = -4f; x <= 4f; x += 0.1f) if (pit.y - site.SurfaceY(pit + new Vector3(x, 0f, 0f)) > 0.5f) wide += 0.1f;
+                    Vector3 a = pit + new Vector3(-14f, 0f, 0f), b = pit + new Vector3(14f, 0f, 0f);
+                    var way = new System.Collections.Generic.List<Vector3>(); bool found = false;
+                    float Near(System.Collections.Generic.List<Vector3> w)
+                    {
+                        float best = 99f;
+                        for (int i = 0; i + 1 < w.Count; i++)
+                        {
+                            Vector3 u = w[i + 1] - w[i]; u.y = 0f; Vector3 v = pit - w[i]; v.y = 0f;
+                            float tt = u.sqrMagnitude > 1e-4f ? Mathf.Clamp01(Vector3.Dot(v, u) / u.sqrMagnitude) : 0f;
+                            best = Mathf.Min(best, (v - u * tt).magnitude);
+                        }
+                        return best;
+                    }
+                    FPSBase.City.RoutePlanner.PitCheck = false; FPSBase.City.RoutePlanner.Forget();
+                    yield return FPSBase.City.RoutePlanner.Plan(a, b, null, way, f => found = f);
+                    float oldNear = found ? Near(way) : -1f;
+                    FPSBase.City.RoutePlanner.PitCheck = true; FPSBase.City.RoutePlanner.Forget();
+                    found = false;
+                    yield return FPSBase.City.RoutePlanner.Plan(a, b, null, way, f => found = f);
+                    float near = found ? Near(way) : -1f;
+                    log.AppendLine($"INFO  a pit {deep:0.0} m deep and {wide:0.0} m wide dug at {pit:F0}, between four of the planner's squares: the way across it went {oldNear:0.0} m from its middle before, {near:0.0} m now ({way.Count} points)");
+                    Check(deep > 1f && wide < 3.5f, $"(the test's pit is deep and narrow: {deep:0.0} m deep, {wide:0.0} m wide)");
+                    Check(FPSBase.City.RoutePlanner.CostAt(pit + new Vector3(-1f, 0f, -1f)) >= 20f, "a narrow pit dug in the field is seen: its square isn't driven over");
+                    Check(found && near > 3f, $"a driver's way across the field goes round the pit ({near:0.0} m from its middle, {way.Count} points)");
+                    Check(FPSBase.City.RoutePlanner.CostAt(pit + new Vector3(-13f, 0f, 9f)) < 20f, "flat ground beside it is still driven over");
+                    foreach (var l in dug) if (!l.IsEmpty) DigSite.DropAt(pit, l);
+                    FPSBase.City.RoutePlanner.Forget();
+                }
+            }
             Destroy(t.gameObject);
+        }
+
+        /// <summary>
+        /// (Dec 2026) a hired driver goes in the save: loaded back, it's on the same truck with the same orders and spots, not
+        /// hired twice, and saved mid-tip it comes back stopped with the box brought down (not left tipping). A world saved with
+        /// no drivers (as older saves are) loads with none.
+        /// </summary>
+        IEnumerator DriverSaveTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            for (int i = 0; i < 10; i++) yield return null; // (the drivers test's truck gone first)
+            int li = -1;
+            for (int i = 0; i < dealer.listings.Length; i++) { var l = dealer.listings[i]; if (!l.hidden && l.prefab != null && l.name.Contains("Dump Truck 10 t")) { li = i; break; } }
+            if (li < 0) { Check(false, "the 10 t dump truck is at the dealer (driver save test)"); yield break; }
+            Vector3 at = new Vector3(20f, 0f, -95f); at.y = site.SurfaceY(at);
+            var go = Instantiate(dealer.listings[li].prefab, at + Vector3.up * 0.5f, Quaternion.Euler(0f, 30f, 0f));
+            BoughtFrom.Mark(go, li); // (bought: it goes in the save)
+            var t = go.GetComponent<DumpPickup>();
+            t.GetComponent<Rigidbody>().isKinematic = false; t.fuel = t.fuelCapacity;
+            for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+            var d = FPSBase.City.HiredDriver.Hire(t);
+            Vector3 truckAt = t.transform.position;
+            Vector3 dump = truckAt + new Vector3(40f, 0f, 18f), parkAt = truckAt + new Vector3(-6f, 0f, 4f);
+            d.dumpSpot = dump; d.haveDump = true; d.parkSpot = parkAt; d.havePark = true;
+            d.job = FPSBase.City.HiredDriver.Job.Fetch; d.fetchKind = 2; d.dumpAt = FPSBase.City.HiredDriver.Dump.Spot; d.goWhenFull = false;
+            string name = d.driverName; int drivers0 = FPSBase.City.HiredDriver.All.Count;
+            // saved in the middle of tipping, the box part way up
+            d.state = FPSBase.City.HiredDriver.State.Tipping; t.LoadPose(new[] { 25f });
+            string wasName = SaveGame.CurrentName; var wasMode = SaveGame.CurrentMode;
+            string err = SaveGame.Save("smoke test drivers", SaveGame.Mode.SinglePlayer);
+            var listed = SaveGame.List(SaveGame.Mode.SinglePlayer).Find(x => x.name == "smoke test drivers");
+            Check(err == null && listed != null, $"saved a world with a driver in a truck ({err ?? "ok"}, {name}, box {t.Tilt:0}°)");
+            if (listed == null) { SaveGame.CurrentName = wasName; SaveGame.CurrentMode = wasMode; yield break; }
+            string loadErr = "never finished";
+            yield return SaveGame.Load(listed.path, e => loadErr = e);
+            SaveGame.CurrentName = wasName; SaveGame.CurrentMode = wasMode;
+            Check(loadErr == null, $"loaded it back ({loadErr ?? "ok"})");
+            for (int i = 0; i < 50 * 4; i++) yield return new WaitForFixedUpdate();
+            DumpPickup t2 = null; float bd = 99f;
+            foreach (var b in FindObjectsByType<BoughtFrom>(FindObjectsSortMode.None))
+                if (b.GetComponent<DumpPickup>() is DumpPickup c && Vector3.Distance(c.transform.position, truckAt) < bd) { bd = Vector3.Distance(c.transform.position, truckAt); t2 = c; }
+            var d2 = t2 != null ? FPSBase.City.HiredDriver.Of(t2) : null;
+            Check(t2 != null && bd < 1.5f, $"the truck comes back ({bd:0.00} m off)");
+            Check(d2 != null && d2.driverName == name, $"its driver comes back in it ({(d2 != null ? d2.driverName : "none")}, saved {name})");
+            if (d2 == null) { SaveGame.Delete(listed); yield break; }
+            Check(d2.haveDump && Vector3.Distance(d2.dumpSpot, dump) < 0.01f && d2.havePark && Vector3.Distance(d2.parkSpot, parkAt) < 0.01f,
+                $"with the same dump spot and park spot ({Vector3.Distance(d2.dumpSpot, dump):0.000} m and {Vector3.Distance(d2.parkSpot, parkAt):0.000} m off)");
+            Check(d2.job == FPSBase.City.HiredDriver.Job.Fetch && d2.fetchKind == 2 && d2.dumpAt == FPSBase.City.HiredDriver.Dump.Spot && !d2.goWhenFull,
+                $"and the same job (fetching topsoil to the spot: {d2.job}, kind {d2.fetchKind}, {d2.dumpAt}, go when full {d2.goWhenFull})");
+            Check(d2.state == FPSBase.City.HiredDriver.State.Parked && t2.Tilt < 1f, $"saved mid-tip, it comes back stopped with the box down ({d2.state}, box {t2.Tilt:0}°, '{d2.Status}')");
+            int on = 0; foreach (var x in FPSBase.City.HiredDriver.All) if (x != null && x.truck == t2) on++;
+            Check(on == 1 && FPSBase.City.HiredDriver.All.Count == drivers0, $"one driver, not hired twice ({on} in the truck, {FPSBase.City.HiredDriver.All.Count} drivers, {drivers0} saved)");
+            Check(d2.Ready(out string why), $"ready to be sent again ({why ?? "ok"})");
+            // a world saved with no drivers (as the older saves are) loads with none
+            d2.LetGo();
+            yield return null;
+            err = SaveGame.Save("smoke test drivers", SaveGame.Mode.SinglePlayer);
+            loadErr = "never finished";
+            if (err == null) yield return SaveGame.Load(listed.path, e => loadErr = e);
+            SaveGame.CurrentName = wasName; SaveGame.CurrentMode = wasMode;
+            for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+            DumpPickup t3 = null; bd = 99f;
+            foreach (var b in FindObjectsByType<BoughtFrom>(FindObjectsSortMode.None))
+                if (b.GetComponent<DumpPickup>() is DumpPickup c && Vector3.Distance(c.transform.position, truckAt) < bd) { bd = Vector3.Distance(c.transform.position, truckAt); t3 = c; }
+            Check(err == null && loadErr == null && t3 != null && FPSBase.City.HiredDriver.Of(t3) == null && FPSBase.City.HiredDriver.All.Count == 0,
+                $"a world saved with no drivers loads with none ({err ?? loadErr ?? "ok"}, {FPSBase.City.HiredDriver.All.Count} drivers)");
+            if (t3 != null) Destroy(t3.gameObject);
+            SaveGame.Delete(listed);
         }
 
         /// <summary>(Dec 2026) the town's streets have their lines, and the road goes on across the field to the heavy yard.</summary>
@@ -1449,6 +1709,53 @@ namespace FPSBase.DebugTools
             {
                 Vector3 at = new Vector3(150f, 0f, 7f); at.y = site.SurfaceY(at) + 1.7f;
                 yield return ShotAt(at + new Vector3(30f, 6f, 8f), at + new Vector3(-20f, -2f, 0f), "Screenshots/road_field.png");
+                // where it meets the road to town
+                Vector3 jn = new Vector3(214.5f, 0f, 22.2f); jn.y = site.SurfaceY(jn);
+                {
+                    var town = GameObject.Find("Road to Town");
+                    float top = town != null ? town.transform.position.y + Mathf.Abs(town.transform.lossyScale.y) * 0.5f : 0f;
+                    var sbj = new System.Text.StringBuilder();
+                    foreach (float al in new[] { -3f, 0f, 2f, 5f, 10f, 16f })
+                    {
+                        sbj.Append($" [{al:0} m on:");
+                        foreach (float off in new[] { -4.5f, -2.25f, 0f, 2.25f, 4.5f })
+                        {
+                            Vector3 q = new Vector3(jn.x - 0.9968f * al + 0.08f * off, 0f, jn.z + 0.08f * al + 0.9968f * off);
+                            sbj.Append(site.Contains(q) ? $" {site.SurfaceY(q) - top:0.00}" : " out");
+                        }
+                        sbj.Append("]");
+                    }
+                    log.AppendLine($"INFO  road joint: the town road's top is at {top:0.00}; the ground against it, across the road, going on from its end:{sbj}");
+                    // (Dec 2026, "fix this road where the town connects to the gold mine sight") the field road carries straight on from it
+                    var fr = GameObject.Find("Field road");
+                    if (town != null && fr != null)
+                    {
+                        var fv = fr.GetComponent<MeshFilter>().sharedMesh.vertices; // (rows of 9 across, a metre apart)
+                        Vector3 f = town.transform.forward; f.y = 0f; f.Normalize();
+                        float bend = 0f, offMax = 0f, stepMax = 0f, turnMax = 0f;
+                        for (int row = 0; row + 1 < fv.Length / 9; row++)
+                        {
+                            Vector3 c0 = fv[row * 9 + 4], c1 = fv[(row + 1) * 9 + 4]; Vector3 dd = c1 - c0; dd.y = 0f;
+                            float ang = Vector3.Angle(dd, f); ang = Mathf.Min(ang, 180f - ang);
+                            float on = Vector3.Dot(c0 - jn, new Vector3(-0.9968f, 0f, 0.08f));
+                            if (on < 1.5f)
+                            {
+                                bend = Mathf.Max(bend, ang);
+                                Vector3 rel = c0 - town.transform.position; rel.y = 0f;
+                                offMax = Mathf.Max(offMax, Mathf.Abs(Vector3.Dot(rel, Vector3.Cross(Vector3.up, f))));
+                                if (on > -0.5f && on < 0.6f) stepMax = Mathf.Max(stepMax, Mathf.Abs(c0.y - (top + 0.012f)));
+                            }
+                            if (row + 2 < fv.Length / 9 && on < 60f) { Vector3 d2 = fv[(row + 2) * 9 + 4] - c1; d2.y = 0f; turnMax = Mathf.Max(turnMax, Vector3.Angle(dd, d2)); }
+                        }
+                        log.AppendLine($"INFO  road joint: the field road's first metres run {bend:0.0} deg off the town road's line, {offMax * 100f:0} cm off its middle, {stepMax * 100f:0} cm off its top where they meet; it turns at most {turnMax:0.0} deg a metre in its first 60 m");
+                        Check(Vector2.Distance(rt[1], new Vector2(jn.x, jn.z)) < 0.5f, $"the field road starts at the end of the road to town ({Vector2.Distance(rt[1], new Vector2(jn.x, jn.z)):0.0} m off)");
+                        Check(bend < 2f && offMax < 0.1f, $"the field road carries straight on from the end of the road to town ({bend:0.0} deg off its line, {offMax * 100f:0} cm off its middle)");
+                        Check(stepMax < 0.03f, $"and meets it at its height ({stepMax * 100f:0} cm off)");
+                        Check(turnMax < 6f, $"and comes over onto the field in a curve, no corner ({turnMax:0.0} deg a metre at most)");
+                    }
+                }
+                yield return ShotAt(jn + new Vector3(-16f, 9f, -12f), jn + new Vector3(6f, -1f, 2f), "Screenshots/road_joint.png");
+                yield return ShotAt(jn + new Vector3(-3f, 22f, -1f), jn + new Vector3(-3f, 0f, 0.5f), "Screenshots/road_joint_top.png");
                 var st = FPSBase.City.Street.All.Count > 0 ? FPSBase.City.Street.All[0] : null;
                 if (st != null) { Vector3 c = st.transform.position; yield return ShotAt(c + new Vector3(-24f, 5f, 3f), c + new Vector3(10f, 0f, 0f), "Screenshots/road_town.png"); }
                 var tr = GameObject.Find("Road to Town");
@@ -6454,6 +6761,24 @@ namespace FPSBase.DebugTools
         // more swing to push the dirt out of the way with the counter weight") the 50 t and 70 t left on two humps of dirt under the belly, then
         // driven on; and swung round into a bank behind the house
         static int beachRuns;
+        /// <summary>(tests) what a machine's steel is touching hardest this physics step.</summary>
+        public class ContactSpy : MonoBehaviour
+        {
+            public string Worst = ""; public float WorstImpulse; int step = -1;
+            readonly ContactPoint[] buf = new ContactPoint[16];
+            void OnCollisionStay(Collision c)
+            {
+                int s = Mathf.RoundToInt(Time.fixedTime / Time.fixedDeltaTime);
+                if (s != step) { step = s; Worst = ""; WorstImpulse = 0f; }
+                float imp = c.impulse.magnitude; if (imp <= WorstImpulse) return;
+                WorstImpulse = imp;
+                int n = c.GetContacts(buf); if (n == 0) return;
+                var cp = buf[0]; float sep = 0f; for (int i = 0; i < n; i++) if (buf[i].separation < sep) { sep = buf[i].separation; cp = buf[i]; }
+                Vector3 l = transform.InverseTransformPoint(cp.point);
+                Worst = $"{cp.thisCollider.name} (under {(cp.thisCollider.transform.parent != null ? cp.thisCollider.transform.parent.name : "-")}) on {cp.otherCollider.name}, {n} contacts, deepest {-sep:0.00} m at {l.x:0.0}, {l.y:0.0}, {l.z:0.0}, push {imp / Time.fixedDeltaTime / 9810f:0} t toward {c.impulse.normalized.x:0.0}, {c.impulse.normalized.y:0.0}, {c.impulse.normalized.z:0.0}";
+            }
+        }
+
         IEnumerator BeachedTests()
         {
             var site = DigSite.Instance;
@@ -6507,6 +6832,10 @@ namespace FPSBase.DebugTools
                 Bounds under = new Bounds(bAt, Vector3.zero); foreach (var col in e.GetComponentsInChildren<Collider>()) { if (col.isTrigger || col.transform.IsChildOf(e.upper)) continue; under.Encapsulate(col.bounds); }
                 float deep = cwBottom - (bAt.y + 0.3f) + 0.6f, gy0 = bAt.y;
                 Vector3 axis = bAt;
+                // (the wall slumps a little as it settles, some runs more than others: the pit's taken deeper till the wall stands over
+                // the bottom of the counterweight, or there was nothing for it to hit and the check below failed for want of a bank)
+                for (int tries = 0; tries < 3; tries++)
+                {
                 site.TestCut(bAt, rear + 3f, rear + 3f, (x, z) =>
                 {
                     Vector3 d = new Vector3(x - axis.x, 0f, z - axis.z);
@@ -6516,25 +6845,55 @@ namespace FPSBase.DebugTools
                     return tracks || !wall ? gy0 - deep : 1e4f;
                 });
                 site.SettleNow();
+                float shortBy = (cwBottom - gy0 + 0.3f) - (site.SurfaceY(axis + Quaternion.Euler(0f, 60f, 0f) * Vector3.back * rear * 0.9f) - (gy0 - deep));
+                if (shortBy <= 0f) break;
+                deep += shortBy + 0.05f;
+                }
                 bAt.y = gy0 - deep;
                 e.transform.SetPositionAndRotation(bAt + Vector3.up * 0.3f, Quaternion.identity); rb.position = e.transform.position; rb.rotation = Quaternion.identity;
                 Physics.SyncTransforms();
                 cwBottom -= deep;
                 Vector3 bank = bAt + Quaternion.Euler(0f, 60f, 0f) * Vector3.back * rear * 0.9f;
+                // (the arm lifted right up out of the way: stretched out low, the 100 t's bucket caught the hillside past the pit as the house
+                // came round, held there, and the machine turned and tipped on it: nothing to do with its counterweight)
+                {
+                    float bestY = float.MinValue; Vector2 bestP = new Vector2(30f, -60f);
+                    foreach (float bo in new[] { e.boomRange.x, e.boomRange.y })
+                        foreach (float st in new[] { e.stickRange.x, e.stickRange.y })
+                        {
+                            e.SetPose(bo, st, -30f, 0f);
+                            float ty = Mathf.Min(e.bucketTip.position.y, e.bucketPivot.position.y);
+                            if (ty > bestY) { bestY = ty; bestP = new Vector2(bo, st); }
+                        }
+                    e.SetPose(bestP.x, bestP.y, -30f, 0f); Physics.SyncTransforms();
+                    log.AppendLine($"INFO  {which}: the arm lifted clear for the swing: its bucket {bestY - bAt.y:0.0} m up");
+                }
                 log.AppendLine($"INFO  {which}: the counterweight reaches {rear:0.0} m behind, its bottom {cwBottom - bAt.y:0.00} m up; the bank there {site.SurfaceY(bank) - bAt.y:0.00} m up; the house feels the dirt at {e.HousePointCount} points");
                 rb.isKinematic = false;
                 for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
                 log.AppendLine($"INFO  {which}: the house feels: {e.HouseProbe()}");
                 // half a stick: it stops at the bank (the swing stalls)
-                float s0 = e.SwingAngle; float heldMax = 0f; float tiltMax = 0f;
+                float s0 = e.SwingAngle; float heldMax = 0f; float tiltMax = 0f; float tiltAt = 0f;
                 for (float t = 0f; t < 4f; t += Time.fixedDeltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 0.4f }); yield return new WaitForFixedUpdate(); heldMax = Mathf.Max(heldMax, e.HouseHeld); tiltMax = Mathf.Max(tiltMax, Vector3.Angle(e.transform.up, Vector3.up)); }
                 float half = e.SwingAngle - s0;
                 log.AppendLine($"INFO  {which}: after half a stick ({half:0} deg): {e.HouseProbe()}");
                 // the stick all the way: it shoves the dirt out of the way and comes round
-                for (float t = 0f; t < 10f; t += Time.fixedDeltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return new WaitForFixedUpdate(); heldMax = Mathf.Max(heldMax, e.HouseHeld); tiltMax = Mathf.Max(tiltMax, Vector3.Angle(e.transform.up, Vector3.up)); }
+                int stepNo = 0; float lastTl = 0f; var spy = e.gameObject.AddComponent<ContactSpy>();
+                for (float t = 0f; t < 10f; t += Time.fixedDeltaTime)
+                {
+                    e.TestControl(new MiniExcavator.Inputs { swing = 1f }); yield return new WaitForFixedUpdate(); heldMax = Mathf.Max(heldMax, e.HouseHeld);
+                    float tl = Vector3.Angle(e.transform.up, Vector3.up); if (tl > tiltMax) { tiltMax = tl; tiltAt = e.SwingAngle - s0; }
+                    // (what's doing it, whenever it tips some more)
+                    if (stepNo++ < 0 || tl > lastTl + 2.5f)
+                    {
+                        e.HouseOver(out float od, out float on, out float oc, out Vector3 ow);
+                        log.AppendLine($"INFO    {which} t {t:0.00}: swung {e.SwingAngle - s0:0} deg, tipped {tl:0.0} deg (up {e.transform.up.x:0.00}, {e.transform.up.z:0.00}), y {e.transform.position.y - bAt.y:0.00}, held {e.HouseHeld:0.00}; over the house's bottom: dirt {od:0.00}, unbroken {on:0.00}, physics {oc:0.00} m at {ow.x:0.0}, {ow.z:0.0}; the ground under the track corners {site.SurfaceY(bAt + new Vector3(-under.extents.x, 0f, under.extents.z) * 0.9f) - bAt.y:0.00}, {site.SurfaceY(bAt + new Vector3(-under.extents.x, 0f, -under.extents.z) * 0.9f) - bAt.y:0.00}, {site.SurfaceY(bAt + new Vector3(under.extents.x, 0f, under.extents.z) * 0.9f) - bAt.y:0.00}, {site.SurfaceY(bAt + new Vector3(under.extents.x, 0f, -under.extents.z) * 0.9f) - bAt.y:0.00} m up; {(susp != null ? susp.Touching : -1)} track points down; shoved {e.HouseShoved:0.0} m3; touching: {spy.Worst}; ARM in the ground {e.LastPenetration:0.00} m by {e.PenetrationBy}, stalls {e.Stalls}, overload {e.Overload:0.00}, anchored {e.Anchored} pull {e.AnchorPull / 9810f:0} t, bucket side held {e.SwingHeld:0.00}; tip {e.bucketTip.position.x - bAt.x:0.0}, {e.bucketTip.position.y - bAt.y:0.0}, {e.bucketTip.position.z - bAt.z:0.0}, ground there {site.SurfaceY(e.bucketTip.position) - bAt.y:0.0}");
+                        lastTl = tl;
+                    }
+                }
                 e.TestControl(new MiniExcavator.Inputs());
                 float full = e.SwingAngle - s0 - half;
-                log.AppendLine($"INFO  {which}: swung into the bank: half a stick {half:0} deg in 4 s, then the full stick {full:0} deg in 10 s; held back up to {heldMax:0.00}; the machine tipped up to {tiltMax:0.0} deg; the bank now {site.SurfaceY(bank) - bAt.y:0.00} m up");
+                log.AppendLine($"INFO  {which}: swung into the bank: half a stick {half:0} deg in 4 s, then the full stick {full:0} deg in 10 s; held back up to {heldMax:0.00}; the machine tipped up to {tiltMax:0.0} deg (swung {tiltAt:0} deg then); the bank now {site.SurfaceY(bank) - bAt.y:0.00} m up");
                 Check(heldMax > 0.3f, $"{which}: the counterweight hitting the bank holds the swing back ({heldMax:0.00})");
                 Check(half < 70f, $"{which}: a little swing won't push it through ({half:0} deg)");
                 Check(full + half > 120f, $"{which}: full swing shoves the dirt out of the way and comes round ({full + half:0} deg in all)");
@@ -9466,6 +9825,18 @@ namespace FPSBase.DebugTools
                 Vector3 b0 = back.transform.position;
                 for (float t = 0f; t < 3f; t += Time.deltaTime) { cam.transform.position = spot; yield return null; }
                 Check((back.transform.position - b0).magnitude < 0.01f && !back.Parked, $"and lies still there, simulated with you near ({(back.transform.position - b0).magnitude * 1000f:0.0} mm moved; {(back.Parked ? "not simulated" : "simulated")})");
+                // the setting: simulated out to 15 m, a loose rock 30 m off lies still (not simulated); out to 60 m, it's simulated again
+                float wake0 = FPSBase.World.CountryNature.WakeReach;
+                Vector3 off30 = back.transform.position + new Vector3(spot.x > (gb.xMin + gb.xMax) * 0.5f ? -30f : 30f, 0f, 0f); off30.y = spot.y;
+                FPSBase.World.CountryNature.SetRockRange(15f);
+                for (float t = 0f; t < 3f; t += Time.deltaTime) { cam.transform.position = off30; yield return null; }
+                bool stillAt15 = back != null && back.Parked;
+                FPSBase.World.CountryNature.SetRockRange(60f);
+                for (float t = 0f; t < 3f; t += Time.deltaTime) { cam.transform.position = off30; yield return null; }
+                bool simAt60 = back != null && !back.Parked;
+                Check(stillAt15 && simAt60, $"the rocks' distance setting: set to 15 m, a loose rock 30 m off lies still ({stillAt15}); set to 60 m, it's simulated ({simAt60}); the river bed's stones turn real {FPSBase.World.RiverWater.RealReach:0} m off then");
+                Check(back != null && (back.transform.position - b0).magnitude < 0.01f, $"and it hasn't moved for the change ({(back != null ? (back.transform.position - b0).magnitude * 1000f : -1f):0.0} mm)");
+                FPSBase.World.CountryNature.SetRockRange(wake0);
             }
         }
 
@@ -9706,7 +10077,8 @@ namespace FPSBase.DebugTools
             e.SetPose(10f, -70f, 0f, 0f);
             e.bucketLoad = default; e.fuel = e.fuelCapacity;
             Physics.SyncTransforms();
-            float ground0 = site.TotalLoose() + NativeVolume(site, at, 14f);
+            // (clods an earlier test left lying about settle into the ground while this one runs: they're counted on both sides)
+            float ground0 = site.TotalLoose() + NativeVolume(site, at, 14f) + DirtGrains.VolumeNear(at, 9999f, out _);
             e.TestControl(new MiniExcavator.Inputs());
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
             var sim = FPSBase.Grains.GrainSim.I;
@@ -9910,7 +10282,7 @@ namespace FPSBase.DebugTools
             yield return To(44f, -40f, 18f, 90f, 5f);
             yield return Hold(new MiniExcavator.Inputs(), 4f);
             tipDone = true;
-            SteelStats("tipped");
+            { int ins = SteelStats("tipped"); log.AppendLine($"INFO  clods moved out of the bucket's steel so far: {e.SteelFreed}"); Check(ins <= 4, $"tipped out, no clods are left inside the bucket's steel ({ins})"); }
             { sim.Snapshot(out var lp, out var ls); Vector3 pp = e.GrainPourPoint(true), away = pp - e.transform.position; away.y = 0f; away.Normalize(); Vector3 side = Vector3.Cross(Vector3.up, away);
               float sa = 0f, ss = 0f, sa2 = 0f; int n2 = 0;
               for (int i = 0; i < sim.HighWater; i++) { if ((ls[i] & 1u) == 0u) continue; Vector3 d = (Vector3)lp[i] - pp; if (d.y > -1.5f || new Vector2(d.x, d.z).sqrMagnitude > 64f) continue; float fa = Vector3.Dot(d, away); sa += fa; sa2 += fa * fa; ss += Vector3.Dot(d, side); n2++; }
@@ -10003,7 +10375,7 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  {tw:0.0} s later: {sim.AliveCount} grains left, {sim.SettledGrains} settled into the ground ({FPSBase.Grains.GrainGround.LooseFlushed:0.00} m³, {FPSBase.Grains.GrainGround.LooseLost:0.000} off the ground), ledger {sim.Ledger()}");
             Check(Loose() < 200, $"the poured heap turns back into ground ({Loose()} grains still about after {tw:0.0} s)");
             site.SettleNow();
-            float ground1 = site.TotalLoose() + NativeVolume(site, at, 14f) + sim.AliveCount * FPSBase.Grains.GrainSim.Vg + sim.PendingVolume;
+            float ground1 = site.TotalLoose() + NativeVolume(site, at, 14f) + sim.AliveCount * FPSBase.Grains.GrainSim.Vg + sim.PendingVolume + DirtGrains.VolumeNear(at, 9999f, out _);
             // every grain is dirt that was dug, and goes back: dug = settled + still out + not yet made
             float books = (float)(sim.DigVolume - dig0 - (sim.SettledVolume - booksSettled0) - (sim.CaughtVolume - booksCaught0)) - sim.AliveCount * FPSBase.Grains.GrainSim.Vg - sim.PendingVolume;
             // (to a litre in twenty: a long dig with the big buckets is tens of cubic metres, and the sums round on the way)
@@ -10788,16 +11160,42 @@ namespace FPSBase.DebugTools
             if (mini != null) machines.Add(mini);
             if (dealer != null)
                 foreach (var l in dealer.listings)
-                    if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && (l.name.Contains("20") || l.name.Contains("50") || l.name.Contains("90") || l.name.Contains("5 t")))
+                    if (!l.hidden && l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && (l.name.Contains("20") || l.name.Contains("50") || l.name.Contains("90") || l.name.Contains("5 t")))
                     {
                         var go = Instantiate(l.prefab, new Vector3(0f, -50f, 0f), Quaternion.identity);
                         made.Add(go); machines.Add(go.GetComponent<MiniExcavator>());
                     }
+            // (Dec 2026: each on flat dig ground of its own. Lined up 22 m apart along one row, the sixth and on stood on the hillside past
+            // the flat field and dug badly there; and the paint variants (hidden listings, the same machines) had made fourteen of them)
+            var usedSpots = new System.Collections.Generic.List<Rect>();
+            Vector3 FlatSpot(int k0, float len)
+            {
+                foreach (float fz0 in new[] { -120f, -180f, -60f, -240f, 0f })
+                    for (float fx0 = 30f; fx0 <= 120f; fx0 += 22f)
+                    {
+                        var fr = new Rect(fx0 - 10f, fz0 - 6f, 20f, len + 12f);
+                        bool free = true; foreach (var fu in usedSpots) if (fu.Overlaps(fr)) free = false;
+                        if (!free) continue;
+                        float flo = float.MaxValue, fhi = float.MinValue; bool inside = true;
+                        for (float fx = -8f; fx <= 8f && inside; fx += 4f)
+                            for (float fz = -4f; fz <= len; fz += 4f)
+                            {
+                                var fp = new Vector3(fx0 + fx, 0f, fz0 + fz);
+                                if (!site.Contains(fp)) { inside = false; break; }
+                                float fy = site.SurfaceY(fp); flo = Mathf.Min(flo, fy); fhi = Mathf.Max(fhi, fy);
+                            }
+                        if (!inside || fhi - flo > 0.8f) continue;
+                        usedSpots.Add(fr);
+                        return new Vector3(fx0, 0f, fz0);
+                    }
+                log.AppendLine($"INFO  dig cycle: no flat spot left for machine {k0}, it goes on the old line");
+                return new Vector3(30f + k0 * 22f, 0f, -120f);
+            }
             for (int k = 0; k < machines.Count; k++)
             {
                 var e = machines[k];
                 var rb = e.GetComponent<Rigidbody>();
-                Vector3 at = new Vector3(30f + k * 22f, 0f, -120f); at.y = site.SurfaceY(at);
+                Vector3 at = FlatSpot(k, Mathf.Max(42f, 14f * Mathf.Max(1f, e.sizeScale) + 8f)); at.y = site.SurfaceY(at);
                 rb.isKinematic = true;
                 e.transform.SetPositionAndRotation(at, Quaternion.identity);
                 e.SetPose(10f, -70f, 0f, 0f);

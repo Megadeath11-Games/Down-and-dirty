@@ -13,6 +13,16 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 100  ·  Dec 2, 2026", title = "Dust off the digging, drivers that are saved, and big excavators that stay put",
+                body =
+                "• Dust where the steel bites. An excavator's teeth, a dozer's or grader's blade and a loader's bucket put up dust the colour of the soil as they cut: more the faster they go through the dirt, less on wet ground, none under water. A dumped bucket puts up a puff where the dirt lands, on the ground or in a truck's box." + "\n" +
+                "• Hired drivers are saved with the game. Load a save and each driver is back on their truck with their dump spot, parking spot, job, trips and pay. The truck is stopped where it was when you saved: send it again from the phone." + "\n" +
+                "• Swinging the back of a big excavator into a bank no longer throws the machine. The 50 t was tipped 25 degrees by it and the 100 t 17; both now stay level (about 1 degree). The counterweight stalls against the bank, and with the full stick it shears the bank away. The dirt goes out onto the bank past the counterweight, with dust, instead of rolling back down under the machine's own tracks and lifting it." + "\n" +
+                "• The 20 t no longer keeps clods stuck in the steel by its bucket's hinge. A few dozen used to ride there through a swing and a dump; they now drop back onto the load or out with it." + "\n" +
+                "• New setting, under Graphics: Rocks simulated out to. Loose rocks nearer than that roll and can be pushed; further off they lie still, exactly where they are. It was fixed at 35 m; you can set it from 15 m (more frames a second) to 80 m." + "\n" +
+                "• The road from town now joins the road across the field properly. The town road stopped square and the field road left from under it at a sharp angle, with a corner sticking out. It now carries straight on at the same width and height and sweeps over to the mine in one long curve." + "\n" +
+                "• Hired drivers see the pits you dig. A driver looked at the ground every 4 m, so it drove straight into a narrow pit or trench and sat there stuck. It now looks every 1.3 m on dig-able ground and goes round pits and heaps."
+            },
             new Post { date = "Update 99  ·  Dec 2, 2026", title = "Hired drivers, a new fleet in your colour, working lights, and a lot more frames",
                 body =
                 "• Hired drivers for your dump trucks. Open the phone and pick Drivers: every dump truck you own is listed. Hiring a driver for one costs $250, then $40 a trip. Pick on the map where it dumps and where it parks, then send it off. It can haul what you load into it to your dump spot, take pay dirt to the wash plant (it lines up, backs up the ramp and tips into the hopper), or fetch gravel, sand or topsoil from the landscape supply and tip it where you said. It finds its own way along the roads and across the field, backs out and tries another way if it gets stuck, and goes round a machine parked in its path. In town it keeps to the streets, comes into the supply yard from the street, and backs out and round like out of a driveway. Drivers aren't kept in save files yet: hire again after loading." + "\n" +
@@ -810,6 +820,14 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig a deep narrow pit between a hired driver's truck and where it dumps, then send it: it drives round the pit, not into it",
+            "Drive from the gold field toward town: where the two roads meet it's one smooth road with a curve, no square end, corner or kink in the lines",
+            "Settings, Graphics: move Rocks simulated out to down to 15 m and up to 80 m: rocks you pushed stay where you left them either way, and far ones only roll once you're that near",
+            "Dig with an excavator on dry ground: dust comes up where the teeth bite, and a puff where the dumped dirt lands",
+            "Push dirt with a dozer or grader blade: dust comes off the blade's edge, less on wet ground",
+            "Hire a driver, set its dump and parking spots, save, quit and load: the driver is still on that truck with the same spots, waiting to be sent again",
+            "Sit a 50 t or 100 t in a pit you dug and swing the counterweight hard into the bank: the swing stalls, then shears the bank away, and the machine stays level",
+            "Dig and dump with the 20 t a few times: no clods stay stuck up by the bucket's hinge after a dump",
             "Load your biggest save and stand by the creek: the frame rate is clearly higher than before, and digging no longer drags it down as far",
             "Dig for a few minutes on a big save: no half-second freezes",
             "With vsync on, dig hard: the frame rate drops a little at a time, not straight to half",

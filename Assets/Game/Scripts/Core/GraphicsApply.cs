@@ -29,6 +29,7 @@ namespace FPSBase.Core
             foreach (var t in Object.FindObjectsByType<FPSBase.World.LowPolyTerrain>(FindObjectsSortMode.None)) t.grassDrawDistance = GameSettings.GrassDistance * 0.92f;
             FPSBase.World.RiverWater.SetWindow(GameSettings.WaterRange);
             FPSBase.World.CountryGround.SetRange(GameSettings.DetailRange);
+            FPSBase.World.CountryNature.SetRockRange(GameSettings.RockDistance);
         }
 
         public static void Window()

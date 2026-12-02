@@ -116,6 +116,8 @@ namespace FPSBase.Core
         public static float GrassDistance { get => GetF("set.grassDist", 120f); set => SetF("set.grassDist", value); }
         /// <summary>The running water's window: pieces a side (3, 5, 7, 9; 5 = 60 m from you to its edge).</summary>
         public static int WaterRange { get => GetI("set.waterRange", 5); set => SetI("set.waterRange", value); }
+        /// <summary>How far round you loose rocks are simulated (m): further off they lie still, exactly where they are.</summary>
+        public static float RockDistance { get => GetF("set.rockDist", 35f); set => SetF("set.rockDist", Mathf.Clamp(value, 15f, 80f)); }
         /// <summary>How far round you the landscape is detailed dig ground (m).</summary>
         public static float DetailRange { get => GetF("set.detailRange", 70f); set => SetF("set.detailRange", value); }
         public static int AntiAliasing { get => GetI("set.aa", 1); set => SetI("set.aa", value); }                 // 0 off, 1 FXAA, 2 SMAA, 3 TAA

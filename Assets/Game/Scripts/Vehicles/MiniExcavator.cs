@@ -317,7 +317,32 @@ namespace FPSBase.Vehicles
             }
             return $"swung + {HouseBuried(1f, 0f):0.00}, swung - {HouseBuried(-1f, 0f):0.00}; {inSite} points on the dig ground, from {lo:0.00} to {hi:0.00} up, the dirt over them by {most:0.00} m at most; site {(site != null ? site.name : "none")}";
         }
-        Vector3[] houseLocal; Collider[] houseCols;
+        Vector3[] houseLocal; Collider[] houseCols; float houseNorm = 1f, houseReach;
+        /// <summary>(tests) how far the dirt stands over the bottom of the house's steel where it is now, at most (m): the loose
+        /// and unbroken ground as the dig ground has it, the unbroken ground alone, and the ground as the physics has it.</summary>
+        public void HouseOver(out float data, out float native, out float coll, out Vector3 where)
+        {
+            data = native = coll = -99f; where = Vector3.zero;
+            HousePoints();
+            var site = DigSite.At(upper.position);
+            if (houseCols == null || site == null) return;
+            foreach (var c in houseCols)
+            {
+                var bx = c as BoxCollider; if (bx == null) continue;
+                for (int ix = 0; ix <= 10; ix++)
+                    for (int iz = 0; iz <= 10; iz++)
+                    {
+                        Vector3 p = bx.transform.TransformPoint(bx.center + new Vector3(bx.size.x * (ix / 10f - 0.5f), -bx.size.y * 0.5f, bx.size.z * (iz / 10f - 0.5f)));
+                        if (!site.Contains(p)) continue;
+                        float d = site.SurfaceY(p) - p.y; if (d > data) { data = d; where = upper.InverseTransformPoint(p); }
+                        native = Mathf.Max(native, site.NativeY(p) - p.y);
+                        foreach (var h in Physics.RaycastAll(p + Vector3.up * 8f, Vector3.down, 12f, ~0, QueryTriggerInteraction.Ignore))
+                            if (DigSite.IsSiteCollider(h.collider)) coll = Mathf.Max(coll, h.point.y - p.y);
+                    }
+            }
+        }
+        /// <summary>(tests) false: the house feels the dirt at five points a side however big it is (the old way).</summary>
+        public static bool HouseDense = true;
 
         /// <summary>The house's steel (not the arm): the bottom corners and edges of its boxes, in the house's frame.</summary>
         void HousePoints()
@@ -337,20 +362,35 @@ namespace FPSBase.Vehicles
                 else continue;
                 cols.Add(bc);
                 // the bottom face (its -y in its own frame) and the lower half of its sides: what meets a bank as it comes round
-                for (int ix = -2; ix <= 2; ix++)
-                    for (int iz = -2; iz <= 2; iz++)
+                // (Dec 2026: the big machines swung hard into a bank were thrown 15 to 25 degrees. The house is one box, felt at five
+                // points a side: on a 50 t they're nearly two metres apart, and each clears a strip of dirt a good half metre wide in
+                // front of itself. The ground between the strips was never cut, the steel went into it and the ground threw the
+                // machine out again. Now the points stand no further apart than the strips are wide)
+                Vector3 ls = bc.transform.lossyScale;
+                float gap = HouseDense ? 0.5f : 1e6f;
+                int nx = Mathf.Clamp(Mathf.CeilToInt(2f * h.x * Mathf.Abs(ls.x) / gap), 4, 28), nz = Mathf.Clamp(Mathf.CeilToInt(2f * h.z * Mathf.Abs(ls.z) / gap), 4, 28);
+                for (int ix = 0; ix <= nx; ix++)
+                    for (int iz = 0; iz <= nz; iz++)
                     {
-                        if (Mathf.Abs(ix) != 2 && Mathf.Abs(iz) != 2) continue; // (the rim only)
+                        if (ix != 0 && ix != nx && iz != 0 && iz != nz) continue; // (the rim only)
                         foreach (float fy in new[] { -1f, -0.4f })
-                            pts.Add(upper.InverseTransformPoint(bc.transform.TransformPoint(c + new Vector3(h.x * ix * 0.5f, h.y * fy, h.z * iz * 0.5f))));
+                            pts.Add(upper.InverseTransformPoint(bc.transform.TransformPoint(c + new Vector3(h.x * (2f * ix / nx - 1f), h.y * fy, h.z * (2f * iz / nz - 1f)))));
                     }
             }
             houseLocal = pts.ToArray(); houseCols = cols.ToArray();
+            houseNorm = cols.Count > 0 ? Mathf.Max(1f, pts.Count / (32f * cols.Count)) : 1f;
+            houseReach = 0f; foreach (var hp in houseLocal) houseReach = Mathf.Max(houseReach, new Vector2(hp.x, hp.z).magnitude);
         }
 
         /// <summary>How much dirt stands in the way of the back and sides of the house swung this way (0..1), and shoves some aside if `shove` (m a step of unbroken ground).</summary>
-        float HouseBuried(float swingDir, float shove)
+        float HouseBuried(float swingDir, float shove) => HouseBuried(swingDir, shove, out _);
+        /// <summary>(tests) how fast (m of unbroken ground a physics step, for a machine of size 1) the back of the house swung hard
+        /// into a bank cuts it away, and whether the swing waits for it (off: the old way, it came on at half speed whatever stood there).</summary>
+        public static float HouseShoveRate = 0.012f; public static bool HouseWaits = true;
+        /// <summary>As above; `wall`: unbroken ground still stands right in front of the steel, where it would be in a few steps.</summary>
+        float HouseBuried(float swingDir, float shove, out bool wall)
         {
+            wall = false;
             HousePoints();
             if (houseLocal == null || houseLocal.Length == 0) return 0f;
             var site = DigSite.At(upper.position);
@@ -359,6 +399,7 @@ namespace FPSBase.Vehicles
             float ahead = Mathf.Max(0.3f * sizeScale, 3f * site.Cell);
             float sum = 0f; int n = 0;
             var m = upper.localToWorldMatrix;
+            float movedNow = 0f; Vector3 movedAt = Vector3.zero, movedTan = Vector3.forward;
             for (int i = 0; i < houseLocal.Length; i++)
             {
                 Vector3 p = m.MultiplyPoint3x4(houseLocal[i]);
@@ -368,18 +409,44 @@ namespace FPSBase.Vehicles
                 Vector3 q = p + tan * ahead;
                 n++;
                 if (!site.Contains(q)) continue;
+                // (right in front of it, a hand or two on: ground that has never been dug standing over the steel there is a wall)
+                Vector3 q1 = p + tan * (0.1f * sizeScale + 0.05f);
+                bool wallHere = site.Contains(q1) && site.NativeY(q1) > p.y + 0.06f;
+                if (wallHere) wall = true;
                 float over = site.SurfaceY(q) - p.y;
-                if (over <= 0.02f) continue;
-                bool hard = site.NativeY(q) > p.y + 0.02f;
+                // (a sliver of unbroken ground right at the steel with nothing standing further on is cut away too, or the swing
+                // waited on it for good)
+                if (over <= 0.02f && !(HouseDense && wallHere)) continue;
+                bool hard = (HouseDense && wallHere) || site.NativeY(q) > p.y + 0.02f;
                 sum += hard ? 1f : Mathf.Clamp01(over / (0.35f * sizeScale)) * 0.9f;
                 if (shove > 0f)
                 {
-                    float moved = site.Spread(p + tan * (ahead * 0.5f), tan, Mathf.Max(0.35f, 0.25f * sizeScale), p.y - 0.03f, 0.4f + 0.15f * sizeScale, shove, out _);
+                    float moved;
+                    if (HouseDense)
+                    {
+                        // (Dec 2026: and the dirt goes outward, up onto the bank past the reach of the house, straight onto the ground
+                        // there. Shoved on ahead as clods it rolled back down into the cut the machine stood in and under its own
+                        // tracks: six cubic metres of it lifted a 100 t most of a metre on one side and tipped it 15 degrees. The patch
+                        // cleared starts at the steel itself and is as long, the way it's swinging, as it goes in a moment)
+                        Vector3 rn = new Vector3(r.x, 0f, r.z).normalized;
+                        float half = Mathf.Max(0.3f, 0.12f * sizeScale);
+                        bool pc = DigSite.PushClods; DigSite.PushClods = false;
+                        // (spread over a ring a few metres wide out there: all of it in one narrow band stood a metre high and slumped
+                        // straight back down into the cut)
+                        float outBy = Mathf.Max(0.5f, houseReach - r.magnitude + 0.6f + 0.1f * sizeScale) + Random.Range(0f, 1.5f + 0.5f * sizeScale);
+                        try { moved = site.Spread(p + tan * half, rn, 2f * half, p.y - 0.03f, outBy, shove, out _); }
+                        finally { DigSite.PushClods = pc; }
+                        if (moved > movedNow) { movedAt = p; movedTan = tan; }
+                        movedNow += moved;
+                    }
+                    else moved = site.Spread(p + tan * (ahead * 0.5f), tan, Mathf.Max(0.35f, 0.25f * sizeScale), p.y - 0.03f, 0.4f + 0.15f * sizeScale, shove, out _);
                     HouseShoved += moved;
                 }
             }
             // (a few points deep in a bank is a counterweight against it: it doesn't take the whole rim)
-            return n > 0 ? Mathf.Clamp01(sum / 4f) : 0f;
+            // (dust where the steel scrapes the bank)
+            if (movedNow > 0f) FPSBase.World.DigDust.Bite(upper, movedAt, Vector3.up * (0.3f * sizeScale), movedNow / Mathf.Max(Time.deltaTime, 1e-4f));
+            return n > 0 ? Mathf.Clamp01(sum / (4f * houseNorm)) : 0f;
         }
 
         /// <summary>
@@ -700,6 +767,7 @@ namespace FPSBase.Vehicles
             digPowerNow = Mathf.Max(digPowerNow, cut / Mathf.Max(1e-6f, digRate * PowerRate * ease * dt));
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut > 0f) StatCut += cut;
+            if (cut > 0f) FPSBase.World.DigDust.Bite(this, bucketTip.position, bucketTip.right * BucketHalfWidth(), cut / Mathf.Max(dt, 1e-4f)); // (dust where the teeth bite)
             if (cut <= 0f) return;
             if (gMode)
             {
@@ -885,12 +953,21 @@ namespace FPSBase.Vehicles
             if (HouseResist && Mathf.Abs(swingIn) > 0.01f && upper != null)
             {
                 float hard = Mathf.Clamp01((Mathf.Abs(swingIn) - 0.5f) / 0.5f);
-                float f = HouseBuried(swingIn, hard > 0f ? 0.004f * sizeScale * hard : 0f);
+                float f = HouseBuried(swingIn, hard > 0f ? (HouseWaits ? HouseShoveRate : 0.004f) * sizeScale * hard : 0f, out bool wall);
                 HouseHeld = Mathf.Clamp01((f - 0.05f) / 0.45f);
                 if (HouseHeld > 0f)
                 {
                     swingIn *= 1f - HouseHeld * (1f - 0.55f * hard);
                     strainAmount = Mathf.Max(strainAmount, 0.5f + 0.4f * HouseHeld);
+                }
+                // (Dec 2026: the 100 t, swung hard into a bank of unbroken ground, was tipped 15 degrees by it. The house came on at
+                // half speed whatever stood in its way, its steel went into ground it hadn't cut away yet, and the ground threw the
+                // whole machine out again. Now the swing motor stalls against ground that's still standing right in front of the steel
+                // and only comes on as it's shoved clear, as the stick does against a bank)
+                if (HouseWaits && wall)
+                {
+                    swingIn = 0f; HouseHeld = Mathf.Max(HouseHeld, 0.6f);
+                    strainAmount = Mathf.Max(strainAmount, 0.9f);
                 }
             }
             swr.Dispose();

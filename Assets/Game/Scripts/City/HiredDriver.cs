@@ -46,7 +46,9 @@ namespace FPSBase.City
         public float Paid { get; private set; }
         public readonly List<string> Trace = new();
         State traced = (State)(-1);
-        void Note(string s) { Trace.Add($"{Time.time:0.0}s {s}"); if (Trace.Count > 60) Trace.RemoveAt(0); }
+        void Note(string s) { Trace.Add($"{Time.time:0.0}s {s}"); if (Trace.Count > TraceMax) Trace.RemoveAt(0); }
+        /// <summary>(tests) how many lines of what it did are kept.</summary>
+        public static int TraceMax = 60;
 
         Rigidbody rb;
         float halfLen = 3f, wheelBase = 3.5f, waitT, stuckT, lastProgressT, alignDist, alignStart;
@@ -56,6 +58,7 @@ namespace FPSBase.City
         State after;
         Coroutine plan;
         int gateWas;
+        bool lowerBox; // (loaded from a save with the box up: it brings it down first)
 
         public static HiredDriver Of(VehicleBase v) { foreach (var d in All) if (d != null && d.truck == v) return d; return null; }
 
@@ -177,6 +180,7 @@ namespace FPSBase.City
                 return;
             }
             wasOccupied = false;
+            if (lowerBox) { truck.AutoDrive(0f, 0f, true); truck.AutoHoist(-1f, dt); if (truck.Tilt < 0.5f) lowerBox = false; return; }
             float speed = Vector3.Dot(rb.linearVelocity, truck.transform.forward);
             if (state != traced) { traced = state; Note($"{state} at {truck.transform.position:F0}, {speed:0.0} m/s, load {truck.load.volume:0.0}"); }
             switch (state)
@@ -612,6 +616,77 @@ namespace FPSBase.City
             }
             float g0 = RoutePlanner.GroundAt(p), g1 = RoutePlanner.GroundAt(p + Flat(f).normalized * (halfLen + 2f));
             return $"{what}; ground {g1 - g0:+0.0;-0.0} m over {halfLen + 2f:0} m, nose {Mathf.Asin(Mathf.Clamp(f.y, -1f, 1f)) * Mathf.Rad2Deg:0}°";
+        }
+
+        // ------------------------------------------------------------------ the save
+
+        // (Dec 2026, "the drivers I hired are gone when I load my save") each driver goes in the save: its truck (where it is in the
+        // save's list of machines), its name, its orders, where it dumps and parks, its trips and what it's been paid. It comes back
+        // stopped where the truck is, its orders kept: hauling and told to go when it's loaded, with a load in it, it sets off again by
+        // itself; else it waits to be sent. A box left up (saved while it tipped) it brings down first. Not hired again: no fee.
+        const int SaveVersion = 1;
+
+        /// <summary>Write every driver whose truck is in `machines`; how many were written.</summary>
+        public static int Write(System.IO.BinaryWriter w, List<VehicleBase> machines)
+        {
+            var list = new List<(HiredDriver d, int i)>();
+            foreach (var d in All) if (d != null && d.truck != null) { int i = machines.IndexOf(d.truck); if (i >= 0) list.Add((d, i)); }
+            w.Write(SaveVersion); w.Write(list.Count);
+            foreach (var (d, i) in list)
+            {
+                w.Write(i); w.Write(d.driverName ?? "");
+                w.Write((byte)d.job); w.Write((byte)d.dumpAt); w.Write(d.fetchKind);
+                w.Write(d.dumpSpot.x); w.Write(d.dumpSpot.y); w.Write(d.dumpSpot.z);
+                w.Write(d.parkSpot.x); w.Write(d.parkSpot.y); w.Write(d.parkSpot.z);
+                w.Write((byte)((d.haveDump ? 1 : 0) | (d.havePark ? 2 : 0) | (d.goWhenFull ? 4 : 0)));
+                w.Write(d.Trips); w.Write(d.Paid);
+                w.Write((byte)d.state);
+                // (tipping, the tailgate's let right out: the setting it had before goes back)
+                w.Write(d.state == State.Tipping || d.state == State.Lowering ? d.gateWas : -1);
+            }
+            return list.Count;
+        }
+
+        /// <summary>Put the saved drivers back in their trucks (`machines`: the save's machines, in its order).</summary>
+        public static void Read(System.IO.BinaryReader r, List<VehicleBase> machines)
+        {
+            int ver = r.ReadInt32();
+            if (ver > SaveVersion) return; // (from a newer game)
+            int n = r.ReadInt32();
+            for (int k = 0; k < n; k++)
+            {
+                int i = r.ReadInt32(); string name = r.ReadString();
+                var job = (Job)r.ReadByte(); var dumpAt = (Dump)r.ReadByte(); int fetchKind = r.ReadInt32();
+                var dump = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                var park = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                int flags = r.ReadByte();
+                int trips = r.ReadInt32(); float paid = r.ReadSingle();
+                var was = (State)r.ReadByte(); int gate = r.ReadInt32();
+                var t = i >= 0 && i < machines.Count ? machines[i] as DumpPickup : null;
+                if (t == null) continue;
+                var d = Hire(t);
+                if (!string.IsNullOrEmpty(name)) d.driverName = name;
+                d.job = job; d.dumpAt = dumpAt; d.fetchKind = Mathf.Clamp(fetchKind, 0, 2);
+                d.dumpSpot = dump; d.parkSpot = park;
+                d.haveDump = (flags & 1) != 0; d.havePark = (flags & 2) != 0; d.goWhenFull = (flags & 4) != 0;
+                d.Trips = trips; d.Paid = paid;
+                d.state = State.Parked;
+                if (gate >= 0) t.gateSetting = gate;
+                d.lowerBox = t.Tilt > 0.5f;
+                d.Say(was == State.Parked ? "Parked." : "Stopped where it was when the game was saved. Send it again from your phone.");
+            }
+        }
+
+        /// <summary>Send every driver home at once (a save being loaded: the ones in the scene belong to the world being left).</summary>
+        public static void ClearAll()
+        {
+            foreach (var d in new List<HiredDriver>(All))
+            {
+                if (d == null) continue;
+                if (d.truck != null) VehicleBase.NetExited?.Invoke(d.truck);
+                d.enabled = false; // (off the list now: Destroy waits for the end of the frame)
+                Destroy(d);
+            }
         }
 
         // ------------------------------------------------------------------ the phone

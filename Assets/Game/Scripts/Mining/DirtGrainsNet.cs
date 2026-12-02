@@ -145,7 +145,7 @@ namespace FPSBase.Mining
                 g.v = g.still ? Vector3.zero : new Vector3(br.ReadInt16(), br.ReadInt16(), br.ReadInt16()) / 100f;
                 // (Dec 2026, "everything in the game should be the exact same in multiplayer": a friend's clod is heard landing here
                 // as ours are: it was falling, and now it lies still or has bounced)
-                if (fell > 3f && (g.still || g.v.y > -fell * 0.4f)) FPSBase.World.Sfx.Thud(g.p, fell, g.r);
+                if (fell > 3f && (g.still || g.v.y > -fell * 0.4f)) { FPSBase.World.Sfx.Thud(g.p, fell, g.r); FPSBase.World.DigDust.Land(g.p, fell, g.r, g.cat); }
                 g.rot = new Quaternion(br.ReadSByte() / 127f, br.ReadSByte() / 127f, br.ReadSByte() / 127f, br.ReadSByte() / 127f);
                 float m = Mathf.Sqrt(g.rot.x * g.rot.x + g.rot.y * g.rot.y + g.rot.z * g.rot.z + g.rot.w * g.rot.w);
                 g.rot = m > 1e-3f ? new Quaternion(g.rot.x / m, g.rot.y / m, g.rot.z / m, g.rot.w / m) : Quaternion.identity;

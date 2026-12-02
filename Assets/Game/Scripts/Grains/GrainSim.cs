@@ -554,6 +554,20 @@ namespace FPSBase.Grains {
       return -1;
     }
     public int FreeSlots { get { return free.Count + (Capacity - hw); } }
+    /// <summary>(FPS-BaseBuilder) Grains put somewhere else by Relocate so far (tests).</summary>
+    public int Relocated;
+    /// <summary>(FPS-BaseBuilder) The grain in `slot` (at `from`) is put at `p` moving at `v` instead: the same dirt, its soil and its gold, as a
+    /// fresh grain (nothing dug, nothing settled: the books don't change). False if it can't be done this step.</summary>
+    public bool Relocate(int slot, Vector3 from, Vector3 p, Vector3 v) {
+      if (!inited || slot < 0 || slot >= hw || !alive[slot] || spawnData.Count >= 8192) return false;
+      int s = AllocSlot(); if (s < 0) return false;
+      int mat = slotSoil[slot]; float gold = slotGold[slot];
+      Kill(slot, from);
+      spawnData.Add(new Vector4(p.x, p.y, p.z, mat)); spawnData.Add(new Vector4(v.x, v.y, v.z, 0)); spawnSlots.Add((uint)s);
+      alive[s] = true; slotStep[s] = stepNo + 1; slotSoil[s] = (byte)mat; slotGold[s] = gold; AliveCount++;
+      Relocated++;
+      return true;
+    }
     /// <summary>Queue one grain. Returns its slot, or -1 when the pool is full.</summary>
     public int SpawnRaw(Vector3 p, Vector3 v, int mat, bool bornHeld = false, float gold = 0f) {
       if (spawnData.Count >= 8192) return -1;
@@ -872,6 +886,7 @@ namespace FPSBase.Grains {
         // what the grains did to the tool this step: the carry-assist impulses (offset 0) plus the contact impulses on its boxes (offset 8), no smoothing
         var F = new Vector3(d[o] + d[o + 8], d[o + 1] + d[o + 9], d[o + 2] + d[o + 10]) / (AccScale * stepDt);
         var T = new Vector3(d[o + 3] + d[o + 11], d[o + 4] + d[o + 12], d[o + 5] + d[o + 13]) / (AccScale * stepDt);
+        if (d[o + 7] > tool.Inside + 2 && tool.owner is Mining.IGrainCatch) FPSBase.World.DigDust.Caught(tool, d[o + 7] - tool.Inside); // (dirt landing in a truck's box: a puff)
         tool.Force = F; tool.Torque = T; tool.Inside = d[o + 7]; tool.Updates++;
       }
       GrainPerf.Add(GrainPerf.ToolAcc, pT);
@@ -930,6 +945,7 @@ namespace FPSBase.Grains {
         long ck = ((long)Mathf.FloorToInt((e.x - GrainGround.MinX) / GrainGround.FC) << 32) ^ (uint)Mathf.FloorToInt((e.z - GrainGround.MinZ) / GrainGround.FC);
         perCell.TryGetValue(ck, out int pc); if (pc >= 4) continue;      // at most three grains into one ground cell at a time (a cell must not jump up under the grains above)
         perCell[ck] = pc + 1;
+        if (!wasBuried) FPSBase.World.DigDust.Settled(new Vector3(e.x, e.y, e.z), slotSoil[slot]); // (many at once in one place: a dump landing, a puff)
         Settle(slot, new Vector3(e.x, e.y, e.z)); done++; if (wasBuried) SettledBuried++; else SettledRest++;
       }
       GrainPerf.Add(GrainPerf.SettleRb, pT);

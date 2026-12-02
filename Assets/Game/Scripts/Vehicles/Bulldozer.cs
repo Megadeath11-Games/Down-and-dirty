@@ -277,6 +277,7 @@ namespace FPSBase.Vehicles
                 }
             }
             pushRate = Mathf.Lerp(pushRate, moved / Mathf.Max(dt, 1e-4f), 1f - Mathf.Exp(-dt * 6f));
+            if (moved > 0f) FPSBase.World.DigDust.Bite(this, edge + f * 0.3f, bladeRight * (bladeWidth * 0.5f), moved / Mathf.Max(dt, 1e-4f)); // (dust off the blade's edge)
             if (moved > 0f && (fxTimer -= dt) <= 0f) { PourFx.Dig(edge + f * 0.6f + Vector3.up * 0.3f); fxTimer = 0.2f; }
             if (moved > 0f)
             {

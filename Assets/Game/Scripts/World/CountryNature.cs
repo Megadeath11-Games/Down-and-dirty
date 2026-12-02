@@ -101,11 +101,13 @@ namespace FPSBase.World
             if (centres.Count == 0) return;
             float r2 = Reach * Reach; int made = 0;
             bool Near(Vector3 p) { foreach (var c in centres) { float dx = p.x - c.x, dz = p.z - c.z; if (dx * dx + dz * dz < r2) return true; } return false; }
+            float rr2 = RockReach * RockReach;
+            bool NearR(Vector3 p) { foreach (var c in centres) { float dx = p.x - c.x, dz = p.z - c.z; if (dx * dx + dz * dz < rr2) return true; } return false; }
             // (Nov 29 2026) a few at a time, back again in a tenth of a second while there's more: driving fast, 16 trees and 24 rocks
             // and the scenery tiles merged again without them, all in one frame, was a stutter of its own
             int treeCap = Spread ? 3 : 16, allCap = Spread ? 6 : 24; bool more = false;
             for (int i = 0; i < trees.Count; i++) if (!trees[i].done && trees[i].t != null && Near(trees[i].p)) { if (made >= treeCap) { more = true; break; } MakeTree(i); made++; }
-            for (int i = 0; i < rocks.Count; i++) if (!rocks[i].done && rocks[i].t != null && Near(rocks[i].p)) { if (made >= allCap) { more = true; break; } MakeRock(i); made++; }
+            for (int i = 0; i < rocks.Count; i++) if (!rocks[i].done && rocks[i].t != null && NearR(rocks[i].p)) { if (made >= allCap) { more = true; break; } MakeRock(i); made++; }
             // (Dec 2026) the real rocks: simulated near you, lying still (not simulated) further off, drawn again where they lie far off
             RealRocks();
             if (!Spread) { if (made > 0) Finish(); return; }
@@ -173,6 +175,16 @@ namespace FPSBase.World
         /// <summary>(Dec 2026) Near you (or the machine you're in) a loose real rock is simulated; further off, lying still, it isn't
         /// (Boulder.Parked); further than this past the reach it's drawn again, where it lies.</summary>
         public static float WakeReach = 35f, DrawAgain = 20f;
+        /// <summary>(Dec 2026, "add a option for the simulated rocks to increasase or decrease distance") The setting: loose rocks are
+        /// simulated out to `m` from you. Drawn rocks turn real a little past that at least (never nearer than they did), and the big
+        /// stones of a river bed in step with it.</summary>
+        public static void SetRockRange(float m)
+        {
+            WakeReach = Mathf.Clamp(m, 15f, 80f);
+            RiverWater.RealReach = Mathf.Clamp(16f * WakeReach / 35f, 8f, 30f);
+        }
+        /// <summary>How near you a drawn rock turns real (m).</summary>
+        public static float RockReach => Mathf.Max(Reach, WakeReach + 10f);
         /// <summary>(tests) false: a real rock stays real wherever you go (the old way).</summary>
         public static bool Retiring = true;
         /// <summary>(tests) how many went back to being drawn.</summary>
@@ -222,7 +234,7 @@ namespace FPSBase.World
         void RealRocks()
         {
             if (rocks.Count == 0) return;
-            float wake2 = WakeReach * WakeReach, park2 = (WakeReach + 10f) * (WakeReach + 10f), far = Reach + DrawAgain, far2 = far * far;
+            float wake2 = WakeReach * WakeReach, park2 = (WakeReach + 10f) * (WakeReach + 10f), far = RockReach + DrawAgain, far2 = far * far;
             int n = Mathf.Min(rocks.Count, 400);
             for (int k = 0; k < n; k++)
             {

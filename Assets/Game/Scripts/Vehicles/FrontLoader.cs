@@ -374,6 +374,7 @@ namespace FPSBase.Vehicles
                 if (cc != null && cc.Scoop(tip, 0.9f, bucketCapacity) is Boulder b) GameUI.Toast($"Scooped up a {b.volume:0.0#} m³ boulder");
                 strainAmount = Mathf.Clamp01(LastScooped / Mathf.Max(1e-4f, fillRate * dt) + 0.3f);
                 scrapeAmount = 0.6f;
+                FPSBase.World.DigDust.Bite(this, tip, transform.right * shellHalfW, LastScooped / Mathf.Max(dt, 1e-4f)); // (dust off the bucket's edge)
                 if ((fxTimer -= dt) <= 0f) { PourFx.Dig(tip); fxTimer = 0.25f; }
             }
 

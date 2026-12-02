@@ -848,14 +848,14 @@ namespace FPSBase.Mining
                             if (vn < 0f && Thud && !held && !q.pushed && -vn > 3.2f)
                             {
                                 // dropped from high up: it goes into the dirt where it hits (a puff of crumbs flies off)
-                                if (!q.visual) FPSBase.World.Sfx.Thud(q.p, -vn, q.r);
+                                if (!q.visual) { FPSBase.World.Sfx.Thud(q.p, -vn, q.r); FPSBase.World.DigDust.Land(q.p, -vn, q.r, q.cat); }
                                 if (Random.value < 0.35f) Spray(q.p, n * Random.Range(0.6f, 1.4f) + Random.insideUnitSphere * 0.7f, q.cat, q.r * 0.4f);
                                 if (SmoothLanding) BeginSink(ref q, 0.12f); // (a splat: quickly into the dirt)
                                 else { if (!q.visual) Land(site, ref q); gone = true; }
                             }
                             else if (vn < 0f)
                             {
-                                if (q.clod && !q.visual && -vn > 4.5f && count < MaxGrains - 4) { FPSBase.World.Sfx.Thud(q.p, -vn, q.r); Break(i, n); }
+                                if (q.clod && !q.visual && -vn > 4.5f && count < MaxGrains - 4) { FPSBase.World.Sfx.Thud(q.p, -vn, q.r); FPSBase.World.DigDust.Land(q.p, -vn, q.r, q.cat); Break(i, n); }
                                 else q.v -= (1f + q.bounce) * vn * n;
                                 if (-vn > 2.5f && Random.value < 0.25f) Spray(q.p, Vector3.Reflect(q.v, n) * 0.4f + Random.insideUnitSphere * 0.8f, q.cat, q.r * 0.4f);
                                 if (Thud && !held)
@@ -1056,6 +1056,7 @@ namespace FPSBase.Mining
             float room = rec.FreeSpace;
             if (room <= 1e-4f) return false;
             ClumpContainer.Catching(q.p)?.Arrive(q.p, q.v, q.r, q.cat);
+            if (!q.visual) FPSBase.World.DigDust.Land(q.p, -q.v.y, q.r, q.cat); // (dust where it lands in the box)
             if (room >= q.load.volume) { rec.Receive(q.load); return true; }
             rec.Receive(q.load.Take(room));
             q.r = RadiusOf(q.load.volume);

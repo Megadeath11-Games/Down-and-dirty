@@ -252,6 +252,7 @@ namespace FPSBase.Vehicles
                 moved += site.GradeBehind(a, b, n, Mathf.Max(0.02f, v * len * 0.15f * dt));
             }
             cutRate = Mathf.Lerp(cutRate, moved / Mathf.Max(dt, 1e-4f), 1f - Mathf.Exp(-dt * 6f));
+            if (moved > 0f) FPSBase.World.DigDust.Bite(this, Vector3.Lerp(a, b, 0.5f), (b - a) * 0.5f, moved / Mathf.Max(dt, 1e-4f)); // (dust off the blade's edge)
             if (moved > 0f && (fxTimer -= dt) <= 0f) { PourFx.Dig(Vector3.Lerp(a, b, 0.5f) + Vector3.up * 0.3f); fxTimer = 0.25f; }
             speedFactor = Mathf.Lerp(1f, 0.55f, Mathf.Clamp01(cutRate / 0.6f));
 

@@ -42,6 +42,7 @@ namespace FPSBase.Vehicles
             if ((Occupied || testInputs.HasValue) && !sim.Covers(p, 10f)) { GrainGround.Site = DigSite.At(p); sim.Center(p); }
             if (!sim.Covers(p, 0f)) { GrainsOff(); return; }
             gTool.Set(p, q);
+            FreeSteelGrains(sim);
             if (gTool.BankedTotal > 0) sim.QueueRestore(gTool, gTool.Banked);
             // held in an upright bucket; tipped (the mouth turned down) or opened past the dump angle, it's free to pour out.
             // Bucket steel is smooth: dirt slides off it
@@ -118,6 +119,94 @@ namespace FPSBase.Vehicles
                 GrainPush = Mathf.Lerp(GrainPush, Mathf.Clamp01(push.magnitude / breakout), Mathf.Clamp01(dt * 8f));
                 if (GrainPush > 0.35f) HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01((GrainPush - 0.35f) / 0.65f) * 0.5f); // (gently: a bucket in fresh-cut clods always has some on it)
             }
+        }
+
+        /// <summary>(tests) false: clods caught inside the bucket's steel stay there (the way before).</summary>
+        public static bool SteelFree = true;
+        /// <summary>(tests) clods moved out of the bucket's steel so far.</summary>
+        public int SteelFreed { get; private set; }
+        int steelAt, steelNb; Quaternion[] steelInv; float[] steelRad; bool[] steelFlat;
+        System.Collections.Generic.Dictionary<int, int> steelSeen = new System.Collections.Generic.Dictionary<int, int>(), steelNext = new System.Collections.Generic.Dictionary<int, int>();
+        static readonly System.Collections.Generic.List<(GrainTool t, Vector3 p, Quaternion q)> steelTools = new System.Collections.Generic.List<(GrainTool t, Vector3 p, Quaternion q)>();
+
+        // (Dec 2026: on the new 20 t, now and then, a few dozen clods ended up in the middle of the plates by the bucket's hinge, still marked
+        // as carried, and rode there for good: through a swing, through a dump, 0.04 m3 that never came out.) A clod whose middle has been
+        // inside the bucket's steel for a second or more is put at the mouth of the bucket instead: it drops onto the load, or out with it.
+        // Looked at a couple of times a second, on the copy of the clods that's read back anyway
+        void FreeSteelGrains(GrainSim sim)
+        {
+            if (!SteelFree || gTool == null || gTool.boxes.Count == 0) return;
+            float r = GrainSim.GrainR;
+            // (the copy can be a step off the bucket's place in it: swung fast, the bucket goes 9 cm a step, and every clod riding by
+            // its leading plate looked 9 cm inside it, was "freed", and a tenth of the load was thrown out over a swing. A clod only
+            // counts as in the steel deeper than the bucket moves in a step and a half; moving faster than that, none are looked at)
+            float slip = Mathf.Max(
+                (gTool.pos + gTool.rot * gTool.capMin - (gTool.posPrev + gTool.rotPrev * gTool.capMin)).magnitude,
+                (gTool.pos + gTool.rot * gTool.capMax - (gTool.posPrev + gTool.rotPrev * gTool.capMax)).magnitude);
+            float deepAt = 0.03f + 1.5f * slip;
+            if (deepAt > 0.065f) return;
+            int n = sim.NetCopy(out var pos, out _, out var st, out _, out _);
+            if (n == 0) return;
+            // (the bucket where it was when that copy of the clods was read)
+            sim.NetCopyTools(steelTools);
+            bool have = false; Vector3 tp = default; Quaternion tq = default;
+            foreach (var c in steelTools) if (c.t == gTool) { tp = c.p; tq = c.q; have = true; break; }
+            if (!have) return;
+            // (a fiftieth of the clods a step, the lot every second, and each against only the plates it's near: every clod against
+            // every plate in one step was 200 000 box tests with a full bucket, a hitch of its own twice a second; a twentieth a step
+            // still cost a fifth of a millisecond a frame)
+            int nb = gTool.boxes.Count;
+            if (steelInv == null || steelInv.Length < nb) { steelInv = new Quaternion[nb]; steelRad = new float[nb]; steelFlat = new bool[nb]; steelNb = 0; }
+            if (steelAt == 0 || steelNb != nb)
+            {
+                steelNb = nb;
+                for (int k = 0; k < nb; k++) { var bq = gTool.boxes[k].q; steelInv[k] = Quaternion.Inverse(bq); steelFlat[k] = Quaternion.Angle(bq, Quaternion.identity) < 0.05f; steelRad[k] = gTool.boxes[k].h.sqrMagnitude; }
+            }
+            Quaternion inv = Quaternion.Inverse(tq);
+            Vector3 lo = gTool.capMin - Vector3.one * 0.4f, hi = gTool.capMax + Vector3.one * 0.4f;
+            if (steelAt >= n) steelAt = 0;
+            int end = Mathf.Min(n, steelAt + Mathf.Max(64, n / 50 + 1)), moved = 0;
+            for (int i = steelAt; i < end; i++)
+            {
+                if ((st[i] & 1u) == 0u || !sim.SlotAlive(i)) continue;
+                Vector3 l = inv * ((Vector3)pos[i] - tp);
+                if (l.x < lo.x || l.x > hi.x || l.y < lo.y || l.y > hi.y || l.z < lo.z || l.z > hi.z) continue;
+                float depth = 0f;
+                for (int k = 0; k < nb; k++)
+                {
+                    var bx = gTool.boxes[k]; Vector3 d = l - bx.c;
+                    if (d.sqrMagnitude > steelRad[k]) continue;
+                    Vector3 q = steelFlat[k] ? d : steelInv[k] * d;
+                    float dk = Mathf.Min(bx.h.x - Mathf.Abs(q.x), Mathf.Min(bx.h.y - Mathf.Abs(q.y), bx.h.z - Mathf.Abs(q.z)));
+                    if (dk > depth) depth = dk;
+                }
+                if (depth < deepAt) continue;
+                steelSeen.TryGetValue(i, out int seen); seen++;
+                if (seen < 3 || moved >= 8) { steelNext[i] = seen; continue; }
+                // out at the mouth (the tool's -y), over the middle of the bucket, clear of every plate
+                Vector3 to = new Vector3(Mathf.Clamp(l.x, gTool.capMin.x + 0.15f, gTool.capMax.x - 0.15f), gTool.rimY - 1.5f * r,
+                    Mathf.Clamp(l.z, Mathf.Lerp(gTool.capMin.z, gTool.capMax.z, 0.3f), Mathf.Lerp(gTool.capMin.z, gTool.capMax.z, 0.8f)));
+                for (int k = 0; k < 12 && SteelDepth(to) > -r; k++) to.y -= r;
+                Vector3 w = gTool.pos + gTool.rot * to;
+                if (sim.Relocate(i, pos[i], w, rb != null ? rb.GetPointVelocity(w) : Vector3.zero)) { moved++; SteelFreed++; }
+                else steelNext[i] = seen;
+            }
+            steelAt = end;
+            // (round the lot: what was seen this time is what's counted from next time; a clod not seen in the steel again starts over)
+            if (steelAt >= n) { steelAt = 0; var sw = steelSeen; steelSeen = steelNext; steelNext = sw; steelNext.Clear(); }
+        }
+        /// <summary>How far inside the bucket's steel a point in the bucket's frame is (m; negative: that far outside it).</summary>
+        float SteelDepth(Vector3 l)
+        {
+            float m = 9f;
+            for (int k = 0; k < gTool.boxes.Count; k++)
+            {
+                var bx = gTool.boxes[k]; Vector3 q = Quaternion.Inverse(bx.q) * (l - bx.c);
+                Vector3 d = new Vector3(Mathf.Abs(q.x), Mathf.Abs(q.y), Mathf.Abs(q.z)) - bx.h;
+                float sd = Vector3.Max(d, Vector3.zero).magnitude + Mathf.Min(Mathf.Max(d.x, Mathf.Max(d.y, d.z)), 0f);
+                if (sd < m) m = sd;
+            }
+            return -m;
         }
 
         /// <summary>The tool's frame: on the bucket, its -y out of the mouth and +z along the teeth (the way Nakusp's grains expect a container).</summary>

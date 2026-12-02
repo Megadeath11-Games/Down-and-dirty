@@ -14,8 +14,31 @@ namespace FPSBase.World
     public class RoadPaint : MonoBehaviour
     {
         public static RoadPaint Instance { get; private set; }
+        /// <summary>Where the road to town ends (2 m past its last point, as it's built: Editor/CityBuilder) and the way it runs on from there.
+        /// (Set before the route below, which is made from them.)</summary>
+        static readonly Vector2 TownEnd = new Vector2(216.5f, 22f) + (new Vector2(216.5f, 22f) - new Vector2(366f, 10f)).normalized * 2f,
+            TownOn = (new Vector2(216.5f, 22f) - new Vector2(366f, 10f)).normalized;
         /// <summary>The road on across the field, from the end of the road to town to the heavy yard by the claim.</summary>
-        public static readonly Vector2[] FieldRoute = { new(219f, 22f), new(200f, 8f), new(96f, 7f), new(93f, 13f), new(92f, 22f) };
+        public static readonly Vector2[] FieldRoute = MakeRoute();
+        // (Dec 2026, "fix this road where the town connects to the gold mine sight": the road to town stopped square, and the field
+        // road left from under its end at 40 degrees: a corner of it stuck out one side, a notch of grass the other, a kink in the
+        // lines.) It carries straight on from the road to town's end, as wide, a few metres, then comes over onto its line across
+        // the field in one long S
+        static Vector2[] MakeRoute()
+        {
+            var r = new List<Vector2> { TownEnd - TownOn * 2f, TownEnd, TownEnd + TownOn * 3f };
+            Vector2 w0 = new Vector2(200f, 8f), w1 = new Vector2(96f, 7f);
+            float xa = r[2].x, xb = 170f;
+            float Line(float x) => Mathf.Lerp(w0.y, w1.y, (w0.x - x) / (w0.x - w1.x));
+            for (float x = xa - 2f; x > xb + 1f; x -= 2f)
+            {
+                float lead = TownEnd.y + TownOn.y / TownOn.x * (x - TownEnd.x);
+                r.Add(new Vector2(x, Mathf.Lerp(lead, Line(x), Mathf.SmoothStep(0f, 1f, (xa - x) / (xa - xb)))));
+            }
+            r.Add(new Vector2(xb, Line(xb)));
+            r.Add(w1); r.Add(new Vector2(93f, 13f)); r.Add(new Vector2(92f, 22f));
+            return r.ToArray();
+        }
         public const float FieldHalf = 4.5f, Repeat = 12f;
         /// <summary>(tests) street pieces painted, the road to town's pieces, and whether the field road's down.</summary>
         public static int StreetPieces, TownRoadPieces, FieldBuilds;
@@ -236,6 +259,9 @@ namespace FPSBase.World
             line.Add(FieldRoute[FieldRoute.Length - 1]);
             for (int it = 0; it < 6; it++) for (int i = 1; i + 1 < line.Count; i++) line[i] = (line[i - 1] + line[i] * 2f + line[i + 1]) * 0.25f;
             const int across = 9;
+            // (where it meets the road to town it's as high as that road's painted top, and comes down onto the ground over a few
+            // metres; the bit of it under that road's end stays under it)
+            float townTop = town != null ? town.transform.position.y + Mathf.Abs(town.transform.lossyScale.y) * 0.5f : float.NaN;
             var v = new List<Vector3>(); var uv = new List<Vector2>(); var tri = new List<int>();
             float run = 0f;
             for (int i = 0; i < line.Count; i++)
@@ -250,7 +276,14 @@ namespace FPSBase.World
                     // (on the ground as it lies: the highest of it round about, so the dirt doesn't show through)
                     float y = float.MinValue;
                     for (int s = 0; s < 4; s++) { Vector2 o = new Vector2((s & 1) == 0 ? -0.35f : 0.35f, (s & 2) == 0 ? -0.35f : 0.35f); y = Mathf.Max(y, site.NativeY(new Vector3(q.x + o.x, 0f, q.y + o.y))); }
-                    v.Add(new Vector3(q.x, y + 0.035f, q.y));
+                    y += 0.035f;
+                    if (!float.IsNaN(townTop))
+                    {
+                        float on = Vector2.Dot(q - TownEnd, TownOn);
+                        if (on < -0.05f) y = Mathf.Min(y, townTop - 0.03f);
+                        else if (on < 6f) y = Mathf.Max(y, Mathf.Lerp(townTop + 0.012f, y, Mathf.SmoothStep(0f, 1f, on / 6f)));
+                    }
+                    v.Add(new Vector3(q.x, y, q.y));
                     uv.Add(new Vector2(f, run / Repeat));
                 }
                 if (i == 0) continue;

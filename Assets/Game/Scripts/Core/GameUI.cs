@@ -1073,6 +1073,9 @@ namespace FPSBase.Core
             float dr = Slider("Dig-able ground out to", GameSettings.DetailRange, 40f, 160f, "{0:0} m");
             if (Mathf.Abs(dr - GameSettings.DetailRange) > 1f) { GameSettings.DetailRange = Mathf.Round(dr / 10f) * 10f; changed = true; }
             Note("Further shows the water's real flow and fine dug ground further off; nearer gives more frames a second.");
+            float rd = Slider("Rocks simulated out to", GameSettings.RockDistance, 15f, 80f, "{0:0} m");
+            if (Mathf.Abs(rd - GameSettings.RockDistance) > 1f) { GameSettings.RockDistance = Mathf.Round(rd / 5f) * 5f; changed = true; }
+            Note("Loose rocks nearer than this roll and can be pushed; further off they lie still, exactly where they are. Nearer gives more frames a second.");
             int aa = MT.SegmentedRow("Anti-aliasing", GameSettings.AntiAliasing, System.Array.ConvertAll(GraphicsApply.AaNames, n => n.ToUpperInvariant()));
             if (aa != GameSettings.AntiAliasing) { GameSettings.AntiAliasing = aa; changed = true; }
             bool mb = Toggle("Motion blur", GameSettings.MotionBlur);

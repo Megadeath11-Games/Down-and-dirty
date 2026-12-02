@@ -214,20 +214,24 @@ namespace FPSBase.Core
             cam.depth = 100f; cam.fieldOfView = 45f; cam.nearClipPlane = 0.1f; cam.farClipPlane = 2000f;
             Vector3 at = dealer.heavyLotSpots != null && dealer.heavyLotSpots.Length > 0 ? dealer.heavyLotSpots[0].position : Vector3.zero;
             var site = FPSBase.Mining.DigSite.At(at);
-            foreach (var part in names)
+            foreach (var part0 in names)
             {
-                int li = System.Array.FindIndex(dealer.listings, l => l.name.Contains(part));
+                // ("<name>!tilt": a dozer with its blade tilted right over)
+                bool tilt = part0.EndsWith("!tilt");
+                string part = tilt ? part0.Substring(0, part0.Length - 5) : part0;
+                int li = System.Array.FindIndex(dealer.listings, l => !l.hidden && l.name.Contains(part));
                 if (li < 0 || dealer.listings[li].prefab == null) { Debug.Log($"[VehShot] no listing {part}"); continue; }
                 float y = site != null && site.Contains(at) ? site.SurfaceY(at) : at.y;
                 var go = Instantiate(dealer.listings[li].prefab, new Vector3(at.x, y + 0.05f, at.z), Quaternion.identity);
                 var rb = go.GetComponent<Rigidbody>(); if (rb != null) rb.isKinematic = true;
+                if (tilt && go.GetComponent<FPSBase.Vehicles.Bulldozer>() is FPSBase.Vehicles.Bulldozer bd) { bd.SetBlade(0.4f); bd.SetBladeTilt(-bd.maxTilt); }
                 for (int i = 0; i < 10; i++) yield return null;
                 var b = new Bounds(go.transform.position, Vector3.one);
                 foreach (var r in go.GetComponentsInChildren<MeshRenderer>())
                     if (r.bounds.size.magnitude < 40f && (r.bounds.center - go.transform.position).magnitude < 25f) b.Encapsulate(r.bounds);
                     else Debug.Log($"[VehShot] {part}: skipped {r.name} {r.bounds}");
                 float d = b.extents.magnitude * 2.4f;
-                string safe = part.Replace(' ', '_');
+                string safe = part.Replace(' ', '_') + (tilt ? "_tilt" : "");
                 Vector3[] views = { new Vector3(-0.7f, 0.35f, 0.75f), new Vector3(0.75f, 0.3f, -0.7f), new Vector3(-0.25f, 0.12f, 0.35f) };
                 for (int k = 0; k < views.Length; k++)
                 {

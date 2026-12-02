@@ -194,6 +194,9 @@ namespace FPSBase.Vehicles
             return p;
         }
 
+        /// <summary>(the dust off the tracks is drawn the same way)</summary>
+        internal static Material SmokeMaterial() => Material();
+
         static Material Material()
         {
             if (mat != null) return mat;

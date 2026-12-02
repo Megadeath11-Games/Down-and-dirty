@@ -136,11 +136,16 @@ namespace FPSBase.Mining
             for (int e = 0; e < n; e++)
             {
                 uint id = br.ReadUInt32();
-                if (!d.TryGetValue(id, out var g)) d[id] = g = new NGhost();
+                bool had = d.TryGetValue(id, out var g); if (!had) d[id] = g = new NGhost();
+                // (how fast it was falling, by what we last heard of it)
+                float fell = had && !g.still ? -(g.v.y - 9.81f * Mathf.Clamp(now - g.t, 0f, 0.5f)) : 0f;
                 g.cat = br.ReadByte(); g.r = br.ReadUInt16() / 2000f;
                 g.p = o + new Vector3(br.ReadInt16(), br.ReadInt16(), br.ReadInt16()) / 100f;
                 g.still = br.ReadByte() != 0;
                 g.v = g.still ? Vector3.zero : new Vector3(br.ReadInt16(), br.ReadInt16(), br.ReadInt16()) / 100f;
+                // (Dec 2026, "everything in the game should be the exact same in multiplayer": a friend's clod is heard landing here
+                // as ours are: it was falling, and now it lies still or has bounced)
+                if (fell > 3f && (g.still || g.v.y > -fell * 0.4f)) FPSBase.World.Sfx.Thud(g.p, fell, g.r);
                 g.rot = new Quaternion(br.ReadSByte() / 127f, br.ReadSByte() / 127f, br.ReadSByte() / 127f, br.ReadSByte() / 127f);
                 float m = Mathf.Sqrt(g.rot.x * g.rot.x + g.rot.y * g.rot.y + g.rot.z * g.rot.z + g.rot.w * g.rot.w);
                 g.rot = m > 1e-3f ? new Quaternion(g.rot.x / m, g.rot.y / m, g.rot.z / m, g.rot.w / m) : Quaternion.identity;

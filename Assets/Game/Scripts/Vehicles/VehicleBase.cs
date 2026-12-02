@@ -72,6 +72,16 @@ namespace FPSBase.Vehicles
         public bool NetRemote { get; private set; }
         /// <summary>Another player is sitting in it right now.</summary>
         public bool NetRemoteDriven { get; set; }
+        /// <summary>(Dec 2026) Driven with no one in the seat: by a hired driver, or a test. Its lights work as if someone were in it.</summary>
+        public virtual bool AutoDriven => false;
+        /// <summary>(Dec 2026) A friend's hired driver has it going (no player in it): its lights and engine run here too.</summary>
+        public bool NetAuto { get; set; }
+        VehicleLights netLamps;
+        bool LampsOn
+        {
+            get { if (netLamps == null) netLamps = GetComponentInChildren<VehicleLights>(true); return netLamps == null || netLamps.On; }
+            set { if (netLamps == null) netLamps = GetComponentInChildren<VehicleLights>(true); if (netLamps != null) netLamps.On = value; }
+        }
         public string NetDriverName { get; set; } = "your friend";
         /// <summary>Forward speed the owner reported (wheels and tracks of a remote machine turn at this).</summary>
         public float NetSpeed { get; set; }
@@ -107,7 +117,7 @@ namespace FPSBase.Vehicles
                 body.interpolation = remote ? RigidbodyInterpolation.None : netInterp;
                 if (!remote) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
             }
-            if (!remote) { NetRemoteDriven = false; NetSpeed = 0f; }
+            if (!remote) { NetRemoteDriven = false; NetAuto = false; NetSpeed = 0f; }
             hasPose = false;
         }
 
@@ -121,12 +131,14 @@ namespace FPSBase.Vehicles
         {
             w.Write(fuel); w.Write(workAmount);
             NetIO.Write(w, cab);
+            w.Write(LampsOn); // (Dec 2026: the light switch, the same on a friend's game)
         }
 
         public virtual void NetRead(System.IO.BinaryReader r)
         {
             fuel = r.ReadSingle(); netWork = r.ReadSingle();
             cab = NetIO.ReadCab(r);
+            LampsOn = r.ReadBoolean();
         }
 
         /// <summary>Remote copy, every frame: move the arms / blade / box toward the last state received.</summary>
@@ -565,9 +577,10 @@ namespace FPSBase.Vehicles
                 workAmount = netWork;
                 if (Controls3D != null) Controls3D.Set(cab);
                 NetShow(Time.deltaTime);
+                if (!smokeFitted) { smokeFitted = true; VehicleLights.Fit(this); }
                 if (engine == null) engine = EngineAudio.Attach(this);
                 // (a friend's machine: only how hard it's working comes over; the rams take most of it when it isn't driving)
-                engine.Drive(NetRemoteDriven && fuel > 0f, workAmount, Mathf.Abs(NetSpeed), Mathf.Clamp01(workAmount - Mathf.Abs(NetSpeed) / 6f), 0f, 0f);
+                engine.Drive((NetRemoteDriven || NetAuto) && fuel > 0f, workAmount, Mathf.Abs(NetSpeed), Mathf.Clamp01(workAmount - Mathf.Abs(NetSpeed) / 6f), 0f, 0f);
                 StepGauges();
                 return;
             }
@@ -591,7 +604,7 @@ namespace FPSBase.Vehicles
             if ((trampleTimer -= Time.deltaTime) <= 0f) { trampleTimer = 0.1f; TrampleGround(); }
             if (engine == null) engine = EngineAudio.Attach(this);
             // (every machine smokes: the excavators mark their own stacks, the rest get one fitted)
-            if (!smokeFitted) { smokeFitted = true; if (GetComponent<ExhaustSmoke>() == null) ExhaustSmoke.Fit(this); }
+            if (!smokeFitted) { smokeFitted = true; if (GetComponent<ExhaustSmoke>() == null) ExhaustSmoke.Fit(this); VehicleLights.Fit(this); }
             if (body == null) body = GetComponent<Rigidbody>();
             engine.Hydraulics(pressureAmount, reliefAmount);
             engine.Drive(Occupied && fuel > 0f, workAmount, body != null && !body.isKinematic ? body.linearVelocity.magnitude : 0f, hydraulicAmount, strainAmount, scrapeAmount);

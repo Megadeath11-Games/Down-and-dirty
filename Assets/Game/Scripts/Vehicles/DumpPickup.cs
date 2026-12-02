@@ -536,6 +536,7 @@ namespace FPSBase.Vehicles
         // nobody in the cab: the box stays where it was left and keeps emptying
         protected override void IdleUpdate(float dt) { DumpStep(dt); ApplyDrive(testThrottle, testSteer, Mathf.Abs(testThrottle) < 0.01f && !testCoast); }
         float testThrottle, testSteer;
+        public override bool AutoDriven => !Occupied && (Mathf.Abs(testThrottle) > 0.01f || Mathf.Abs(testSteer) > 0.01f);
         /// <summary>Tests: steer with nobody in the cab (-1 left … 1 right).</summary>
         public void TestSteer(float steer) => testSteer = steer;
         /// <summary>Automated tests: drive with nobody in the cab.</summary>

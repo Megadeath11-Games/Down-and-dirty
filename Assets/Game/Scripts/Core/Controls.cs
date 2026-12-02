@@ -52,6 +52,8 @@ namespace FPSBase.Core
         ChainLevel,
         // multiplayer text chat
         Chat,
+        // (Dec 2026) a machine's head and work lights
+        Lights,
     }
 
     /// <summary>Controller inputs (Xbox names; a PlayStation pad is the same places: A = Cross, B = Circle, X = Square, Y = Triangle).</summary>
@@ -169,6 +171,7 @@ namespace FPSBase.Core
             new(GameAction.Invite, General, "Multiplayer: host / invite a Steam friend", Key.F2),
 
             new(GameAction.Chat, "Multiplayer", "Text chat (in a machine that uses this key, Enter opens it)", Key.T),
+            new(GameAction.Lights, General, "Machine lights on / off", Key.N),
         };
 
         /// <summary>The chat box is open: the game's controls are all off while you type.</summary>

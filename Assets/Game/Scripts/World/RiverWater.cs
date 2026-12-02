@@ -77,6 +77,7 @@ namespace FPSBase.World
         {
             FPSBase.Grains.GrainGround.OnFineCell -= GroundCell;
             FPSBase.Grains.GrainGround.OnFineCell += GroundCell;
+            Boulder.BedLook = id => StoneLook(id);
         }
 
         void OnDestroy()
@@ -130,6 +131,7 @@ namespace FPSBase.World
             foreach (var f in far) if (f.go != null) { var mf = f.go.GetComponent<MeshFilter>(); if (mf != null) Destroy(mf.sharedMesh); Destroy(f.go); }
             far.Clear(); farAt.Clear();
             stones.Clear(); stoneIds.Clear(); realBed.Clear();
+            if (Instance != null) Instance.ClearSilt();
             ClearNet();
             if (Instance != null) Instance.placed = false;
         }
@@ -258,7 +260,10 @@ namespace FPSBase.World
             // (the last frame's steps, run alongside it on another core, done before anything here reads the water)
             mStep.Begin(); Join(); mStep.End();
             ApplyRemote(); // (a friend's water)
-            Erode(); // (what the water wore off the loose dirt last step)
+            DigSite.Soft(true); // (the water's own work on the ground: drawn a few times a second, not every frame)
+            try { Erode(); // (what the water wore off the loose dirt last step)
+            SiltStep(Time.deltaTime, false, true); } // (and what it's carrying)
+            finally { DigSite.Soft(false); }
             FPSBase.City.Culvert.Refresh(); SetPipes();
             mFollow.Begin(); Follow(eye); Resample(3000); mFollow.End();
             mMeasure.Begin(); Measure(); mMeasure.End();
@@ -299,6 +304,7 @@ namespace FPSBase.World
             var w = Instance;
             if (w == null) return;
             w.Join();
+            w.testRun = true;
             FPSBase.City.Culvert.Refresh(true); w.SetPipes(true);
             for (float t = 0f; t < seconds; t += StepDt)
             {
@@ -306,8 +312,11 @@ namespace FPSBase.World
                 int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(w.hMax, 0.1f)) / (0.45f * C)), 1, 8);
                 for (int s = 0; s < n; s++) w.Step(StepDt / n);
                 w.Erode();
+                w.SiltStep(StepDt, false);
                 w.Resample(1 << 20);
             }
+            w.SiltStep(0f, true);
+            w.testRun = false;
             w.Measure(Mathf.Min(5f, seconds), true);
         }
 
@@ -979,9 +988,10 @@ namespace FPSBase.World
                         float dx = p.x - eye.x, dz = p.z - eye.z, mx = p.x - m.x, mz = p.z - m.z;
                         if (size >= RealSize && (dx * dx + dz * dz < r2 || mx * mx + mz * mz < r2))
                         {
-                            // (sat in the bed as the drawn one was: its foot a little down in the gravel)
-                            float r = size * stoneR, gy = p.y + size * 0.35f;
-                            var rock = Boulder.Country(id, new Vector3(p.x, gy + 0.6f * r * 0.85f, p.z), l[i].rotation, r, new Vector3(1f, 0.6f, 1f), (id & 3));
+                            // (Dec 2026, "fix the rocks popping in like 5cm above the ground and resetting") exactly where and as the
+                            // drawn one was, its foot down in the gravel: sat fast till it's dug round or shoved
+                            float r = size * stoneR;
+                            var rock = Boulder.CountryFrom(id, stoneMesh, new[] { stoneMat }, p, l[i].rotation, l[i].lossyScale, r, true);
                             if (rock != null) { real = true; realBed.Add(id); made++; RealMade++; }
                         }
                     }
@@ -1038,6 +1048,33 @@ namespace FPSBase.World
             foreach (var l in stones.Values)
                 for (int s = 0; s < l.Count; s += 1023)
                     Graphics.RenderMeshInstanced(rp, stoneMesh, 0, l, Mathf.Min(1023, l.Count - s), s);
+        }
+
+        /// <summary>(Dec 2026) Where bed stone `id` is drawn (as MakeStones lays it), for one a friend's game sent: null if it isn't one.</summary>
+        static (Mesh, Material[], Vector3, Quaternion, Vector3)? StoneLook(int id)
+        {
+            if (!IsBedStone(id) || stoneMesh == null) return null;
+            var k = BedChunk(id);
+            int sn = 0;
+            float x0 = k.x * ChunkM, z0 = k.y * ChunkM;
+            var rng = new System.Random(k.x * 92821 ^ k.y * 68917 ^ 31);
+            for (float z = z0; z < z0 + ChunkM; z += 1f)
+                for (float x = x0; x < x0 + ChunkM; x += 1f)
+                {
+                    if (WorldGen.WaterEdge(x, z) > 0.6f) continue;
+                    int n = rng.Next(3);
+                    for (int s = 0; s < n; s++)
+                    {
+                        float px = x + (float)rng.NextDouble(), pz = z + (float)rng.NextDouble();
+                        float size = 0.12f + (float)(rng.NextDouble() * rng.NextDouble()) * 0.5f;
+                        var rot = Quaternion.Euler((float)rng.NextDouble() * 30f, (float)rng.NextDouble() * 360f, (float)rng.NextDouble() * 30f);
+                        if (BedId(k, sn++) != id) continue;
+                        float gy = Ground(px, pz);
+                        if (gy > 1e3f) return null;
+                        return (stoneMesh, new[] { stoneMat }, new Vector3(px, gy - size * 0.35f, pz), rot, new Vector3(size, size * 0.6f, size));
+                    }
+                }
+            return null;
         }
 
         static List<Matrix4x4> MakeStones(Vector2Int k, List<int> ids)

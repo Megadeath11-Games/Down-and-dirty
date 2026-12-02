@@ -621,6 +621,7 @@ namespace FPSBase.Net
                 case MsgChat: ReadChat(from, r); break;
                 case MsgRocks: ReadRocks(from, r); break;
                 case MsgRockGone: ReadRockGone(r); break;
+                case MsgRockBook: ReadRockBook(r); break;
                 case MsgTrees: ReadTrees(from, r); break;
                 case MsgMap: if (!IsHost) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); break;
                 case MsgLots: FPSBase.World.PropertyMarket.Instance?.Read(r); break;
@@ -634,6 +635,7 @@ namespace FPSBase.Net
         // ------------------------------------------------------------------ the loop
 
         float playerTimer, vehicleTimer, slowTimer, terrainTimer, plantTimer;
+        bool slowDue;
 
         void Update()
         {
@@ -648,10 +650,13 @@ namespace FPSBase.Net
             FlushBacklog();
             float dt = Time.unscaledDeltaTime;
             if ((playerTimer -= dt) <= 0f) { playerTimer = 1f / 15f; SendPlayer(); }
-            bool slow = (slowTimer -= dt) <= 0f;
-            if (slow) slowTimer = 0.5f;
+            // (Dec 2026, "everything in the game should be the exact same in multiplayer": the half-second turn for the machines and
+            // trailers standing still was only taken if it fell on the very frame the fifteen-a-second send did, one time in four or
+            // so, and at a steady frame rate sometimes not for many seconds: dirt loaded into a friend's parked truck, or a parked
+            // machine shoved aside, showed up late on the other game. Now it waits for the next send)
+            if ((slowTimer -= dt) <= 0f) { slowTimer = 0.5f; slowDue = true; }
             TrailerOwnership();
-            if ((vehicleTimer -= dt) <= 0f) { vehicleTimer = 1f / 15f; SendVehicles(slow); SendTrailers(slow, null); }
+            if ((vehicleTimer -= dt) <= 0f) { vehicleTimer = 1f / 15f; SendVehicles(slowDue); SendTrailers(slowDue, null); slowDue = false; }
             if ((terrainTimer -= dt) <= 0f) { terrainTimer = 0.12f; SendTerrain(); SendPiles(null, false); }
             BlocksTick(dt);
             SitesTick(dt);
@@ -972,10 +977,10 @@ namespace FPSBase.Net
             {
                 if (v.NetRemote || v.NetId == 0) continue;
                 var rb = v.GetComponent<Rigidbody>();
-                bool moving = v.Occupied || v.RidingTrailer || (rb != null && !rb.isKinematic && rb.linearVelocity.sqrMagnitude > 0.01f);
+                bool moving = v.Occupied || v.AutoDriven || v.RidingTrailer || (rb != null && !rb.isKinematic && rb.linearVelocity.sqrMagnitude > 0.01f);
                 if (!moving && !slowTick) continue;
                 w.Write(v.NetId);
-                w.Write((byte)((v.Occupied ? 1 : 0) | (v.RidingTrailer ? 2 : 0)));
+                w.Write((byte)((v.Occupied ? 1 : 0) | (v.RidingTrailer ? 2 : 0) | (v.AutoDriven ? 4 : 0)));
                 WriteV3(w, v.transform.position); WriteQ(w, v.transform.rotation);
                 w.Write(rb != null && !rb.isKinematic ? Vector3.Dot(rb.linearVelocity, v.transform.forward) : 0f);
                 var ms = new MemoryStream(); var bw = new BinaryWriter(ms);
@@ -1004,6 +1009,7 @@ namespace FPSBase.Net
                 // only the machine's owner says where it is (a late packet from a previous owner is ignored)
                 if (v == null || !v.NetRemote || !owner.TryGetValue(id, out var o) || o != from) continue;
                 v.NetRemoteDriven = driven;
+                v.NetAuto = (flags & 4) != 0; // (their hired driver has it going)
                 v.RidingTrailer = (flags & 2) != 0; // chained on their trailer: wheels and tracks hold still
                 v.NetSpeed = spd;
                 v.NetRead(new BinaryReader(new MemoryStream(blob)));
@@ -1034,9 +1040,20 @@ namespace FPSBase.Net
             public FPSBase.Player.MannequinRig rig;
             public Vector3 pos, shown; public float yaw, shownYaw, speed, crouch; public bool grounded = true;
             public int vehicle; public string name;
+            public bool detector; public GameObject held;
         }
+        FPSBase.Player.MetalDetector localDetector;
+        /// <summary>(tests) the other players shown holding a metal detector.</summary>
+        public int DetectorsShown { get { int n = 0; foreach (var a in avatars.Values) if (a.held != null && a.held.activeSelf) n++; return n; } }
         readonly Dictionary<ulong, Avatar> avatars = new();
         PlayerInteractor localPlayer;
+
+        /// <summary>The other players who are on foot: a number for each (the same every frame) and where they're shown.</summary>
+        public void OthersOnFoot(List<(int id, Vector3 pos)> into)
+        {
+            foreach (var kv in avatars)
+                if (kv.Value.root != null && kv.Value.root.activeInHierarchy && kv.Value.vehicle == 0) into.Add((unchecked((int)(kv.Key * 2654435761UL) | 0x40000000), kv.Value.shown));
+        }
 
         /// <summary>The other players: name, where they are (their machine when driving) and which way they face.</summary>
         public IEnumerable<(string name, Vector3 pos, float yaw)> OtherPlayers()
@@ -1064,6 +1081,9 @@ namespace FPSBase.Net
             w.Write(body != null && body.rig != null ? body.rig.crouch : 0f);
             w.Write(body == null || body.rig == null || body.rig.grounded);
             w.Write(inVehicle);
+            // (Dec 2026) what's in their hands: the metal detector
+            if (localDetector == null) localDetector = localPlayer.GetComponent<FPSBase.Player.MetalDetector>();
+            w.Write((byte)(localDetector != null && localDetector.Out ? 1 : 0));
             Send(w, false, null);
         }
 
@@ -1077,6 +1097,7 @@ namespace FPSBase.Net
             }
             a.pos = ReadV3(r); a.yaw = r.ReadSingle(); a.speed = r.ReadSingle(); a.crouch = r.ReadSingle(); a.grounded = r.ReadBoolean();
             a.vehicle = r.ReadInt32();
+            a.detector = (r.ReadByte() & 1) != 0;
         }
 
         Avatar MakeAvatar(string who)
@@ -1117,6 +1138,9 @@ namespace FPSBase.Net
                 if (a.root == null) continue;
                 var v = a.vehicle != 0 ? Find(a.vehicle) : null;
                 var rig = a.rig;
+                bool holds = a.detector && v == null;
+                if (holds && a.held == null) a.held = FPSBase.Player.MetalDetector.BuildHeld(a.root.transform);
+                if (a.held != null && a.held.activeSelf != holds) a.held.SetActive(holds);
                 if (v != null)
                 {
                     var eye = v.CabEye;

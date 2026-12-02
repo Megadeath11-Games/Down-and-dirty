@@ -13,6 +13,27 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 99  ·  Dec 2, 2026", title = "Hired drivers, a new fleet in your colour, working lights, and a lot more frames",
+                body =
+                "• Hired drivers for your dump trucks. Open the phone and pick Drivers: every dump truck you own is listed. Hiring a driver for one costs $250, then $40 a trip. Pick on the map where it dumps and where it parks, then send it off. It can haul what you load into it to your dump spot, take pay dirt to the wash plant (it lines up, backs up the ramp and tips into the hopper), or fetch gravel, sand or topsoil from the landscape supply and tip it where you said. It finds its own way along the roads and across the field, backs out and tries another way if it gets stuck, and goes round a machine parked in its path. In town it keeps to the streets, comes into the supply yard from the street, and backs out and round like out of a driveway. Drivers aren't kept in save files yet: hire again after loading." + "\n" +
+                "• The fleet is now 5 t, 20 t, 50 t and 100 t, plus the high and wide 20 t. The old in-between sizes are gone from the dealer. A save that had one loads with its replacement." + "\n" +
+                "• Pick a colour when you buy. Each paint is its own styling, not just a colour: the orange one has a bush bar. The grader, the mixer and the bowser come in one paint only." + "\n" +
+                "• Working lights. Each machine's lights shine from where the lamps really are on that model, on the part they're fitted to: boom lights go up and down with the boom. Head and work lights come on when you get in (N turns them off and on), brake lights when you slow or stand on the brakes, reverse lights going back. The machine you're in casts shadows from its lights, so your bucket and the dirt falling from it show up in the beams." + "\n" +
+                "• Machines carry their weight where it is. The boom, stick and bucket are about a seventh of an excavator, and a full bucket weighs on the end of the arm. Reach out and that side's tracks load up; perched on a hump you tip the way the arm goes. Press a flat bucket on the ground and it packs the dirt a little, then lifts the machine, and you can swing or pull yourself along on it." + "\n" +
+                "• Dozers cut into a hillside. Widening a road cut into a bank, the blade used to ride up onto the bank and lift the whole machine. Now the end in the bank cuts, like the corner of a real blade with the machine's weight on it. Loaders, skid steers and dozers all push back when you drive into a pile." + "\n" +
+                "• Buckets empty all the way. On the new excavators part of a dug load stayed stuck in the steel by the bucket's hinge when you opened it, and more was pinched behind a hidden plate. Both are fixed: open the bucket and it all pours out. The dump marker now shows where the dirt really comes down: it slides out as the bucket's mouth tips over, before the bucket is fully open, so with the stick reached out it lands nearer than the old marker said." + "\n" +
+                "• The wheel loader no longer rears up when you curl a full bucket back in a pile. Its springs were standing on the bucket's own hidden rock plates. The same fault could lift any machine whose bucket came in close over its wheels or tracks. A curled bucket also keeps pushing the pile ahead of it now, so the pile still holds the loader back." + "\n" +
+                "• Rocks no longer pop up 5 cm and reset. A rock far from you lies still exactly where it is, not simulated. Come near, or drive a machine near, and it becomes a real rock again in the same place. Moved rocks are saved, and they're the same on both games in multiplayer." + "\n" +
+                "• Erosion you can see. Where running water is cutting loose dirt it kicks bits up, and what it's carrying drifts along with the current. The dirt is laid down on the bed further on, where the water slows." + "\n" +
+                "• Splashes are smaller, fewer and more see-through, sized by what went in: you jumping in is a small splash, a dozer tracking through is a big one. They follow the water's surface and its current now, they don't lie flat in a creek." + "\n" +
+                "• Tracks and tyres kick up dirt and dust as you drive, more off loose dirt and more the faster you go. New sounds: splashes, clods thudding down, stones knocking." + "\n" +
+                "• You can walk up steeper dirt: banks and heaps up to about 58 degrees." + "\n" +
+                "• Your hands and feet sit on the controls in every cab, fingers wrapped round the levers. The seats in the dump truck, pickup, compact loader, skid steer and small dozer were raised to fit." + "\n" +
+                "• The town's streets and the road to town have their lines, and the road now carries on across the field to the heavy yard. The ground under it can't be dug." + "\n" +
+                "• A lot more frames on a big save. On a save with a creek running through dug ground, standing or driving took 20.8 ms a frame and now takes 8.1 ms; digging took 29.9 ms and now takes 13.4 ms (measured in the editor on a real save). What changed: all the dig grounds share one slice of each frame for settling dirt, where each took its own. The creek's endless washing and settling takes a small share while you aren't digging. Ground you're digging is redrawn 30 times a second, not every frame. Parked excavators cost almost nothing. And the game makes a tenth of the memory garbage, so the half-second freezes from cleaning it up are gone." + "\n" +
+                "• With vsync on, a frame that just missed the screen's beat used to wait for the next one, so 100 frames a second showed as 72 on a 144 Hz screen. While the game can't keep up it now shows frames as they're ready, and goes back to vsync when it can." + "\n" +
+                "• Multiplayer: a friend sees your machine's lights go on and off, sees the metal detector in your hand, sees the dirt your machine kicks up, hears the dirt you dump land, and sees and hears a hired driver's truck going about its work. Parked machines keep up now: dirt loaded into a friend's parked truck, or a parked machine that got shoved, shows on the other game within half a second (before, it could take many seconds). A rock a friend pushed that hasn't quite stopped creeping can be scooped up."
+            },
             new Post { date = "Update 98  ·  Nov 29, 2026", title = "Culverts, water that washes dirt away, trees you can bury, and a bucket that pours",
                 body =
                 "• Culverts. The block yard now sells concrete culvert pipe in 8 ft sections, 24 inch and 36 inch. Haul them out, lift them with an excavator's chain like the wall blocks, and set them down end to end in a creek bed. Sections lying end to end in a line are one culvert, and the water runs through it from the high end to the low end. Fill your road over the middle and leave both ends sticking out of the dirt. Look at a pipe to see how much water is going through. If an end gets buried it stops and says so. A pipe only carries so much: a 36 inch pipe takes about a cubic metre a second, so a big creek needs two side by side, or the water backs up and runs over the road." + "\n" +
@@ -789,6 +810,39 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Load your biggest save and stand by the creek: the frame rate is clearly higher than before, and digging no longer drags it down as far",
+            "Dig for a few minutes on a big save: no half-second freezes",
+            "With vsync on, dig hard: the frame rate drops a little at a time, not straight to half",
+            "Phone, Drivers: hire a driver for a dump truck ($250), pick a dump spot and a parking spot on the map, load it and send it: it drives there, tips, and parks",
+            "Send a hired truck with pay dirt to the wash plant: it backs up the ramp and tips into the hopper",
+            "Send a hired truck to fetch gravel from the landscape supply: it comes back loaded and tips at your spot",
+            "Park a machine in a hired truck's way: after a few seconds it backs off and goes round",
+            "At the dealer the excavators are 5 t, 20 t, 50 t, 100 t and the high and wide 20 t",
+            "Pick a different colour before buying a machine: it arrives in that paint (the orange has a bush bar)",
+            "At night, get in a machine: the lights come on from its real lamps; N turns them off and on",
+            "Lift the bucket in front of the lights: it casts a shadow, and so does dirt you dump through the beams",
+            "Brake and the brake lights come on; back up and the reverse lights do",
+            "Excavator: work the thumb and the front blade (E and Q) on each size",
+            "Dozer: tilt the blade (R and T): the low end cuts deeper",
+            "Cut a road along the side of a hill with a dozer, then take more off the bank: the blade cuts in, the dozer doesn't climb onto the bank",
+            "Press a flat bucket on the ground with an excavator: the machine lifts, and you can swing or pull yourself on it",
+            "Reach right out with a full bucket: you feel the machine lean that way",
+            "Drive a loader, a skid steer and a dozer into a pile: each one slows and pushes back",
+            "Wheel loader: drive into a heap, curl the bucket back and lift it: the front wheels stay down and the load stays in",
+            "Dig a full bucket with a new excavator and open it over a truck with the stick reached out: the bucket empties completely and the dirt lands where the marker shows",
+            "Carry a full bucket curled in with the boom up high and the stick out: the load stays in on the way to the truck",
+            "Walk off, come back to a field of rocks: none pop up or jump; push one with a machine and it stays where you left it after a save and load",
+            "Dump loose dirt in fast water: you see bits washing off and drifting downstream, and dirt builds up where the water slows",
+            "Jump in a creek, then drive a dozer through it: your splash is small, the dozer's is big, and they follow the water",
+            "Drive over loose dirt: dirt and dust kick up behind the tracks or tyres",
+            "Walk up the side of a dirt heap or a dug bank: you get up it",
+            "Sit in each cab in first person: hands on the levers, feet on the pedals",
+            "The town's streets and the road to town have lines, and the road carries on across the field to the heavy yard",
+            "Multiplayer: switch your machine's lights off and on: your friend sees it",
+            "Multiplayer: get out the metal detector: your friend sees it in your hand",
+            "Multiplayer: stand by a friend as they dump a full bucket from up high: you hear the dirt land",
+            "Multiplayer: load a friend's parked, empty truck with your excavator: both of you see the load grow straight away",
+            "Multiplayer: a friend watching your machine drive sees its dirt and dust; a hired truck shows its lights and sounds like it's running",
             "Fill the excavator's bucket and tip it out slowly: the dirt starts to slide and pours, it doesn't all let go with a pop",
             "Swing and curl with a heaped bucket: the dirt on it rides smoothly, no shaking",
             "Buy culvert pipe at the block yard: 24 inch and 36 inch sections are on the list",

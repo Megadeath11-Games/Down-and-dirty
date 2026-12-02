@@ -716,19 +716,19 @@ namespace FPSBase.City
 
         public const string PhoneTitle = "Phone";
         int chatWith = -1;   // house index of the open conversation
-        int phoneTab;        // 0 = messages, 1 = jobs, 2 = building houses, 3 = clean up
+        int phoneTab;        // 0 = messages, 1 = jobs, 2 = building houses, 3 = clean up, 4 = property, 5 = drivers
         Vector2 listScroll, chatScroll;
         bool scrollToEnd;
 
         /// <summary>Switch the phone to a tab (0 messages, 1 jobs, 2 building houses, 3 clean up).</summary>
-        public void ShowTab(int tab) => phoneTab = Mathf.Clamp(tab, 0, 4);
+        public void ShowTab(int tab) => phoneTab = Mathf.Clamp(tab, 0, 5);
 
         public void OpenPhone(House h)
         {
             chatWith = h != null ? h.index : chatWith;
             if (h != null) phoneTab = 0;
             scrollToEnd = true;
-            GameUI.Instance.OpenShop(PhoneTitle, DrawPhone, new Vector2(1060f, 720f));
+            GameUI.Instance.OpenShop(PhoneTitle, DrawPhone, new Vector2(1200f, 720f));
         }
 
         /// <summary>The customers you've heard from, newest conversation first.</summary>
@@ -758,6 +758,10 @@ namespace FPSBase.City
             if (GUI.Button(new Rect(area.x + listW + gap + 228, area.y, 190, 36), loose > 0 ? $"Clean up  ({loose})" : "Clean up", phoneTab == 3 ? ShopTheme.TabOn : ShopTheme.Tab)) { phoneTab = 3; confirmCollect = false; }
             var market = FPSBase.World.PropertyMarket.Instance;
             if (market != null && GUI.Button(new Rect(area.x + listW + gap + 426, area.y, 170, 36), "Property", phoneTab == 4 ? ShopTheme.TabOn : ShopTheme.Tab)) phoneTab = 4;
+            // (Dec 2026) hired drivers for your dump trucks
+            int hired = HiredDriver.All.Count;
+            if (GUI.Button(new Rect(area.x + listW + gap + 604, area.y, Mathf.Max(120f, area.width - listW - gap - 604), 36), hired > 0 ? $"Drivers  ({hired})" : "Drivers", phoneTab == 5 ? ShopTheme.TabOn : ShopTheme.Tab)) phoneTab = 5;
+            if (phoneTab == 5) { DriverPhone.Draw(new Rect(area.x, area.y + 46, area.width, area.height - 46)); return; }
             if (phoneTab == 4 && market != null) { market.DrawPage(new Rect(area.x, area.y + 46, area.width, area.height - 46)); return; }
             if (phoneTab == 4) phoneTab = 0;
             if (phoneTab == 2 && con != null) { con.DrawPhone(new Rect(area.x, area.y + 46, area.width, area.height - 46)); return; }

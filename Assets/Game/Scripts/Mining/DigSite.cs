@@ -141,7 +141,19 @@ namespace FPSBase.Mining
         // or driven on is redrawn straight away as before. Its collider is put right at once either way
         bool[,] chunkSoft; float[,] chunkBuiltAt;
         public static float SoftRedraw = 0.3f;
+        /// <summary>(Dec 2026, "I need more frames") a piece being dug or pushed every frame is redrawn no more often than this (30 times a
+        /// second): at 60 to 100 frames a second it was redrawn every one of them, 2 ms a time. What you dig and drive on changes at once.</summary>
+        public static float HardRedraw = 0.03f;
         static bool softMark;
+        /// <summary>(Dec 2026) what's changed from here on is the ground's own doing (the creek washing dirt off and laying it down), not
+        /// somebody's digging: its pieces are redrawn a few times a second, not that frame.</summary>
+        public static void Soft(bool on) => softMark = on;
+        static float hardMarkAt = -99f;
+        /// <summary>Nobody's dug, dumped or pushed anything for a couple of seconds: what's still moving is settling and the water's
+        /// work, and it has a small share of each frame (it had the whole of the digging's share, for ever, beside a creek).</summary>
+        public static bool Quiet => QuietThrottle && Time.unscaledTime - hardMarkAt > 2f;
+        /// <summary>(tests) false: the old way, settling and the water's work at full share all the time.</summary>
+        public static bool QuietThrottle = true;
         Mesh[,] chunkMesh;
         List<Matrix4x4>[,] chunkTufts;
         Bounds[,] chunkBounds;
@@ -220,6 +232,7 @@ namespace FPSBase.Mining
                 int az = Mathf.Clamp(Mathf.FloorToInt((hr.yMin - origin.z) / cell), 0, res - 1), bz = Mathf.Clamp(Mathf.CeilToInt((hr.yMax - origin.z) / cell), 0, res - 1);
                 for (int z = az; z <= bz; z++) for (int x = ax; x <= bx; x++) hard[z, x] = true;
             }
+            if (primary && !countryTile) RoadHard();
             if (countryTile) SetUpCountryTile();
 
             GenerateGeology();
@@ -1015,7 +1028,10 @@ namespace FPSBase.Mining
         /// heap of loose dirt on fine ground could take a quarter of a second a frame to settle. Light work never gets
         /// near it; past it the heap carries on slumping next frame.
         /// </summary>
-        const float BladeSlumpMs = 3f, FrameSlumpMs = 4f;
+        const float BladeSlumpMs = 3f, FrameSlumpMs = 4f, FrameSlumpAllMs = 2.5f;
+        /// <summary>(tests) false: each dig ground settles for its own 4 ms a frame (the old way).</summary>
+        public static bool SharedSlump = true;
+        static int slumpFrame = -1, slumpSites, slumpSitesLast;
 
         /// <summary>Let loose dirt slide off anything steeper than its angle of repose.</summary>
         public void Relax(int budget) => Relax(budget, float.MaxValue);
@@ -1122,12 +1138,14 @@ namespace FPSBase.Mining
         {
             if (x < dx0) dx0 = x; if (x > dx1) dx1 = x;
             if (z < dz0) dz0 = z; if (z > dz1) dz1 = z;
+            ColMark(x, z);
             MarkChunks(x, z);
             FPSBase.Grains.GrainGround.CellChanged(this, origin.x + x * cell, origin.z + z * cell); // (grain dirt: the grains re-read the ground here)
         }
 
         void MarkChunks(int x, int z)
         {
+            if (softMark) SoftMarks++; else { HardMarks++; hardMarkAt = Time.unscaledTime; }
             NetMark(x, z);
             int i0 = Mathf.Clamp((x - 1) / chunkCells, 0, chunksX - 1), i1 = Mathf.Clamp(x / chunkCells, 0, chunksX - 1);
             int j0 = Mathf.Clamp((z - 1) / chunkCells, 0, chunksZ - 1), j1 = Mathf.Clamp(z / chunkCells, 0, chunksZ - 1);
@@ -1147,7 +1165,15 @@ namespace FPSBase.Mining
         void Update()
         {
             long t0 = Core.LagParts.T();
-            Relax(slumpBudget, FrameSlumpMs);
+            // (Dec 2026, "I need more frames") the settling shares one bit of the frame between all the dig grounds: the mine, the town
+            // and each piece of the landscape took 4 ms each (12-16 ms a frame after a load, with dirt settling on all of them)
+            if (Time.frameCount != slumpFrame) { slumpFrame = Time.frameCount; slumpSitesLast = slumpSites; slumpSites = 0; }
+            if (next.Count > 0)
+            {
+                slumpSites++;
+                bool quiet = Quiet;
+                Relax(slumpBudget, SharedSlump ? Mathf.Max(quiet ? 0.15f : 0.4f, (quiet ? 1f : FrameSlumpAllMs) / Mathf.Max(1, slumpSitesLast)) : FrameSlumpMs);
+            }
             DryOut(Time.deltaTime);
             ProcessCrumbles(false);
             DrawGrass();
@@ -1166,35 +1192,137 @@ namespace FPSBase.Mining
         public static bool SharedFlush = true;
         static int frameOf = -1, frameBuilt; static double frameMs;
         bool flushOwed;
+        /// <summary>(tests) false: at least two pieces a frame for each ground, and every owed ground its turn (the way before).</summary>
+        public static bool TightFlush = true;
+        static int candFrame = -1, candNextSince = int.MaxValue, owedFrame = -1, lodNearFrame = -1; static DigSite candNow, candNext;
+        int owedSince;
+        // (when the redrawing's time is up: a close piece's other quarters wait for the next frame)
+        static long pieceStop = long.MaxValue;
+        /// <summary>(tests) close pieces left part redrawn (their other quarters the next frame).</summary>
+        public static int QuartersPutOff;
         /// <summary>(tests) a piece of it is waiting to be redrawn (and it's its turn: one changed only by settling waits a little).</summary>
-        public bool RedrawDue => AnyDueChunk(Time.unscaledTime);
+        public bool RedrawDue => AnyDueChunk(Time.unscaledTime, Eye());
         /// <summary>(tests) pieces of this one redrawn so far.</summary>
         public int MyRebuilds;
         /// <summary>(tests) every piece of it to be redrawn, as if dug; how many that is.</summary>
-        public int TestDirtyAll() { for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) { chunkDirty[j, i] = true; chunkSoft[j, i] = false; } return chunksX * chunksZ; }
-        bool AnyDueChunk(float now)
+        public int TestDirtyAll() { hardMarkAt = Time.unscaledTime; for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) { chunkDirty[j, i] = true; chunkSoft[j, i] = false; } return chunksX * chunksZ; }
+        bool AnyDueChunk(float now, Vector3 eye)
         {
             for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++)
-                if (chunkDirty[j, i] && !(chunkSoft[j, i] && now - chunkBuiltAt[j, i] < SoftRedraw)) return true;
+            {
+                if (!chunkDirty[j, i]) continue;
+                if (!chunkSoft[j, i]) { if (now - chunkBuiltAt[j, i] >= HardRedraw) return true; continue; }
+                float cx = origin.x + (i + 0.5f) * chunkCells * cell - eye.x, cz = origin.z + (j + 0.5f) * chunkCells * cell - eye.z;
+                if (now - chunkBuiltAt[j, i] >= SoftWait(cx * cx + cz * cz)) return true;
+            }
             return false;
         }
+
+        /// <summary>How long a piece changed only by settling waits between redraws, `dd` m² from the eye: a few times a second close
+        /// up, once a second across the yard, every few seconds far off.</summary>
+        static float SoftWait(float dd) => dd < 24f * 24f ? SoftRedraw : dd < 60f * 60f ? SoftRedraw * 3.3f : SoftRedraw * 8f;
+
+        // (Dec 2026, "it feels so bad when im digging and its lagging") what's changed for the physics, piece by piece: it was one box
+        // round everything changed since the last frame, so a dozer's heap and some slumping across the ground from it were one box of
+        // 380 000 squares redone (15 ms, and 1.5 MB of garbage) for a few hundred changed. Now each run of changed pieces along a row is
+        // its own box, made in a kept buffer
+        int[,] cbx0, cbz0, cbx1, cbz1;
+        // (Dec 2026, "I need more frames") a piece changed only by settling or the creek's washing has its physics heights redone eight
+        // times a second, and no more than 24 000 points of them a frame between all the dig grounds: beside a creek every water step
+        // redid 70 000 points at once (3 ms). One dug, dumped on or pushed is still redone that frame
+        bool[,] cbHard; float[,] cbAt;
+        static int softColFrame = -1, softColPts;
+        /// <summary>(tests) false: every changed piece's physics heights are redone that frame (the way before).</summary>
+        public static bool SoftHeights = true;
+        static readonly System.Collections.Generic.Dictionary<long, float[,]> colBuf = new();
+
+        void ColMark(int x, int z)
+        {
+            if (cbx0 == null || cbx0.GetLength(0) != chunksZ || cbx0.GetLength(1) != chunksX)
+            {
+                cbx0 = new int[chunksZ, chunksX]; cbz0 = new int[chunksZ, chunksX]; cbx1 = new int[chunksZ, chunksX]; cbz1 = new int[chunksZ, chunksX];
+                cbHard = new bool[chunksZ, chunksX]; cbAt = new float[chunksZ, chunksX];
+                for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) { cbx0[j, i] = cbz0[j, i] = int.MaxValue; cbx1[j, i] = cbz1[j, i] = -1; }
+            }
+            int ci = Mathf.Clamp(x / chunkCells, 0, chunksX - 1), cj = Mathf.Clamp(z / chunkCells, 0, chunksZ - 1);
+            if (x < cbx0[cj, ci]) cbx0[cj, ci] = x; if (x > cbx1[cj, ci]) cbx1[cj, ci] = x;
+            if (z < cbz0[cj, ci]) cbz0[cj, ci] = z; if (z > cbz1[cj, ci]) cbz1[cj, ci] = z;
+            if (!softMark) cbHard[cj, ci] = true;
+        }
+
+        void ColUpload(int x0, int z0, int x1, int z1)
+        {
+            int w = x1 - x0 + 1, h = z1 - z0 + 1;
+            if (w <= 0 || h <= 0) return;
+            long key = ((long)h << 20) | (long)w;
+            if (!colBuf.TryGetValue(key, out var sub)) { if (colBuf.Count > 200) colBuf.Clear(); colBuf[key] = sub = new float[h, w]; ColBuffersMade++; }
+            for (int z = 0; z < h; z++)
+                for (int x = 0; x < w; x++)
+                    sub[z, x] = Mathf.Clamp01((Surf(x0 + x, z0 + z) - baseY) / sizeY);
+            long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            // (without redoing the hidden terrain's own drawing levels, which cost ~12 ms a time on the fine ground
+            // however little changed: the physics collider is still updated straight away)
+            data.SetHeightsDelayLOD(x0, z0, sub);
+            ColliderMs += (System.Diagnostics.Stopwatch.GetTimestamp() - c0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            ColliderSamples += w * h; ColliderCalls++;
+        }
+
+        /// <summary>(tests) false: the physics redone in one box round everything changed (the old way).</summary>
+        public static bool ColliderPieces = true;
+        /// <summary>(tests) false: a box round each run of changed pieces, any size (the way before).</summary>
+        public static bool ColliderKept = true;
+        /// <summary>(tests) height buffers made for the physics so far.</summary>
+        public static int ColBuffersMade;
 
         public void Flush(int maxChunks, float maxMs)
         {
             if (dx1 >= dx0)
             {
-                int w = dx1 - dx0 + 1, h = dz1 - dz0 + 1;
-                var sub = new float[h, w];
-                for (int z = 0; z < h; z++)
-                    for (int x = 0; x < w; x++)
-                        sub[z, x] = Mathf.Clamp01((Surf(dx0 + x, dz0 + z) - baseY) / sizeY);
-                long c0 = System.Diagnostics.Stopwatch.GetTimestamp();
-                // (without redoing the hidden terrain's own drawing levels, which cost ~12 ms a time on the fine ground
-                // however little changed: the physics collider is still updated straight away)
-                data.SetHeightsDelayLOD(dx0, dz0, sub);
-                ColliderMs += (System.Diagnostics.Stopwatch.GetTimestamp() - c0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                ColliderSamples += w * h; ColliderCalls++;
-                dx0 = dz0 = int.MaxValue; dx1 = dz1 = -1;
+                bool colWaiting = false;
+                if (!ColliderPieces || cbx0 == null) ColUpload(dx0, dz0, dx1, dz1);
+                else if (ColliderKept)
+                {
+                    // (Dec 2026) each changed piece's own box, its sides rounded up to 16 squares: the buffers are then a few sizes, kept,
+                    // where a box round each run of pieces was a new size nearly every frame (200-300 KB of garbage a frame)
+                    bool allNow = maxMs >= float.MaxValue || !SoftHeights || !Application.isPlaying; float nowC = Time.unscaledTime;
+                    if (Time.frameCount != softColFrame) { softColFrame = Time.frameCount; softColPts = 0; }
+                    for (int j = 0; j < chunksZ; j++)
+                        for (int i = 0; i < chunksX; i++)
+                        {
+                            if (cbx1[j, i] < cbx0[j, i]) continue;
+                            int w = Mathf.Min(res, ((cbx1[j, i] - cbx0[j, i]) / 16 + 1) * 16), h = Mathf.Min(res, ((cbz1[j, i] - cbz0[j, i]) / 16 + 1) * 16);
+                            if (!allNow && !cbHard[j, i])
+                            {
+                                if (nowC - cbAt[j, i] < 0.12f || softColPts > 24000) { colWaiting = true; continue; }
+                                softColPts += w * h;
+                            }
+                            int x0 = Mathf.Min(cbx0[j, i], res - w), z0 = Mathf.Min(cbz0[j, i], res - h);
+                            ColUpload(x0, z0, x0 + w - 1, z0 + h - 1);
+                            cbx0[j, i] = cbz0[j, i] = int.MaxValue; cbx1[j, i] = cbz1[j, i] = -1; cbHard[j, i] = false; cbAt[j, i] = nowC;
+                        }
+                }
+                else
+                    for (int j = 0; j < chunksZ; j++)
+                    {
+                        int rx0 = int.MaxValue, rz0 = int.MaxValue, rx1 = -1, rz1 = -1;
+                        for (int i = 0; i <= chunksX; i++)
+                        {
+                            bool dirty = i < chunksX && cbx1[j, i] >= cbx0[j, i];
+                            if (dirty)
+                            {
+                                rx0 = Mathf.Min(rx0, cbx0[j, i]); rx1 = Mathf.Max(rx1, cbx1[j, i]); rz0 = Mathf.Min(rz0, cbz0[j, i]); rz1 = Mathf.Max(rz1, cbz1[j, i]);
+                                continue;
+                            }
+                            if (rx1 >= rx0) ColUpload(rx0, rz0, rx1, rz1);
+                            rx0 = rz0 = int.MaxValue; rx1 = rz1 = -1;
+                        }
+                    }
+                if (colWaiting) { dx0 = dz0 = 0; dx1 = dz1 = 0; } // (some are waiting their turn: looked at again the next frame)
+                else
+                {
+                    if (cbx0 != null) for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) { cbx0[j, i] = cbz0[j, i] = int.MaxValue; cbx1[j, i] = cbz1[j, i] = -1; cbHard[j, i] = false; }
+                    dx0 = dz0 = int.MaxValue; dx1 = dz1 = -1;
+                }
             }
             int built = 0;
             if (maxMs >= float.MaxValue)
@@ -1215,30 +1343,45 @@ namespace FPSBase.Mining
             Vector3 eye = Eye();
             float now = Time.unscaledTime;
             flushWatch.Restart();
-            bool owedTurn = flushOwed; flushOwed = false;
+            // (Dec 2026) one ground a frame has a turn it was owed (the one that's waited longest), not every one of them
+            if (Time.frameCount != candFrame) { candFrame = Time.frameCount; candNow = candNext; candNext = null; candNextSince = int.MaxValue; }
+            if (flushOwed && owedSince < candNextSince) { candNextSince = owedSince; candNext = this; }
+            bool owedTurn = flushOwed && (!TightFlush || candNow == this || (candNow == null && owedFrame != Time.frameCount));
+            if (owedTurn) { owedFrame = Time.frameCount; flushOwed = false; }
+            int least = TightFlush ? 1 : 2;
+            float lodMs = maxMs;
+            if (Quiet) maxMs = Mathf.Min(maxMs, 1f); // (only settling and the water's work to draw: a small share)
+            pieceStop = SharedFlush && TightFlush ? System.Diagnostics.Stopwatch.GetTimestamp() + (long)(Mathf.Max(0.3f, maxMs - (float)frameMs) * System.Diagnostics.Stopwatch.Frequency / 1000.0) : long.MaxValue;
             while (built < maxChunks)
             {
-                if (SharedFlush && !owedTurn && frameBuilt + built >= 2 && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs) { flushOwed = AnyDueChunk(now); break; }
+                if (SharedFlush && !owedTurn && frameBuilt + built >= least && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs)
+                {
+                    bool owe = AnyDueChunk(now, eye);
+                    if (owe && !flushOwed) owedSince = Time.frameCount;
+                    flushOwed = owe; break;
+                }
                 int bi = -1, bj = -1; float bd = float.MaxValue;
                 for (int j = 0; j < chunksZ; j++)
                     for (int i = 0; i < chunksX; i++)
                     {
                         if (!chunkDirty[j, i]) continue;
-                        if (chunkSoft[j, i] && now - chunkBuiltAt[j, i] < SoftRedraw) continue; // (settling only: it waits its turn)
                         float cx = origin.x + (i + 0.5f) * chunkCells * cell - eye.x, cz = origin.z + (j + 0.5f) * chunkCells * cell - eye.z;
                         float dd = cx * cx + cz * cz;
+                        if (now - chunkBuiltAt[j, i] < (chunkSoft[j, i] ? SoftWait(dd) : HardRedraw)) continue; // (settling only: it waits its turn)
                         if (dd < bd) { bd = dd; bi = i; bj = j; }
                     }
                 if (bi < 0) break;
                 RebuildChunk(bi, bj, eye); built++;
-                if (built >= 2 && flushWatch.Elapsed.TotalMilliseconds > maxMs) break;
+                if (built >= least && flushWatch.Elapsed.TotalMilliseconds > maxMs) break;
                 owedTurn = false;
             }
             // then one piece the camera got nearer to (or further from), nearest first (two if the frame is quiet)
             frameMs += flushWatch.Elapsed.TotalMilliseconds; frameBuilt += built;
             // (Nov 29 2026, "check the log": driving, every piece of the landscape's dig ground redrew one or two of its bits finer or coarser
             // each frame, outside the shared time: 35 ms frames. They share it now; past it, only a bit close to you (under 25 m) is redrawn)
+            maxMs = lodMs;
             bool spent = SharedFlush && frameBuilt > 0 && frameMs > maxMs;
+            pieceStop = long.MaxValue;
             if (chunkLodStale == null) return;
             int lodBuilt = 0, lodMax = built == 0 ? 2 : 1;
             flushWatch.Restart();
@@ -1254,7 +1397,10 @@ namespace FPSBase.Mining
                         if (dd < bd) { bd = dd; bi = i; bj = j; }
                     }
                 if (bi < 0) break;
-                if ((spent || SharedFlush && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs && frameBuilt + lodBuilt > 0) && bd > 25f * 25f) break;
+                bool over = spent || SharedFlush && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs && frameBuilt + lodBuilt > 0;
+                if (over && bd > 25f * 25f) break;
+                // (and past the time, one close piece a frame between all the grounds)
+                if (over && TightFlush) { if (lodNearFrame == Time.frameCount) break; lodNearFrame = Time.frameCount; }
                 RebuildChunk(bi, bj, eye); lodBuilt++;
             }
             frameMs += flushWatch.Elapsed.TotalMilliseconds; frameBuilt += lodBuilt;
@@ -1310,8 +1456,9 @@ namespace FPSBase.Mining
             return n > 0.55f ? GrassB : GrassA;
         }
 
-        readonly List<Vector3> verts = new(), norms = new();
-        readonly List<int>[] tris = { new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new(), new() };
+        // (Dec 2026, "I need more frames") the facets go into kept arrays, not lists: 50 000 corners a frame, each added to three lists
+        Vector3[] vA = new Vector3[8192], nA = new Vector3[8192]; int vN;
+        readonly int[][] tA = new int[12][]; readonly int[] tN = new int[12];
         int[] catBuf = new int[0], scoreBuf = new int[0];
         Vector3[] vBuf = new Vector3[0];
         int[,] chunkLod;
@@ -1437,6 +1584,13 @@ namespace FPSBase.Mining
                     if (qb <= qa || rb <= ra) { EmptyPiece(qm); continue; }
                     BuildPiece(qm, qa, qb, ra, rb, 1, out float lo, out float hi);
                     minY = Mathf.Min(minY, lo); maxY = Mathf.Max(maxY, hi);
+                    // (out of time: its other changed quarters the next frame; each is a quarter of the work)
+                    mask &= ~(1 << q);
+                    if (was == 1 && mask != 0 && System.Diagnostics.Stopwatch.GetTimestamp() > pieceStop)
+                    {
+                        quarterDirty[cj, ci] |= (byte)mask; chunkDirty[cj, ci] = true; chunkBuiltAt[cj, ci] -= HardRedraw; QuartersPutOff++;
+                        break;
+                    }
                 }
                 if (was != 1) EmptyPiece(chunkMesh[cj, ci]);
             }
@@ -1467,14 +1621,15 @@ namespace FPSBase.Mining
         /// <summary>Draw the ground from square `xa`..`xb`, `za`..`zb`, every `st` squares, into `mesh`.</summary>
         void BuildPiece(Mesh mesh, int xa, int xb, int za, int zb, int st, out float minY, out float maxY)
         {
-            verts.Clear(); norms.Clear();
-            foreach (var t in tris) t.Clear();
+            vN = 0;
+            for (int k = 0; k < tN.Length; k++) tN[k] = 0;
             // the points this piece uses, each looked at once (not once for every facet it's a corner of)
             int nxp = (xb - xa + st - 1) / st + 1, nzp = (zb - za + st - 1) / st + 1;
             int np = nxp * nzp;
             if (vBuf.Length < np) { vBuf = new Vector3[np]; catBuf = new int[np]; scoreBuf = new int[np]; }
             minY = float.MaxValue; maxY = float.MinValue;
             int half = st / 2;
+            long tp0 = System.Diagnostics.Stopwatch.GetTimestamp();
             for (int pz = 0; pz < nzp; pz++)
                 for (int px = 0; px < nxp; px++)
                 {
@@ -1500,11 +1655,19 @@ namespace FPSBase.Mining
                                 if (s2 > scoreBuf[k]) { scoreBuf[k] = s2; catBuf[k] = c2; }
                             }
                 }
+            long tp1 = System.Diagnostics.Stopwatch.GetTimestamp(); PointsMs += (tp1 - tp0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; PiecePoints += np;
+            // (most pieces have nothing hidden under a building: looked at once, not five times a square)
+            bool anyHidden = false;
+            if (hidden != null)
+            {
+                int hx0 = Mathf.Max(0, xa - st), hx1 = Mathf.Min(res - 2, xb + st), hz0 = Mathf.Max(0, za - st), hz1 = Mathf.Min(res - 2, zb + st);
+                for (int hz = hz0; hz <= hz1 && !anyHidden; hz++) for (int hx = hx0; hx <= hx1; hx++) if (hidden[hz, hx]) { anyHidden = true; break; }
+            }
             for (int pz = 0; pz < nzp - 1; pz++)
                 for (int px = 0; px < nxp - 1; px++)
                 {
                     int ka = pz * nxp + px, kb = ka + 1, kc = ka + nxp, kd = kc + 1;
-                    if (hidden != null)
+                    if (anyHidden)
                     {
                         int sx = xa + px * st, sz = za + pz * st;
                         if (SqHidden(sx, sz, st)) continue;
@@ -1515,8 +1678,10 @@ namespace FPSBase.Mining
                     }
                     // split each square along the diagonal whose corners are closest in height: a wall or the edge of a
                     // cut then runs along the facets instead of zig-zagging across them (no saw teeth)
-                    float dAD = Mathf.Abs(vBuf[ka].y - vBuf[kd].y), dBC = Mathf.Abs(vBuf[kb].y - vBuf[kc].y);
-                    bool alongAD = Mathf.Abs(dAD - dBC) > 0.02f ? dAD < dBC : ((px + pz + (xa + za) / st) & 1) == 0;
+                    float dAD = vBuf[ka].y - vBuf[kd].y, dBC = vBuf[kb].y - vBuf[kc].y;
+                    if (dAD < 0f) dAD = -dAD; if (dBC < 0f) dBC = -dBC;
+                    float dd2 = dAD - dBC;
+                    bool alongAD = dd2 > 0.02f || dd2 < -0.02f ? dAD < dBC : ((px + pz + (xa + za) / st) & 1) == 0;
                     if (alongAD) { TriK(ka, kc, kd); TriK(ka, kd, kb); }
                     else { TriK(ka, kc, kb); TriK(kb, kc, kd); }
                 }
@@ -1538,16 +1703,17 @@ namespace FPSBase.Mining
                 minY -= 2f;
             }
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            TrisMs += (t0 - tp1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; PieceVerts += vN;
             mesh.Clear();
-            mesh.SetVertices(verts);
-            mesh.SetNormals(norms);
+            mesh.SetVertices(vA, 0, vN);
+            mesh.SetNormals(nA, 0, vN);
             // only the kinds of ground this piece has: each sub-mesh is a draw call (and another for its shadow) even
             // with nothing in it, and most pieces are all grass (2 of the 11)
             int mask = 0, used = 0;
-            for (int k = 0; k < tris.Length; k++) if (tris[k].Count > 0) { mask |= 1 << k; used++; }
+            for (int k = 0; k < tN.Length; k++) if (tN[k] > 0) { mask |= 1 << k; used++; }
             if (used == 0) { mask = 1; used = 1; }
             mesh.subMeshCount = used;
-            for (int k = 0, sm = 0; k < tris.Length; k++) if ((mask & (1 << k)) != 0) mesh.SetTriangles(tris[k], sm++, false);
+            for (int k = 0, sm = 0; k < tN.Length; k++) if ((mask & (1 << k)) != 0) mesh.SetTriangles(tA[k] ?? (tA[k] = new int[3]), 0, tN[k], sm++, false);
             SetPieceMaterials(mesh, mask);
             var lb = new Bounds();
             lb.SetMinMax(new Vector3(xa * cell, minY, za * cell), new Vector3(xb * cell, maxY, zb * cell));
@@ -1556,6 +1722,8 @@ namespace FPSBase.Mining
         }
 
         public static double UploadMs, DecorMs, ColliderMs; public static long ColliderSamples, ColliderCalls;
+        /// <summary>(tests) a piece's redraw in parts: its points looked up, its facets made; how many of each; squares marked changed by the settling and by anything else.</summary>
+        public static double PointsMs, TrisMs; public static long PiecePoints, PieceVerts, SoftMarks, HardMarks;
 
         // each ground piece's renderer, and which kinds of ground (materials) it's drawing now
         readonly Dictionary<Mesh, MeshRenderer> pieceRenderer = new();
@@ -1611,11 +1779,26 @@ namespace FPSBase.Mining
         {
             int sa = scoreBuf[a], sb = scoreBuf[b], sc = scoreBuf[c];
             int cat = sa >= sb && sa >= sc ? catBuf[a] : sb >= sc ? catBuf[b] : catBuf[c];
-            int best = Mathf.Max(sa, Mathf.Max(sb, sc));
+            if (sa >= 2 || sb >= 2 || sc >= 2)
+            {
+                float ya = vBuf[a].y, yb = vBuf[b].y, yc = vBuf[c].y;
+                float lo = ya < yb ? (ya < yc ? ya : yc) : (yb < yc ? yb : yc), hi = ya > yb ? (ya > yc ? ya : yc) : (yb > yc ? yb : yc);
+                if (hi - lo > LayerStep * 1.5f) { LayeredTri(vBuf[a], vBuf[b], vBuf[c], cat, lo, hi); return; }
+            }
+            // (the facet written straight from the points: this is done 50 000 times a frame while digging)
+            int i = vN;
+            if (i + 3 > vA.Length) { System.Array.Resize(ref vA, vA.Length * 2); System.Array.Resize(ref nA, nA.Length * 2); }
             Vector3 A = vBuf[a], B = vBuf[b], C = vBuf[c];
-            float lo = Mathf.Min(A.y, Mathf.Min(B.y, C.y)), hi = Mathf.Max(A.y, Mathf.Max(B.y, C.y));
-            if (best >= 2 && hi - lo > LayerStep * 1.5f) { LayeredTri(A, B, C, cat, lo, hi); return; }
-            Tri(A, B, C, cat);
+            vA[i] = A; vA[i + 1] = B; vA[i + 2] = C;
+            float ux = B.x - A.x, uy = B.y - A.y, uz = B.z - A.z, wx = C.x - A.x, wy = C.y - A.y, wz = C.z - A.z;
+            Vector3 n; n.x = uy * wz - uz * wy; n.y = uz * wx - ux * wz; n.z = ux * wy - uy * wx;
+            float m = n.x * n.x + n.y * n.y + n.z * n.z;
+            if (m > 1e-10f) { m = 1f / (float)System.Math.Sqrt(m); n.x *= m; n.y *= m; n.z *= m; } else n = default;
+            nA[i] = n; nA[i + 1] = n; nA[i + 2] = n;
+            vN = i + 3;
+            var t = tA[cat]; int tn = tN[cat];
+            if (t == null || tn + 3 > t.Length) { System.Array.Resize(ref tA[cat], t == null ? 2048 : t.Length * 2); t = tA[cat]; }
+            t[tn] = i; t[tn + 1] = i + 1; t[tn + 2] = i + 2; tN[cat] = tn + 3;
         }
 
         const float LayerStep = 0.1f;
@@ -1760,11 +1943,19 @@ namespace FPSBase.Mining
 
         void Tri(Vector3 a, Vector3 b, Vector3 c, int cat)
         {
-            int i = verts.Count;
-            verts.Add(a); verts.Add(b); verts.Add(c);
-            var n = Vector3.Cross(b - a, c - a).normalized; // every facet its own flat normal
-            norms.Add(n); norms.Add(n); norms.Add(n);
-            var t = tris[cat]; t.Add(i); t.Add(i + 1); t.Add(i + 2);
+            int i = vN;
+            if (i + 3 > vA.Length) { System.Array.Resize(ref vA, vA.Length * 2); System.Array.Resize(ref nA, nA.Length * 2); }
+            vA[i] = a; vA[i + 1] = b; vA[i + 2] = c;
+            // every facet its own flat normal
+            float ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, wx = c.x - a.x, wy = c.y - a.y, wz = c.z - a.z;
+            Vector3 n; n.x = uy * wz - uz * wy; n.y = uz * wx - ux * wz; n.z = ux * wy - uy * wx;
+            float m = n.x * n.x + n.y * n.y + n.z * n.z;
+            if (m > 1e-10f) { m = 1f / (float)System.Math.Sqrt(m); n.x *= m; n.y *= m; n.z *= m; } else n = default;
+            nA[i] = n; nA[i + 1] = n; nA[i + 2] = n;
+            vN = i + 3;
+            var t = tA[cat]; int tn = tN[cat];
+            if (t == null || tn + 3 > t.Length) { System.Array.Resize(ref tA[cat], t == null ? 2048 : t.Length * 2); t = tA[cat]; }
+            t[tn] = i; t[tn + 1] = i + 1; t[tn + 2] = i + 2; tN[cat] = tn + 3;
         }
 
         // ------------------------------------------------------------------ grass tufts

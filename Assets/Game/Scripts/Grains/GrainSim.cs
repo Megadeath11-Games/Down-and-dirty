@@ -135,6 +135,8 @@ namespace FPSBase.Grains {
     // (Nov 27 2026, "pulling out of a trench the clods explode out over my excavator") 4 m/s (was 1000: no limit): a grain the bucket pinched against the
     // trench wall was pushed out of the overlap in one step and left at tens of metres a second
     public static float CorrMaxSpeed = 4f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
+    /// <summary>(tests) 0: a grain inside a box of steel is pushed out through that box's nearest face even into the box beside it (the old way: it stayed in the steel).</summary>
+    public static float DeepExit = 1f;
     public static int SleepContacts = 1;
     public static bool SettleEnabled = true, ManualStepping = false;
     /// <summary>Per material (topsoil, clay, sand, gravel): static friction, dynamic friction, restitution, cohesion (m/s2).</summary>
@@ -811,7 +813,7 @@ namespace FPSBase.Grains {
       cs.SetFloat("maxCorr", MaxCorr); cs.SetFloat("wallCorr", WallCorr); cs.SetFloat("maxSpeed", MaxSpeed);
       cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake); cs.SetFloat("holdSleepV", HoldSleepV);
       cs.SetInt("sleepSteps", Mathf.Max(2, Mathf.RoundToInt(SleepSecs / dt))); cs.SetInt("sleepContacts", SleepContacts);
-      cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0); cs.SetInt("OverflowNear", OverflowNear ? 1 : 0);
+      cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("deepExit", DeepExit); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0); cs.SetInt("OverflowNear", OverflowNear ? 1 : 0);
       cs.SetFloat("anchorMax", AnchorMax); cs.SetFloat("grainMass", GrainMass); cs.SetFloat("restThresh", RestThresh); cs.SetFloat("rollV", RollV); cs.SetFloat("sleepW", SleepW);
       cs.SetFloat("gridX0", gx0 - origin.x); cs.SetFloat("gridZ0", gz0 - origin.z); cs.SetFloat("gridCell", GrainGround.FC);
       cs.SetInt("gref", GRef ? 1 : 0); cs.SetFloat("slipDiv", 1f + SlipK); cs.SetFloat("rollK", RollK); cs.SetFloat("settleReach", SettleReach);
@@ -1292,16 +1294,21 @@ namespace FPSBase.Grains {
     void RequestDraw() {
       if (drawBusy || hw == 0) return;
       drawBusy = true; int n = hw; Vector3 so = origin; int pend = SmoothFall ? 3 : 2, got = 0, sn = stepNo; float tt = Time.fixedTime;
-      var pp = new Vector4[n]; var ss = new uint[n]; var vv = SmoothFall ? new Vector4[n] : null;
+      // (Dec 2026) the arrays it's read into are kept and used again (three new ones of every grain each time was ~300 KB of garbage a frame)
+      if (spPos == null || spPos.Length < n) spPos = new Vector4[Mathf.Max(n, n + n / 4)];
+      if (spState == null || spState.Length < n) spState = new uint[Mathf.Max(n, n + n / 4)];
+      if (SmoothFall && (spVel == null || spVel.Length < n)) spVel = new Vector4[Mathf.Max(n, n + n / 4)];
+      var pp = spPos; var ss = spState; var vv = SmoothFall ? spVel : null;
       var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && t.carry && !t.first) { t.DrawPose(out var dp, out var dq); ts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
       // (multiplayer: every bucket and box a machine owns, carrying or not: an open bucket's load still rides in it on the friends' games,
       // or it hung in the air where the bucket had been. Nov 28 2026, "with the 70 ton the clods are super glitchy")
       var nts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && !t.first && t.hasOwner && t.follow != null && t.capMax.x > t.capMin.x) { t.DrawPose(out var dp, out var dq); nts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
-      void Done() { if (++got < pend) return; drawPos = pp; drawState = ss; drawVel = vv ?? new Vector4[0]; drawT = tt; drawN = n; drawTools = ts.ToArray(); netTools = nts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
-      if (vv != null) AsyncGPUReadback.Request(bVel[cur], n * 16, 0, (r) => { if (!r.hasError && inited) r.GetData<Vector4>().CopyTo(vv); Done(); });
-      AsyncGPUReadback.Request(bPos[cur], n * 16, 0, (r) => { if (!r.hasError && inited) { r.GetData<Vector4>().CopyTo(pp); for (int q = 0; q < n; q++) { pp[q].x += so.x; pp[q].y += so.y; pp[q].z += so.z; } } Done(); });
-      AsyncGPUReadback.Request(bState, n * 4, 0, (r) => { if (!r.hasError && inited) r.GetData<uint>().CopyTo(ss); Done(); });
+      void Done() { if (++got < pend) return; spPos = drawPos; spState = drawState; spVel = drawVel; drawPos = pp; drawState = ss; drawVel = vv ?? noVel; drawT = tt; drawN = n; drawTools = ts.ToArray(); netTools = nts.ToArray(); drawStep = sn; drawBusy = false; DrawReads++; }
+      if (vv != null) AsyncGPUReadback.Request(bVel[cur], n * 16, 0, (r) => { if (!r.hasError && inited) Unity.Collections.NativeArray<Vector4>.Copy(r.GetData<Vector4>(), 0, vv, 0, n); Done(); });
+      AsyncGPUReadback.Request(bPos[cur], n * 16, 0, (r) => { if (!r.hasError && inited) { Unity.Collections.NativeArray<Vector4>.Copy(r.GetData<Vector4>(), 0, pp, 0, n); for (int q = 0; q < n; q++) { pp[q].x += so.x; pp[q].y += so.y; pp[q].z += so.z; } } Done(); });
+      AsyncGPUReadback.Request(bState, n * 4, 0, (r) => { if (!r.hasError && inited) Unity.Collections.NativeArray<uint>.Copy(r.GetData<uint>(), 0, ss, 0, n); Done(); });
     }
+    Vector4[] spPos, spVel; uint[] spState; static readonly Vector4[] noVel = new Vector4[0];
     /// <summary>(FPS-BaseBuilder) Any grain (from the latest read-back copy) within `margin` of these boxes, put on this tool where it is now? (Steel is only added where no dirt is: a box that appears round grains throws them.)</summary>
     public bool AnyIn(GrainTool t, List<GrainTool.Box> bx, float margin) {
       if (t == null || bx == null || bx.Count == 0) return false;

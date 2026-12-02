@@ -45,6 +45,22 @@ namespace FPSBase.Mining
                 }
         }
 
+        /// <summary>(Dec 2026) the road on across the field to the heavy yard (World/RoadPaint): the ground under it isn't dug.</summary>
+        void RoadHard()
+        {
+            float x0 = float.MaxValue, x1 = float.MinValue, z0 = float.MaxValue, z1 = float.MinValue;
+            foreach (var p in FPSBase.World.RoadPaint.FieldRoute) { x0 = Mathf.Min(x0, p.x); x1 = Mathf.Max(x1, p.x); z0 = Mathf.Min(z0, p.y); z1 = Mathf.Max(z1, p.y); }
+            int ax = Mathf.Clamp(Mathf.FloorToInt((x0 - 6f - origin.x) / cell), 0, res - 1), bx = Mathf.Clamp(Mathf.CeilToInt((x1 + 6f - origin.x) / cell), 0, res - 1);
+            int az = Mathf.Clamp(Mathf.FloorToInt((z0 - 6f - origin.z) / cell), 0, res - 1), bz = Mathf.Clamp(Mathf.CeilToInt((z1 + 6f - origin.z) / cell), 0, res - 1);
+            for (int z = az; z <= bz; z++)
+                for (int x = ax; x <= bx; x++)
+                    if (FPSBase.World.RoadPaint.OnFieldRoad(origin.x + x * cell, origin.z + z * cell, 0.3f)) { hard[z, x] = true; RoadCells++; }
+        }
+        /// <summary>(tests) squares under the field road.</summary>
+        public int RoadCells { get; private set; }
+        /// <summary>The ground's heights are there to be read.</summary>
+        public bool GroundReady => native != null;
+
         /// <summary>Under a street or a house (can't be dug).</summary>
         public bool CellHard(int x, int z) => hard != null && hard[z, x];
 

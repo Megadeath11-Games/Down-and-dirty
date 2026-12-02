@@ -54,7 +54,13 @@ namespace FPSBase.EditorTools
                 }
         }
 
-        class VehiclePrefabs { public GameObject mini, pickup, dumpTruck, hauler, miningHauler, mixer, water, lineTruck, dozer, loader, grader, bowser, tilt7, goose10, dump5, dump10, loader15, loader30; public GameObject[] excavators, dozers, skids, semis; }
+        class VehiclePrefabs
+        {
+            public GameObject mini, pickup, dumpTruck, hauler, miningHauler, mixer, water, lineTruck, dozer, loader, grader, bowser, tilt7, goose10, dump5, dump10, loader15, loader30;
+            public GameObject[] excavators, dozers, skids, semis;
+            /// <summary>(Dec 2026) each skinned machine's prefab in every paint (by design), by its own prefab.</summary>
+            public System.Collections.Generic.Dictionary<GameObject, GameObject[]> paints = new();
+        }
 
         class ExcavatorSpec
         {
@@ -74,61 +80,65 @@ namespace FPSBase.EditorTools
             // (the trucks and the loader are built in the heavy fleet's style, so its materials come first)
             var fm = BuildFleetMats(vm.dirt);
             var tm = BuildTransportMats();
-            var p = new VehiclePrefabs
-            {
-                mini = SavePrefab(BuildExcavator(new ExcavatorSpec { name = "Mini Excavator 1.5t", scale = 1f, bucket = 0.08f, digRate = 0.12f, drive = 1.6f, fuel = 22f, workBurn = 3.2f, mass = 1500f }, vm)),
-                dumpTruck = SavePrefab(BuildFleetTruck(new TruckSpec
-                {
-                    name = "Single-Axle Dump Truck", id = "Dump6", paintHex = 0xe5e5e0, accentHex = 0x1f2937,
-                    length = 7.4f, width = 2.45f, wheelR = 0.55f, hood = 1.0f, cab = 1.8f, cabH = 1.6f,
-                    bedL = 3.9f, bedW = 2.4f, bedH = 0.95f, capacity = 6f, mass = 9500f, fuel = 250f, workBurn = 30f, topSpeed = 85f, axles = new[] { 2.55f, -2.05f }
-                }, fm, tm, vm.dirt)),
-                // the haul trucks and wheel loaders from the heavy-haul fleet visualizer (FleetModelBuilder)
-                dump5 = SavePrefab(BuildModelHauler(HaulFleet[0], fm, tm, vm.dirt)),
-                dump10 = SavePrefab(BuildModelHauler(HaulFleet[1], fm, tm, vm.dirt)),
-                hauler = SavePrefab(BuildModelHauler(HaulFleet[2], fm, tm, vm.dirt)),
-                miningHauler = SavePrefab(BuildModelHauler(HaulFleet[3], fm, tm, vm.dirt)),
-                mixer = SavePrefab(BuildFleetTruck(new TruckSpec
+            // (Dec 2026, "delete all the old models and models that aren't updated") the machines without a fleet-viewer model aren't built
+            // any more (the 1.5 t mini, the single-axle and cab-over dump trucks, the 30 t loader, the stand-on, the 70 t and the 150 t):
+            // their listings stay, out of the shop, on the machine that took each one's place, for the saves that have one.
+            // Every machine with one is built in each of its three paints (SkinSave).
+            var p = new VehiclePrefabs();
+            p.dump10 = SkinSave(p, "haul10", () => BuildSkinHauler(HaulFleet[1], fm, vm.dirt), () => BuildModelHauler(HaulFleet[1], fm, tm, vm.dirt));
+            p.hauler = SkinSave(p, "haul25", () => BuildSkinHauler(HaulFleet[2], fm, vm.dirt), () => BuildModelHauler(HaulFleet[2], fm, tm, vm.dirt));
+            p.miningHauler = SkinSave(p, "haul50", () => BuildSkinHauler(HaulFleet[3], fm, vm.dirt), () => BuildModelHauler(HaulFleet[3], fm, tm, vm.dirt));
+            p.dumpTruck = p.dump5 = p.dump10;
+            p.mixer = SavePrefab(BuildFleetTruck(new TruckSpec
                 {
                     name = "Concrete Mixer Truck", id = "Mixer8", paintHex = 0xf1f1ec, accentHex = 0xd9480f, mixer = true,
                     length = 9.2f, width = 2.5f, wheelR = 0.55f, hood = 1.05f, cab = 1.9f, cabH = 1.6f,
                     capacity = 8f, mass = 12500f, fuel = 300f, workBurn = 34f, topSpeed = 80f, axles = new[] { 3.0f, -1.55f, -2.9f }
-                }, fm, tm, vm.dirt)),
-                // (Nov 29 2026) a 2,000 US gal water truck on a single rear axle with duals (a 33,000 lb GVWR class 8 chassis, 200 in wheelbase)
-                water = SavePrefab(BuildFleetTruck(new TruckSpec
+                }, fm, tm, vm.dirt));
+            // (Nov 29 2026) a 2,000 US gal water truck on a single rear axle with duals (a 33,000 lb GVWR class 8 chassis, 200 in wheelbase)
+            var waterSpec = new TruckSpec
                 {
                     name = "Water Truck 2000 gal", id = "Water2000", paintHex = 0xe9e9e4, accentHex = 0x1d4ed8, water = true,
                     length = 8.4f, width = 2.5f, wheelR = 0.52f, hood = 1.1f, cab = 1.9f, cabH = 1.6f,
                     capacity = 7.57f, mass = 9600f, fuel = 300f, workBurn = 30f, topSpeed = 95f, axles = new[] { 2.95f, -2.15f }
-                }, fm, tm, vm.dirt)),
-                // a tandem digger derrick line truck (a 54,000 lb GVWR chassis, a 3-section boom to 14 m, a 24 in auger, four 40 ft poles on the rack)
-                lineTruck = SavePrefab(BuildFleetTruck(new TruckSpec
+                };
+            p.water = SkinSave(p, TruckSkinKey(waterSpec), () => BuildSkinTruck(waterSpec, fm, TruckSkinKey(waterSpec)), () => BuildFleetTruck(waterSpec, fm, tm, vm.dirt));
+            // a tandem digger derrick line truck (a 54,000 lb GVWR chassis, a 3-section boom to 14 m, a 24 in auger, four 40 ft poles on the rack)
+            var lineSpec = new TruckSpec
                 {
                     name = "Line Truck (Digger Derrick)", id = "Derrick", paintHex = 0xf5f5f0, accentHex = 0xeab308, line = true,
                     length = 10.4f, width = 2.55f, wheelR = 0.53f, hood = 1.15f, cab = 2.0f, cabH = 1.65f,
                     capacity = 4f, mass = 17500f, fuel = 380f, workBurn = 36f, topSpeed = 90f, axles = new[] { 3.6f, -1.75f, -3.1f }
-                }, fm, tm, vm.dirt)),
-                dozer = SavePrefab(BuildDozer(vm)),
-                loader = SavePrefab(BuildModelLoader(LoaderFleet[0], fm, tm, vm.dirt)),
-                loader15 = SavePrefab(BuildModelLoader(LoaderFleet[1], fm, tm, vm.dirt)),
-                loader30 = SavePrefab(BuildModelLoader(LoaderFleet[2], fm, tm, vm.dirt)),
-            };
-            // the heavy fleet (5 t - 150 t excavators, 22 t and 66.5 t dozers)
+                };
+            p.lineTruck = SkinSave(p, TruckSkinKey(lineSpec), () => BuildSkinTruck(lineSpec, fm, TruckSkinKey(lineSpec)), () => BuildFleetTruck(lineSpec, fm, tm, vm.dirt));
+            p.dozer = SkinSave(p, "dozer8", () => BuildSkinDozer(SmallDozerSkin, fm), () => BuildDozer(vm));
+            p.loader = SkinSave(p, "loader6", () => BuildSkinLoader(LoaderFleet[0], fm, vm.dirt), () => BuildModelLoader(LoaderFleet[0], fm, tm, vm.dirt));
+            p.loader15 = SkinSave(p, "loader15", () => BuildSkinLoader(LoaderFleet[1], fm, vm.dirt), () => BuildModelLoader(LoaderFleet[1], fm, tm, vm.dirt));
+            p.loader30 = p.loader15;
+            // the heavy fleet (5, 20, 50 and 100 t excavators and the 20 t High & Wide; 22 t and 66.5 t dozers)
             p.excavators = new GameObject[ExcavatorFleet.Length];
-            for (int i = 0; i < ExcavatorFleet.Length; i++) p.excavators[i] = SavePrefab(BuildFleetExcavator(ExcavatorFleet[i], fm));
+            for (int i = 0; i < ExcavatorFleet.Length; i++)
+            {
+                // (Dec 2026) the fleet viewer's excavators where their skin files are there (FleetSkins), else the old build
+                var ec = ExcavatorFleet[i];
+                string skin = ExcavatorSkinKey(ec);
+                p.excavators[i] = SkinSave(p, skin, () => BuildSkinExcavator(ec, fm, skin), () => BuildFleetExcavator(ec, fm));
+            }
+            p.mini = p.excavators[0];
             p.dozers = new GameObject[DozerFleet.Length];
-            for (int i = 0; i < DozerFleet.Length; i++) p.dozers[i] = SavePrefab(BuildFleetDozer(DozerFleet[i], fm));
-            // skid steers (stand-on 1 t, wheeled 3.6 t, tracked 5.2 t) and the motor grader
+            for (int i = 0; i < DozerFleet.Length; i++) { var dc = DozerFleet[i]; var ds = DozerSkin(dc); p.dozers[i] = SkinSave(p, ds?.key, () => BuildSkinDozer(ds, fm), () => BuildFleetDozer(dc, fm)); }
+            // skid steers (wheeled 3.6 t, tracked 5.2 t; the stand-on 1 t is gone: its place is the wheeled one's) and the motor grader
             p.skids = new GameObject[SkidFleet.Length];
-            for (int i = 0; i < SkidFleet.Length; i++) p.skids[i] = SavePrefab(BuildSkidSteer(SkidFleet[i], fm));
+            for (int i = 0; i < SkidFleet.Length; i++) { var sc = SkidFleet[i]; string sk = SkidSkinKey(sc); if (sk == null) continue; p.skids[i] = SkinSave(p, sk, () => BuildSkinSkid(sc, fm, sk), () => BuildSkidSteer(sc, fm)); }
+            for (int i = 0; i < SkidFleet.Length; i++) if (p.skids[i] == null) p.skids[i] = p.skids[1];
             p.grader = SavePrefab(BuildGrader(fm));
             // transport + support: the GMT400 starter pickup (dump box + tidy tank), the fuel bowser, the semis with RGN lowboys
-            p.pickup = SavePrefab(BuildGMT400(fm, tm, vm.dirt));
+            p.pickup = SkinSave(p, "pickup", () => BuildSkinPickup(fm, vm.dirt), () => BuildGMT400(fm, tm, vm.dirt));
             p.bowser = SavePrefab(BuildBowser(fm, tm));
-            p.tilt7 = SavePrefab(BuildEquipTrailer(false, fm, tm));
-            p.goose10 = SavePrefab(BuildEquipTrailer(true, fm, tm));
+            p.tilt7 = SkinSave(p, "tilt7", () => BuildSkinEquipTrailer(false, fm), () => BuildEquipTrailer(false, fm, tm));
+            p.goose10 = SkinSave(p, "goose10", () => BuildSkinEquipTrailer(true, fm), () => BuildEquipTrailer(true, fm, tm));
             p.semis = new GameObject[SemiFleet.Length];
-            for (int i = 0; i < SemiFleet.Length; i++) p.semis[i] = SavePrefab(BuildSemi(SemiFleet[i], fm, tm));
+            for (int i = 0; i < SemiFleet.Length; i++) { var sm = SemiFleet[i]; string smk = SemiSkinKey(sm); p.semis[i] = SkinSave(p, smk, () => BuildSkinSemi(sm, fm, smk), () => BuildSemi(sm, fm, tm)); }
             return p;
         }
 

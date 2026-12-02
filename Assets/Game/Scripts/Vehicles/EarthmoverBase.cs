@@ -53,6 +53,7 @@ namespace FPSBase.Vehicles
 
         /// <summary>Automated tests: drive without a player in the seat.</summary>
         public void TestDrive(float throttleInput) => testThrottle = throttleInput;
+        public override bool AutoDriven => !Occupied && (Mathf.Abs(testThrottle) > 0.01f || Mathf.Abs(testSteer) > 0.01f);
         protected override float TestWork => Mathf.Abs(testThrottle);
         float testSteer;
         /// <summary>Steering with nobody in the seat (the automated test).</summary>

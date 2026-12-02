@@ -197,6 +197,24 @@ namespace FPSBase.Player
             box.localPosition = new Vector3(0f, 0.55f, 0.6f); box.localScale = new Vector3(3f, 0.12f, 4f);
         }
 
+        /// <summary>(Dec 2026, a friend's game) a detector for another player's hands: held out ahead of `parent` (their feet, facing forward).</summary>
+        public static GameObject BuildHeld(Transform parent)
+        {
+            var root = new GameObject("Metal Detector (held)").transform;
+            root.SetParent(parent, false);
+            var sh = Prim(PrimitiveType.Cylinder, root, new Color(0.6f, 0.6f, 0.62f));
+            var co = Prim(PrimitiveType.Cylinder, root, new Color(0.12f, 0.12f, 0.13f));
+            co.localScale = new Vector3(0.32f, 0.015f, 0.26f);
+            Vector3 c = new Vector3(0.2f, 0.05f, 1.05f), hand = new Vector3(0.28f, 1.05f, 0.25f), d = hand - c;
+            co.localPosition = c;
+            sh.localPosition = (hand + c) * 0.5f;
+            sh.localRotation = Quaternion.FromToRotation(Vector3.up, d.normalized);
+            sh.localScale = new Vector3(0.025f, d.magnitude * 0.5f, 0.025f);
+            var box = Prim(PrimitiveType.Cube, sh, new Color(0.85f, 0.55f, 0.1f));
+            box.localPosition = new Vector3(0f, 0.55f, 0.6f); box.localScale = new Vector3(3f, 0.12f, 4f);
+            return root.gameObject;
+        }
+
         static Transform Prim(PrimitiveType t, Transform parent, Color c)
         {
             var go = GameObject.CreatePrimitive(t);

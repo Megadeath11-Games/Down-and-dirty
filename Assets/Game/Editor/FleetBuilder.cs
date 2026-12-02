@@ -63,21 +63,19 @@ namespace FPSBase.EditorTools
                 houseLength = 4.85f, houseWidth = 3.35f, houseHeight = 1.58f, cabLength = 1.92f, cabWidth = 1.12f, cabHeight = 1.98f,
                 boomLength = 6.75f, boomDepth = 0.76f, stickLength = 3.35f, stickDepth = 0.54f, bucketRadius = 1.06f, bucketWidth = 1.78f,
                 dualBoomCylinders = true, catwalks = true, capacity = 3.6f, tonnes = 51.8f, fuel = 700f, workBurn = 42f, drive = 1.4f },
-            new ExcavatorCfg { id = "Exc70", name = "Mass Excavator 70 t", primary = Hex(0xeab308), accent = Hex(0x0f172a),
-                trackLength = 5.88f, trackGauge = 3.35f, trackHeight = 1.32f, shoeWidth = 0.85f,
-                houseLength = 5.45f, houseWidth = 3.78f, houseHeight = 1.82f, cabLength = 2.02f, cabWidth = 1.18f, cabHeight = 2.06f,
-                boomLength = 7.45f, boomDepth = 0.88f, stickLength = 3.55f, stickDepth = 0.62f, bucketRadius = 1.28f, bucketWidth = 2.18f,
-                dualBoomCylinders = true, catwalks = true, miningShroud = true, capacity = 5.4f, tonnes = 72.5f, fuel = 950f, workBurn = 56f, drive = 1.3f },
-            new ExcavatorCfg { id = "Exc90", name = "Mining Excavator 90 t", primary = Hex(0xf59e0b), accent = Hex(0x111827),
+            // (Dec 2026, "delete all the old models ... im switching to 5 20 50 and 100t units and the high and wide 20 ton also") the 70 t
+            // and the 150 t shovel are gone; the 90 t is the 100 t (the fleet viewer's), a save that had one of the old ones gets its nearest
+            new ExcavatorCfg { id = "Exc90", name = "Mining Excavator 100 t", primary = Hex(0xf59e0b), accent = Hex(0x111827),
                 trackLength = 6.45f, trackGauge = 3.68f, trackHeight = 1.46f, shoeWidth = 0.92f,
                 houseLength = 6.05f, houseWidth = 4.18f, houseHeight = 2.06f, cabLength = 2.12f, cabWidth = 1.24f, cabHeight = 2.14f,
                 boomLength = 8.15f, boomDepth = 0.98f, stickLength = 3.85f, stickDepth = 0.68f, bucketRadius = 1.52f, bucketWidth = 2.55f,
-                dualBoomCylinders = true, catwalks = true, miningShroud = true, capacity = 7.8f, tonnes = 94.5f, fuel = 1300f, workBurn = 72f, drive = 1.2f },
-            new ExcavatorCfg { id = "Exc150", name = "Mining Shovel 150 t", primary = Hex(0xeab308), accent = Hex(0x111827),
-                trackLength = 7.65f, trackGauge = 4.45f, trackHeight = 1.78f, shoeWidth = 1.12f,
-                houseLength = 7.3f, houseWidth = 5.05f, houseHeight = 2.5f, cabLength = 2.3f, cabWidth = 1.38f, cabHeight = 2.25f,
-                boomLength = 9.4f, boomDepth = 1.2f, stickLength = 4.35f, stickDepth = 0.82f, bucketRadius = 1.9f, bucketWidth = 3.15f,
-                dualBoomCylinders = true, catwalks = true, miningShroud = true, capacity = 12.5f, tonnes = 152f, fuel = 2200f, workBurn = 110f, drive = 1.0f },
+                dualBoomCylinders = true, catwalks = true, miningShroud = true, capacity = 8f, tonnes = 100f, fuel = 1300f, workBurn = 74f, drive = 1.2f },
+            // the 20 t High & Wide: the 20 t's house on a raised, wider undercarriage (built from the 20 t's skin: FleetSkins)
+            new ExcavatorCfg { id = "Exc20HW", name = "Excavator 20 t High & Wide", primary = Hex(0xf59e0b), accent = Hex(0x1e293b),
+                trackLength = 4.18f, trackGauge = 3.18f, trackHeight = 0.92f, shoeWidth = 0.60f,
+                houseLength = 3.75f, houseWidth = 2.78f, houseHeight = 1.24f, cabLength = 1.75f, cabWidth = 1.04f, cabHeight = 1.88f,
+                boomLength = 5.45f, boomDepth = 0.58f, stickLength = 2.85f, stickDepth = 0.42f, bucketRadius = 0.74f, bucketWidth = 1.24f,
+                dualBoomCylinders = true, hasDozerBlade = true, capacity = 1.35f, tonnes = 24.5f, fuel = 400f, workBurn = 21f, drive = 1.5f },
         };
 
         static readonly DozerCfg[] DozerFleet =

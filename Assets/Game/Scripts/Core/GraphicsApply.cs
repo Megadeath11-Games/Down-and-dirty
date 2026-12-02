@@ -20,6 +20,7 @@ namespace FPSBase.Core
             Window();
             QualitySettings.vSyncCount = GameSettings.VSync ? 1 : 0;
             Application.targetFrameRate = GameSettings.FpsLimit > 0 ? GameSettings.FpsLimit : -1;
+            SmoothSync.Applied(); // (it starts again from vsync as set)
             AudioListener.volume = GameSettings.MasterVolume;
             Resolution();
             PostFx();

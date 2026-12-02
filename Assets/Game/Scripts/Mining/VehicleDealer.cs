@@ -16,7 +16,27 @@ namespace FPSBase.Mining
             [Tooltip("Big machines are delivered to the heavy-equipment yard instead of the outpost lot.")]
             public bool heavy;
             public string category = "Machines";
+            [Tooltip("(Dec 2026) Not in the shop: a machine no longer sold (kept for the saves that have one, as its replacement) or another paint of one that is.")]
+            public bool hidden;
+            [Tooltip("(Dec 2026) The listings of this machine in each paint (this one among them), to pick from when buying.")]
+            public int[] paints;
+            public string[] paintNames;
+            public Color[] paintColors;
         }
+
+        /// <summary>The paint picked for each machine (its place in its paints), Quarry Pro unless changed.</summary>
+        readonly System.Collections.Generic.Dictionary<int, int> paintPick = new();
+        /// <summary>The listing that's delivered for this one, in the paint picked for it.</summary>
+        public int Painted(int listing)
+        {
+            var l = listings[listing];
+            if (l.paints == null || l.paints.Length == 0) return listing;
+            int p = paintPick.TryGetValue(listing, out var k) ? k : Mathf.Min(1, l.paints.Length - 1);
+            int to = l.paints[Mathf.Clamp(p, 0, l.paints.Length - 1)];
+            return to >= 0 && to < listings.Length && listings[to].prefab != null ? to : listing;
+        }
+        /// <summary>(tests, the dev menu) pick a paint for a machine as if clicked.</summary>
+        public void DevPaint(int listing, int paint) => paintPick[listing] = paint;
 
         public Listing[] listings;
         public Transform[] lotSpots;
@@ -38,7 +58,7 @@ namespace FPSBase.Mining
         System.Collections.Generic.List<string> Categories()
         {
             var cats = new System.Collections.Generic.List<string>();
-            foreach (var l in listings) if (!cats.Contains(l.category)) cats.Add(l.category);
+            foreach (var l in listings) if (!l.hidden && !cats.Contains(l.category)) cats.Add(l.category);
             return cats;
         }
 
@@ -68,7 +88,7 @@ namespace FPSBase.Mining
             y += 24;
             for (int c = -1; c < cats.Count; c++)
             {
-                int n = 0; foreach (var l in listings) if (c < 0 || l.category == cats[c]) n++;
+                int n = 0; foreach (var l in listings) if (!l.hidden && (c < 0 || l.category == cats[c])) n++;
                 bool on = tab == c + 1;
                 string label = (c < 0 ? "Everything" : cats[c]) + $"   <size=12>({n})</size>";
                 if (GUI.Button(new Rect(area.x, y, tabW, 40), label, on ? FPSBase.UI.ShopTheme.TabOn : FPSBase.UI.ShopTheme.Tab)) { tab = c + 1; gridScroll = Vector2.zero; }
@@ -84,7 +104,7 @@ namespace FPSBase.Mining
             float cardW = (grid.width - 18f - pad * (cols - 1)) / cols;   // the cards fill the row
             float cardH = (cardW - 12f) / 1.6f + 96f;
             var shown = new System.Collections.Generic.List<int>();
-            for (int i = 0; i < listings.Length; i++) if (tab == 0 || (tab - 1 < cats.Count && listings[i].category == cats[tab - 1])) shown.Add(i);
+            for (int i = 0; i < listings.Length; i++) if (!listings[i].hidden && (tab == 0 || (tab - 1 < cats.Count && listings[i].category == cats[tab - 1]))) shown.Add(i);
             int rows = Mathf.CeilToInt(shown.Count / (float)cols);
             var view = new Rect(0, 0, grid.width - 18f, Mathf.Max(grid.height, rows * (cardH + pad)));
             bool overGrid = grid.Contains(e.mousePosition);
@@ -99,7 +119,7 @@ namespace FPSBase.Mining
                 if (over && e.type == EventType.Repaint) hovered = i;
                 Card(cr, i == selected ? FPSBase.UI.ShopTheme.TexCardSel : over ? FPSBase.UI.ShopTheme.TexCardHover : FPSBase.UI.ShopTheme.TexCard);
                 var img = new Rect(cr.x + 6, cr.y + 6, cardW - 12, (cardW - 12) / 1.6f);
-                Picture(img, l);
+                Picture(img, listings[Painted(i)]);
                 GUI.Label(new Rect(cr.x + 10, img.yMax + 6, cardW - 20, 40), l.name, FPSBase.UI.ShopTheme.CardName);
                 bool afford = eco.CanAfford(l.price);
                 GUI.Label(new Rect(cr.x + 10, cr.yMax - 28, cardW - 20, 24), eco.Unlimited ? "FREE (test mode)" : $"${l.price:N0}", afford ? FPSBase.UI.ShopTheme.Price : FPSBase.UI.ShopTheme.PriceBad);
@@ -117,9 +137,11 @@ namespace FPSBase.Mining
                 return;
             }
             var L = listings[show];
+            var LP = listings[Painted(show)];
+            bool paints = L.paints != null && L.paints.Length > 1;
             float iy = info.y + 10;
             var big = new Rect(info.x + 10, iy, infoW - 20, (infoW - 20) / 1.6f);
-            Picture(big, L);
+            Picture(big, LP);
             iy = big.yMax + 8;
             float nameH = FPSBase.UI.ShopTheme.Heading.CalcHeight(new GUIContent(L.name), infoW - 32);
             GUI.Label(new Rect(info.x + 16, iy, infoW - 32, nameH), L.name, FPSBase.UI.ShopTheme.Heading);
@@ -138,7 +160,7 @@ namespace FPSBase.Mining
             float descH = FPSBase.UI.ShopTheme.Body.CalcHeight(new GUIContent(L.description), tw);
             float specsH = 0f;
             foreach (var (lab, val) in specs) specsH += Mathf.Max(FPSBase.UI.ShopTheme.SpecValue.CalcHeight(new GUIContent(val), tw - labW), 18f) + 4f;
-            var textArea = new Rect(info.x + 16, iy, infoW - 32, info.yMax - 76 - iy);
+            var textArea = new Rect(info.x + 16, iy, infoW - 32, info.yMax - 76 - (paints ? 74 : 0) - iy);
             var tv = new Rect(0, 0, tw, descH + 14 + 24 + specsH);
             infoScroll = GUI.BeginScrollView(textArea, infoScroll, tv);
             GUI.Label(new Rect(0, 0, tw, descH), L.description, FPSBase.UI.ShopTheme.Body);
@@ -157,11 +179,28 @@ namespace FPSBase.Mining
             }
             GUI.EndScrollView();
 
+            // (Dec 2026, "give a colour selection option when buying the new models") its paint: each is its own styling, not just a colour
+            if (paints)
+            {
+                float py = info.yMax - 64 - 72;
+                GUI.Label(new Rect(info.x + 16, py, infoW - 32, 20), "PAINT", FPSBase.UI.ShopTheme.DimStyle);
+                int pick = paintPick.TryGetValue(show, out var pk) ? pk : Mathf.Min(1, L.paints.Length - 1);
+                float bw = (infoW - 24 - 8 * (L.paints.Length - 1)) / L.paints.Length;
+                for (int p = 0; p < L.paints.Length; p++)
+                {
+                    var br = new Rect(info.x + 12 + p * (bw + 8), py + 22, bw, 46);
+                    string nm = L.paintNames != null && p < L.paintNames.Length ? L.paintNames[p] : $"Paint {p + 1}";
+                    if (GUI.Button(br, "", p == pick ? FPSBase.UI.ShopTheme.TabOn : FPSBase.UI.ShopTheme.Tab)) { paintPick[show] = p; selected = show; }
+                    if (L.paintColors != null && p < L.paintColors.Length) FPSBase.UI.ShopTheme.Fill(new Rect(br.x + 8, br.y + 10, 26, 26), L.paintColors[p]);
+                    GUI.Label(new Rect(br.x + 40, br.y + 4, bw - 44, br.height - 8), nm, FPSBase.UI.ShopTheme.Small);
+                }
+            }
+
             // buy
             var buy = new Rect(info.x + 12, info.yMax - 64, infoW - 24, 52);
             GUI.enabled = canBuy;
             string bl = L.prefab == null ? "Not available" : eco.Unlimited ? "Get it  (free in test mode)" : canBuy ? $"Buy  ${L.price:N0}" : $"Can't afford  (${L.price:N0})";
-            if (GUI.Button(buy, bl, FPSBase.UI.ShopTheme.BuyButton) && eco.TrySpend(L.price)) Deliver(L);
+            if (GUI.Button(buy, bl, FPSBase.UI.ShopTheme.BuyButton) && eco.TrySpend(L.price)) Deliver(LP, L.name);
             GUI.enabled = true;
         }
         GUIStyle priceRight, priceRightBad;
@@ -182,16 +221,16 @@ namespace FPSBase.Mining
         static GUIStyle waiting;
 
         /// <summary>Tests: deliver a listing as if it was bought.</summary>
-        public void DevDeliver(int listing) { if (listing >= 0 && listing < listings.Length) Deliver(listings[listing]); }
+        public void DevDeliver(int listing) { if (listing >= 0 && listing < listings.Length) Deliver(listings[Painted(listing)], listings[listing].name); }
 
-        void Deliver(Listing l)
+        void Deliver(Listing l, string shownName = null)
         {
             bool heavy = l.heavy && heavyLotSpots != null && heavyLotSpots.Length > 0;
             var spots = heavy ? heavyLotSpots : lotSpots;
             float clear = heavy ? 5f : 2.5f;
             // size it up, then pick the first lot spot it fits on (or the nearest clear ground around the lot)
             var go = Instantiate(l.prefab, spots[0].position + Vector3.down * 500f, spots[0].rotation);
-            go.name = l.name;
+            go.name = shownName ?? l.name;
             var lb = FPSBase.Vehicles.VehicleSpot.LocalBounds(go.transform);
             Vector3 at = Vector3.zero; float yaw = spots[0].eulerAngles.y; bool found = false;
             foreach (var s in spots)
@@ -205,7 +244,7 @@ namespace FPSBase.Mining
             if (grb != null) { grb.position = go.transform.position; grb.rotation = go.transform.rotation; }
             Physics.SyncTransforms();
             FPSBase.Net.NetSession.NotifySpawn(go, System.Array.IndexOf(listings, l));
-            GameUI.Toast(heavy ? $"{l.name} delivered to the heavy-equipment yard (east of the wash plant)!" : $"{l.name} delivered to the sales lot!");
+            GameUI.Toast(heavy ? $"{go.name} delivered to the heavy-equipment yard (east of the wash plant)!" : $"{go.name} delivered to the sales lot!");
             GameUI.Instance.ClosePanel();
         }
 

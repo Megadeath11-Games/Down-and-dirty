@@ -17,8 +17,12 @@ namespace FPSBase.Player
         public bool CrouchHeld { get; private set; }
         public bool SprintHeld { get; private set; }
 
+        /// <summary>(tests) walk as if these keys were held (x strafe, y forward).</summary>
+        public static Vector2? TestMove;
+
         void Update()
         {
+            if (TestMove.HasValue) { Move = TestMove.Value; Look = Vector2.zero; JumpHeld = JumpPressed = CrouchHeld = SprintHeld = false; return; }
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             if (kb == null || mouse == null) return;

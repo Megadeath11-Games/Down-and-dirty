@@ -18,7 +18,7 @@ namespace FPSBase.Net
     /// </summary>
     public partial class NetSession
     {
-        const byte MsgRocks = 22, MsgRockGone = 23, MsgTrees = 24;
+        const byte MsgRocks = 22, MsgRockGone = 23, MsgTrees = 24, MsgRockBook = 30;
         float natureTimer, claimTimer;
         // (a friend's game: nothing of ours is sent till the host's rocks and trees are here)
         bool rocksSynced, treesSynced;
@@ -183,6 +183,14 @@ namespace FPSBase.Net
             var ids = new HashSet<int>();
             for (int i = 0; i < n; i++) { int id = r.ReadInt32(); ids.Add(id); rocksGone.Add(id); }
             foreach (var b in new List<Boulder>(Boulder.All)) if (b != null && ids.Contains(b.NetId)) b.NetRemove();
+            foreach (int id in ids) if (id < 0 && !FPSBase.World.RiverWater.IsBedStone(id)) CountryNature.RockGone(id); // (one we'd drawn again)
+        }
+
+        /// <summary>(Dec 2026) The host's game: where its country rocks have been moved to, which are loose, which are gone.</summary>
+        void ReadRockBook(BinaryReader r)
+        {
+            if (IsHost) return;
+            CountryNature.Read(r);
         }
 
         // ------------------------------------------------------------------ trees
@@ -269,6 +277,8 @@ namespace FPSBase.Net
         {
             rockSend.Clear();
             foreach (var b in Boulder.All) if (b != null && (IsHost || b.NetMine)) rockSend.Add(b);
+            // (Dec 2026) where the country's rocks lie first (the ones drawn far off too), then the real ones
+            if (IsHost) { var wb = Begin(MsgRockBook); CountryNature.Write(wb); Send(to, wb, true); }
             if (IsHost) SendRockList(rockSend, 1, true, to);
             else if (rockSend.Count > 0) SendRockList(rockSend, 0, true, to);
             if (IsHost)

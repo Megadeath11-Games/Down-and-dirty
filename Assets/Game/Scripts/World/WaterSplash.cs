@@ -19,10 +19,16 @@ namespace FPSBase.World
         public static int RingsMade, DropsMade;
         public static int RingsShown => Instance != null ? Instance.nRings : 0;
 
-        const int MaxRings = 400, MaxDrops = 600, Levels = 6;
+        // (Dec 2026, "make the water effect more transparent and not as many of them. Also not as big, they need to be smaller if it's me
+        // jumping in the water vs a dozen tracking through it, and the particles need to follow the water, currently they just go flat if I
+        // splash in a creek") fewer and fainter, as big as what made them, and riding the water's top as it runs downhill
+        const int MaxRings = 160, MaxDrops = 240, Levels = 6;
+        const float RingAlpha = 0.3f, DropAlpha = 0.4f;
+        /// <summary>(tests) how far the rings showing are off the water's top at most, and the biggest of them across.</summary>
+        public static float RingOffTop, BiggestRing;
         const float Reach = 70f;
 
-        struct Ring { public Vector3 p; public float age, life, r0, grow, strength; }
+        struct Ring { public Vector3 p, up; public float age, life, r0, grow, strength; }
         struct Drop { public Vector3 p, v; public float age, life, size; }
         readonly Ring[] rings = new Ring[MaxRings]; int nRings;
         readonly Drop[] drops = new Drop[MaxDrops]; int nDrops;
@@ -63,6 +69,21 @@ namespace FPSBase.World
             {
                 Vector3 f = player.transform.position;
                 Touch(1, f, f.y, f.y + 1.7f, 0.35f, player.Velocity, now, dt);
+            }
+            // (Dec 2026, "everything in the game should be the exact same in multiplayer") your friends wading or jumping in: their
+            // splashes on your game too (it was only your own)
+            var net = FPSBase.Net.NetSession.Instance;
+            if (net != null)
+            {
+                others.Clear(); net.OthersOnFoot(others);
+                foreach (var (oid, op) in others)
+                {
+                    if ((op - eye).sqrMagnitude > Reach * Reach) continue;
+                    Vector3 ov = lastAt.TryGetValue(oid, out var owas) && dt > 1e-4f ? Vector3.ClampMagnitude((op - owas) / dt, 12f) : Vector3.zero;
+                    lastAt[oid] = op;
+                    Touch(oid, op, op.y, op.y + 1.7f, 0.35f, ov, now, dt);
+                    FriendTouches++;
+                }
             }
             // the machines: their wheels, tracks, blades and buckets
             foreach (var v in VehicleBase.All)
@@ -106,8 +127,9 @@ namespace FPSBase.World
                 if (p.y > wtop || p.y - v.y * dt < wtop) continue;
                 splashes++;
                 float hit = Mathf.Clamp01(-v.y / 8f) * Mathf.Clamp01(r / 0.15f + 0.3f);
-                AddRing(new Vector3(p.x, wtop, p.z), Mathf.Max(0.08f, r), 0.7f + hit, 1.2f, 0.35f + hit * 0.5f);
-                Spray(new Vector3(p.x, wtop, p.z), Vector3.zero, Mathf.RoundToInt(2 + hit * 8), 1.2f + hit * 2f, Mathf.Max(0.1f, r));
+                Sfx.Splash(new Vector3(p.x, wtop, p.z), hit, r * 2f);
+                AddRing(new Vector3(p.x, wtop, p.z), Mathf.Max(0.08f, r), (0.7f + hit) * SizeK(r), 1.2f, 0.35f + hit * 0.5f);
+                Spray(new Vector3(p.x, wtop, p.z), Vector3.zero, Mathf.RoundToInt(1 + hit * 4), (1.2f + hit * 2f) * Mathf.Sqrt(SizeK(r)), Mathf.Max(0.1f, r), SizeK(r));
             }
             // forget what's gone
             stale.Clear();
@@ -121,6 +143,10 @@ namespace FPSBase.World
         }
 
         /// <summary>Something (its foot or its bottom at `bottom`, its top at `top`) at a spot: is it through the water's top there?</summary>
+        readonly System.Collections.Generic.List<(int id, Vector3 pos)> others = new();
+        /// <summary>(tests) times a friend on foot was looked at for a splash.</summary>
+        public static int FriendTouches;
+
         void Touch(int id, Vector3 at, float bottom, float top, float rad, Vector3 vel, float now, float dt)
         {
             if (!RiverWater.DepthAt(at, out float d, out float wtop) || d < 0.04f) { Leave(id); return; }
@@ -137,20 +163,23 @@ namespace FPSBase.World
                 float hit = Mathf.Clamp01((-vel.y + speed * 0.4f) / 5f);
                 if (hit > 0.1f)
                 {
-                    AddRing(c, rad, 0.8f + hit * 1.5f, 1.6f, 0.4f + hit * 0.6f);
-                    Spray(c, flat * 0.3f, Mathf.RoundToInt(2 + hit * 8), 1.4f + hit * 2.5f, rad);
+                    float k = SizeK(rad);
+                    AddRing(c, rad, (0.5f + hit * 1.0f) * k, 1.3f, 0.4f + hit * 0.6f);
+                    Sfx.Splash(c, hit, rad);
+                    Spray(c, flat * 0.3f, Mathf.RoundToInt(1 + hit * 5 * Mathf.Sqrt(k)), (1.4f + hit * 2.5f) * Mathf.Sqrt(k), rad, k);
                 }
             }
             // moving through it: rings off it as it goes, spray off the front when it's quick
             t.timer -= dt * (0.4f + speed * 1.3f);
             if (t.timer > 0f) return;
-            t.timer = speed > 0.25f ? 0.5f : 1.6f;
+            t.timer = speed > 0.25f ? 0.8f : 2.4f;
             float strength = speed > 0.25f ? Mathf.Clamp(0.3f + speed * 0.25f, 0.3f, 1f) : 0.22f;
-            AddRing(c - flat * 0.06f, rad * 0.9f, 0.5f + speed * 0.35f, 1.5f + Mathf.Min(speed, 3f) * 0.2f, strength);
+            float sk = SizeK(rad);
+            AddRing(c - flat * 0.06f, rad * 0.9f, (0.5f + speed * 0.35f) * sk, 1.3f + Mathf.Min(speed, 3f) * 0.15f, strength);
             if (speed > 1.6f)
             {
                 Vector3 dir = flat / speed;
-                Spray(c + dir * rad * 0.9f, dir * speed * 0.45f, Mathf.RoundToInt(Mathf.Min((speed - 1.2f) * 2f, 8f)), 0.8f + Mathf.Min(speed, 6f) * 0.3f, rad * 0.8f);
+                Spray(c + dir * rad * 0.9f, dir * speed * 0.45f, Mathf.RoundToInt(Mathf.Min(speed - 1.4f, 4f)), (0.8f + Mathf.Min(speed, 6f) * 0.3f) * Mathf.Sqrt(sk), rad * 0.8f, sk);
             }
         }
 
@@ -179,15 +208,44 @@ namespace FPSBase.World
 
         void Leave(int id) { if (touching.TryGetValue(id, out var t)) t.wet = false; }
 
+        /// <summary>How big what it makes is for the size of what made it: a person's foot (0.35 m) about a third of a dozer's track.</summary>
+        static float SizeK(float rad) => Mathf.Lerp(0.3f, 1.1f, Mathf.Clamp01((rad - 0.1f) / 2f));
+
+        /// <summary>(tests) something `rad` across coming into the water at `at`, at `vel`.</summary>
+        public void Poke(int id, Vector3 at, float rad, Vector3 vel)
+        {
+            Leave(id);
+            Touch(id, at, at.y - 0.05f, at.y + rad, rad, vel, Time.time, Time.deltaTime);
+        }
+
+        /// <summary>The water's top under a spot and which way its face is turned (as it runs downhill), from the cells either side.</summary>
+        static bool WaterFace(Vector3 p, out float top, out Vector3 up)
+        {
+            up = Vector3.up;
+            if (!RiverWater.DepthAt(p, out float d, out top) || d < 0.01f) return false;
+            const float e = 0.6f;
+            float tx0 = top, tx1 = top, tz0 = top, tz1 = top;
+            if (RiverWater.DepthAt(p - Vector3.right * e, out float a, out float t) && a > 0.01f) tx0 = t;
+            if (RiverWater.DepthAt(p + Vector3.right * e, out a, out t) && a > 0.01f) tx1 = t;
+            if (RiverWater.DepthAt(p - Vector3.forward * e, out a, out t) && a > 0.01f) tz0 = t;
+            if (RiverWater.DepthAt(p + Vector3.forward * e, out a, out t) && a > 0.01f) tz1 = t;
+            up = new Vector3(-(tx1 - tx0) / (2f * e), 1f, -(tz1 - tz0) / (2f * e)).normalized;
+            if (up.y < 0.7f) up = Vector3.up;
+            return true;
+        }
+
         void AddRing(Vector3 p, float r0, float grow, float life, float strength)
         {
             if (nRings >= MaxRings) return;
-            rings[nRings++] = new Ring { p = p, r0 = r0, grow = grow, life = life, strength = Mathf.Clamp01(strength) };
+            WaterFace(p, out _, out var up);
+            rings[nRings++] = new Ring { p = p, up = up, r0 = r0, grow = grow, life = life, strength = Mathf.Clamp01(strength) };
             RingsMade++;
         }
 
-        void Spray(Vector3 p, Vector3 push, int n, float up, float spread)
+        void Spray(Vector3 p, Vector3 push, int n, float up, float spread, float size = 1f)
         {
+            // (thrown up off water that's running: it carries on the way the water goes)
+            push += RiverWater.FlowAt(p) * 0.8f;
             for (int i = 0; i < n && nDrops < MaxDrops; i++)
             {
                 float a = Rand(0f, 6.283f), r = Rand(0f, spread);
@@ -196,7 +254,7 @@ namespace FPSBase.World
                 {
                     p = p + o * r + Vector3.up * 0.03f,
                     v = push + o * Rand(0.3f, 1.4f) + Vector3.up * Rand(up * 0.5f, up),
-                    life = Rand(0.6f, 1.2f), size = Rand(0.6f, 1.3f),
+                    life = Rand(0.5f, 1.0f), size = Rand(0.6f, 1.3f) * Mathf.Clamp(size, 0.4f, 1.2f),
                 };
                 DropsMade++;
             }
@@ -204,13 +262,21 @@ namespace FPSBase.World
 
         void Animate(float dt)
         {
+            float off = 0f, big = 0f;
             for (int i = 0; i < nRings; i++)
             {
                 ref var r = ref rings[i];
                 r.age += dt;
                 if (r.age >= r.life) { rings[i] = rings[--nRings]; i--; continue; }
                 r.p += RiverWater.FlowAt(r.p) * dt; // (carried off downstream)
+                // (on the water's top where it's got to, tipped with it: a creek runs downhill)
+                if (WaterFace(r.p, out float top, out var up)) { r.p.y = top; r.up = Vector3.Slerp(r.up, up, Mathf.Clamp01(dt * 8f)); }
+                else if (RiverWater.DepthAt(r.p, out _, out _)) { rings[i] = rings[--nRings]; i--; continue; } // (run up onto the bank)
+                if (RiverWater.DepthAt(r.p, out _, out float t2)) off = Mathf.Max(off, Mathf.Abs(r.p.y - t2));
+                float k = r.age / r.life;
+                big = Mathf.Max(big, r.r0 + r.grow * r.life * (1f - (1f - k) * (1f - k)));
             }
+            RingOffTop = off; BiggestRing = big;
             for (int i = 0; i < nDrops; i++)
             {
                 ref var d = ref drops[i];
@@ -250,7 +316,7 @@ namespace FPSBase.World
             for (int i = 0; i < Levels; i++)
             {
                 var m = new Material(Shader.Find("HDRP/Lit")) { name = "Water ring " + i, enableInstancing = true };
-                m.SetColor("_BaseColor", new Color(0.82f, 0.9f, 0.92f, (i + 1f) / Levels * 0.55f)); m.SetFloat("_Smoothness", 0.9f);
+                m.SetColor("_BaseColor", new Color(0.82f, 0.9f, 0.92f, (i + 1f) / Levels * RingAlpha)); m.SetFloat("_Smoothness", 0.9f);
                 m.SetFloat("_SurfaceType", 1f); m.SetFloat("_BlendMode", 0f); m.SetFloat("_ZWrite", 0f);
                 try { UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(m); } catch { }
                 ringMats[i] = m;
@@ -261,7 +327,7 @@ namespace FPSBase.World
             dropMesh.SetTriangles(new[] { 0, 2, 1, 0, 3, 2, 0, 4, 3, 0, 1, 4, 5, 1, 2, 5, 2, 3, 5, 3, 4, 5, 4, 1 }, 0);
             dropMesh.RecalculateNormals(); dropMesh.RecalculateBounds();
             dropMat = new Material(Shader.Find("HDRP/Lit")) { name = "Water drop", enableInstancing = true };
-            dropMat.SetColor("_BaseColor", new Color(0.8f, 0.88f, 0.92f, 0.75f)); dropMat.SetFloat("_Smoothness", 0.95f);
+            dropMat.SetColor("_BaseColor", new Color(0.8f, 0.88f, 0.92f, DropAlpha)); dropMat.SetFloat("_Smoothness", 0.95f);
             dropMat.SetFloat("_SurfaceType", 1f); dropMat.SetFloat("_BlendMode", 0f); dropMat.SetFloat("_ZWrite", 0f);
             try { UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(dropMat); } catch { }
         }
@@ -280,7 +346,7 @@ namespace FPSBase.World
                 if (l < 0) continue;
                 // (it eases out as it spreads)
                 float s = r.r0 + r.grow * r.life * (1f - (1f - k) * (1f - k));
-                ringM[l][ringN[l]++] = Matrix4x4.TRS(r.p + Vector3.up * 0.02f, Quaternion.identity, new Vector3(s, 1f, s));
+                ringM[l][ringN[l]++] = Matrix4x4.TRS(r.p + r.up * 0.02f, Quaternion.FromToRotation(Vector3.up, r.up), new Vector3(s, 1f, s));
             }
             for (int l = 0; l < Levels; l++)
                 if (ringN[l] > 0) Graphics.RenderMeshInstanced(new RenderParams(ringMats[l]) { shadowCastingMode = ShadowCastingMode.Off }, ringMesh, 0, ringM[l], ringN[l]);

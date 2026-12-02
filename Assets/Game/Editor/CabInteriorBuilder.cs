@@ -21,7 +21,7 @@ namespace FPSBase.EditorTools
         };
 
         /// <summary>Builds the station next to `eye` (same parent) and returns its controls.</summary>
-        static CabControls CabInterior(Transform eye, CabStyle style, CabMats m, string id, float eyeAboveFloor = 1.24f, bool ownSeat = false)
+        static CabControls CabInterior(Transform eye, CabStyle style, CabMats m, string id, float eyeAboveFloor = 1.24f, bool ownSeat = false, bool bare = false)
         {
             float fy = 1.24f - eyeAboveFloor; // the station below the seat is laid out for a 1.24 m eye height: lift it to this cab's floor
             var node = Node(eye.parent, "Cab Interior", eye.localPosition);
@@ -49,10 +49,12 @@ namespace FPSBase.EditorTools
                 {
                     if (style != CabStyle.StandOn)
                     {
+                        if (!bare) {
                         // armrest pod with its screen / switch panel
                         g.Box(m.dark, P(s * sx, sy - 0.07f, 0.0f), P(0.13f, 0.1f, 0.42f));
                         g.Box(m.seat, P(s * sx, sy - 0.0f, -0.12f), P(0.11f, 0.05f, 0.22f));
                         g.Box(m.accent, P(s * sx, sy - 0.015f, 0.12f), P(0.1f, 0.03f, 0.1f));
+                        }
                     }
                     else g.Box(m.accent, P(s * sx, sy - 0.03f, sz), P(0.07f, 0.06f, 0.07f));
                     var pivot = Node(node, s < 0 ? "Left Joystick" : "Right Joystick", P(s * sx, sy, sz));
@@ -84,7 +86,7 @@ namespace FPSBase.EditorTools
                     // twin travel levers with their foot pedals, and a short blade lever on the right console
                     foreach (int s in new[] { -1, 1 })
                     {
-                        var lv = Node(node, s < 0 ? "Left Travel Lever" : "Right Travel Lever", P(s * 0.1f, -1.06f, 0.48f));
+                        var lv = Node(node, s < 0 ? "Left Travel Lever" : "Right Travel Lever", P(s * 0.1f, -1.06f + (bare ? fy : 0f), 0.48f));
                         var gl = new Geo();
                         gl.Box(m.dark, P(0f, 0.02f, 0f), P(0.07f, 0.05f, 0.06f));
                         gl.Cyl(m.metal, P(0f, 0.25f, -0.06f), Quaternion.Euler(-14f, 0f, 0f), 0.012f, 0.012f, 0.46f, 6);
@@ -101,7 +103,7 @@ namespace FPSBase.EditorTools
                     ga.Cyl(m.amber, P(0f, 0.17f, 0f), Quaternion.identity, 0.022f, 0.022f, 0.04f, 8);
                     ga.Attach(aux, id + "_Cab_BladeLever");
                     cc.auxLever = aux;
-                    g.Box(m.screen, P(0.36f, -0.3f, 0.42f), P(0.2f, 0.14f, 0.02f), Quaternion.Euler(-15f, -25f, 0f)); // monitor
+                    if (!bare) g.Box(m.screen, P(0.36f, -0.3f, 0.42f), P(0.2f, 0.14f, 0.02f), Quaternion.Euler(-15f, -25f, 0f)); // monitor
                     break;
                 }
                 case CabStyle.Dozer:
@@ -110,14 +112,14 @@ namespace FPSBase.EditorTools
                     cc.rightPedal = Pedal("Throttle Pedal", 0.16f, "_Cab_PedalR");
                     cc.leftFoot = Node(cc.leftPedal, "Foot", P(0f, 0.1f, 0.06f));
                     cc.rightFoot = Node(cc.rightPedal, "Foot", P(0f, 0.1f, 0.06f));
-                    g.Box(m.dark, P(0f, -0.62f, 0.55f), P(0.7f, 0.3f, 0.14f)); // front dash
-                    g.Box(m.screen, P(0f, -0.44f, 0.55f), P(0.22f, 0.12f, 0.02f), Quaternion.Euler(-20f, 0f, 0f));
+                    if (!bare) g.Box(m.dark, P(0f, -0.62f, 0.55f), P(0.7f, 0.3f, 0.14f)); // front dash
+                    if (!bare) g.Box(m.screen, P(0f, -0.44f, 0.55f), P(0.22f, 0.12f, 0.02f), Quaternion.Euler(-20f, 0f, 0f));
                     break;
                 case CabStyle.Loader:
                 case CabStyle.SkidSteer:
-                    cc.leftFoot = Node(node, "Left Foot Rest", P(-0.14f, -1.2f, 0.4f));
-                    cc.rightFoot = Node(node, "Right Foot Rest", P(0.14f, -1.2f, 0.4f));
-                    if (style == CabStyle.SkidSteer)
+                    cc.leftFoot = Node(node, "Left Foot Rest", P(-0.14f, -1.2f + (bare ? fy : 0f), 0.4f));
+                    cc.rightFoot = Node(node, "Right Foot Rest", P(0.14f, -1.2f + (bare ? fy : 0f), 0.4f));
+                    if (style == CabStyle.SkidSteer && !bare)
                     {
                         // seat bar across the lap
                         foreach (int s in new[] { -1, 1 })
@@ -134,7 +136,7 @@ namespace FPSBase.EditorTools
                     // steering column and wheel; the wheel turns about its own z (the column)
                     var col = Quaternion.Euler(-62f, 0f, 0f);
                     g.Cyl(m.dark, P(0f, -0.62f, 0.62f), col, 0.03f, 0.03f, 0.4f, 8);
-                    g.Box(m.dark, P(0f, -0.56f, 0.6f), P(0.8f, 0.22f, 0.16f)); // dash
+                    if (!bare) g.Box(m.dark, P(0f, -0.56f, 0.6f), P(0.8f, 0.22f, 0.16f)); // dash
                     var wheel = Node(node, "Steering Wheel", P(0f, -0.46f, 0.36f));
                     wheel.localRotation = Quaternion.LookRotation(col * Vector3.down, col * Vector3.forward); // z down the column toward the driver
                     var gw = new Geo();

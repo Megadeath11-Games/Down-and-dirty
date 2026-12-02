@@ -141,7 +141,8 @@ namespace FPSBase.UI
                 float b0 = lEx.BoomAngle, s0 = lEx.StickAngle, k0 = lEx.BucketAngle, w0 = lEx.SwingAngle;
                 lEx.SetPose(lOverBoom, lOverStick, 18f, 90f);
                 Physics.SyncTransforms();
-                Vector3 pour = lEx.DumpPoint(18f);
+                // (on grain dirt the load is out over the teeth before the bucket's opened that far: see MiniExcavator.GrainPourPoint)
+                Vector3 pour = FPSBase.Grains.GrainDig.Wanted ? lEx.GrainPourPoint(true) : lEx.DumpPoint(18f);
                 lEx.SetPose(b0, s0, k0, w0);
                 Vector3 bed = lTr.bedVolume.transform.TransformPoint(lTr.bedVolume.center);
                 Vector3 move = pour - bed; move.y = 0f;

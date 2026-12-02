@@ -29,7 +29,13 @@ namespace FPSBase.World
         /// <summary>(Nov 29 2026, "i still get hitches running or driving fast") false: the old way, all that came in range made real at once.</summary>
         public static bool Spread = true;
 
-        class Spot { public Transform t; public Vector3 p; public bool pine; public float s, yaw; public bool done; }
+        class Spot
+        {
+            public Transform t; public Vector3 p; public bool pine; public float s, yaw; public bool done;
+            // (rocks, Dec 2026) the drawn rock (where its mesh is), where it first lay; the real one while there is one; a rock too big
+            // to move (an outcrop); one that's come loose from the ground; one that's gone (scooped up, sold); one that's been moved
+            public Transform look; public Vector3 p0; public Quaternion q0; public Boulder real; public bool outcrop, freed, gone, moved;
+        }
         static readonly List<Spot> trees = new List<Spot>(), rocks = new List<Spot>();
         static int listedVersion = -1;
         float timer;
@@ -39,7 +45,7 @@ namespace FPSBase.World
         {
             if (DigSite.Instance == null) return;
             trees.Clear(); rocks.Clear(); listedVersion = -1;
-            Boulder.CountryShown = RockShown; Boulder.CountryCleared = ResetRocks;
+            Boulder.CountryShown = RockShown; Boulder.CountryCleared = ResetRocks; Boulder.CountryLook = RockLook;
             new GameObject("Country Nature").AddComponent<CountryNature>();
         }
 
@@ -60,6 +66,7 @@ namespace FPSBase.World
                 if (!tree && !rock) continue;
                 if (!t.gameObject.activeSelf) continue;
                 var s = new Spot { t = t, p = t.position, pine = t.name == "Pine", s = t.localScale.x, yaw = t.eulerAngles.y };
+                if (rock) { var mf = t.GetComponentInChildren<MeshFilter>(true); s.look = mf != null ? mf.transform : t; s.p = s.p0 = s.look.position; s.q0 = s.look.rotation; }
                 (tree ? trees : rocks).Add(s);
             }
             System.Comparison<Spot> byPlace = (a, b) =>
@@ -70,6 +77,7 @@ namespace FPSBase.World
             };
             trees.Sort(byPlace); rocks.Sort(byPlace);
             listedVersion = NatureBatcher.Version;
+            ApplyBook();
             return true;
         }
 
@@ -98,6 +106,8 @@ namespace FPSBase.World
             int treeCap = Spread ? 3 : 16, allCap = Spread ? 6 : 24; bool more = false;
             for (int i = 0; i < trees.Count; i++) if (!trees[i].done && trees[i].t != null && Near(trees[i].p)) { if (made >= treeCap) { more = true; break; } MakeTree(i); made++; }
             for (int i = 0; i < rocks.Count; i++) if (!rocks[i].done && rocks[i].t != null && Near(rocks[i].p)) { if (made >= allCap) { more = true; break; } MakeRock(i); made++; }
+            // (Dec 2026) the real rocks: simulated near you, lying still (not simulated) further off, drawn again where they lie far off
+            RealRocks();
             if (!Spread) { if (made > 0) Finish(); return; }
             // (the scenery tiles merged again one at a time; the real trees' own tiles are merged a few a frame as it is)
             if (NatureBatcher.RebuildSome(1)) more = true;
@@ -160,19 +170,32 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ rocks
 
+        /// <summary>(Dec 2026) Near you (or the machine you're in) a loose real rock is simulated; further off, lying still, it isn't
+        /// (Boulder.Parked); further than this past the reach it's drawn again, where it lies.</summary>
+        public static float WakeReach = 35f, DrawAgain = 20f;
+        /// <summary>(tests) false: a real rock stays real wherever you go (the old way).</summary>
+        public static bool Retiring = true;
+        /// <summary>(tests) how many went back to being drawn.</summary>
+        public static int RocksRetired;
+
         static void MakeRock(int i)
         {
             var s = rocks[i];
             s.done = true;
-            var mr = s.t.GetComponentInChildren<MeshRenderer>(true);
-            Bounds b = mr != null ? mr.bounds : new Bounds(s.p, Vector3.one);
-            if (mr != null && !mr.enabled) { var mf = mr.GetComponent<MeshFilter>(); if (mf != null && mf.sharedMesh != null) b = TransformBounds(mr.transform, mf.sharedMesh.bounds); }
+            if (s.gone || s.outcrop || s.look == null) return;
+            var mf = s.look.GetComponent<MeshFilter>();
+            var mr = s.look.GetComponent<MeshRenderer>();
+            if (mf == null || mf.sharedMesh == null) return;
+            Bounds b = TransformBounds(s.look, mf.sharedMesh.bounds);
             float r = Mathf.Max(0.2f, Mathf.Min(b.extents.x, b.extents.z));
-            if (r > MaxRockRadius) return;   // (an outcrop: it stays as it is)
-            Vector3 squash = new Vector3(b.extents.x / r, Mathf.Clamp(b.extents.y / r, 0.5f, 1.2f), b.extents.z / r);
-            var rock = Boulder.Country(-(i + 1), new Vector3(b.center.x, b.min.y + b.extents.y * 0.85f, b.center.z), Quaternion.Euler(0f, s.yaw, 0f), r, squash, i & 3);
-            if (rock == null) { s.done = false; return; }
+            if (r > MaxRockRadius) { s.outcrop = true; return; }   // (an outcrop: it stays as it is)
+            // (Dec 2026, "fix the rocks popping in like 5cm above the ground and resetting") the drawn rock's own shape, exactly where it's
+            // drawn (sat down in the ground, as it's drawn): nothing moves when it turns real
             NatureBatcher.Hide(s.t);
+            var rock = Boulder.CountryFrom(-(i + 1), mf.sharedMesh, mr != null ? mr.sharedMaterials : null, s.look.position, s.look.rotation, s.look.lossyScale, r, !s.freed);
+            if (rock == null) { s.done = false; NatureBatcher.Show(s.t); return; }
+            s.real = rock;
+            if (s.freed) rock.Park();
             RocksMade++;
         }
 
@@ -186,24 +209,190 @@ namespace FPSBase.World
 
         static void DropRock(Spot s)
         {
+            if (s.real != null) s.real.Retire();
+            s.real = null;
             s.done = false;
-            if (s.t != null) NatureBatcher.Show(s.t);
+            if (s.t != null && !s.gone) NatureBatcher.Show(s.t);
         }
 
-        /// <summary>A friend's game sent country rock `id` (below zero): its scenery goes here too.</summary>
-        public static void RockShown(int id)
+        /// <summary>The real country rocks, a share of them each time round: simulated near you, lying still further off, drawn again
+        /// (where they lie, exactly) far off. A rock our game doesn't run (a friend's machine has it) isn't parked or drawn again while
+        /// it's moving.</summary>
+        static int realAt;
+        void RealRocks()
         {
-            int i = -id - 1;
+            if (rocks.Count == 0) return;
+            float wake2 = WakeReach * WakeReach, park2 = (WakeReach + 10f) * (WakeReach + 10f), far = Reach + DrawAgain, far2 = far * far;
+            int n = Mathf.Min(rocks.Count, 400);
+            for (int k = 0; k < n; k++)
+            {
+                realAt = (realAt + 1) % rocks.Count;
+                var s = rocks[realAt];
+                if (!s.done || s.outcrop || s.gone) continue;
+                var b = s.real;
+                if (b == null)
+                {
+                    // (made real and gone since: scooped into a bucket, sold, lost off the map)
+                    if (!ReferenceEquals(b, null)) { s.gone = true; s.real = null; s.moved = true; }
+                    continue;
+                }
+                if (b.Held || b.NetHeldThere) continue;
+                Vector3 p = b.transform.position; float d2 = float.MaxValue;
+                foreach (var c in centres) { float dx = p.x - c.x, dz = p.z - c.z; d2 = Mathf.Min(d2, dx * dx + dz * dz); }
+                if (b.NetMine && !b.embedded)
+                {
+                    if (d2 < wake2) b.Unpark();
+                    else if (d2 > park2 && b.AtRest) b.Park();
+                }
+                if (Retiring && d2 > far2 && !b.NetBusy && (b.Parked || b.embedded || !b.NetMine || b.AtRest)) Retire(s);
+            }
+        }
+
+        static void Retire(Spot s)
+        {
+            var b = s.real;
+            if (b == null || s.look == null) return;
+            Vector3 p = b.PoseP; Quaternion q = b.PoseQ;
+            if ((p - s.look.position).sqrMagnitude > 1e-6f || Quaternion.Angle(q, s.look.rotation) > 0.05f) s.look.SetPositionAndRotation(p, q);
+            s.moved = (p - s.p0).sqrMagnitude > 1e-4f || Quaternion.Angle(q, s.q0) > 0.5f;
+            if (!b.embedded) s.freed = true;
+            s.p = p;
+            b.Retire();
+            s.real = null;
+            s.done = false;
+            NatureBatcher.Show(s.t);
+            RocksRetired++;
+        }
+
+        /// <summary>A friend's game sent country rock `b` (numbered below zero): its scenery goes here too.</summary>
+        public static void RockShown(Boulder b)
+        {
+            if (b == null) return;
+            int i = -b.NetId - 1;
             if (!List() || i < 0 || i >= rocks.Count) return;
-            var s = rocks[i]; if (s.done) return;
+            var s = rocks[i];
+            s.real = b; s.gone = false;
+            if (s.done) return;
             s.done = true;
             if (s.t != null) { NatureBatcher.Hide(s.t); NatureBatcher.RebuildDirty(); }
         }
 
-        /// <summary>Every rock's gone (a friend's game's rocks coming): the country's are scenery again till you come near.</summary>
+        /// <summary>The look of country rock `id` (for one a friend's game sent).</summary>
+        static (Mesh mesh, Material[] mats, Vector3 p, Quaternion q, Vector3 scale)? RockLook(int id)
+        {
+            int i = -id - 1;
+            if (!List() || i < 0 || i >= rocks.Count || rocks[i].look == null) return null;
+            var l = rocks[i].look;
+            var mf = l.GetComponent<MeshFilter>(); var mr = l.GetComponent<MeshRenderer>();
+            if (mf == null || mf.sharedMesh == null) return null;
+            return (mf.sharedMesh, mr != null ? mr.sharedMaterials : null, l.position, l.rotation, l.lossyScale);
+        }
+
+        /// <summary>Every rock's gone (a friend's game's rocks coming): the country's are drawn again till you come near, where the
+        /// host's game said they lie (it sends that first: Read).</summary>
         public static void ResetRocks()
         {
-            foreach (var s in rocks) if (s.done) DropRock(s);
+            foreach (var s in rocks)
+            {
+                s.real = null;
+                if (s.done) { s.done = false; if (s.t != null && !s.gone) NatureBatcher.Show(s.t); }
+            }
+            NatureBatcher.RebuildDirty();
+        }
+
+        /// <summary>A friend's game says country rock `id` is gone (scooped up, sold): gone here too, real or drawn.</summary>
+        public static void RockGone(int id)
+        {
+            int i = -id - 1;
+            if (!List() || i < 0 || i >= rocks.Count) return;
+            var s = rocks[i];
+            s.gone = true; s.done = true; s.real = null;
+            if (s.t != null) { NatureBatcher.Hide(s.t); NatureBatcher.RebuildDirty(); }
+        }
+
+        // ------------------------------------------------------------------ where they've been moved to (saves, a friend joining)
+
+        struct Moved { public int i; public byte f; public Vector3 p; public Quaternion q; }
+        static readonly List<Moved> book = new();
+        static bool bookDue;
+
+        /// <summary>The country rocks moved, loosened or gone: (number, 1 loose | 2 gone, where, which way). Real ones where they are now.</summary>
+        static List<Moved> Book()
+        {
+            var l = new List<Moved>();
+            for (int i = 0; i < rocks.Count; i++)
+            {
+                var s = rocks[i];
+                bool gone = s.gone || s.done && !s.outcrop && s.real == null && !ReferenceEquals(s.real, null);
+                bool freed = s.freed || s.real != null && !s.real.embedded;
+                Vector3 p = s.real != null ? s.real.PoseP : s.look != null ? s.look.position : s.p0;
+                Quaternion q = s.real != null ? s.real.PoseQ : s.look != null ? s.look.rotation : s.q0;
+                bool moved = s.moved || (p - s.p0).sqrMagnitude > 1e-4f || Quaternion.Angle(q, s.q0) > 0.5f;
+                if (!gone && !freed && !moved) continue;
+                l.Add(new Moved { i = i, f = (byte)((freed ? 1 : 0) | (gone ? 2 : 0)), p = p, q = q });
+            }
+            return l;
+        }
+
+        public static void Write(System.IO.BinaryWriter w)
+        {
+            var l = List() ? Book() : new List<Moved>(book);
+            w.Write(l.Count);
+            foreach (var m in l)
+            {
+                w.Write(m.i); w.Write(m.f);
+                w.Write(m.p.x); w.Write(m.p.y); w.Write(m.p.z);
+                w.Write(m.q.x); w.Write(m.q.y); w.Write(m.q.z); w.Write(m.q.w);
+            }
+        }
+
+        /// <summary>A save loading, or the host's game saying where its country rocks are: they're put there (the real ones near you
+        /// are made again from it).</summary>
+        public static void Read(System.IO.BinaryReader r)
+        {
+            book.Clear();
+            int n = r.ReadInt32();
+            for (int k = 0; k < n; k++)
+            {
+                var m = new Moved { i = r.ReadInt32(), f = r.ReadByte() };
+                m.p = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                m.q = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                book.Add(m);
+            }
+            bookDue = true;
+            if (listedVersion == NatureBatcher.Version && rocks.Count > 0) ApplyBook();
+        }
+
+        /// <summary>Nothing moved (a new game).</summary>
+        public static void ClearBook() { book.Clear(); bookDue = true; if (listedVersion == NatureBatcher.Version && rocks.Count > 0) ApplyBook(); }
+
+        static void ApplyBook()
+        {
+            if (!bookDue) return;
+            bookDue = false;
+            // (all as they first lay, then each moved one where it was left)
+            foreach (var s in rocks)
+            {
+                if (s.real != null) { s.real.Retire(); }
+                s.real = null;
+                if (s.look != null && (s.moved || s.gone)) s.look.SetPositionAndRotation(s.p0, s.q0);
+                if (s.look != null) s.p = s.p0;
+                bool was = s.done || s.gone || s.moved;
+                s.done = s.gone = s.moved = s.freed = false;
+                if (was && s.t != null) NatureBatcher.Show(s.t);
+            }
+            foreach (var m in book)
+            {
+                if (m.i < 0 || m.i >= rocks.Count) continue;
+                var s = rocks[m.i];
+                if (s.look == null) continue;
+                s.freed = (m.f & 1) != 0; s.gone = (m.f & 2) != 0;
+                s.look.SetPositionAndRotation(m.p, m.q);
+                s.moved = (m.p - s.p0).sqrMagnitude > 1e-4f || Quaternion.Angle(m.q, s.q0) > 0.5f;
+                s.p = m.p;
+                if (s.t != null) { if (s.gone) { s.done = true; NatureBatcher.Hide(s.t); } else NatureBatcher.Show(s.t); }
+            }
+            book.Clear();
             NatureBatcher.RebuildDirty();
         }
     }

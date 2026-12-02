@@ -105,7 +105,8 @@ namespace FPSBase.Vehicles
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
             bucketLoad.goldGrams = bucketLoad.volume * gGrade;
-            if (!rb.isKinematic) rb.AddForceAtPosition(Vector3.down * (vol * 1600f * Physics.gravity.magnitude), p, ForceMode.Force);
+            // (its weight on the machine: with the arm's own, see MiniExcavatorWeight.cs; the old way, here)
+            if (!rb.isKinematic && !ArmWeight) rb.AddForceAtPosition(Vector3.down * (vol * 1600f * Physics.gravity.magnitude), p, ForceMode.Force);
             // (Nov 28 2026, "i feel like the resistance isent quiet right yet") the clods hold the bucket back: what they push on the steel,
             // less the weight of the load it carries, against what the arm can break out (about two thirds of the machine's weight). On
             // grain dirt only the ground's cutting slowed the arm; shoving a full bucket on through a heap of clods didn't
@@ -251,17 +252,63 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>The bucket's steel (the points it digs with) as boxes in the tool's frame, and the cavity it carries dirt in.</summary>
-        void GrainBoxes()
+        /// <summary>The bucket's frame for the grains, in its pivot's: -y out of the mouth, +z along the teeth.</summary>
+        Quaternion GrainFrameOf()
         {
-            // which way the mouth faces and the teeth point, in the bucket's frame
             var cc = rockBox;
             Vector3 mouthW = cc != null && bucketLoadVisual != null ? (bucketLoadVisual.parent.rotation * cc.mouth).normalized : bucketPivot.up;
             Vector3 mouthL = (Quaternion.Inverse(bucketPivot.rotation) * mouthW).normalized;
-            gScale = bucketPivot.lossyScale;
-            Vector3 tipL = Vector3.Scale(gScale, bucketPivot.InverseTransformPoint(bucketTip.position)), midL = Vector3.Scale(gScale, shellMid);
+            Vector3 sc = bucketPivot.lossyScale;
+            Vector3 tipL = Vector3.Scale(sc, bucketPivot.InverseTransformPoint(bucketTip.position)), midL = Vector3.Scale(sc, shellMid);
             Vector3 teeth = Vector3.ProjectOnPlane(tipL - midL, mouthL);
             if (teeth.sqrMagnitude < 1e-6f) teeth = Vector3.ProjectOnPlane(Vector3.forward, mouthL);
-            gFrame = Quaternion.LookRotation(teeth.normalized, -mouthL);
+            return Quaternion.LookRotation(teeth.normalized, -mouthL);
+        }
+
+        /// <summary>How far the mouth has tipped over (1 = facing straight up) when the middle of a load is on its way out, and how far along from the pin to the teeth it leaves.</summary>
+        public static float GrainPourUp = 0.35f, GrainPourLip = 0.9f;
+
+        /// <summary>
+        /// (Dec 2026) On grain dirt the load slides out over the teeth as the mouth tips over, whatever the bucket's angle is then. With
+        /// the stick reached out that's long before the bucket is opened right out, and the dump marker (and a truck parked by it) stood
+        /// a couple of metres past where the dirt came down. This is where the teeth are when the mouth has tipped most of the way,
+        /// for the boom, stick and swing as they are; opened further than that already, where the teeth are now (`fromCurled`: not that).
+        /// </summary>
+        public Vector3 GrainPourPoint(bool fromCurled)
+        {
+            if (bucketTip == null || bucketPivot == null || bucketPivot.parent == null) return DumpPoint(bucket);
+            Quaternion pr = bucketPivot.parent.rotation; Vector3 mouthL = (gMode ? gFrame : GrainFrameOf()) * Vector3.down;
+            float a = bucketRange.y;
+            for (float t = bucketRange.x; t <= bucketRange.y; t += 2f)
+                if ((pr * (Quaternion.Euler(-t, 0f, 0f) * mouthL)).y < GrainPourUp) { a = t; break; }
+            if (!fromCurled) a = Mathf.Max(a, bucket);
+            Vector3 tipLocal = Vector3.Scale(bucketPivot.localScale, bucketPivot.InverseTransformPoint(bucketTip.position));
+            Vector3 tip = bucketPivot.parent.TransformPoint(bucketPivot.localPosition + Quaternion.Euler(-a, 0f, 0f) * tipLocal);
+            Vector3 at = Vector3.Lerp(bucketPivot.position, tip, GrainPourLip);
+            // it comes off the teeth already moving, the bucket still opening outwards, and carries on that way as it falls: three
+            // quarters of a metre further out from the machine, out of a 20 t's bucket four metres up
+            float reach = (tip - bucketPivot.position).magnitude;
+            Vector3 along = bucketPivot.position - (upper != null ? upper.position : transform.position); along.y = 0f;
+            if (GrainPourThrow > 0f && along.sqrMagnitude > 1e-4f)
+            {
+                float floor = float.MinValue;
+                int n = Physics.RaycastNonAlloc(at, Vector3.down, pourHits, 14f, ~0, QueryTriggerInteraction.Ignore);
+                for (int i = 0; i < n; i++) { var h = pourHits[i]; if (h.collider.transform.IsChildOf(transform)) continue; if (h.point.y > floor) floor = h.point.y; }
+                if (floor == float.MinValue) { var s = DigSite.At(at); floor = s != null ? s.SurfaceY(at) : at.y; }
+                float drop = Mathf.Max(0f, at.y - floor);
+                at += along.normalized * (GrainPourThrow * Mathf.Sqrt(Mathf.Max(0.1f, reach)) * Mathf.Sqrt(2f * drop / 9.81f));
+            }
+            return at;
+        }
+        static readonly RaycastHit[] pourHits = new RaycastHit[24];
+        /// <summary>How fast the load is going forward as it leaves the teeth, m/s for a bucket a metre from pin to teeth (it goes with the square root of that); 0: no throw.</summary>
+        public static float GrainPourThrow = 0.9f;
+
+        void GrainBoxes()
+        {
+            // which way the mouth faces and the teeth point, in the bucket's frame
+            gScale = bucketPivot.lossyScale;
+            gFrame = GrainFrameOf();
             if (gTool != null) gTool.followRot = gFrame;
             var inv = Quaternion.Inverse(gFrame);
             if (GrainPlates && GrainShapeBoxes(inv, out var plates, out var pMin, out var pMax))

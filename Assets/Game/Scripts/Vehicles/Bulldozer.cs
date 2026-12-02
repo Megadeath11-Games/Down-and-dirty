@@ -213,6 +213,21 @@ namespace FPSBase.Vehicles
         /// <summary>For the tests: the cut's share of the blade load (N).</summary>
         public float CutLoad => cutLoad;
 
+        /// <summary>(tests) false: the cut's held to the unbroken ground ahead of the blade's middle (or each angled piece's own), as before.</summary>
+        public static bool LowestAhead = true;
+
+        /// <summary>The lowest unbroken ground just ahead of the blade, across its width (what of it is on this piece of ground).</summary>
+        float LowestNativeAhead(DigSite site, Vector3 edge, Vector3 right, Vector3 f)
+        {
+            float low = float.MaxValue;
+            for (int i = 0; i < 7; i++)
+            {
+                Vector3 p = edge + right * ((i / 6f - 0.5f) * bladeWidth * 0.92f) + f * 0.4f;
+                if (site.Contains(p)) low = Mathf.Min(low, site.NativeY(p));
+            }
+            return low < float.MaxValue ? low : site.NativeY(edge + f * 0.4f);
+        }
+
         public void Work(float v, float dt)
         {
             var site = DigSite.At(bladeEdge != null ? bladeEdge.position : transform.position) /* (the ground under the blade: out in the country the next piece may hold it) */;
@@ -237,7 +252,12 @@ namespace FPSBase.Vehicles
                 // (measured from the unbroken ground ahead, not the top of the heap in front of the blade: that held the
                 // cut up as the heap grew, and the ground then lifted the machine instead of being cut)
                 float deepest = Mathf.Min(bladeHeight, 0f) - 0.08f;
-                float limit = site.NativeY(edge + f * 0.4f) + deepest;
+                // (Dec 2026, "if I cut a road into the side of a hill and want to take off more from the hill the blade seems to pop up
+                // onto the hill and it lifts the whole thing ... in real life it would cut like butter because all the pressure of the
+                // machine is pin pointed onto the one corner of the blade") held to the lowest unbroken ground ahead across the whole
+                // blade, not the middle's (or, angled, each piece's own): with one end in the bank, the bank ahead of that end held it
+                // to a skim off the top, the rest of the end stayed buried in the bank, and the ground lifted the machine up onto it
+                float limit = (LowestAhead ? LowestNativeAhead(site, bladeEdge.position, bladeRight, f) : site.NativeY(edge + f * 0.4f)) + deepest;
                 edge.y = Mathf.Max(edge.y, limit);
                 if (square) moved = site.BladePush(edge, transform.forward, bladeWidth, edge.y, pushAhead, out hard);
                 else
@@ -249,7 +269,7 @@ namespace FPSBase.Vehicles
                     {
                         Vector3 p = bladeEdge.position + bladeRight * ((i + 0.5f) / segs - 0.5f) * bladeWidth;
                         if (!site.Contains(p)) continue;
-                        p.y = Mathf.Max(p.y, site.NativeY(p + f * 0.4f) + deepest + Mathf.Min(0f, p.y - bladeEdge.position.y)); // (a tilted blade's low end still goes deeper)
+                        p.y = Mathf.Max(p.y, (LowestAhead ? limit : site.NativeY(p + f * 0.4f) + deepest) + Mathf.Min(0f, p.y - bladeEdge.position.y)); // (a tilted blade's low end still goes deeper)
                         moved += site.BladePush(p, f, w + 0.04f, p.y, pushAhead, out float h);
                         hard += h;
                     }

@@ -80,15 +80,7 @@ namespace FPSBase.Mining
 
         static Boulder Make(Vector3 pos, Quaternion rot, float radius, Vector3 squash, int variant, bool embedded, int id)
         {
-            if (all.Count >= MaxBoulders)
-            {
-                // (the oldest dug-out or dumped one goes, not one of the rocks lying about the map)
-                Boulder old = all[0];
-                foreach (var o in all) if (o != null && !scattered.Contains(o)) { old = o; break; }
-                NetGone?.Invoke(old);
-                Destroy(old.gameObject);
-                all.Remove(old);
-            }
+            if (all.Count >= MaxBoulders) MakeRoom();
             var go = new GameObject("Boulder") { layer = RockShell.RockLayer };
             RockShell.SetLayers();
             go.transform.SetPositionAndRotation(pos, rot);
@@ -104,17 +96,131 @@ namespace FPSBase.Mining
             b.NetId = id; b.Variant = variant; b.Squash = squash;
             b.radius = radius;
             b.volume = 0.8f * 4.18879f * radius * radius * radius * squash.x * squash.y * squash.z;
-            b.rb = go.GetComponent<Rigidbody>();
+            Setup(b, pos, embedded);
+            return b;
+        }
+
+        static void Setup(Boulder b, Vector3 pos, bool embedded)
+        {
+            b.rb = b.GetComponent<Rigidbody>();
             b.rb.mass = Mathf.Max(30f, b.volume * Density);
             b.rb.angularDamping = 0.8f;
             b.rb.linearDamping = 0.1f;
             b.rb.interpolation = RigidbodyInterpolation.Interpolate;
-            b.rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            // (Dec 2026: speculative, not swept: a swept rock that starts a hair into the ground, as one sat in its hollow does, sticks
+            // there however hard it's pushed)
+            b.rb.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative;
+            // (Dec 2026, "fix the rocks popping in like 5cm above the ground") a rock found a little in the ground comes out of it
+            // gently, never fired up out of it
+            b.rb.maxDepenetrationVelocity = 1f;
             b.embedded = embedded;
             b.rb.isKinematic = embedded;
             foreach (var s in RockShell.All) if (s != null) s.Ignore(b);
             b.Born = pos;
+        }
+
+        /// <summary>
+        /// (Dec 2026, "they should have a non simulated but accurate location of them when you are far away and when you get closer
+        /// they will become simulated") A rock out over the map (a country rock, a stone in a river bed) made real where its drawn one
+        /// is: the same shape, the same spot to the millimetre, numbered `id` (the same on every game). Sat in the ground as it's drawn
+        /// (`embedded`), it's stuck fast till it's dug round or a machine heavy enough shoves it; loose, it lies still (Parked) till
+        /// you come near. Already here (a friend's game sent it): that one.
+        /// </summary>
+        public static Boulder CountryFrom(int id, Mesh mesh, Material[] mats, Vector3 pos, Quaternion rot, Vector3 scale, float radius, bool embedded)
+        {
+            foreach (var o in all) if (o != null && o.NetId == id) return o;
+            var b = Drawn(id, mesh, mats, pos, rot, scale, radius, embedded);
+            if (b == null) return null;
+            scattered.Add(b);
+            b.Bed();
+            b.NetDirty = false;
+            // (a friend's game: the host's game runs it till a machine of ours comes up to it)
+            if (NetFollower != null && NetFollower()) b.NetSetRemote(0, 0);
             return b;
+        }
+
+        static Boulder Drawn(int id, Mesh mesh, Material[] mats, Vector3 pos, Quaternion rot, Vector3 scale, float radius, bool embedded)
+        {
+            if (mesh == null) return null;
+            if (all.Count >= MaxBoulders) MakeRoom();
+            var go = new GameObject("Boulder") { layer = RockShell.RockLayer };
+            RockShell.SetLayers();
+            go.transform.SetPositionAndRotation(pos, rot);
+            go.transform.localScale = scale;
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            var mr = go.AddComponent<MeshRenderer>();
+            mr.sharedMaterials = mats != null && mats.Length > 0 ? mats : new[] { Fallback() };
+            var mc = go.AddComponent<MeshCollider>();
+            mc.sharedMesh = mesh; mc.convex = true;
+            var b = go.AddComponent<Boulder>();
+            Vector3 e = Vector3.Scale(mesh.bounds.extents, new Vector3(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            radius = Mathf.Max(0.05f, radius);
+            b.NetId = id; b.Variant = 0; b.Squash = e / radius; b.DrawnLook = true;
+            b.radius = radius;
+            // (a lumpy egg: most of its box)
+            b.volume = 4.18879f * e.x * e.y * e.z * 0.85f;
+            Setup(b, pos, embedded);
+            if (embedded) b.looseBelow = float.NaN; // (set from the ground once it's there: see FixedUpdate)
+            return b;
+        }
+
+        /// <summary>Made from a drawn rock's own shape (not one of the four rock shapes a number stands for).</summary>
+        public bool DrawnLook { get; private set; }
+        /// <summary>Hooked up by World/CountryNature.cs and World/RiverWater.cs: the look of the drawn rock numbered `id` (mesh,
+        /// materials, where, which way, how big), for one a friend's game sent; false if it isn't one of theirs.</summary>
+        public static System.Func<int, (Mesh mesh, Material[] mats, Vector3 p, Quaternion q, Vector3 scale)?> CountryLook, BedLook;
+
+        static void MakeRoom()
+        {
+            // (the oldest dug-out or dumped one goes, not one of the rocks lying about the map)
+            Boulder old = all[0];
+            foreach (var o in all) if (o != null && !scattered.Contains(o)) { old = o; break; }
+            NetGone?.Invoke(old);
+            Destroy(old.gameObject);
+            all.Remove(old);
+        }
+
+        // ------------------------------------------------------------------ lying still far off
+
+        /// <summary>(Dec 2026) Lying still with nobody near: not simulated (kinematic) till a machine or you come near, or something
+        /// hits it. It's where it lay, exactly.</summary>
+        public bool Parked { get; private set; }
+
+        public void Park()
+        {
+            if (Parked || !NetMine || Held || embedded) return;
+            Parked = true;
+            if (rb != null) { rb.isKinematic = true; rb.interpolation = RigidbodyInterpolation.None; }
+        }
+
+        public void Unpark()
+        {
+            if (!Parked) return;
+            Parked = false;
+            if (rb != null && NetMine && !Held && !embedded) { rb.isKinematic = false; rb.interpolation = RigidbodyInterpolation.Interpolate; }
+        }
+
+        /// <summary>Taken off the map by its owner (it's drawn rock again, where it lay): no friend's game hears of it.</summary>
+        public void Retire()
+        {
+            scattered.Remove(this);
+            all.Remove(this);
+            Destroy(gameObject);
+        }
+
+        /// <summary>Where it is: on a friend's game, where they last said it is.</summary>
+        public Vector3 PoseP => !NetMine && netHas ? netPos : transform.position;
+        public Quaternion PoseQ => !NetMine && netHas ? netRot : transform.rotation;
+        /// <summary>Lying still (or not moved by physics here).</summary>
+        public bool AtRest => rb == null || rb.isKinematic || rb.IsSleeping() || rb.linearVelocity.sqrMagnitude < 0.0025f && rb.angularVelocity.sqrMagnitude < 0.01f;
+
+        // (a drawn rock sat in the ground: it comes loose once the ground round it's dug this far below where it was)
+        float looseBelow = float.NegativeInfinity;
+        float EdgeGround(DigSite site)
+        {
+            Vector3 p = transform.position; float r = Mathf.Max(radius, 0.3f), lo = site.SurfaceY(p);
+            lo = Mathf.Min(lo, site.SurfaceY(p + new Vector3(r, 0f, 0f)), site.SurfaceY(p - new Vector3(r, 0f, 0f)));
+            return Mathf.Min(lo, site.SurfaceY(p + new Vector3(0f, 0f, r)), site.SurfaceY(p - new Vector3(0f, 0f, r)));
         }
 
         /// <summary>Dump the rock part of a load as boulders (split into pieces no bigger than 1.5 m^3).</summary>
@@ -163,17 +269,23 @@ namespace FPSBase.Mining
             if (!embedded) return;
             if (!NetMine) Claim(); // (our machine broke it loose: our game runs it now)
             embedded = false;
+            Parked = false;
             NetDirty = true;
             var site = DigSite.At(transform.position);
             if (site != null && site.Contains(transform.position))
             {
-                site.Flush(0); // the physics ground must already have the dug-out hole in it
-                // lift it so its bottom is only a little in the ground: no explosive pop out of the terrain
-                Vector3 p = transform.position;
-                p.y = Mathf.Max(p.y, site.SurfaceY(p) + radius * 0.45f);
-                transform.position = p;
+                // (Dec 2026, "fix the rocks popping in like 5cm above the ground") the ground under it goes down to its underside: it
+                // sits in the hollow it was in, and is shoved or rolled up out of it, never lifted or fired out
+                var col = GetComponent<Collider>();
+                Bounds bb = col != null ? col.bounds : new Bounds(transform.position, Vector3.one * radius * 2f);
+                bb.Expand(new Vector3(0.04f, 0f, 0.04f)); bb.center += Vector3.down * 0.01f;
+                Physics.SyncTransforms();
+                site.Socket(bb, col);
+                site.Flush(0); // the physics ground must already have the hole in it
             }
             rb.isKinematic = false;
+            rb.interpolation = RigidbodyInterpolation.Interpolate;
+            if (bedded) Unbed(); // (broken loose: no longer held by the ground it had settled into, only by the hollow it sits in)
             rb.WakeUp();
         }
 
@@ -226,9 +338,16 @@ namespace FPSBase.Mining
 
         void FixedUpdate()
         {
-            if (Held || !NetMine) return; // (a friend's game runs it: it follows what they send)
+            if (Held || !NetMine || Parked) return; // (a friend's game runs it: it follows what they send; lying still far off)
             if (!embedded) Carry();
             var site = DigSite.At(transform.position);
+            if (embedded && float.IsNaN(looseBelow))
+            {
+                // (a drawn rock sat in the ground: it's loose once the ground round it is dug a third of its size below where it was)
+                if (site != null && site.Contains(transform.position)) looseBelow = EdgeGround(site) - radius * 0.3f;
+                shoved = Mathf.Max(0f, shoved - Time.fixedDeltaTime * 0.5f);
+                return;
+            }
             // a rock tipped into the sand & gravel yard's bay is sold there
             if (!embedded && (sellCheck -= Time.fixedDeltaTime) <= 0f)
             {
@@ -243,7 +362,8 @@ namespace FPSBase.Mining
             }
             if (embedded)
             {
-                if (site == null || !site.Contains(transform.position) || site.SurfaceY(transform.position) < transform.position.y - radius * 0.3f) Free();
+                if (DrawnLook) { if (site != null && site.Contains(transform.position) && EdgeGround(site) < looseBelow) Free(); }
+                else if (site == null || !site.Contains(transform.position) || site.SurfaceY(transform.position) < transform.position.y - radius * 0.3f) Free();
                 shoved = Mathf.Max(0f, shoved - Time.fixedDeltaTime * 0.5f);
             }
             else if (transform.position.y < -60f) { NetGone?.Invoke(this); Destroy(gameObject); }
@@ -259,6 +379,7 @@ namespace FPSBase.Mining
 
         void OnCollisionEnter(Collision c)
         {
+            if (Parked && NetMine && c.rigidbody != null && !c.rigidbody.isKinematic) Unpark(); // (something ran into it lying still)
             if (bedded && c.rigidbody != null && c.rigidbody != rb) Unbed();
             OnCollisionStay(c);
         }
@@ -411,7 +532,7 @@ namespace FPSBase.Mining
         // it, and it never sells or falls on its own there). A machine coming up to a rock at rest takes it over.
         public int NetId;
         /// <summary>Hooked up by World/CountryNature.cs: a friend's country rock arrived; every rock went.</summary>
-        public static System.Action<int> CountryShown; public static System.Action CountryCleared;
+        public static System.Action<Boulder> CountryShown; public static System.Action CountryCleared;
         [System.NonSerialized] public bool NetMine = true;
         [System.NonSerialized] public int NetSeq;
         [System.NonSerialized] public ulong NetOwner;
@@ -449,7 +570,7 @@ namespace FPSBase.Mining
             if (!NetMine)
             {
                 NetMine = true; NetSeq++; NetOwner = NetMe;
-                NetHeldThere = false;
+                NetHeldThere = false; Parked = false;
                 foreach (var c in GetComponents<Collider>()) c.enabled = !Held;
                 rb.isKinematic = embedded || Held;
                 rb.interpolation = Held ? RigidbodyInterpolation.None : RigidbodyInterpolation.Interpolate;
@@ -464,19 +585,22 @@ namespace FPSBase.Mining
         {
             NetSeq = seq; NetOwner = owner;
             if (!NetMine) return;
-            NetMine = false;
+            NetMine = false; Parked = false;
             Held = false; // (a container of ours holding it lets go: see ClumpContainer)
             if (!rb.isKinematic) { rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero; }
             rb.isKinematic = true;
             rb.interpolation = RigidbodyInterpolation.None;
         }
 
-        Vector3 netPos; Quaternion netRot; bool netHas;
+        Vector3 netPos; Quaternion netRot; bool netHas; float netAt = -9f;
 
         /// <summary>What a friend's game sent for it.</summary>
         public void NetApply(Vector3 p, Quaternion q, bool isEmbedded, bool heldThere, bool isBedded)
         {
-            if ((p - netPos).sqrMagnitude > 1e-6f || Quaternion.Angle(q, netRot) > 0.2f || !netHas) NetHeard = Time.time;
+            // (Dec 2026: "moving it right now" is a rock going somewhere, not one creeping a centimetre as the dirt under it settles: one
+            // that never quite lay still on its owner's game could never be scooped up or taken over on a friend's)
+            float gap = Mathf.Clamp(Time.time - netAt, 0.02f, 0.25f); netAt = Time.time;
+            if (!netHas || (p - netPos).magnitude / gap > 0.25f || Quaternion.Angle(q, netRot) / gap > 30f) NetHeard = Time.time;
             if (!netHas && (transform.position - p).sqrMagnitude > 1e-6f) transform.SetPositionAndRotation(p, q);
             netPos = p; netRot = q; netHas = true;
             embedded = isEmbedded;
@@ -492,27 +616,17 @@ namespace FPSBase.Mining
             else transform.SetPositionAndRotation(Vector3.Lerp(transform.position, netPos, k), Quaternion.Slerp(transform.rotation, netRot, k));
         }
 
-        /// <summary>
-        /// (Nov 28 2026) A rock out in the country, made real as you come up to it (World/CountryNature.cs) where its scenery stood:
-        /// numbered `id` (below zero, the same on every game), lying bedded in like the rocks round the field. Already here (a friend's
-        /// game sent it): that one.
-        /// </summary>
-        public static Boulder Country(int id, Vector3 pos, Quaternion rot, float radius, Vector3 squash, int variant)
-        {
-            foreach (var o in all) if (o != null && o.NetId == id) return o;
-            var b = Make(pos, rot, radius, squash, Mathf.Clamp(variant, 0, 3), false, id);
-            scattered.Add(b);
-            b.Bed();
-            b.NetDirty = false;
-            return b;
-        }
-
         /// <summary>A rock a friend's game sent that we haven't got: made here, as theirs.</summary>
         public static Boulder NetMake(int id, Vector3 p, Quaternion q, float radius, Vector3 squash, int variant, bool isEmbedded, bool isScattered, int seq, ulong owner)
         {
-            var b = Make(p, q, radius, squash, Mathf.Clamp(variant, 0, 3), isEmbedded, id);
+            // (one of the map's drawn rocks: from its own shape, as on their game)
+            var look = id < 0 ? (CountryLook?.Invoke(id) ?? BedLook?.Invoke(id)) : null;
+            var b = look.HasValue ? Drawn(id, look.Value.mesh, look.Value.mats, p, q, look.Value.scale, radius, isEmbedded) : null;
+            if (b == null) b = Make(p, q, radius, squash, Mathf.Clamp(variant, 0, 3), isEmbedded, id);
+            else if (isEmbedded) b.looseBelow = float.NaN;
             if (isScattered) scattered.Add(b);
-            if (id < 0) CountryShown?.Invoke(id); // (a country rock: its scenery goes here too)
+            if (look.HasValue) b.Bed();
+            if (id < 0) CountryShown?.Invoke(b); // (a country rock: its scenery goes here too)
             b.NetDirty = false;
             b.NetSetRemote(seq, owner);
             return b;

@@ -99,7 +99,7 @@ namespace FPSBase.Vehicles
                 cc.takeOut = v => bucketLoad.Take(v);
                 cc.enterAt = () => scoopedAt;
                 // the marker shows where the load lands once the bucket opens, not where the teeth are now
-                DumpMarker.Attach(gameObject, bucketTip, Mathf.Max(0.35f, digRadius * 1.3f)).sourceAt = () => DumpPoint(AimAngle);
+                DumpMarker.Attach(gameObject, bucketTip, Mathf.Max(0.35f, digRadius * 1.3f)).sourceAt = () => DumpAim;
                 // the builder knows which way the bucket opens; otherwise find it from the bucket's shape
                 if (bucketMouth.sqrMagnitude > 0.01f) cc.SetMouth(bucketMouth.normalized);
                 else cc.AutoMouth(bucketLoadVisual.GetComponentsInChildren<Renderer>(true));
@@ -113,6 +113,7 @@ namespace FPSBase.Vehicles
             }
             tools = ToolColliders.Find(transform);
             ApplyPose();
+            ArmWeightSetup();
         }
 
         void Start()
@@ -230,6 +231,40 @@ namespace FPSBase.Vehicles
         Vector3? scoopedAt;
         // the boom and stick: they can't go into the ground at all (they push back on the machine instead)
         Vector3[] armLocal; Transform[] armFrame;
+        // (Dec 2026, "I need more frames") the points looked at against the ground each step: the ones that stick out furthest every way
+        // (they're the ones that touch first), the teeth, and a share of the rest. It was half of all the bucket's points and every one
+        // of the arm's (up to 14 000 a step, for each excavator, parked or not: 0.3 ms each)
+        int[] shellKey, armKey;
+        /// <summary>(tests) false: half the bucket's points and all the arm's, every step (the way before).</summary>
+        public static bool KeyPoints = true;
+        /// <summary>(tests) how many points are looked at against the ground a step, and how many there are.</summary>
+        public int KeyPointCount => (shellKey != null ? shellKey.Length : 0) + (armKey != null ? armKey.Length : 0);
+        public int AllPointCount => (shellLocal != null ? shellLocal.Length : 0) + (armLocal != null ? armLocal.Length : 0);
+        static Vector3[] keyDirs;
+
+        /// <summary>The points of `p[from..to)` that stick out furthest in each of `dirs` directions, any `keep` picks, and every `every`th.</summary>
+        static void Keys(Vector3[] p, int from, int to, int dirs, int every, System.Func<int, bool> keep, System.Collections.Generic.List<int> into)
+        {
+            if (keyDirs == null)
+            {
+                keyDirs = new Vector3[192];
+                for (int d = 0; d < keyDirs.Length; d++)
+                {
+                    float y = 1f - 2f * (d + 0.5f) / keyDirs.Length, r = Mathf.Sqrt(Mathf.Max(0f, 1f - y * y)), a = d * 2.39996323f;
+                    keyDirs[d] = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r);
+                }
+            }
+            int n = to - from;
+            if (n <= 0) return;
+            var mark = new bool[n];
+            for (int d = 0; d < dirs; d++)
+            {
+                Vector3 dir = keyDirs[d * keyDirs.Length / dirs]; int best = 0; float bd = float.MinValue;
+                for (int i = 0; i < n; i++) { Vector3 q = p[from + i]; float s = q.x * dir.x + q.y * dir.y + q.z * dir.z; if (s > bd) { bd = s; best = i; } }
+                mark[best] = true;
+            }
+            for (int i = 0; i < n; i++) if (mark[i] || i % every == 0 || (keep != null && keep(from + i))) into.Add(from + i);
+        }
         /// <summary>Points on the bucket's steel (for the test).</summary>
         public int ShellPoints => shellLocal != null ? shellLocal.Length : 0;
         /// <summary>(tests) the bucket's steel points where they are now, in the world.</summary>
@@ -488,6 +523,17 @@ namespace FPSBase.Vehicles
                 SampleMeshes(armRoot, t => t.IsChildOf(bucketPivot) || NotSteel(t), step * 2.5f, 4000,
                     (w, t) => { arm.Add(t.InverseTransformPoint(w)); frames.Add(t); });
             armLocal = arm.ToArray(); armFrame = frames.ToArray();
+            var keys = new System.Collections.Generic.List<int>();
+            Keys(shellLocal, 0, shellLocal.Length, 192, 8, i => shellTooth[i] && i % 3 == 0, keys);
+            shellKey = keys.ToArray();
+            keys.Clear();
+            for (int i = 0; i < armLocal.Length;)
+            {
+                int j = i; while (j < armLocal.Length && armFrame[j] == armFrame[i]) j++;
+                Keys(armLocal, i, j, 48, 3, null, keys);
+                i = j;
+            }
+            armKey = keys.ToArray();
         }
 
         /// <summary>
@@ -791,6 +837,9 @@ namespace FPSBase.Vehicles
         public void TestControl(Inputs? i) => testInputs = i;
 
         /// <summary>One frame of work from the controls: moves the arm, digs, pushes the blade, dumps.</summary>
+        // (Dec 2026) the arm's work in parts, for the profiler (what the frame's time goes on while digging)
+        static readonly Unity.Profiling.ProfilerMarker mCarve = new("Excavator.Carve"), mStall = new("Excavator.Stall"), mSwingRes = new("Excavator.SwingResist"),
+            mRecv = new("Excavator.FindReceiver"), mDump = new("Excavator.Dump"), mBlade = new("Excavator.BladeWork"), mPose = new("Excavator.Pose"), mPower = new("Excavator.Power");
         void Operate(float boomIn, float stickIn, float bucketIn, float swingIn, float bladeIn, float dt)
         {
             bool fuelOk = HasFuel;
@@ -804,7 +853,7 @@ namespace FPSBase.Vehicles
             cab.leverR = Mathf.Clamp(trackInput - turnInput, -1f, 1f);
             cab.aux = bladeIn;
             bladeAngle = Mathf.Clamp(bladeAngle + bladeIn * bladeSpeed * dt, bladeRange.x, bladeRange.y);
-            BladeWork();
+            using (mBlade.Auto()) BladeWork();
 
             float boom0 = boom, stick0 = stick, bucket0 = bucket, swing0 = swing;
             // a full bucket shoving a heap along: the arm works hard and slows (the stick most, it does the dragging)
@@ -821,6 +870,7 @@ namespace FPSBase.Vehicles
             // a bucket down in the dirt swung sideways has to shove all the dirt beside it out of the way, flat side
             // on: the swing motor hasn't the power for a buried bucket (it creeps, the relief valve groans). Lift it
             // out, or dig it out, to swing
+            var swr = mSwingRes.Auto();
             SwingHeld = 0f;
             if (SwingResist && Mathf.Abs(swingIn) > 0.01f)
             {
@@ -843,18 +893,23 @@ namespace FPSBase.Vehicles
                     strainAmount = Mathf.Max(strainAmount, 0.5f + 0.4f * HouseHeld);
                 }
             }
+            swr.Dispose();
             if (HeapDrag > 0.1f) strainAmount = Mathf.Max(strainAmount, 0.4f + 0.4f * HeapDrag);
             // (each function as quick as the player has set it in the settings)
             // (and the work mode the cab screen is set to: Eco a touch slower, Power a touch quicker)
             float wm = CabTuning.Speed(this);
-            swing += swingIn * swingSpeed * GameSettings.ExSwingSens * wm * dt;
+            float swStep = swingIn * swingSpeed * GameSettings.ExSwingSens * wm * dt;
+            swing += swStep;
             boom = Mathf.Clamp(boom + boomIn * boomSpeed * GameSettings.ExBoomSens * wm * dt, boomRange.x, boomRange.y);
             stick = Mathf.Clamp(stick + stickIn * stickSpeed * GameSettings.ExStickSens * wm * dt, stickRange.x, stickRange.y);
             bucket = Mathf.Clamp(bucket + bucketIn * bucketSpeed * GameSettings.ExBucketSens * wm * dt, bucketRange.x, bucketRange.y);
             // the thumb (on the blade keys: the machines with one have no blade): it and the bucket close on each other
-            if (thumb != null) ThumbWork(bladeIn, bucket0, dt);
-            ApplyPose();
-            ThumbCarry(dt);
+            using (mPose.Auto())
+            {
+                if (thumb != null) ThumbWork(bladeIn, bucket0, dt);
+                ApplyPose();
+                ThumbCarry(dt);
+            }
 
             workAmount = Mathf.Clamp01(Mathf.Abs(boomIn) + Mathf.Abs(stickIn) * 0.5f + Mathf.Abs(bucketIn) * 0.5f + Mathf.Abs(trackInput) + Mathf.Abs(swingIn) * 0.3f);
             hydraulicAmount = Mathf.Clamp01(Mathf.Abs(boomIn) + Mathf.Abs(stickIn) * 0.8f + Mathf.Abs(bucketIn) * 0.7f + Mathf.Abs(swingIn) * 0.6f + Mathf.Abs(bladeIn) * 0.5f);
@@ -873,7 +928,8 @@ namespace FPSBase.Vehicles
             // (dragged through the dirt even opened out, the dirt is packed in as it's cut: it only pours out of an
             // open bucket once it stops cutting)
             pressIntent = boomIn < -0.1f && Mathf.Abs(stickIn) < 0.3f && Mathf.Abs(bucketIn) < 0.3f && Mathf.Abs(swingIn) < 0.3f;
-            Carve(bucketLoad.volume + rockRoom < bucketCapacity * HoldFraction, digInput, dt);
+            using (mCarve.Auto()) Carve(bucketLoad.volume + rockRoom < bucketCapacity * HoldFraction, digInput, dt);
+            var stm = mStall.Auto();
             // the hydraulics stall against ground they can't cut: the arm stops there (and the ground pushes the
             // machine up instead), so no steel goes into the earth
             // (only the rams that are pushing it in stop: the boom stalls, the bucket can still curl)
@@ -897,7 +953,8 @@ namespace FPSBase.Vehicles
                     {
                         if (held[j] || now[j] == was[j] || (j == 3 && curlFree)) continue;
                         SetJoints(j, was, now, held);
-                        float p = Penetration(out _);
+                        // (Dec 2026, perf) the guesses which ram to stop look at a third of the points; the last look is the full one
+                        float p = Penetration(out _, 6, 3);
                         if (p < bestPen - 1e-4f) { bestPen = p; best = j; }
                     }
                     if (best < 0) break;
@@ -914,7 +971,10 @@ namespace FPSBase.Vehicles
                 }
             }
             lastPen = pen;
-            PowerStep(dt);
+            stm.Dispose();
+            // (how fast the house really swung this frame, after the ground's held what it holds)
+            houseRate = dt > 0f ? Mathf.DeltaAngle(swing0, swing) / dt : 0f;
+            using (mPower.Auto()) PowerStep(dt);
             if (digging)
             {
                 var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
@@ -934,10 +994,10 @@ namespace FPSBase.Vehicles
                     GameUI.Toast($"Scooped up a {b.volume:0.0#} m³ boulder");
             }
 
-            DumpStep(dt);
-            UpdateBucketVisual();
+            using (mDump.Auto()) { DumpStep(dt); UpdateBucketVisual(); }
 
             // What would the bucket dump into right now?
+            var rcm = mRecv.Auto();
             var rec = MaterialTransfer.FindReceiverBelow(DumpPoint(AimAngle), transform, out _);
             underBucket = rec switch
             {
@@ -946,6 +1006,7 @@ namespace FPSBase.Vehicles
                 DirtPile p => $"Dirt pile ({p.load.volume:0.0} m³)",
                 _ => "ground (makes a pile)",
             };
+            rcm.Dispose();
         }
 
         // nobody in the seat: a bucket left open keeps emptying
@@ -964,7 +1025,7 @@ namespace FPSBase.Vehicles
         /// <summary>The bucket angle the load comes out at: now if it's open, else a typical dump (part way open).</summary>
         float AimAngle => bucket > dumpAngle ? bucket : Mathf.Lerp(dumpAngle, bucketRange.y, 0.5f);
         /// <summary>Where the load will come out of the bucket (what the dump marker shows).</summary>
-        public Vector3 DumpAim => DumpPoint(AimAngle);
+        public Vector3 DumpAim => gMode ? GrainPourPoint(false) : DumpPoint(AimAngle);
 
         /// <summary>
         /// Where the load leaves the bucket opened to `angle`: across its mouth, between the hinge and the teeth.
@@ -1039,6 +1100,7 @@ namespace FPSBase.Vehicles
             GrainFixed(Time.fixedDeltaTime);
             long q2 = Core.LagParts.T(); Core.LagParts.ExcavGrainMs += Core.LagParts.Since(q1);
             if (rb.isKinematic) { Overload = 0f; return; }
+            ArmWeightStep();
             suspension.Step();
             long q3 = Core.LagParts.T(); Core.LagParts.ExcavTrackMs += Core.LagParts.Since(q2);
             DigResistance();
@@ -1052,13 +1114,15 @@ namespace FPSBase.Vehicles
             Vector3 n = suspension.Touching > 0 ? suspension.GroundNormal : Vector3.up;
             // (only standing still: driving, the big machines need the track forces' twist to climb over a windrow)
             bool parked = Mathf.Abs(trackInput) < 0.01f && Mathf.Abs(turnInput) < 0.01f;
+            // (Dec 2026) the tracks hold it only with the weight that's on them: jacked up on the bucket, the bucket holds it
+            float onTracks = OnTracks;
             if (parked)
             {
                 // (Nov 28 2026, "with the blade down it slowly rotates to the left on a hill") and they don't let the pushes on it turn it about
                 // the ground: the blade (or the bucket) pressed down pushes straight up at one end, and on a machine tilted across a slope that
                 // twists it about its own up. Turned 2 deg a second, parked with the blade down
                 Vector3 ng = (n + transform.up).normalized;
-                rb.AddTorque(-ng * Vector3.Dot(rb.GetAccumulatedTorque(), ng), ForceMode.Force);
+                if (!anchored) rb.AddTorque(-ng * Vector3.Dot(rb.GetAccumulatedTorque(), ng), ForceMode.Force);
             }
             Vector3 fwd = Vector3.ProjectOnPlane(transform.forward, n).normalized;
             Vector3 v = rb.linearVelocity;
@@ -1072,13 +1136,28 @@ namespace FPSBase.Vehicles
                 suspension.Commit(want, n);
                 SetBeltSlip(ps, trackInput * driveSpeed, Vector3.Dot(want, fwd));
             }
+            if (anchored) want = v + Vector3.ClampMagnitude(want - v, TrackHold(onTracks));
             rb.linearVelocity = want;
             if (Mathf.Abs(turnInput) > 0.01f)
                 rb.MoveRotation(rb.rotation * Quaternion.Euler(0f, turnInput * turnSpeed * Time.fixedDeltaTime, 0f));
             // the tracks don't let it turn about the ground under them (Nov 28 2026: it was about the world's up only; tilted on a slope with
             // the blade down, the pitch and roll it rocked through on the blade wound it round about its own up, 20 to 30 deg in 15 s)
             Vector3 w = rb.angularVelocity, nu = (n + transform.up).normalized;
-            if (parked) rb.angularVelocity = w - nu * Vector3.Dot(w, nu);
+            if (parked && anchored)
+            {
+                // (planted on its bucket: the tracks hold against its turning only as hard as they grip with the weight left on them)
+                float wn = Vector3.Dot(w, nu), cap = TrackTurnHold(onTracks, TrackLen);
+                // (the house swung with the bucket holding: the tracks turn under it, round the swing ring)
+                float react = PlantedTurn(onTracks, nu, out Vector3 ring);
+                if (react != 0f)
+                {
+                    // (turned straight round, as the tracks steer it: a spin set on it was eaten by the tracks' grip each step)
+                    rb.angularVelocity = w - nu * wn;
+                    rb.MoveRotation(Quaternion.AngleAxis(react * Mathf.Rad2Deg * Time.fixedDeltaTime, nu) * rb.rotation);
+                }
+                else rb.angularVelocity = w - nu * Mathf.Clamp(wn, -cap, cap);
+            }
+            else if (parked) rb.angularVelocity = w - nu * Vector3.Dot(w, nu);
             else { w.y = 0f; rb.angularVelocity = w; }
         }
 
@@ -1091,7 +1170,8 @@ namespace FPSBase.Vehicles
         /// How far the steel is into unbroken ground past what it may be (m), and where: the bucket where it couldn't
         /// cut, or the boom or stick, which can't cut at all. Loose dirt doesn't count: it just gets shoved.
         /// </summary>
-        float Penetration(out Vector3 at)
+        float Penetration(out Vector3 at) => Penetration(out at, 2, 1);
+        float Penetration(out Vector3 at, int stride, int armStride)
         {
             at = bucketTip != null ? bucketTip.position : transform.position;
             var site = DigSite.At(bucketTip != null ? bucketTip.position : transform.position) /* (the ground under the tool: out in the country the next piece may hold it) */;
@@ -1101,8 +1181,14 @@ namespace FPSBase.Vehicles
             PenetrationBy = "bucket";
             if (shellLocal == null) return Mathf.Max(0f, site.SurfaceY(at) - at.y - digRadius * 0.45f);
             var bm = bucketPivot.localToWorldMatrix;
-            for (int i = 0; i < shellLocal.Length; i += 2)
+            bool keyed = KeyPoints && shellKey != null && armKey != null;
+            // (the guesses which ram to stop look at the same points as the full look now: there are few enough, and a third of them missed
+            // the ones that stick out, so a guess never matched the look that followed and every ram was held)
+            int sN = keyed ? shellKey.Length : shellLocal.Length, sStep = keyed ? 1 : stride;
+            if (keyed) armStride = 1;
+            for (int ii = 0; ii < sN; ii += sStep)
             {
+                int i = keyed ? shellKey[ii] : ii;
                 Vector3 p = bm.MultiplyPoint3x4(shellLocal[i]);
                 var ps = site.Contains(p) ? site : DigSite.At(p); // (the bucket across two pieces of country ground)
                 if (!ps.Contains(p)) continue;
@@ -1110,9 +1196,14 @@ namespace FPSBase.Vehicles
                 float d = (Pressing ? ps.SurfaceY(p) : ps.NativeY(p)) - p.y - allowed;
                 if (d > excess) { excess = d; at = p; }
             }
-            for (int i = 0; armLocal != null && i < armLocal.Length; i++)
+            // (the points come part by part: each part's matrix fetched once, not a TransformPoint each)
+            Transform lastF = null; Matrix4x4 fm = default;
+            int aN = armLocal == null ? 0 : keyed ? armKey.Length : armLocal.Length;
+            for (int ii = 0; ii < aN; ii += armStride)
             {
-                Vector3 p = armFrame[i].TransformPoint(armLocal[i]);
+                int i = keyed ? armKey[ii] : ii;
+                if (armFrame[i] != lastF) { lastF = armFrame[i]; fm = lastF.localToWorldMatrix; }
+                Vector3 p = fm.MultiplyPoint3x4(armLocal[i]);
                 var ps = site.Contains(p) ? site : DigSite.At(p);
                 if (!ps.Contains(p)) continue;
                 float d = ps.NativeY(p) - p.y - allowed;
@@ -1139,6 +1230,10 @@ namespace FPSBase.Vehicles
         public static bool CurlCuts = true;
         public int TeethPoints { get { int k = 0; if (shellTooth != null) foreach (var b in shellTooth) if (b) k++; return k; } }
 
+        bool penHave; float penExcess, penAtY; Vector3 penAtLocal; int penTick;
+        /// <summary>(tests) false: a parked excavator looks at all its points against the ground every step (the way before).</summary>
+        public static bool ParkedLooks = true;
+
         void DigResistance()
         {
             Overload = 0f;
@@ -1148,15 +1243,28 @@ namespace FPSBase.Vehicles
                 Vector3 r = blade.right * (bladeWidth * 0.5f);
                 Overload = GroundPush.Edge(rb, suspension.gravityScale, bladeEdge.position - r, bladeEdge.position + r, 7, 0.04f, 0.1f * sizeScale, out _);
             }
-            float excess = Penetration(out Vector3 tip);
+            // (Dec 2026) nobody in it: the full look every fifth step; between them, how far the spot that was deepest has moved up or down
+            float excess; Vector3 tip;
+            if (ParkedLooks && penHave && bucketPivot != null && !Occupied && !testInputs.HasValue && (penTick = (penTick + 1) % 5) != 0)
+            {
+                tip = bucketPivot.TransformPoint(penAtLocal);
+                excess = penExcess > 0f ? Mathf.Max(0f, penExcess - (tip.y - penAtY)) : 0f;
+            }
+            else
+            {
+                excess = Penetration(out tip);
+                penHave = bucketPivot != null;
+                if (penHave) { penExcess = excess; penAtLocal = bucketPivot.InverseTransformPoint(tip); penAtY = tip.y; }
+            }
             LastPenetration = excess;
-            if (excess <= 0f) return;
+            if (excess <= 0f) { Anchor(tip, 0f, false); return; }
             float m = rb.mass, w = m * -Physics.gravity.y * suspension.gravityScale;
             float k = w / Mathf.Max(0.03f, Mathf.Min(resistanceTravel, 0.08f) * sizeScale);
             float vUp = rb.GetPointVelocity(tip).y;
             float f = Mathf.Clamp(k * excess - Mathf.Sqrt(k * m) * vUp, 0f, w * 0.9f);
             rb.AddForceAtPosition(Vector3.up * f, tip, ForceMode.Force);
             Overload = Mathf.Max(Overload, f / w);
+            Anchor(tip, f, !Pressing && PenetrationBy == "bucket");
         }
 
         void ApplyPose()

@@ -116,6 +116,7 @@ namespace FPSBase.Core
                     FPSBase.World.CountryGround.Write(w); // (the worked country dig ground)
                     FPSBase.World.RiverWater.Write(w); // (water left changed: a river dammed, a ditch filled)
                     WritePoles(w); // (the line truck's poles)
+                    WriteCountryRocks(w); // (the country's rocks that have been moved, loosened or taken)
                 }
                 // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
                 if (File.Exists(path))
@@ -404,6 +405,21 @@ namespace FPSBase.Core
             FPSBase.World.PowerLine.Read(r);
         }
 
+        const int CountryRocksTag = 0x43524F4B; // "CROK" (Dec 2026): where the country's rocks were moved to. Older saves end before it (none moved).
+
+        static void WriteCountryRocks(BinaryWriter w)
+        {
+            w.Write(CountryRocksTag);
+            FPSBase.World.CountryNature.Write(w);
+        }
+
+        static void ReadCountryRocks(BinaryReader r)
+        {
+            long at = r.BaseStream.Position;
+            if (r.BaseStream.Length - at < 8 || r.ReadInt32() != CountryRocksTag) { r.BaseStream.Position = at; FPSBase.World.CountryNature.ClearBook(); return; }
+            FPSBase.World.CountryNature.Read(r);
+        }
+
         const int SitesTag = 0x53495445; // "SITE": the houses being built (which plan, where, the pad height, the stage). Older saves end before it.
 
         static void WriteSites(BinaryWriter w)
@@ -593,6 +609,7 @@ namespace FPSBase.Core
                 FPSBase.World.CountryGround.Read(r);
                 FPSBase.World.RiverWater.Read(r);
                 ReadPoles(r);
+                ReadCountryRocks(r);
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

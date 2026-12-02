@@ -69,6 +69,7 @@ namespace FPSBase.Vehicles
             }
             BuildShell();
             SetPose(arm, tilt); // clamps the start pose into this machine's range (bucket on the ground)
+            comBase = rb.centerOfMass; restArm = ArmMid(); restBucket = BucketMid(); weightOk = armPivot != null && bucketPivot != null;
             UpdateLoadVisual();
             if (wheelVisuals != null)
             {
@@ -82,6 +83,50 @@ namespace FPSBase.Vehicles
 
         public float Arm => arm;
         public float Tilt => tilt;
+
+        /// <summary>(tests) false: the centre of the machine's weight stays where it was put, whatever the arms do (the old way).</summary>
+        public static bool ArmWeight = true;
+        /// <summary>The share of the machine's weight in its lift arms (with their linkage) and in its bucket.</summary>
+        public static float ArmShare = 0.09f, BucketShare = 0.055f;
+        Vector3 comBase, restArm, restBucket; bool weightOk, loadBoxSeen; ClumpContainer loadBox;
+        /// <summary>(tests) how far the arms have moved the centre of the machine's weight, in its own frame (m); what's in the bucket weighs this on it (N).</summary>
+        public Vector3 ComShift { get; private set; }
+        public float LoadWeight { get; private set; }
+        /// <summary>(tests) false: only the teeth are looked at for the pile ahead (the old way): a curled bucket meets none.</summary>
+        public static bool LowEdge = true;
+        float lowTimer; int lowIdx;
+        /// <summary>(tests) loose dirt the belly of a curled bucket has shoved ahead, m3.</summary>
+        public float LowPushed { get; private set; }
+        // (in the machine's own frame, m)
+        Vector3 ArmMid() => armPivot != null && bucketPivot != null ? Quaternion.Inverse(transform.rotation) * ((armPivot.position + bucketPivot.position) * 0.5f - transform.position) : Vector3.zero;
+        Vector3 BucketMid() => bucketPivot != null ? Quaternion.Inverse(transform.rotation) * ((bucketTip != null ? (bucketPivot.position + bucketTip.position) * 0.5f : bucketPivot.position) - transform.position) : Vector3.zero;
+
+        // (Nov 29 2026, "make the excavators front loaders etc move there weight depending on arm postion ... if i have a full bucket way
+        // out i should be able to feel the weight") the lift arms and the bucket are about a seventh of a loader: the centre of its
+        // weight moves with them from where it sits with the bucket on the ground (there it's where it always was), and what's in the
+        // bucket weighs on the bucket where it is. Arms up with a full bucket, the weight is high and forward: it noses down under
+        // braking, leans on a side slope, and the back wheels go light
+        protected override void FixedUpdate()
+        {
+            LoadWeight = 0f;
+            if (weightOk && rb != null && !rb.isKinematic)
+            {
+                if (!ArmWeight) { if (ComShift != Vector3.zero) { rb.centerOfMass = comBase; ComShift = Vector3.zero; } }
+                else
+                {
+                    Vector3 sh = ArmShare * (ArmMid() - restArm) + BucketShare * (BucketMid() - restBucket);
+                    if ((sh - ComShift).sqrMagnitude > 1e-8f) { ComShift = sh; rb.centerOfMass = comBase + sh; }
+                    if (!loadBoxSeen) { loadBoxSeen = true; loadBox = GetComponent<ClumpContainer>(); }
+                    float kg = bucketLoad.volume * 1600f + (loadBox != null ? loadBox.HeldRockVolume * 2600f : 0f);
+                    if (kg > 1f)
+                    {
+                        LoadWeight = kg * -Physics.gravity.y * suspension.gravityScale;
+                        rb.AddForceAtPosition(Vector3.down * LoadWeight, transform.position + transform.rotation * BucketMid(), ForceMode.Force);
+                    }
+                }
+            }
+            base.FixedUpdate();
+        }
 
         float netArm = float.NaN, netTilt;
         public override void NetWrite(System.IO.BinaryWriter w) { base.NetWrite(w); w.Write(arm); w.Write(tilt); NetIO.Write(w, bucketLoad); }
@@ -140,7 +185,8 @@ namespace FPSBase.Vehicles
         }
 
         // nobody in the seat: a bucket left tipped keeps emptying
-        protected override void IdleUpdate(float dt) { resistForce = 0f; if (bucketTip != null) DumpStep(dt); UpdateLoadVisual(); }
+        // (driven with no one in it, by a hired driver or a test, the pile still holds it back)
+        protected override void IdleUpdate(float dt) { if (!AutoDriven) resistForce = 0f; if (bucketTip != null) DumpStep(dt); UpdateLoadVisual(); }
 
         /// <summary>(tests) false: the bucket goes into a pile with nothing holding the machine back (the old way).</summary>
         public static bool PileResistOn = true;
@@ -175,7 +221,12 @@ namespace FPSBase.Vehicles
             float depthIn = Mathf.Max(0f, site.NativeY(tip + fwd * 0.3f) - tip.y);
             float cutWant = v > 0.02f ? cutEnergyDensity * halfW * 2f * Mathf.Min(depthIn, 0.4f) : 0f;
             cutLoad = Mathf.Lerp(cutLoad, cutWant, 1f - Mathf.Exp(-dt * 8f));
-            float want = v > -0.02f ? pileKg * 9.81f * 0.9f * Mathf.Lerp(0.28f, 1f, fill * fill) + cutLoad : 0f;
+            // (crowding a bucket into a pile takes most of what the machine can push: a real loader digs a face at nearly full
+            // tractive effort, more as the bucket packs full. So besides the pile's own weight, a share of the machine's weight
+            // as deep as the bucket is into the pile.)
+            float deep = Mathf.Clamp01(pileVolume / Mathf.Max(0.05f, bucketCapacity * 0.5f));
+            float crowd = (rb != null ? rb.mass : 5000f) * 9.81f * Mathf.Lerp(0.18f, 0.55f, fill) * deep;
+            float want = v > -0.02f ? Mathf.Max(pileKg * 9.81f * 0.9f * Mathf.Lerp(0.28f, 1f, fill * fill), crowd) + cutLoad : 0f;
             resistForce = Mathf.Lerp(resistForce, want, 1f - Mathf.Exp(-dt * 10f));
         }
 
@@ -285,6 +336,26 @@ namespace FPSBase.Vehicles
             // a full bucket held low acts like a small dozer blade and shoves dirt along
             if (site != null && full && v > 0.05f && tilt < 15f && site.Contains(tip))
                 site.BladePush(tip, transform.forward, shellHalfW * 2f, tip.y + 0.05f);
+            // (Dec 2026, the new wheel loader drove up over the heap it had just filled from, nose 70 degrees in the air) curled back, a
+            // full bucket's teeth are up off the ground but its belly is still down in the pile: that shoves the loose dirt ahead too,
+            // and the pile holds the machine back as it did. With only the teeth looked at, a curled bucket met no dirt at all, and
+            // the front wheels climbed what it had left
+            Vector3 edge = tip;
+            if (LowEdge && shellLocal != null && bucketPivot != null && shellLocal.Length > 0)
+            {
+                if ((lowTimer -= dt) <= 0f || lowIdx >= shellLocal.Length)
+                {
+                    lowTimer = 0.1f; float ly = float.MaxValue; var lm = bucketPivot.localToWorldMatrix;
+                    for (int i = 0; i < shellLocal.Length; i += 3) { float y = lm.MultiplyPoint3x4(shellLocal[i]).y; if (y < ly) { ly = y; lowIdx = i; } }
+                }
+                float low = bucketPivot.TransformPoint(shellLocal[lowIdx]).y;
+                if (tip.y - low > 0.15f)
+                {
+                    edge.y = low + 0.05f;
+                    // (full or not: it's the back of the bucket that meets the dirt then, and that doesn't scoop)
+                    if (site != null && v > 0.05f && site.Contains(tip)) LowPushed += site.Spread(edge, transform.forward, shellHalfW * 2f, edge.y, 0.8f, 0f);
+                }
+            }
 
             double cutE0 = DigSite.CutEnergyJ, cutV0 = DigSite.CutBankM3;
             if (site != null && site.Contains(tip) && shellLocal != null) Carve(site, v, tiltIn, full, tippedDown, dt);
@@ -296,7 +367,7 @@ namespace FPSBase.Vehicles
                 var got = want > 0f ? pile.Dig(want) : default;
                 if (!got.IsEmpty) { bucketLoad.Add(got); lastCutAt = Time.time; LastScooped = got.volume; scrapeAmount = 0.6f; }
             }
-            PileResist(site, tip, v, cutE0, cutV0, dt);
+            PileResist(site, edge, v, cutE0, cutV0, dt);
             if (LastScooped > 0f)
             {
                 var cc = GetComponent<ClumpContainer>();

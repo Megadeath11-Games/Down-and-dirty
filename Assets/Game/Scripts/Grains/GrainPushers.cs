@@ -103,6 +103,10 @@ namespace FPSBase.Grains
                 {
                     if (col.isTrigger || !col.enabled || !col.name.StartsWith("Tool")) continue;
                     if (skipUnder != null && col.transform.IsChildOf(skipUnder)) continue;
+                    // (Dec 2026: the plates that carry real rocks in a bucket, see RockShell, are a rough box of their own body under the
+                    // machine, not under its bucket: they went in as steel too, a hand's width inside the new 20 t's drawn bucket, and a
+                    // bucket opened all the way kept four tenths of its load pinched between the two)
+                    if (col.name.StartsWith("Tool Bucket Shell")) continue;
                     var frame = col.transform.parent != null ? col.transform.parent : col.transform;
                     if (!groups.TryGetValue(frame, out var list)) groups[frame] = list = new List<GrainTool.Box>();
                     // the box in its part's frame (the collider's own transform sits in it)

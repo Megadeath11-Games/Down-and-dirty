@@ -154,12 +154,12 @@ namespace FPSBase.DebugTools
             var jobs = FPSBase.City.Jobs.Instance;
             var eco = Economy.Instance;
             if (net == null || site == null || dealer == null || jobs == null || eco == null) { Fail("the world is there (net, ground, dealer, jobs, money)"); yield return End(); yield break; }
-            DigSite town = null; foreach (var g in DigSite.All) if (g != site) town = g;
+            DigSite town = null; foreach (var g in DigSite.All) if (g != site && !g.countryTile) town = g;
             // (a friend leaving goes back to the main menu: a fresh world, so everything is found again)
             void Refresh()
             {
                 site = DigSite.Instance; dealer = FindFirstObjectByType<VehicleDealer>(); jobs = FPSBase.City.Jobs.Instance; eco = Economy.Instance;
-                town = null; foreach (var g in DigSite.All) if (g != site) town = g;
+                town = null; foreach (var g in DigSite.All) if (g != site && !g.countryTile) town = g;
             }
 
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "country") { yield return Country(); yield break; }
@@ -169,7 +169,7 @@ namespace FPSBase.DebugTools
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while
             Vector3 p1 = new Vector3(40f, 0f, -170f);
-            int pickupL = Listing(dealer, "GMT400"), exL = Listing(dealer, "20 t"), truckL = Listing(dealer, "Single-Axle Dump"), tiltL = Listing(dealer, "Tilt-Deck"), skidL = Listing(dealer, "Skid");
+            int pickupL = Listing(dealer, "GMT400"), exL = Listing(dealer, "20 t"), truckL = Listing(dealer, "Dump Truck 10 t"), tiltL = Listing(dealer, "Tilt-Deck"), skidL = Listing(dealer, "Skid");
             if (exL < 0) exL = Listing(dealer, "Excavator");
             Info($"listings: pickup {pickupL}, excavator {exL}, dump truck {truckL}, tilt trailer {tiltL}, skid {skidL}");
             if (host)
@@ -233,7 +233,26 @@ namespace FPSBase.DebugTools
                 }, 6f, "the other player stands where they are on their own screen", () => { var s = ""; foreach (var o in net.OtherPlayers()) s += $"{o.name} {o.pos} vs {theirs}"; return s; });
             }
             yield return Sync("walked");
+            // ---------------- the metal detector in the other player's hands
+            {
+                var det = Me.GetComponent<FPSBase.Player.MetalDetector>();
+                if (host && det != null) det.SetOut(true);
+                yield return Sync("detector-out");
+                if (!host) yield return Expect(() => net.DetectorsShown == 1, 6f, "the other player has their metal detector out: it's in their hands on your game");
+                yield return Sync("detector-seen");
+                if (host && det != null) det.SetOut(false);
+                yield return Sync("detector-away");
+                if (!host) yield return Expect(() => net.DetectorsShown == 0, 6f, "they put it away: gone on your game too");
+                yield return Sync("detector-done");
+            }
 
+            // ---------------- a friend on foot is looked at for splashes on your game (as your own feet are)
+            // (only where there's water to splash in: the made map's rivers. The country script looks at it at the dam)
+            if (FPSBase.World.WorldGen.Generated && FPSBase.World.RiverWater.Instance != null)
+            {
+                int ft0 = FPSBase.World.WaterSplash.FriendTouches;
+                yield return Expect(() => FPSBase.World.WaterSplash.FriendTouches > ft0, 5f, "the other player on foot is looked at for splashes in the water on your game");
+            }
             // ---------------- the host drives the pickup; the friend sees it
             int pickupId = int.Parse(File.ReadAllText(Path.Combine(dir, "host.val.pickup")));
             yield return DriveAndWatch(pickupId, host, "host");
@@ -250,6 +269,7 @@ namespace FPSBase.DebugTools
                     yield return Frames(20);
                     for (int i = 0; i < 60; i++) { ex.SetPose(28f, -55f, -35f, 50f); ex.bucketLoad = MaterialLoad.Mix(ex.bucketCapacity * 0.6f, 2f, 0f, 0f, 0f); yield return null; }
                     yield return Seconds(1f);
+                    { var lamps = ex.GetComponentInChildren<VehicleLights>(true); if (lamps != null) lamps.On = false; } // (they switch its lights off)
                     Share("exj", JS(Joints(ex)));
                     Share("exl", F(ex.bucketLoad.volume));
                 }
@@ -261,6 +281,8 @@ namespace FPSBase.DebugTools
                     yield return Get("exl"); float theirL = P(got ?? "0");
                     yield return Expect(() => JointDiff(Joints(ex), theirJ) < 2f, 6f, "their arm, bucket and swing show the same on your game", () => $"worst {JointDiff(Joints(ex), theirJ):0.0}°");
                     yield return Expect(() => Mathf.Abs(ex.bucketLoad.volume - theirL) < 0.02f, 6f, "and the dirt in their bucket", () => $"{ex.bucketLoad.volume:0.00} vs {theirL:0.00}");
+                    var lamps = ex.GetComponentInChildren<VehicleLights>(true);
+                    if (lamps != null) yield return Expect(() => !lamps.On && !lamps.HeadOn, 6f, "they switched its lights off: off on your game too");
                 }
                 yield return Sync("ex-checked");
                 if (!host && ex != null) { ex.Exit(); yield return Frames(20); }
@@ -376,7 +398,7 @@ namespace FPSBase.DebugTools
                     {
                         int most = 0;
                         int frames = 0; float worstMs = 0f; double g0 = DirtGrains.StepMs;
-                        for (float t = 0f; t < 9f; t += Time.deltaTime) { most = Mathf.Max(most, DirtGrains.LivePushedVisual); frames++; if (t > 0.5f) worstMs = Mathf.Max(worstMs, Time.unscaledDeltaTime * 1000f); yield return null; }
+                        for (float t = 0f; t < 9f; t += Time.deltaTime) { most = Mathf.Max(most, DirtGrains.LivePushedVisual + DirtGrains.NetGhostCount); frames++; if (t > 0.5f) worstMs = Mathf.Max(worstMs, Time.unscaledDeltaTime * 1000f); yield return null; }
                         Info($"watching {pusherRole} push: up to {most} of their clods on this screen, {frames / 9f:0} fps, slowest frame {worstMs:0} ms, clods {(DirtGrains.StepMs - g0) / Mathf.Max(1, frames):0.0} ms a frame");
                         Check(most > 25, $"your friend's dozer pushes dirt: you see it rolling in front of their blade as clods (up to {most})");
                     }
@@ -456,12 +478,21 @@ namespace FPSBase.DebugTools
                         else { Fail("a dozer and the rock to shove"); Share("rock2", "0,0,0"); }
                     }
                     yield return Sync("rock2");
+                    if (!host && Rock() != null && Rock().NetMine)
+                    {
+                        // (what the rock is doing on the game that runs it, once it's been left to lie)
+                        var rk0 = Rock(); var rkb = rk0.GetComponent<Rigidbody>(); Vector3 rp0 = rk0.transform.position; float far = 0f, vmax = 0f, wmax = 0f;
+                        for (float t = 0f; t < 3f && rk0 != null; t += Time.deltaTime) { far = Mathf.Max(far, Vector3.Distance(rk0.transform.position, rp0)); vmax = Mathf.Max(vmax, rkb.linearVelocity.magnitude); wmax = Mathf.Max(wmax, rkb.angularVelocity.magnitude); yield return null; }
+                        if (rk0 != null) { var rs = DigSite.At(rk0.transform.position); Info($"the shoved rock on its owner's game, left to lie: moved {far * 100f:0.0} cm more in 3 s, fastest {vmax:0.00} m/s, turning {wmax:0.00} rad/s, asleep {rkb.IsSleeping()}, parked {rk0.Parked}, at {rk0.transform.position}, ground {(rs != null ? rs.SurfaceY(rk0.transform.position) : 0f):0.00}, radius {rk0.radius:0.00}"); }
+                    }
                     if (host)
                     {
                         Vector3 p2 = PV(File.ReadAllText(Path.Combine(dir, "join.val.rock2")));
                         yield return Expect(() => Rock() != null && !Rock().NetMine && Vector3.Distance(Rock().transform.position, p2) < 0.3f, 5f, "your friend's game took the rock over and shoved it: it lies where they left it on yours",
                             () => Rock() != null ? $"{Vector3.Distance(Rock().transform.position, p2):0.00} m off, ours {Rock().NetMine}" : "gone");
                         // and you scoop it up: it's gone from their game
+                        // (a rock a friend's game is still sending isn't scooped from under them: once it lies still it is)
+                        yield return Expect(() => Rock() != null && !Rock().NetBusy, 4f, "the rock your friend shoved has come to rest on your game (it's no longer being sent)");
                         var rk = Rock();
                         var load = rk != null ? Boulder.TryScoop(rk.transform.position, rk.radius + 0.5f, 99f) : default;
                         Check(!load.IsEmpty && Rock() == null, "you scoop the rock up into a load");
@@ -1137,7 +1168,7 @@ namespace FPSBase.DebugTools
             var sb = new StringBuilder();
             var site = DigSite.Instance;
             for (float x = 20f; x <= 95f; x += 1f) for (float z = -180f; z <= -140f; z += 1f) sb.Append(F(site.SurfaceY(new Vector3(x, 0f, z)))).Append(';');
-            DigSite town = null; foreach (var g in DigSite.All) if (g != site) town = g;
+            DigSite town = null; foreach (var g in DigSite.All) if (g != site && !g.countryTile) town = g;
             if (town != null)
                 foreach (int hi in new[] { 6, 10, 11 })
                 {
@@ -1395,6 +1426,14 @@ namespace FPSBase.DebugTools
                 Info($"dug {holes} holes on the bank");
                 // (the walls it left cave in and the dirt slumps and lands a while yet: compared once it's still)
                 yield return StandAt(A + side * (half + 14f), 12f);
+                // (and till it is still: the slumping is spread over more frames now, and can take longer than that. Shared while it
+                // still moved, the friend's ground, right by then, was held against where the host's had been)
+                {
+                    float SumSq() { float sm = 0f; for (int ii = 0; ii < 9; ii++) for (int jj = -2; jj <= 5; jj++) { var qq = L0 + dir * (ii * 2f) + side * (jj * 0.8f); float yy = SY(qq); if (yy > -900f) sm += yy * yy; } return sm; }
+                    float lastSum = SumSq(), stillFor = 0f, waited = 0f;
+                    for (; waited < 30f && stillFor < 3f; waited += 1f) { yield return StandAt(A + side * (half + 14f), 1f); float curSum = SumSq(); stillFor = Mathf.Abs(curSum - lastSum) < 0.05f ? stillFor + 1f : 0f; lastSum = curSum; }
+                    Info($"the dug bank came to rest {waited:0} s after the 12 (still for {stillFor:0} s)");
+                }
                 foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.Flush(99999);
                 yield return Frames(20);
                 var sb = new StringBuilder();
@@ -1500,6 +1539,7 @@ namespace FPSBase.DebugTools
                 yield return Expect(() => !FPSBase.World.RiverWater.FarShownAt(ri, farDown), 10f, "and the river far below the dam is dry on your game");
                 Check(Mathf.Abs(SY(A) - crest) < 0.3f, $"the dam is there on your game ({SY(A):0.00} vs {crest:0.00})");
                 // ---------------- walking over there: the water's as the host left it, and stays backed up
+                int ft0 = FPSBase.World.WaterSplash.FriendTouches;
                 yield return StandAt(A + side * (half + 14f), 10f);
                 FPSBase.World.RiverWater.Settle();
                 float wt = 0f;
@@ -1510,6 +1550,7 @@ namespace FPSBase.DebugTools
                 FPSBase.World.RiverWater.DepthAt(down, out float dd, out _);
                 float hdd = File.Exists(Path.Combine(this.dir, "host.val.dd")) ? P(File.ReadAllText(Path.Combine(this.dir, "host.val.dd"))) : 0f;
                 Check(Mathf.Abs(wt - top1) < 0.5f && dd < hdd + 0.15f, $"and it stays so with both of you there ({wt:0.00} vs {top1:0.00}; {dd:0.00} m deep below)");
+                Check(FPSBase.World.WaterSplash.FriendTouches > ft0, $"the host on foot beside you is looked at for splashes in the water on your game ({FPSBase.World.WaterSplash.FriendTouches - ft0} times)");
             }
             yield return Sync("water-checked");
             if (host) { yield return Seconds(1f); net.Leave(); }
@@ -1686,7 +1727,9 @@ namespace FPSBase.DebugTools
                     {
                         if ((gs[i] & 1u) == 0u || !sim.SlotAlive(i)) continue;
                         Vector3 l = q0 * ((Vector3)gp[i] - gt.pos);
-                        if (l.x > gt.capMin.x && l.x < gt.capMax.x && l.z > gt.capMin.z && l.z < gt.capMax.z && l.y > gt.capMin.y - gt.heapAbove && l.y < gt.capMax.y)
+                        // (a hand's width round the bucket's inside too, as GrainNet sends them: the ones heaped on its rim ride with it)
+                        const float mg = 0.1f;
+                        if (l.x > gt.capMin.x - mg && l.x < gt.capMax.x + mg && l.z > gt.capMin.z - mg && l.z < gt.capMax.z + mg && l.y > gt.capMin.y - gt.heapAbove - mg && l.y < gt.capMax.y + mg)
                             sb.Append(i).Append(':').Append(V(piv.InverseTransformPoint(gp[i]))).Append('|');
                     }
                 }
@@ -1703,16 +1746,17 @@ namespace FPSBase.DebugTools
             {
                 var mine = ParseSlots(File.ReadAllText(Path.Combine(dir, "join.val.bucket")));
                 var theirs = ParseSlots(File.ReadAllText(Path.Combine(dir, "host.val.bucket")));
-                int same = 0, missing = 0; float worst = 0f, sum = 0f;
+                int same = 0, missing = 0, over3 = 0; float worst = 0f, sum = 0f;
                 foreach (var kv in theirs)
                 {
                     if (!mine.TryGetValue(kv.Key, out var m)) { missing++; continue; }
-                    same++; float d = Vector3.Distance(m, kv.Value); worst = Mathf.Max(worst, d); sum += d;
+                    same++; float d = Vector3.Distance(m, kv.Value); worst = Mathf.Max(worst, d); sum += d; if (d > 0.03f) over3++;
                 }
                 int extra = 0; foreach (var k in mine.Keys) if (!theirs.ContainsKey(k)) extra++;
                 Info($"bucket: host {theirs.Count} grains, here {mine.Count}: {same} the same ones, {missing} missing, {extra} extra; apart in the bucket {(same > 0 ? sum / same : 0f):0.000} m on average, {worst:0.000} at most");
                 Check(theirs.Count > 200 && missing <= theirs.Count / 50 && extra <= theirs.Count / 50, $"every grain in the host's lifted bucket is in it on your game, the same ones ({same} of {theirs.Count}; {missing} missing, {extra} extra)");
-                Check(same > 0 && worst < 0.05f, $"each where the host has it in the bucket (at most {worst * 100f:0.0} cm off)");
+                // (the two games read a moment apart, and one or two on top of the heap may still be rolling)
+                Check(same > 0 && worst < 0.08f && over3 <= 1 + same / 100, $"each where the host has it in the bucket ({over3} of {same} more than 3 cm off, at most {worst * 100f:0.0} cm)");
                 Check(FPSBase.Grains.GrainNet.Streamed(exId), "the host's bucket shows its grains here, not a heap");
             }
             yield return Sync("bucket-checked");
@@ -1857,7 +1901,7 @@ namespace FPSBase.DebugTools
             }
             else
             {
-                dealer.DevDeliver(Listing(dealer, "Single-Axle Dump")); yield return Frames(5);
+                dealer.DevDeliver(Listing(dealer, "Dump Truck 10 t")); yield return Frames(5);
                 tk = Newest(typeof(DumpPickup)) as DumpPickup;
                 // (parked out of the way for now)
                 var tr = tk.GetComponent<Rigidbody>(); tr.isKinematic = true;
@@ -1880,8 +1924,11 @@ namespace FPSBase.DebugTools
                 for (float t = 0f; t < 3.5f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }); yield return null; }
                 ex.TestControl(new MiniExcavator.Inputs());
                 yield return Seconds(1.5f);
-                Info($"host: {ex.GrainToolNow?.Inside ?? 0} grains in the lifted bucket, its teeth at {ex.bucketTip.position}");
-                Share("tip", V(ex.bucketTip.position));
+                // (Dec 2026: the truck goes where the dump marker shows the load coming down, as you'd park it: the load leaves the
+                // teeth moving and lands most of a metre on from them)
+                Vector3 pourP = ex.GrainPourPoint(true);
+                Info($"host: {ex.GrainToolNow?.Inside ?? 0} grains in the lifted bucket, its teeth at {ex.bucketTip.position}, the load comes down at {pourP}");
+                Share("tip", V(new Vector3(pourP.x, ex.bucketTip.position.y, pourP.z)));
             }
             yield return Sync("lifted");
             if (!host)
@@ -1893,13 +1940,33 @@ namespace FPSBase.DebugTools
                 Vector3 p = VehicleDealer.GroundAt(new Vector3(tip.x, 0f, tip.z) - off) + Vector3.up * 0.2f;
                 tk.transform.position = p; tr.position = p; Physics.SyncTransforms();
                 yield return Frames(10);
-                Info($"friend: box under the teeth (box middle {tk.bedVolume.bounds.center}, top {tk.bedVolume.bounds.max.y:0.00}, teeth {tip}); box grains {tk.GrainBed}, load {tk.load.volume:0.00} m3");
+                Info($"friend: box under where the load comes down (box middle {tk.bedVolume.bounds.center}, top {tk.bedVolume.bounds.max.y:0.00}, teeth {tip}); box grains {tk.GrainBed}, load {tk.load.volume:0.00} m3");
             }
             yield return Sync("truck-under");
             if (host)
             {
+                // (the friend's truck is under the bucket on this game too before it's opened)
+                Vector3 tipH = ex.GrainPourPoint(true);
+                yield return Expect(() => { var c = tk.bedVolume.bounds.center; return Mathf.Abs(c.x - tipH.x) < 0.4f && Mathf.Abs(c.z - tipH.z) < 0.4f; }, 3f, "the friend's truck, backed in under your bucket, is there on your game within a moment",
+                    () => $"box middle {tk.bedVolume.bounds.center}, the load comes down at {tipH}");
+                var simH = FPSBase.Grains.GrainSim.I; int c0 = simH != null ? simH.CaughtGrains : 0;
+                var bb = tk.bedVolume.bounds;
+                Info($"host: the friend's box on this game: middle {bb.center}, size {bb.size}, load {tk.load.volume:0.00} m3 of {tk.capacity:0.0}");
                 for (float t = 0f; t < 4f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = t < 2.5f ? 0.6f : 0f }); yield return null; }
                 ex.TestControl(new MiniExcavator.Inputs());
+                yield return Seconds(2f);
+                if (simH != null)
+                {
+                    simH.Snapshot(out var gp, out var gs); int out0 = 0, inBox = 0; Vector3 mn = Vector3.one * 1e9f, mx = -mn, sum = Vector3.zero;
+                    for (int i = 0; i < simH.HighWater; i++)
+                    {
+                        if ((gs[i] & 1u) == 0u || !simH.SlotAlive(i)) continue;
+                        Vector3 p = gp[i]; if (p.y > bb.max.y + 0.3f) continue; // (still up in the bucket)
+                        out0++; sum += p; mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p);
+                        if (p.x > bb.min.x && p.x < bb.max.x && p.z > bb.min.z && p.z < bb.max.z) inBox++;
+                    }
+                    Info($"host: {simH.CaughtGrains - c0} grains went into the friend's box; {out0} lie outside it ({inBox} of them under the box), from {mn} to {mx}, middle {(out0 > 0 ? sum / out0 : Vector3.zero)}");
+                }
             }
             yield return Seconds(4f);
             yield return Sync("dumped");

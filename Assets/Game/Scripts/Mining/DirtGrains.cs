@@ -848,13 +848,14 @@ namespace FPSBase.Mining
                             if (vn < 0f && Thud && !held && !q.pushed && -vn > 3.2f)
                             {
                                 // dropped from high up: it goes into the dirt where it hits (a puff of crumbs flies off)
+                                if (!q.visual) FPSBase.World.Sfx.Thud(q.p, -vn, q.r);
                                 if (Random.value < 0.35f) Spray(q.p, n * Random.Range(0.6f, 1.4f) + Random.insideUnitSphere * 0.7f, q.cat, q.r * 0.4f);
                                 if (SmoothLanding) BeginSink(ref q, 0.12f); // (a splat: quickly into the dirt)
                                 else { if (!q.visual) Land(site, ref q); gone = true; }
                             }
                             else if (vn < 0f)
                             {
-                                if (q.clod && !q.visual && -vn > 4.5f && count < MaxGrains - 4) Break(i, n);
+                                if (q.clod && !q.visual && -vn > 4.5f && count < MaxGrains - 4) { FPSBase.World.Sfx.Thud(q.p, -vn, q.r); Break(i, n); }
                                 else q.v -= (1f + q.bounce) * vn * n;
                                 if (-vn > 2.5f && Random.value < 0.25f) Spray(q.p, Vector3.Reflect(q.v, n) * 0.4f + Random.insideUnitSphere * 0.8f, q.cat, q.r * 0.4f);
                                 if (Thud && !held)

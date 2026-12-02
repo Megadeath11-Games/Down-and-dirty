@@ -40,7 +40,7 @@ uint OverflowNear;   // (Nov 29 2026) 1 = the overflow on a packed load comes to
 uint count, sleepSteps, sleepContacts, toolCount, subIdx, gridN, lastSub, settleSteps, settleCap, spawnN, killN;
 float dt, invDt, rad, grav, relaxK, compliance, warm, margin, maxCorr, wallCorr, maxSpeed, sleepMove, sleepWake;
 float holdSleepV;   // (Nov 28 2026) see packedIn in Velocity
-float toolRelMax, plateRule, steelWins, groundWins, restStop, restDamp, capCum, corrMaxSpeed, contactDamp, carryShare, carrySpeed, anchorMax, grainMass, restThresh, gridX0, gridZ0, gridCell; float speedGain;
+float toolRelMax, plateRule, steelWins, groundWins, restStop, restDamp, capCum, corrMaxSpeed, contactDamp, carryShare, carrySpeed, anchorMax, grainMass, restThresh, gridX0, gridZ0, gridCell; float speedGain; float deepExit;
 // fluid worker: rollV > 0 fades the rolling-resistance part of friction out with tangential speed (a torque-like resistance: holds a grain on a slope, does not brake a stream); sleepW = weight of a sleeping neighbour in a contact (0 = immovable)
 float rollV, sleepW;
 float RollFade(float vl) { return rollV > 0.0 ? saturate(1.0 - vl / rollV) : 1.0; }
@@ -105,6 +105,10 @@ float SoftD(ToolInfo ti, float3 l) {
   return d;
 }
 float SoftW(ToolInfo ti, float3 l) { return saturate(1.0 - SoftD(ti, l) / (2.0 * rad)); }   // how much of the hold's force it gets
+// in the container's box (its heap's too, the mound or not), grown by m: what lies on its load
+bool SoftBox(ToolInfo ti, float3 l, float m) {
+  return ti.soft.x > 0.0 && l.x >= ti.capMin.x - m && l.y >= ti.capMin.y - ti.capMax.w - m && l.z >= ti.capMin.z - m && l.x <= ti.capMax.x + m && l.y <= ti.capMax.y + m && l.z <= ti.capMax.z + m;
+}
 StructuredBuffer<BoxL> boxes;
 
 // ---------------------------------------------------------------- helpers
@@ -226,6 +230,13 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       ToolPose tpw = toolPoses[subIdx * MAXT + tw]; ToolInfo tiw = tools[tw];
       if (tiw.misc.y < 0.5) continue;
       uint flw = (uint)(tiw.misc.w + 0.5);
+      // (Dec 2026) a sleeper inside a container that's tipped to pour (it lets go: flag 64) is woken. Asleep at the moment the bucket
+      // stopped at the end of its travel, nothing woke it again (the steel wasn't moving), and four in ten of a 20 t bucket's clods
+      // hung in the open bucket, mouth down, 4 m up
+      if (!tm && (flw & 64u) != 0u) {
+        float3 lg = qrot(qinv(tpw.q1), p - tpw.p1.xyz);
+        if (lg.x >= tiw.capMin.x && lg.x <= tiw.capMax.x && lg.z >= tiw.capMin.z && lg.z <= tiw.capMax.z && lg.y >= tiw.capMin.y - tiw.capMax.w && lg.y <= tiw.capMax.y) wake = true;
+      }
       // HOLD (flag 4, with carry 1): a rested load inside the cavity of a container that holds it rides rigidly with the container, asleep, at no cost,
       // until the container lets go (carry off), something touches it, or the owner clears the flag (the reference's "held" grains). Runs every substep, also in tick mode.
       if ((flw & 5u) == 5u && (flw & 512u) == 0u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {   // (RESIST: nothing rides asleep; a sleeper in it is woken below as the steel moves, at the steel's speed)
@@ -269,7 +280,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       ToolPose tpz = toolPoses[subIdx * MAXT + tz]; ToolInfo tiz = tools[tz];
       if (tiz.misc.y < 0.5 || (!IsSoft(tiz) && (((uint)(tiz.misc.w + 0.5)) & 5u) != 5u) || LetGo(p, tz)) continue;
       float3 lz = qrot(qinv(tpz.q0), p - tpz.p0.xyz);
-      if (IsSoft(tiz) ? SoftD(tiz, lz) < 3.0 * rad : (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
+      if (IsSoft(tiz) ? SoftBox(tiz, lz, 3.0 * rad) || SoftD(tiz, lz) < 3.0 * rad : (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
     }
   }
   float3 vfree = v + float3(0, -grav, 0) * dt;
@@ -286,14 +297,16 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       float3 ls = qrot(qinv(tp.q0), p - tp.p0.xyz);
       // (the overflow lying on the load, up to three radii out, gets none of the force but still takes the steel's starts and stops:
       // left standing by a swing that starts at 4 m/s, it was dragged across the top of the heap and stirred it up)
-      float ds = SoftD(ti, ls); if (ds >= 3.0 * rad) continue;
+      // (and all of the overflow in the bucket's box, however deep it lies in the corners past the mound: a few layers of it left
+      // behind by each change in the swing's speed slid about on the heap and kept knocking the held clods under it)
+      float ds = SoftD(ti, ls); bool onLoad = SoftBox(ti, ls, 3.0 * rad); if (ds >= 3.0 * rad && !onLoad) continue;
       float ws = saturate(1.0 - ds / (2.0 * rad));
       float3 vts = ((tp.p1.xyz + qrot(tp.q1, ls)) - p) * invDt;
       // (the steel's speed under it a substep ago: the pose before this one's start)
       float3 pb = ti.pp.xyz; float4 qb = ti.pq;
       if (subIdx > 0u) { ToolPose tb = toolPoses[(subIdx - 1u) * MAXT + ta]; pb = tb.p0.xyz; qb = tb.q0; }
       float3 vtb = (p - (pb + qrot(qb, ls))) * invDt;
-      float3 va = vfree + (woke ? float3(0, 0, 0) : (vts - vtb) * (saturate(3.0 - ds / rad) * saturate(ti.soft.x / grav)));
+      float3 va = vfree + (woke ? float3(0, 0, 0) : (vts - vtb) * ((onLoad ? 1.0 : saturate(3.0 - ds / rad)) * saturate(ti.soft.x / grav)));
       float3 dvs = vts - va;
       float dvl = length(dvs), dvm = ti.soft.x * ws * dt;
       if (dvl > dvm) dvs *= dvm / dvl;
@@ -607,6 +620,36 @@ void Solve(uint3 id : SV_DispatchThreadID) {
         }
         float3 nb;
         float sd = BoxSD(x, tp.p1.xyz, tp.q1, boxes[b], nb);
+        // (Dec 2026, the new fleet's buckets kept a quarter of a dug load in the steel by their hinge) a machine's steel drawn as it is
+        // is boxes side by side. A grain with its middle inside one was pushed out through that box's nearest face, into the box next
+        // door, which pushed it back: it stayed in the steel for good and rode along with it. So for a grain inside a box, the way out
+        // is its nearest face that doesn't lead into another box of the same tool
+        if (deepExit > 0.5 && sd < -0.3 * rad) {
+          BoxL bA = boxes[b];
+          float3 dxl = qrot(qinv(tp.q1), x - tp.p1.xyz);
+          float3 dbl = qrot(qinv(bA.q), dxl - bA.c.xyz);
+          float dBest = 1e9; float3 dN = float3(0, 0, 0);
+          for (int df = 0; df < 6; df++) {
+            int dax = df >> 1; float dsg = (df & 1) != 0 ? 1.0 : -1.0;
+            float dha = dax == 0 ? bA.h.x : (dax == 1 ? bA.h.y : bA.h.z);
+            float dca = dax == 0 ? dbl.x : (dax == 1 ? dbl.y : dbl.z);
+            float dd = dha - dsg * dca;
+            if (dd >= dBest) continue;
+            float3 de = dbl;
+            if (dax == 0) de.x = dsg * (dha + rad); else if (dax == 1) de.y = dsg * (dha + rad); else de.z = dsg * (dha + rad);
+            float3 del = bA.c.xyz + qrot(bA.q, de);
+            bool dBlocked = false;
+            for (uint b2 = b0; b2 < b0 + bn; b2++) {
+              if (b2 == b) continue;
+              BoxL bB = boxes[b2];
+              float3 dq = abs(qrot(qinv(bB.q), del - bB.c.xyz)) - bB.h.xyz;
+              if (max(dq.x, max(dq.y, dq.z)) < 0.0) { dBlocked = true; break; }
+            }
+            if (dBlocked) continue;
+            dBest = dd; dN = dax == 0 ? float3(dsg, 0, 0) : (dax == 1 ? float3(0, dsg, 0) : float3(0, 0, dsg));
+          }
+          if (dBest < 1e8) { nb = qrot(tp.q1, qrot(bA.q, dN)); sd = -dBest; InterlockedAdd(stats[19], 1u); }
+        }
         float Ct = sd - rad;
         if (Ct >= 0.0) continue;
         float pen = -Ct;

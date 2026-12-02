@@ -62,24 +62,38 @@ namespace FPSBase.World
         }
 
         /// <summary>(main thread, the step done) the worn squares' dirt taken off the ground and carried down the stream.</summary>
+        /// <summary>(tests) times a friend's game showed the bits where the host's water was cutting.</summary>
+        public static int FollowerBursts;
+
         void Erode()
         {
             if (washList.Count == 0) return;
-            bool off = !Erosion || !placed || (KnockTree.NetFollower != null && KnockTree.NetFollower()); // (a friend's game: the host's water washes)
+            bool follower = KnockTree.NetFollower != null && KnockTree.NetFollower();
+            bool off = !Erosion || !placed || follower; // (a friend's game: the host's water washes)
+            // (Dec 2026, multiplayer) on a friend's game the bits it kicks up are still shown where the water's cutting loose dirt
+            bool show = follower && Erosion && placed && !testRun;
             int done = 0;
             for (; done < washList.Count && done < 600; done++)
             {
                 int i = washList[done];
                 float t = wear[i]; wear[i] = 0f;
-                if (off || t <= 0f) continue;
+                if ((off && !show) || t <= 0f) continue;
                 int x = i % S - 1, z = i / S - 1;
                 if (x < 0 || z < 0 || x >= N || z >= N) continue;
                 var p = new Vector3(CellX(x), 0f, CellZ(z));
                 var site = SiteAt(p);
                 if (site == null) continue;
+                if (off)
+                {
+                    float there = site.LooseAt(p, out _);
+                    if (there > 0.005f) { SiltFx.Burst(new Vector3(p.x, g[i] + h[i], p.z), Vel(i), Mathf.Min(Mathf.Min(t, 0.08f), there) * C * C); FollowerBursts++; }
+                    continue;
+                }
                 var load = site.Wash(p, C * 0.5f, Mathf.Min(t, 0.08f));
                 if (load.IsEmpty) continue;
                 Washed += load.volume;
+                // (Dec 2026) carried off in the water, bit by bit, and laid down where it settles
+                if (SiltCarried) { AddSilt(p.x, p.z, load); if (!testRun) SiltFx.Burst(new Vector3(p.x, g[i] + h[i], p.z), Vel(i), load.volume); continue; }
                 // carried along with the water till it slows in deeper water (it settles there), or out of the window (gone down the river)
                 Vector2 q = new Vector2(x + 0.5f, z + 0.5f); bool settles = false; int j = i;
                 for (int k = 0; k < 80; k++)
@@ -100,6 +114,120 @@ namespace FPSBase.World
                 ds.Deposit(to, load, 0.9f);
             }
             washList.RemoveRange(0, done);
+        }
+
+        // ------------------------------------------------------------------ the dirt carried in the water
+
+        // (Dec 2026, "make sure the erosion has particles and the dirt actually gets washed away and placed down on the river bed later
+        // when the dirt settles") What's washed off is carried in the water as silt: lumps of it that go along with the current at its
+        // speed, letting fall a share of what they carry the slower the water runs (and a little even in fast water), and all of it where
+        // the water's gone. What falls is laid on the bed there a moment later, a few millimetres at a time. You see it as bits of dirt
+        // going along in the water.
+        /// <summary>(tests) false: what's washed off is put down at once where the water's slow further down (the old way).</summary>
+        public static bool SiltCarried = true;
+        /// <summary>Slower than this (m/s) silt starts to settle out, the slower the quicker; the share a second that settles out of
+        /// still water, and out of running water anyway.</summary>
+        public const float SettleSpeed = 0.35f, SettleRate = 0.5f, SettleAnyway = 0.015f;
+        const int MaxSilt = 600;
+        class Silt { public float x, z, age; public MaterialLoad load; }
+        readonly List<Silt> silt = new();
+        // (what's settled out, square by square, till it's laid on the bed)
+        readonly Dictionary<long, (Vector3 at, MaterialLoad load)> laying = new();
+        readonly List<long> laid = new();
+        float layTimer;
+        bool testRun;
+        void ClearSilt() { silt.Clear(); laying.Clear(); }
+        /// <summary>(tests) the lumps of silt in the water now, what they carry (m3), and where what's been laid down lies on average.</summary>
+        public static int SiltLumps => Instance != null ? Instance.silt.Count : 0;
+        public static float SiltCarrying { get { float v = 0f; if (Instance != null) foreach (var s in Instance.silt) v += s.load.volume; return v; } }
+        public static Vector3 LaidSum; public static float LaidVol;
+
+        void AddSilt(float x, float z, MaterialLoad load)
+        {
+            // (with a lump just put in close by: one lump)
+            for (int k = silt.Count - 1; k >= 0 && k >= silt.Count - 12; k--)
+            {
+                var o = silt[k];
+                if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) < 0.36f && o.age < 0.5f) { o.load.Add(load); return; }
+            }
+            if (silt.Count >= MaxSilt)
+            {
+                int best = 0; float bd = float.MaxValue;
+                for (int k = 0; k < silt.Count; k++) { float d = (silt[k].x - x) * (silt[k].x - x) + (silt[k].z - z) * (silt[k].z - z); if (d < bd) { bd = d; best = k; } }
+                silt[best].load.Add(load);
+                return;
+            }
+            silt.Add(new Silt { x = x, z = z, load = load });
+        }
+
+        int SquareAt(float wx, float wz)
+        {
+            int x = Mathf.FloorToInt((wx - origin.x * ChunkM) / C), z = Mathf.FloorToInt((wz - origin.y * ChunkM) / C);
+            if (x < 1 || z < 1 || x > N - 2 || z > N - 2) return -1;
+            return I(x, z);
+        }
+
+        /// <summary>(main thread) the silt carried on `dt` s: moved with the water, a share settling out.</summary>
+        void SiltStep(float dt, bool now = false, bool shown = false)
+        {
+            if (silt.Count > 0)
+            {
+                for (int k = silt.Count - 1; k >= 0; k--)
+                {
+                    var s = silt[k];
+                    s.age += dt;
+                    int j = SquareAt(s.x, s.z);
+                    if (j < 0) { WashedAway += s.load.volume; silt.RemoveAt(k); continue; } // (out of the water we run: gone down the river)
+                    float d = h[j];
+                    if (d < 0.03f) { Lay(s.x, s.z, s.load); silt.RemoveAt(k); continue; }  // (the water's gone: it's left where it lay)
+                    Vector3 v = Vel(j); float sp = v.magnitude;
+                    // (substeps: a lump never jumps a square at a time)
+                    float left = dt;
+                    while (left > 1e-5f)
+                    {
+                        float st = Mathf.Min(left, sp > 0.01f ? 0.4f * C / sp : left);
+                        s.x += v.x * st; s.z += v.z * st; left -= st;
+                        int jj = SquareAt(s.x, s.z); if (jj < 0 || jj == j) continue;
+                        j = jj; if (h[j] < 0.03f) break; v = Vel(j); sp = v.magnitude;
+                    }
+                    float f = Mathf.Min(1f, dt * (SettleRate * Mathf.Clamp01(1f - sp / SettleSpeed) + SettleAnyway));
+                    if (f > 0f)
+                    {
+                        var part = s.load.Scaled(f);
+                        s.load = s.load.Scaled(1f - f);
+                        Lay(s.x, s.z, part);
+                    }
+                    if (s.load.volume < 2e-6f) { Lay(s.x, s.z, s.load); silt.RemoveAt(k); continue; }
+                    if (shown) SiltFx.Carry(new Vector3(s.x, g[j] + h[j], s.z), v, d, s.load.volume, dt);
+                }
+            }
+            if ((layTimer -= dt) <= 0f || now) { layTimer = 0.5f; LayDown(now); }
+        }
+
+        void Lay(float x, float z, MaterialLoad load)
+        {
+            if (load.volume <= 0f) return;
+            long key = ((long)Mathf.FloorToInt(x / C) << 32) ^ (uint)Mathf.FloorToInt(z / C);
+            if (laying.TryGetValue(key, out var e)) { e.load.Add(load); laying[key] = (e.at, e.load); }
+            else laying[key] = (new Vector3((Mathf.FloorToInt(x / C) + 0.5f) * C, 0f, (Mathf.FloorToInt(z / C) + 0.5f) * C), load);
+        }
+
+        /// <summary>The silt that's settled laid on the bed: a square's once it's 3 mm thick there, or all of it (`all`).</summary>
+        void LayDown(bool all)
+        {
+            if (laying.Count == 0) return;
+            laid.Clear();
+            foreach (var kv in laying)
+            {
+                if (!all && kv.Value.load.volume < 0.003f * C * C) continue;
+                laid.Add(kv.Key);
+                var at = kv.Value.at; var load = kv.Value.load;
+                var ds = SiteAt(at);
+                if (ds == null) { WashedAway += load.volume; continue; }
+                Settled += load.volume; LaidSum += at * load.volume; LaidVol += load.volume;
+                ds.Deposit(at, load, C * 0.7f);
+            }
+            foreach (var k in laid) laying.Remove(k);
         }
 
         // ------------------------------------------------------------------ culverts

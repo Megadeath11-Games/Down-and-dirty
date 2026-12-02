@@ -39,6 +39,11 @@ namespace FPSBase.Player
         public float crouchEye = 1.17f;            // 46u
         public float crouchSpeed = 8f;             // eye-height lerp speed
         public float maxWalkSlope = 45.6f;         // ~0.7 normal.y, steeper = surf
+        /// <summary>(Dec 2026, "make the player walk up steeper slopes because walking around excavated dirt is a pain") on the ground
+        /// itself (dug dirt, piles, the landscape) you walk up steeper than on anything built: a dug bank or the side of a heap.</summary>
+        public static float DirtWalkSlope = 58f;
+        static bool IsDirt(Collider c) => c is TerrainCollider || FPSBase.Mining.DigSite.IsSiteCollider(c) || c.GetComponent<FPSBase.Mining.DirtPile>() != null;
+        float SlopeFor(Collider c) => c != null && IsDirt(c) ? Mathf.Max(maxWalkSlope, DirtWalkSlope) : maxWalkSlope;
 
         [Header("Slide")]
         public float slideMinSpeed = 6.0f;         // sprint, then crouch to slide
@@ -144,7 +149,7 @@ namespace FPSBase.Player
                 Vector3 origin = transform.position + Vector3.up * (r + 0.05f);
                 if (Physics.SphereCast(origin, r, Vector3.down, out RaycastHit hit, 0.12f + cc.skinWidth, worldMask, QueryTriggerInteraction.Ignore))
                 {
-                    if (hit.normal.y >= Mathf.Cos(maxWalkSlope * Mathf.Deg2Rad))
+                    if (hit.normal.y >= Mathf.Cos(SlopeFor(hit.collider) * Mathf.Deg2Rad))
                     {
                         Grounded = true;
                         groundNormal = hit.normal;
@@ -404,7 +409,7 @@ namespace FPSBase.Player
             float into = Vector3.Dot(velocity, hit.normal);
             if (into < 0f)
             {
-                if (Grounded && hit.normal.y > 0.7f) return; // floor while walking - handled by ground projection
+                if (Grounded && hit.normal.y > Mathf.Cos(SlopeFor(hit.collider) * Mathf.Deg2Rad) - 0.01f) return; // floor while walking - handled by ground projection
                 velocity -= hit.normal * into;
             }
         }

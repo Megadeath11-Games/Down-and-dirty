@@ -149,11 +149,23 @@ namespace FPSBase.Vehicles
         /// <summary>The same for the bucket curling in. Its ram has the most force on the machine (the breakout force), and curling is
         /// how a bucket's filled and comes out of the bank: held to the stick's pace, a bucket buried in a bite took 7 seconds to curl
         /// round and most of what it had cut was left behind. A curl and a pull together are somewhere between.</summary>
-        public static float CurlPace = 0.35f;
+        public static float CurlPace = 0.2f;   // (Dec 2026, "curl in slowly depending on how much dirt": 0.35 left power to spare through a full bite)
+        /// <summary>How deep in (a size) the bucket's steel can be with the curl still cutting its way on, not held as against bedrock.</summary>
+        public static float CurlFreeDepth = 0.65f;
+        /// <summary>How far (a size) the curl's cut can fall behind the steel before the curl is down to its slowest; and that slowest.</summary>
+        public static float CurlBehind = 0.12f, CurlSlowest = 0.12f;
+        /// <summary>(tests) how much the last curl stalled in the dirt was slowed (1 = not).</summary>
+        public float CurlSlowed { get; private set; } = 1f;
         /// <summary>The slowest the dig holds the rams to (of their full speed).</summary>
         static float SlowFloor => FillPace < 0.99f ? 0.15f : 0.25f;
         /// <summary>(tests) false: the clean-up bucket's edge leaves the ground as its cut left it (the old way), not evened out behind it.</summary>
         public static bool CleanGrades = true;
+        /// <summary>(Dec 3 2026, "keep my bucket flat and pull towards me cut a small bit of dirt") a bucket held with its mouth up and pulled
+        /// teeth first along the ground skims: the edge slices a layer off and it rides in over the lip. Only dragged mouth first did a
+        /// bucket cut before, so a flat one was taken as stabbed in: the teeth crept and the stick stalled. (tests) false: the old way.</summary>
+        public static bool FlatSkim = true;
+        /// <summary>(tests) what the last dig step saw: how hard the levers were pushed, how the edge moved against the mouth and the teeth.</summary>
+        public string DbgScoop { get; private set; }
         /// <summary>
         /// How much of the hydraulics' power the dig is asking for at the arm's speed (1 = all of it). Cutting costs power
         /// (clay more than sand, a deep bite more than a skim): past full power the rams slow to what the power can push
@@ -662,7 +674,7 @@ namespace FPSBase.Vehicles
             LastSpread = 0f; LastScooped = 0f; LastHeaped = 0f; scoopedAt = null; Pressing = false; digPowerNow = 0f;
             onLip *= Mathf.Exp(-dt / 0.6f); // (what didn't go in falls off the lip and is gone after a moment)
             HeapDrag = Mathf.MoveTowards(HeapDrag, 0f, dt * 2.5f);
-            if (shellLocal == null || bucketTip == null || bucketPivot == null) return;
+            if (shellLocal == null || bucketTip == null || bucketPivot == null || HitchEmpty) return; // (no bucket on the quick hitch: nothing cuts)
             int n = shellLocal.Length;
             var m = bucketPivot.localToWorldMatrix;
             bool fresh = !shellHasPrev || dt <= 1e-4f;
@@ -699,6 +711,10 @@ namespace FPSBase.Vehicles
             // put in it through the steel. The edge has to be in the ground.
             bool edgeIn = !EdgeMustCut || site.SurfaceY(bucketTip.position) > bucketTip.position.y - 0.03f * sizeScale;
             bool scooping = digInput > 0.05f && tsp > 0.01f && Vector3.Dot(vTip, mouthW) > 0.2f * tsp && steep < 1f && edgeIn;
+            DbgScoop = $"dig {digInput:0.00}, tip {tsp:0.00} m/s, steep {steep:0.00}, edge in {edgeIn}, mouth {mouthW:0.00} (up {Vector3.Dot(mouthW, Vector3.up):0.00}), along the mouth {(tsp > 1e-4f ? Vector3.Dot(vTip, mouthW) / tsp : 0f):0.00}, along the teeth {(tsp > 1e-4f ? Vector3.Dot(vTip, teethW) / tsp : 0f):0.00}";
+            // (a skim: the mouth facing up, the edge leading along the ground)
+            if (!scooping && FlatSkim && digInput > 0.05f && tsp > 0.01f && steep < 1f && edgeIn && Vector3.Dot(mouthW, Vector3.up) > 0.45f && Vector3.Dot(vTip, teethW) > 0.6f * tsp && Vector3.Dot(vTip, mouthW) > -0.3f * tsp)
+                scooping = true;
             bool teethIn = !scooping && tsp > 0.01f && Vector3.Dot(vTip, teethW) > 0.5f * tsp;
             float creep = 0.05f * sizeScale * dt;
             // Pressed straight down on its flat bottom (taking the weight off the tracks to turn): the steel doesn't
@@ -1062,8 +1078,11 @@ namespace FPSBase.Vehicles
                 // curling in, the bucket's dragged mouth first through the dirt: that's how it cuts, so the curl is never the ram that's held
                 // (held, the bucket didn't move, so the next frame saw no mouth-first motion, cut nothing, and held it again: it was stuck for
                 // good). Only far into ground it can't cut (bedrock) does it stop
-                if (CurlCuts && bucketIn < -0.05f && pen < 0.3f * sizeScale) held[3] = false;
-                bool curlFree = CurlCuts && bucketIn < -0.05f && pen < 0.3f * sizeScale;
+                // (Dec 2026, "a buried bucket should curl in slowly depending on how much dirt you're trying to cut") a proper bite has the teeth
+                // 0.75 m in on a 20 t: past 0.3 m a size the curl was taken for bedrock and held dead every frame. Now it's held only deeper in than a
+                // bucket is; short of that it curls on, as slowly as the power cutting all that dirt allows (DigSlow), quick through a skim
+                if (CurlCuts && bucketIn < -0.05f && pen < CurlFreeDepth * sizeScale) held[3] = false;
+                bool curlFree = CurlCuts && bucketIn < -0.05f && pen < CurlFreeDepth * sizeScale;
                 for (int round = 0; round < 4 && pen > stallAt; round++)
                 {
                     int best = -1; float bestPen = pen;
@@ -1080,6 +1099,14 @@ namespace FPSBase.Vehicles
                 }
                 SetJoints(-1, was, now, held);
                 pen = Penetration(out _);
+                // (Dec 2026) curling through more than it can cut, the ram slows: as far behind as the cut has fallen (steel still in unbroken
+                // ground), so through a skim it keeps its speed and through a deep bite it goes slowly, cutting all the way, never stuck
+                if (curlFree && pen > stallAt && bucket != bucket0)
+                {
+                    float f = Mathf.Clamp(1f - (pen - stallAt) / (CurlBehind * sizeScale), CurlSlowest, 1f);
+                    bucket = Mathf.Lerp(bucket0, bucket, f); ApplyPose(); pen = Penetration(out _);
+                    CurlSlowed = f;
+                }
                 if (held[3]) CurlHeld++;
                 strainAmount = 0.8f; Stalls++; stalledNow = true;
                 if (shellLocal != null && shellHasPrev)
@@ -1199,7 +1226,7 @@ namespace FPSBase.Vehicles
             if (bucketLoadVisual == null || gMode) return;
             // (a friend's machine whose bucket's grains they send: those are drawn in it, not a heap)
             if (NetRemote && FPSBase.Grains.GrainNet.Streamed(NetId)) { if (bucketLoadVisual.gameObject.activeSelf) bucketLoadVisual.gameObject.SetActive(false); return; }
-            float f = Mathf.Clamp01(bucketLoad.volume / bucketCapacity);
+            float f = bucketCapacity > 1e-5f ? Mathf.Clamp01(bucketLoad.volume / bucketCapacity) : 0f; // (no bucket on the quick hitch: none)
             bucketLoadVisual.gameObject.SetActive(f > 0.01f);
             // mound grows from a thin layer to a heaped bucket
             float h = Mathf.Lerp(0.2f, 1f, Mathf.Sqrt(f));
@@ -1432,7 +1459,12 @@ namespace FPSBase.Vehicles
             }
         }
 
-        public override float[] SavePose() => new[] { boom, stick, bucket, swing, thumb != null ? thumbAngle : bladeAngle, CleanBucketOn ? 1f : 0f };
+        public override float[] SavePose()
+        {
+            var p = new System.Collections.Generic.List<float> { boom, stick, bucket, swing, thumb != null ? thumbAngle : bladeAngle };
+            HitchSave(p); // (the quick hitch: the bucket on it, and the ones carried: MiniExcavatorBuckets.cs)
+            return p.ToArray();
+        }
         public override void LoadPose(float[] p)
         {
             if (p == null || p.Length < 5) return;
@@ -1440,7 +1472,7 @@ namespace FPSBase.Vehicles
             if (thumb != null) thumbAngle = p[4] <= 8.5f ? 0f : Mathf.Clamp(p[4], thumbRange.x, thumbRange.y);
             else bladeAngle = Mathf.Clamp(p[4], bladeRange.x, bladeRange.y);
             netPose = null;
-            if (p.Length >= 6) SetCleanBucket(p[5] > 0.5f, true); // (the bucket on the quick hitch; a save from before it: the digging bucket)
+            HitchLoad(p); // (the bucket on the quick hitch and the ones carried; a save from before it: the digging bucket on, the clean-up one carried)
             SetPose(p[0], p[1], p[2], p[3]);
         }
 
@@ -1493,7 +1525,7 @@ namespace FPSBase.Vehicles
 
         public override string HudBody =>
             $"Fuel {fuel:0.0} / {fuelCapacity:0} L\n" +
-            $"Bucket: {BucketFill()}{bucketLoad.Describe()} · {bucketLoad.Grade:0.0} g/m³\n" +
+            (HitchEmpty ? "Bucket: none on the quick hitch\n" : $"Bucket: {BucketFill()}{bucketLoad.Describe()} · {bucketLoad.Grade:0.0} g/m³\n") +
             $"Bucket tip in: {TipGround} · Under bucket: {underBucket}\n" +
             $"Controls: {(GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic ? "Realistic" : "Simplified")} (change in Esc menu)\n" +
             $"Moving now: {MovingNow()}" +

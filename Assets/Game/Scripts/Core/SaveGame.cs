@@ -198,6 +198,7 @@ namespace FPSBase.Core
                     WritePoles(w); Lap("poles"); // (the line truck's poles)
                     WriteCountryRocks(w); Lap("rocks"); // (the country's rocks that have been moved, loosened or taken)
                     WriteDrivers(w); Lap("drivers"); // (the drivers hired for the dump trucks)
+                    FPSBase.Vehicles.LooseBucket.SaveWrite(w); Lap("buckets"); // (excavator buckets lying off their machines; older saves end before it)
                 }
                 var blocks = later; later = null;
                 byte[] main = mainStream.GetBuffer(); int mainLen = (int)mainStream.Length;
@@ -618,6 +619,7 @@ namespace FPSBase.Core
             }
             foreach (var p in new List<DirtPile>(DirtPile.All)) if (p != null) UnityEngine.Object.Destroy(p.gameObject);
             foreach (var b in new List<FPSBase.City.ConcreteBlock>(FPSBase.City.ConcreteBlock.All)) if (b != null) UnityEngine.Object.Destroy(b.gameObject);
+            FPSBase.Vehicles.LooseBucket.ClearAll();
             yield return null;
 
             Net.NetSession.AssignSceneIds();
@@ -727,6 +729,7 @@ namespace FPSBase.Core
                 ReadPoles(r);
                 ReadCountryRocks(r);
                 ReadDrivers(r, machines);
+                FPSBase.Vehicles.LooseBucket.SaveRead(r); // (excavator buckets lying off their machines)
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

@@ -490,7 +490,8 @@ namespace FPSBase.Vehicles
             if (eco != null && !eco.TrySpend(cost)) return false;
             TakeOver();
             float yaw = Heading();
-            Vector3 at = VehicleSpot.FindFree(dest, yaw, LocalBounds, transform, 40f);
+            // (its hooked trailer too: it's set down straight out behind the truck, so that has to be clear ground as well)
+            Vector3 at = VehicleSpot.FindFree(dest, yaw, WithTrailers(), transform, 40f);
             Place(at, yaw);
             if (player != null)
             {

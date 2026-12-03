@@ -54,7 +54,7 @@ namespace FPSBase.Core
         Chat,
         // (Dec 2026) a machine's head and work lights
         Lights,
-        // (Dec 2026) the excavator's quick hitch: swap the digging bucket and the clean-up bucket
+        // (Dec 2026) the excavator's quick hitch: let the bucket on it go / couple the bucket it's lined up over
         SwapBucket,
     }
 
@@ -140,7 +140,7 @@ namespace FPSBase.Core
             new(GameAction.ChainTurnLeft, "Excavator chain", "Turn the block on the chain left", Key.Comma),
             new(GameAction.ChainTurnRight, "Excavator chain", "Turn the block on the chain right", Key.Period),
             new(GameAction.ChainLevel, "Excavator chain", "Land the block level when let go (on / off)", Key.Slash),
-            new(GameAction.SwapBucket, "Excavator quick hitch", "Swap bucket (quick hitch): digging / clean-up (bucket empty, held clear)", Key.X),
+            new(GameAction.SwapBucket, "Excavator quick hitch", "Quick hitch: let the bucket go / couple the bucket lined up under it", Key.X),
             new(GameAction.PlanRotateLeft, "Setting out a house", "Turn the plan left", Key.Q),
             new(GameAction.PlanRotateRight, "Setting out a house", "Turn the plan right", Key.E),
             new(GameAction.PlanRaise, "Setting out a house", "Pad higher (10 cm)", Key.PageUp),

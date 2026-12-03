@@ -363,7 +363,18 @@ namespace FPSBase.Vehicles
         /// <summary>Anything on it at all.</summary>
         public bool Loaded => LoadTons > 0.01f;
 
-        float[] spring0;
+        float[] spring0, target0, sagGoal;
+        /// <summary>How far the springs are pressed down by the load right now (m, the average over its wheels; tests and readouts).</summary>
+        public float Sag
+        {
+            get
+            {
+                if (wheels == null || target0 == null) return 0f;
+                float s = 0f; int n = 0;
+                for (int i = 0; i < wheels.Length; i++) if (wheels[i] != null) { s += (wheels[i].suspensionSpring.targetPosition - target0[i]) * wheels[i].suspensionDistance; n++; }
+                return n > 0 ? s / n : 0f;
+            }
+        }
         /// <summary>
         /// The springs are built for a full load: empty (or with one block on) they were so stiff for its weight that
         /// it skipped over every bump with its tyres barely on the ground, and slid about in corners. They're softened
@@ -374,11 +385,12 @@ namespace FPSBase.Vehicles
             if (wheels == null || wheels.Length == 0 || rb == null) return;
             if (spring0 == null)
             {
-                spring0 = new float[wheels.Length];
+                spring0 = new float[wheels.Length]; target0 = new float[wheels.Length]; sagGoal = new float[wheels.Length];
                 for (int i = 0; i < wheels.Length; i++)
                 {
                     if (wheels[i] == null) continue;
                     spring0[i] = wheels[i].suspensionSpring.spring;
+                    target0[i] = sagGoal[i] = wheels[i].suspensionSpring.targetPosition;
                     var sf = wheels[i].sidewaysFriction; sf.stiffness = Mathf.Max(sf.stiffness, 2.2f); wheels[i].sidewaysFriction = sf;
                 }
             }
@@ -391,6 +403,50 @@ namespace FPSBase.Vehicles
                 float ratio = js.spring > 0f ? js.damper / js.spring : 0.16f;
                 js.spring = spring0[i] * k; js.damper = js.spring * ratio;
                 wheels[i].suspensionSpring = js;
+            }
+            SagGoals();
+        }
+
+        /// <summary>
+        /// (Dec 2026, "the machine weight doesn't actually make it sag") a wheel collider always comes to rest at its target
+        /// position whatever it carries (it holds up the body's own mass, worked out again each time the mass changes), so
+        /// with a 20 t excavator chained on the gooseneck sat exactly as high as empty, and only pushing down on it with the
+        /// bucket moved it. The rest position is lowered by what the load would press the springs down: the cargo's weight
+        /// on the wheels over the springs' own rate, easing off as it nears the stops (it never goes past 70% of the travel
+        /// that's left, so an overloaded trailer is clearly down on its springs but never on the bump stops).
+        /// </summary>
+        void SagGoals()
+        {
+            if (wheels == null || spring0 == null || sagGoal == null) return;
+            int n = 0; foreach (var w in wheels) if (w != null) n++;
+            if (n == 0) return;
+            // (machines and blocks: a bowser's springs are built for its own tank full, so its fuel doesn't press it down)
+            float extra = Mathf.Max(0f, rb.mass - emptyMass - (Tank != null ? Tank.liters * 0.84f : 0f));
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var w = wheels[i];
+                if (w == null || spring0[i] <= 0f || w.suspensionDistance <= 0.01f) continue;
+                float raw = extra * 0.85f * 9.81f / (n * spring0[i] * SagStiffness);
+                float room = w.suspensionDistance * (1f - target0[i]) * 0.7f;
+                float sag = room * (1f - Mathf.Exp(-raw / Mathf.Max(0.01f, room)));
+                sagGoal[i] = target0[i] + sag / w.suspensionDistance;
+            }
+        }
+        /// <summary>How much stiffer than the built-in rate the springs are for the sag (higher = sits up more under a load).</summary>
+        public static float SagStiffness = 1.3f;
+
+        /// <summary>Settle onto the springs gently when a load goes on or comes off (not a drop in one step).</summary>
+        void SagStep(float dt)
+        {
+            if (wheels == null || sagGoal == null) return;
+            for (int i = 0; i < wheels.Length; i++)
+            {
+                var w = wheels[i];
+                if (w == null) continue;
+                var js = w.suspensionSpring;
+                if (Mathf.Abs(js.targetPosition - sagGoal[i]) < 1e-4f) continue;
+                js.targetPosition = Mathf.MoveTowards(js.targetPosition, sagGoal[i], dt * 0.6f);
+                w.suspensionSpring = js;
             }
         }
 
@@ -747,6 +803,7 @@ namespace FPSBase.Vehicles
         void FixedUpdate()
         {
             UpdateMass();
+            SagStep(Time.fixedDeltaTime);
             RejoinStep();
             TipStep();
             if (Hitched != null) { BrakeStep(); SwayStep(); }
@@ -917,6 +974,7 @@ namespace FPSBase.Vehicles
                     if (wheels[i] == null || wheelVisuals[i] == null) continue;
                     netSpin[i] = Mathf.Repeat(netSpin[i] + moved / Mathf.Max(0.1f, wheels[i].radius) * Mathf.Rad2Deg, 360f);
                     wheels[i].GetWorldPose(out Vector3 p, out _);
+                    p = CopyWheelAt(wheels[i], p);
                     wheelVisuals[i].SetPositionAndRotation(p, transform.rotation * Quaternion.Euler(netSpin[i], 0f, 0f));
                 }
                 return;
@@ -928,6 +986,28 @@ namespace FPSBase.Vehicles
                 wheelVisuals[i].SetPositionAndRotation(p, q);
             }
         }
+        static readonly RaycastHit[] wheelHits = new RaycastHit[8];
+        /// <summary>
+        /// On a friend's copy the wheel physics is off, but the body rides as low on its springs as the owner's does (a load
+        /// on): each wheel is put on the ground under its mount, within its travel, so the tyres don't sink into the dirt.
+        /// </summary>
+        Vector3 CopyWheelAt(WheelCollider w, Vector3 fallback)
+        {
+            Vector3 up = w.transform.up, top = w.transform.TransformPoint(w.center);
+            float reach = w.radius + w.suspensionDistance;
+            int n = Physics.RaycastNonAlloc(top + up * 0.05f, -up, wheelHits, reach + 0.05f, ~0, QueryTriggerInteraction.Ignore);
+            float best = float.MaxValue;
+            for (int k = 0; k < n; k++)
+            {
+                var c = wheelHits[k].collider;
+                if (c == null || c is WheelCollider || c.transform.IsChildOf(transform)) continue;
+                if (wheelHits[k].distance < best) best = wheelHits[k].distance;
+            }
+            if (best == float.MaxValue) return fallback;
+            float drop = Mathf.Clamp(best - 0.05f - w.radius, 0f, w.suspensionDistance);
+            return top - up * drop;
+        }
+
         /// <summary>Tests: how far wheel `i` has rolled on a copy (deg).</summary>
         public float NetWheelSpin(int i) => netSpin != null && i < netSpin.Length ? netSpin[i] : 0f;
 

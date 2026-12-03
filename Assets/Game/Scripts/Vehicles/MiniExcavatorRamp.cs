@@ -17,6 +17,11 @@ namespace FPSBase.Vehicles
         /// <summary>From standing to full speed on a 20 t, seconds: the swing, the boom, the stick, the bucket; stopping (and turning back)
         /// takes this share of it; on the mouse (the simple controls) the arm follows the hand this far behind.</summary>
         public static float RampSwing = 0.7f, RampBoom = 0.35f, RampStick = 0.3f, RampBucket = 0.2f, RampStop = 0.65f, RampMouse = 0.1f;
+        /// <summary>(Dec 3 2026, "suddenly stop and go back out with the stick and it will shoot the dirt out because of momentum") a lever
+        /// slammed from one way to the other stops its ram this much quicker than one let go: the valve shuts the oil off and sends it the
+        /// other way at once, and the ram stops in a few hundredths of a second. A load riding a bucket that stops that hard carries on and
+        /// flies out; let go, or eased off, it stops at the old rate and the load stays put. (tests) 1: a slammed lever stops it no harder.</summary>
+        public static float RampReverse = 0.25f;
         float rSwing, rBoom, rStick, rBucket, mSwing, mBoom, mStick;
         // (the arm's on the mouse: what comes in is how far the mouse moved this frame, not a lever held over)
         bool armOnMouse;
@@ -25,7 +30,7 @@ namespace FPSBase.Vehicles
         {
             if (secs <= 1e-4f) return want;
             // (let go, eased off or turned back: toward where it's going by way of zero, the quicker rate; pushed further: the ram's own)
-            if (want * cur < 0f) return Mathf.MoveTowards(cur, 0f, dt / (secs * RampStop));
+            if (want * cur < 0f) return Mathf.MoveTowards(cur, 0f, dt / (secs * RampStop * Mathf.Lerp(1f, RampReverse, Mathf.Clamp01(Mathf.Abs(want)))));
             bool slowing = Mathf.Abs(want) < Mathf.Abs(cur);
             return Mathf.MoveTowards(cur, want, dt / (slowing ? secs * RampStop : secs));
         }

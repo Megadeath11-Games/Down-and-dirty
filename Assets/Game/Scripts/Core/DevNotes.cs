@@ -13,6 +13,20 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 103  ·  Dec 3, 2026", title = "Swap buckets by hand, a curl that feels the dirt, smoother clods and trailers that sit down",
+                body =
+                "• Swap buckets for real. The machine's menu has Unload the clean-up bucket (or the digging one): it's set down on the ground in front of the machine. The quick-hitch key (X / pad Y) now lets go of the bucket on the hitch, and it drops to the ground. Line the open hitch up over the other bucket and press the key again to lock it on. Then Store the old bucket from the menu. Loose buckets are saved and seen by friends." + "\n" +
+                "• With no bucket on the hitch, the arm still works but nothing digs." + "\n" +
+                "• A buried bucket curls in slowly the more dirt it's cutting, but it never gets stuck. A full curl through a deep bite on the 20 t takes about three seconds against two in the air. Skimming the grass off the top with the stick goes at nearly full speed. Before, a bite deeper than about 70 cm stopped the curl dead, as if it had hit rock." + "\n" +
+                "• Dirt you cut lands inside the bucket again. A mistake in Update 102 put about two thirds of every bite on the ground beside the cut." + "\n" +
+                "• Dirt sliding out of the bucket as you tip it no longer jumps. It used to stand still against the steel and then catch up all at once." + "\n" +
+                "• Falling clods move smoothly every frame. Between updates from the graphics card they were drawn without gravity and caught up with a jerk. At a normal frame rate they strayed up to 13 cm off a smooth fall; now about a millimetre." + "\n" +
+                "• Stop the stick hard and push it back out with a little dirt in a flat bucket, and the dirt flies out with the swing of it. Ease off gently and it stays in." + "\n" +
+                "• Hold the bucket flat with its mouth up and pull it in teeth first, and it skims a layer off the ground into the bucket. Before, the arm stalled and nothing was cut." + "\n" +
+                "• Slam the stick the other way and the ram stops at once, as real hydraulics do. Let go or ease off and it still slows down over a moment, so a load rides along as before." + "\n" +
+                "• Trailers sit lower on their springs with a machine chained on, as much as the weight should push them. The 20 t pushes the 10 t gooseneck down about 11 cm, and the 5 t pushes the tilt trailer down about 7 cm. Before, they only sank when you pressed down on them with the bucket." + "\n" +
+                "• The clean-up bucket holds about a third more than the digging bucket (1.86 m³ on the 20 t). It read three times as much before." + "\n" +
+                "• Towing to the fuel pump no longer parks the truck and bowser on top of the pump's roof." },
             new Post { date = "Update 102  ·  Dec 3, 2026", title = "Buckets built from their real shape, no holding force, a quick hitch, and mountains at the map's edge",
                 body =
                 "• Excavator buckets are built from their real shape. The steel the dirt lands on used to be a set of blocks around the bucket that stuck out past the drawn bucket by a third to a half of its size, so the back of the bucket always looked empty and clods hung on the outside of it or seemed stuck to its bottom. It is now thin plates laid on the bucket's own faces on every excavator, in every paint. The dirt fills the bucket right to the back wall, and none comes through the sides or the floor." + "\n" +
@@ -860,6 +874,18 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Hold the bucket flat, mouth up, and pull the stick in with the teeth just in the ground: it skims a layer of dirt into the bucket",
+            "With a little dirt in the flat bucket, slam the stick the other way: the arm stops at once and the dirt flies out toward the machine. Ease off gently instead and it stays in",
+            "Unload the clean-up bucket from the excavator's menu: it's set down on the ground in front of the machine",
+            "Press the quick-hitch key: the bucket drops off the hitch onto the ground, and the machine can't dig with no bucket on",
+            "Line the open hitch up over the other bucket and press the key: it locks on, and you dig with it",
+            "Store the old bucket from the menu: it's gone from the ground and listed as carried. Save and load: buckets stay where they were",
+            "Sink the bucket deep and curl: it curls in slowly but gets there, without sticking. Skim the grass off with the stick: it goes at nearly full speed",
+            "Dig a bite and lift it: the dirt is in the bucket, not left lying beside the cut",
+            "Tip a load out and watch it slide and fall: no jumps or jitter, at any frame rate",
+            "Pull a flat bucket in with a little dirt, stop hard and push back out: the dirt flies out. Ease off gently: it stays",
+            "Chain the 20 t onto the 10 t gooseneck: the trailer sinks on its springs. Chain the 5 t onto the tilt trailer: it sinks a little",
+            "Tow the bowser to the fuel pump: it's parked on the ground, not on the pump's roof",
             "Set the water range and how far the ground's dig-able to the most and drive fast across the country: no hitches as new ground and water come in",
             "Play past an autosave (a note says Autosaved): no freeze. Quit and load: everything's as it was",
             "Dig a full bucket with the 20 t and look in from the side: the dirt goes right to the back wall, nothing hangs under the bucket",

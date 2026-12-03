@@ -27,7 +27,7 @@ namespace FPSBase.Vehicles
         public static int GrainBucketCells = 14, GrainBucketMaxBoxes = 40;
         /// <summary>(tests) bucket sample points left out as the ears.</summary>
         public int GrainEarPoints { get; private set; }
-        bool GrainsWanted => GrainDig.Wanted && bucketPivot != null && shellLocal != null && bucketTip != null;
+        bool GrainsWanted => GrainDig.Wanted && bucketPivot != null && shellLocal != null && bucketTip != null && !HitchEmpty; // (no bucket on the quick hitch: no steel for the clods)
 
         /// <summary>Every physics step, before the grains step: the bucket's steel where it is now.</summary>
         void GrainFixed(float dt)

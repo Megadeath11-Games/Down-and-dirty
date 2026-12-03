@@ -27,10 +27,14 @@ namespace FPSBase.Vehicles
         /// <summary>(Dec 2026, "make sure all the specs are updated to the new models") the bucket's size is what its drawn shape holds heaped,
         /// worked out with its steel. False (tests): the number the machine was built with.</summary>
         public static bool GrainFitCapacity = true;
+        float cleanBuilt = -1f;
         void FitCapacity(float heaped)
         {
             if (!GrainFitCapacity || heaped < 0.01f) return;
             float v = Mathf.Max(0.01f, Mathf.Round(heaped * 100f) / 100f), old = bucketCapacity;
+            // (Dec 2026) the clean-up bucket's mouth runs the length of its long flat floor, and a heap on that at one in one came to three times
+            // what its shape holds (the 20 t's: 3.11 m3 against 1.03, wider but half as deep as its digging bucket). Its size stays near what it's built to
+            if (CleanBucketOn) { if (cleanBuilt <= 0f) cleanBuilt = cleanCapacity > 0.01f ? cleanCapacity : old; v = Mathf.Clamp(v, cleanBuilt * 0.85f, cleanBuilt * 1.3f); }
             if (Mathf.Abs(old - v) < old * 0.06f + 0.006f) return;   // (within a rounding of the number it was built with: that one stands)
             bucketCapacity = v;
             if (old > 1e-4f) { digRate *= v / old; dumpRate *= v / old; }
@@ -248,7 +252,7 @@ namespace FPSBase.Vehicles
                         int best = -1; for (int j = 0; j < NT; j++) if (ok[j] && (best < 0 || Mathf.Abs(j - i) < Mathf.Abs(best - i))) best = j;
                         tab[i] = tab[best];
                     }
-                    fit.hasLid = true; fit.lid = new Vector4(z0, z1, lo.y, yRim);   // (z, w: the mouth's line, from the back wall's top at z0 up to the teeth at z1) fit.lidTab = tab;
+                    fit.hasLid = true; fit.lid = new Vector4(z0, z1, lo.y, yRim); fit.lidTab = tab;   // (z, w: the mouth's line, from the back wall's top at z0 up to the teeth at z1)
                 }
             }
             fit.note += $"; its room {vol:0.00} m3 level with the back wall's top, {struck:0.00} m3 struck off from there to the teeth, {fit.heaped:0.00} heaped; counted in {fit.capMin:0.00} .. {fit.capMax:0.00} and {fit.heapAbove:0.00} m of heap over it{(fit.hasLid ? ", its floor known from the back wall to the teeth" : ", its floor not found")}";

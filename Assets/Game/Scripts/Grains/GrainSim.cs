@@ -1367,6 +1367,10 @@ namespace FPSBase.Grains {
     Vector4[] drawVel = new Vector4[0]; float drawT;
     /// <summary>(tests) false: drawn where the copy has them, the old way.</summary>
     public static bool SmoothFall = !GrainArgs.Flag("-gnosmoothfall");
+    /// <summary>(tests: false, the old way) grains in the air drawn falling on between copies, not just carried on at the speed they had.</summary>
+    public static bool FallGravity = true;
+    /// <summary>How far on from the copy the grains are drawn at most (s): a copy later than that and they stand still till the next.</summary>
+    public static float FallAhead = 0.1f;
     /// <summary>(tests) the grain slot whose drawn place is kept in TrackedDrawn each frame.</summary>
     public int TrackSlot = -1; public Vector3 TrackedDrawn; public int TrackedFrame; public float TrackedTime;
     /// <summary>(tests) and that grain's drawn place in this tool's frame as drawn (TrackedLocal).</summary>
@@ -1496,7 +1500,7 @@ namespace FPSBase.Grains {
       for (int k = 0; k < 4; k++) { bMin[k] = new Vector3(1e9f, 1e9f, 1e9f); bMax[k] = -bMin[k]; }
       // (how far on from the copy's time: to a step before now, as the machines are drawn; at most a few frames' worth on, if the copy's late)
       float fdt = Time.fixedDeltaTime;
-      float ahead = drawVel.Length >= drawN ? Mathf.Clamp(Time.time - fdt - drawT, -fdt, 0.06f) : 0f;
+      float ahead = drawVel.Length >= drawN ? Mathf.Clamp(Time.time - fdt - drawT, -fdt, FallAhead) : 0f, gHalf = FallGravity ? 0.5f * Physics.gravity.y * ahead * ahead : 0f;
       for (int i = 0; i < drawN; i++) {
         uint st = drawState[i]; if ((st & 1u) == 0u || !alive[i]) continue;
         Vector3 p = drawPos[i]; bool carried = false;
@@ -1505,9 +1509,19 @@ namespace FPSBase.Grains {
           var tl = moveT[t];
           Vector3 l = moveInv[t] * (p - moveFrom[t]);
           if (l.x < tl.capMin.x - 0.1f || l.x > tl.capMax.x + 0.1f || l.z < tl.capMin.z - 0.1f || l.z > tl.capMax.z + 0.1f || l.y < tl.capMin.y - tl.heapAbove - 0.1f || l.y > tl.capMax.y + 0.1f) continue;
+          // (Dec 2026, "fix the dirt jumping out with the smooth bucket") with nothing holding a load in, the grains slide in the bucket as it
+          // tips: carried rigidly they stood still against the steel till the next copy came, then jumped on (and again as they crossed
+          // its edge, where they are drawn on along their own speed). So they carry on their slide against the steel, as far on as the rest
+          if (ahead != 0f && drawVel.Length >= drawN) { Vector4 v4 = drawVel[i]; l += moveInv[t] * ((new Vector3(v4.x, v4.y, v4.z) - tl.PointVel(p, fdt)) * ahead); }
           p = moveTo[t] + moveRot[t] * l; carried = true; break;
         }
-        if (!carried && ahead != 0f) { Vector4 v = drawVel[i]; p.x += v.x * ahead; p.y += v.y * ahead; p.z += v.z * ahead; }
+        if (!carried && ahead != 0f) {
+          Vector4 v = drawVel[i]; p.x += v.x * ahead; p.y += v.y * ahead; p.z += v.z * ahead;
+          // (Dec 2026, "make sure that the dirt clods fall smoothly and match frame rate") a clod in the air keeps falling faster between copies:
+          // drawn on at the speed it had, it fell short and caught up with a jerk when the next copy came (every frame or two, unevenly). Moving
+          // grains get the fall too (eased in from rest, so a clod lying still doesn't sink)
+          if (gHalf != 0f && (st & 2u) == 0u) { float sp2 = v.x * v.x + v.y * v.y + v.z * v.z; if (sp2 > 0.09f) p.y += gHalf * Mathf.Clamp01((sp2 - 0.09f) / 0.6f); }
+        }
         if (i == TrackSlot) { TrackedDrawn = p; TrackedFrame = Time.frameCount; TrackedTime = Time.time; if (TrackTool != null) { TrackTool.DrawPose(out var tp, out var tq); TrackedLocal = Quaternion.Inverse(tq) * (p - tp); } }
         int k = (int)((st >> 3) & 3u);
         int bi = batchN[k] / 1023, bj = batchN[k] % 1023;

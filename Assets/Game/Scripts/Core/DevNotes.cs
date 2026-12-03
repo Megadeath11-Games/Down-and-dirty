@@ -24,7 +24,10 @@ namespace FPSBase.Core
                 "• You sit properly in the new excavators. The seat was almost on the cab floor, so your knees came up to the joysticks and your shins went through the levers. The seat, its post and the joystick consoles are raised, the cab roof is higher where it needed to be, the model's own fixed travel levers (right under your thighs on the 5 t) are gone, and your feet rest flat on the floor." + "\n" +
                 "• Controller buttons in the hints. Touch the controller and every hint on screen names the controller's buttons (Y, RT, R-stick down...); touch the keyboard or mouse and they name the keys again." + "\n" +
                 "• The loading screen comes up at once. Loading a world, starting a new one and leaving to the menu used to freeze on the menu for several seconds before anything showed. The loading screen is now up straight away and says what it's doing (building the land, putting the ground back as you left it, parking the machines). The work itself takes as long as it did." + "\n" +
-                "• The tilt-deck trailer's deck now comes right down. Tilted, its back edge stopped 0.3 m off the ground, a step to climb; it tilts to 14 degrees (was 10.5) and the edge is down."
+                "• The tilt-deck trailer's deck now comes right down. Tilted, its back edge stopped 0.3 m off the ground, a step to climb; it tilts to 14 degrees (was 10.5) and the edge is down." + "\n" +
+                "• No more hitches driving with the water and dig-able ground set right out. With every distance at its most, the river water read the ground for each new piece of it by asking every piece of dig ground in turn (over a hundred of them), up to 70 ms in one frame. It now finds the right piece straight off. Driving at 25 m/s in the test: worst frame 29 ms (was 80), no frames over 50 ms (was 10); at 60 m/s worst 34 ms (was 61)." + "\n" +
+                "• Each new piece of dig ground is quicker to make (24 ms in all, was 62): what's crown land is worked out in blocks, not square by square, and the hills under it are read from the one landscape tile they're on." + "\n" +
+                "• The autosave doesn't freeze the game. It held everything still for most of a second (22 times in one log). The world is now gathered up in the frame (16 ms in the test) and squeezed and written to the file alongside the game. The file is the same as before, byte for byte. Saving by hand still waits for the file, so you know it's done."
             },
             new Post { date = "Update 100  ·  Dec 2, 2026", title = "Dust off the digging, drivers that are saved, and big excavators that stay put",
                 body =
@@ -833,6 +836,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Set the water range and how far the ground's dig-able to the most and drive fast across the country: no hitches as new ground and water come in",
+            "Play past an autosave (a note says Autosaved): no freeze. Quit and load: everything's as it was",
             "Fit the gooseneck ball in the 3/4 t's box: the tailgate comes off and lies strapped down in the box. Hitch the gooseneck trailer: nothing runs through the tailgate. Take the ball out: the tailgate is hung again",
             "Back up with the gooseneck trailer on, steering hard over: the trailer starts to turn right away. On the road at speed it still doesn't sway",
             "Lay 3 culvert pipes end to end in a creek and bump them hard with a bucket: they don't move, and none falls through the ground. The chain still lifts them",

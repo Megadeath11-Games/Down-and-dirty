@@ -26,6 +26,8 @@ namespace FPSBase.World
         public static CountryGround Instance { get; private set; }
         /// <summary>(Nov 29 2026) false: the old way, a piece made whole in one frame.</summary>
         public static bool Spread = true;
+        /// <summary>(tests) what it's in the middle of.</summary>
+        public static string State => $"making {(making != null ? making.stage.ToString() : "none")}, drawing {(drawing != null ? drawing.name : "none")}, hills due {landDue.Count}, made {Made}";
 
         class Tile
         {
@@ -62,6 +64,8 @@ namespace FPSBase.World
         public static Vector2Int KeyAt(float x, float z) => new Vector2Int(Mathf.FloorToInt(x / Own), Mathf.FloorToInt(z / Own));
         static Rect OwnRect(Vector2Int k) => new Rect(k.x * Own, k.y * Own, Own, Own);
 
+        /// <summary>The whole piece's dig ground this point's square of the grid belongs to (null if none's whole there).</summary>
+        public static DigSite SiteAt(float x, float z) => tiles.TryGetValue(KeyAt(x, z), out var t) ? t.site : null;
         /// <summary>Is this point in a piece that's there now (whole or asleep)?</summary>
         public static bool Covers(float x, float z) => tiles.TryGetValue(KeyAt(x, z), out var t) && t.go != null;
         /// <summary>Strictly inside one (not on its edge).</summary>
@@ -540,9 +544,7 @@ namespace FPSBase.World
             foreach (var (k, raw, n, res) in list)
             {
                 w.Write(k.x); w.Write(k.y); w.Write(res); w.Write(n);
-                var packed = new MemoryStream();
-                using (var z = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(raw, 0, raw.Length);
-                w.Write((int)packed.Length); w.Write(packed.GetBuffer(), 0, (int)packed.Length);
+                FPSBase.Core.SaveGame.WritePacked(w, raw, raw.Length); // (squeezed small; alongside the game when it's an autosave)
             }
         }
 

@@ -370,9 +370,25 @@ namespace FPSBase.Mining
                 // (crown land: none of it can be dug)
                 bool any = false;
                 var nd = new bool[res, res];
-                for (int z = 0; z < res; z++)
-                    for (int x = 0; x < res; x++)
-                        if (NoDigAt(origin.x + x * cell, origin.z + z * cell)) { nd[z, x] = true; any = true; }
+                // (Dec 2 2026, "still getting hitching ... when driving": asked at every square, this step was 20-27 ms a piece in the log.
+                // Crown land is big blocks: asked every fourth square, and at every square only where the answers round it differ)
+                const int Q = 4;
+                int nq = (res - 1 + Q - 1) / Q + 1;
+                var cq = new bool[nq, nq];
+                for (int zq = 0; zq < nq; zq++)
+                    for (int xq = 0; xq < nq; xq++)
+                        cq[zq, xq] = NoDigAt(origin.x + Mathf.Min(xq * Q, res - 1) * cell, origin.z + Mathf.Min(zq * Q, res - 1) * cell);
+                for (int zq = 0; zq + 1 < nq; zq++)
+                    for (int xq = 0; xq + 1 < nq; xq++)
+                    {
+                        bool a = cq[zq, xq];
+                        bool same = a == cq[zq, xq + 1] && a == cq[zq + 1, xq] && a == cq[zq + 1, xq + 1];
+                        if (same && !a) continue;
+                        int x0 = Mathf.Min(xq * Q, res - 1), x1 = Mathf.Min((xq + 1) * Q, res - 1), z0 = Mathf.Min(zq * Q, res - 1), z1 = Mathf.Min((zq + 1) * Q, res - 1);
+                        for (int z = z0; z <= z1; z++)
+                            for (int x = x0; x <= x1; x++)
+                                if (same || NoDigAt(origin.x + x * cell, origin.z + z * cell)) { nd[z, x] = true; any = true; }
+                    }
                 p.noDig = any ? nd : null;
             }
             if (hardAt != null)

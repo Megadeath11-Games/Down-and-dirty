@@ -18,6 +18,8 @@ namespace FPSBase.Core
         public static double NatureMs;
         /// <summary>(Nov 29 2026) the landscape dig ground's slowest step in the frame, if it was a slow one (for the lag log).</summary>
         public static string CountryWhat = "";
+        /// <summary>(Dec 2 2026) the river water's frame in parts, if it was a slow one (for the lag log).</summary>
+        public static string WaterWhat = "";
         public static long T() => System.Diagnostics.Stopwatch.GetTimestamp();
         public static double Since(long t0) => (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
     }
@@ -169,7 +171,7 @@ namespace FPSBase.Core
                         + $"{V(F.Steps):0} physics steps; memory clean-up {gcs1}; "
                         + $"network: ground out {V(F.NSend):0.0} ms / in {V(F.NRead):0.0} ms, {V(F.Out) / 1024f:0.0} KB out, {V(F.In) / 1024f:0.0} KB in, {NetSession.Backlog} waiting; "
                         + $"in {(me != null ? me.displayName : "nothing (on foot)")}, {DirtGrains.Live} clods");
-                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {V(F.Fix):0.0} ms, physics engine {V(F.Phys):0.0} ms, frame scripts {V(F.Upd):0.0} ms, drawing and waiting {V(F.Rest):0.0} ms; graphics card {Ms(V(F.Gpu))}, render thread {Ms(V(F.Render))}; map picture {V(F.Map):0.0} ms, river water {V(F.Water):0.0} ms, landscape dig ground {V(F.Country):0.0} ms{(V(F.Country) > 5 && LagParts.CountryWhat.Length > 0 ? $" (slowest step: {LagParts.CountryWhat})" : "")}, grass {V(F.Grass):0.0} ms, trees and rocks made real {V(F.Nature):0.0} ms");
+                    Debug.Log($"[Lag]   that frame's time: physics-step scripts {V(F.Fix):0.0} ms, physics engine {V(F.Phys):0.0} ms, frame scripts {V(F.Upd):0.0} ms, drawing and waiting {V(F.Rest):0.0} ms; graphics card {Ms(V(F.Gpu))}, render thread {Ms(V(F.Render))}; map picture {V(F.Map):0.0} ms, river water {V(F.Water):0.0} ms{(V(F.Water) > 5 && LagParts.WaterWhat.Length > 0 ? $" ({LagParts.WaterWhat})" : "")}, landscape dig ground {V(F.Country):0.0} ms{(V(F.Country) > 5 && LagParts.CountryWhat.Length > 0 ? $" (slowest step: {LagParts.CountryWhat})" : "")}, grass {V(F.Grass):0.0} ms, trees and rocks made real {V(F.Nature):0.0} ms");
                     Debug.Log($"[Lag]   the dig: grain steps {V(F.GrStep):0.0} ms, grain drawing {V(F.GrDraw):0.0} ms, dig ground frame {V(F.SiteUpd):0.0} ms, dig ground redraw {V(F.SiteLate):0.0} ms, clods {V(F.Clod):0.0} ms, excavators {V(F.Excav):0.0} ms{(V(F.Excav) > 3 ? $" (kept off the piles {V(F.XPiles):0.0}, the bucket in the grains {V(F.XGrain):0.0}, tracks {V(F.XTrack):0.0}, the dig pushing back {V(F.XDig):0.0})" : "")}{GrainsCount.Now()}");
                 }
             }
@@ -185,7 +187,7 @@ namespace FPSBase.Core
                 sFixed = sPhys = sUpd = sRest = sGpu = sRender = wGpu = 0; nGpu = 0;
             }
             Snap();
-            if (Time.unscaledTime - lastLine > 1f) LagParts.CountryWhat = "";
+            if (Time.unscaledTime - lastLine > 1f) { LagParts.CountryWhat = ""; LagParts.WaterWhat = ""; }
         }
     }
 }

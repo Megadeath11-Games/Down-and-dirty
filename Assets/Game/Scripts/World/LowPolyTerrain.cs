@@ -154,10 +154,15 @@ namespace FPSBase.World
                 Vector3 pos = t.transform.position;
                 int res = data.heightmapResolution, st = Mathf.Max(1, lp.step), cells = (res - 1) / st;
                 float cs = data.size.x / cells, sy = data.size.y;
+                // (Dec 2 2026: only the part of the grid that's over this piece of land, not all of it for every piece)
+                float span = cells * cs;
+                int xa = Mathf.Max(0, Mathf.FloorToInt((pos.x - ox) / stepM) - 1), xb = Mathf.Min(n - 1, Mathf.CeilToInt((pos.x + span - ox) / stepM) + 1);
+                int za = Mathf.Max(0, Mathf.FloorToInt((pos.z - oz) / stepM) - 1), zb = Mathf.Min(n - 1, Mathf.CeilToInt((pos.z + span - oz) / stepM) + 1);
+                if (xa > xb || za > zb) continue;
                 var hc = lp.Heights();
                 var r = lp.excludeRect;
-                for (int zi = 0; zi < n; zi++)
-                    for (int xi = 0; xi < n; xi++)
+                for (int zi = za; zi <= zb; zi++)
+                    for (int xi = xa; xi <= xb; xi++)
                     {
                         if (got[zi, xi]) continue;
                         float wx = ox + xi * stepM, wz = oz + zi * stepM;

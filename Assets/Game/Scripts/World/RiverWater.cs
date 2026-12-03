@@ -144,15 +144,39 @@ namespace FPSBase.World
         /// <summary>The ground's top at a point, dug or filled: the dig ground there, or the hills as drawn.</summary>
         public static float Ground(float x, float z)
         {
-            var p = new Vector3(x, 0f, z);
-            if (lastSite != null && lastSite.Live && lastSite.Contains(p)) return lastSite.SurfaceY(p);
-            for (int i = 0; i < DigSite.All.Count; i++)
-            {
-                var s = DigSite.All[i];
-                if (s != null && s.Live && s.Contains(p)) { lastSite = s; return s.SurfaceY(p); }
-            }
+            if (SiteGround(x, z, out float sy)) return sy;
             return LowPolyTerrain.DrawnHeightAt(x, z, out float y) ? y : 1e4f;
         }
+
+        // the dig grounds that aren't pieces of the country's (the few: yards, claims), listed once a frame
+        static readonly List<DigSite> otherSites = new();
+        static int otherFrame = -1;
+
+        /// <summary>The dig ground's top here, if there's dig ground here. The country's pieces are found by their square of the
+        /// grid, not by asking every one of them (hundreds, with the dig-able ground set far out).</summary>
+        static bool SiteGround(float x, float z, out float y)
+        {
+            var p = new Vector3(x, 0f, z);
+            if (lastSite != null && lastSite.Live && lastSite.Contains(p)) { y = lastSite.SurfaceY(p); return true; }
+            if (otherFrame != Time.frameCount)
+            {
+                otherFrame = Time.frameCount;
+                otherSites.Clear();
+                for (int i = 0; i < DigSite.All.Count; i++) { var o = DigSite.All[i]; if (o != null && !o.countryTile) otherSites.Add(o); }
+            }
+            for (int i = 0; i < otherSites.Count; i++)
+            {
+                var s = otherSites[i];
+                if (s != null && s.Live && s.Contains(p)) { lastSite = s; y = s.SurfaceY(p); return true; }
+            }
+            var c = CountryGround.SiteAt(x, z);
+            if (c != null && c.Live && c.Contains(p)) { lastSite = c; y = c.SurfaceY(p); return true; }
+            y = 0f;
+            return false;
+        }
+
+        static readonly float[,] pieceH = new float[ChunkCells, ChunkCells];
+        static readonly bool[,] pieceGot = new bool[ChunkCells, ChunkCells];
 
         float CellX(int x) => origin.x * ChunkM + (x + 0.5f) * C;
         float CellZ(int z) => origin.y * ChunkM + (z + 0.5f) * C;
@@ -257,18 +281,25 @@ namespace FPSBase.World
             if (cam == null) return;
             Vector3 eye = cam.transform.position;
             var all = System.Diagnostics.Stopwatch.StartNew();
+            long tp = FPSBase.Core.LagParts.T();
             // (the last frame's steps, run alongside it on another core, done before anything here reads the water)
             mStep.Begin(); Join(); mStep.End();
+            Part(0, ref tp);
             ApplyRemote(); // (a friend's water)
             DigSite.Soft(true); // (the water's own work on the ground: drawn a few times a second, not every frame)
             try { Erode(); // (what the water wore off the loose dirt last step)
             SiltStep(Time.deltaTime, false, true); } // (and what it's carrying)
             finally { DigSite.Soft(false); }
             FPSBase.City.Culvert.Refresh(); SetPipes();
-            mFollow.Begin(); Follow(eye); Resample(3000); mFollow.End();
+            Part(1, ref tp);
+            mFollow.Begin(); Follow(eye); Part(2, ref tp); Resample(3000); mFollow.End();
+            Part(3, ref tp);
             mMeasure.Begin(); Measure(); mMeasure.End();
+            Part(4, ref tp);
             mDraw.Begin(); Draw(eye); mDraw.End();
+            Part(5, ref tp);
             mFlecks.Begin(); Flecks(eye, Time.deltaTime); Stones(eye); mFlecks.End();
+            Part(6, ref tp);
             if ((drownTick -= Time.deltaTime) <= 0f)
             {
                 drownTick = 1f;
@@ -284,7 +315,29 @@ namespace FPSBase.World
                 if (Threaded) stepping = System.Threading.Tasks.Task.Run(() => RunSteps(due));
                 else RunSteps(due);
             }
-            FPSBase.Core.LagParts.WaterMs += all.Elapsed.TotalMilliseconds;
+            Part(7, ref tp);
+            double allMs = all.Elapsed.TotalMilliseconds;
+            FPSBase.Core.LagParts.WaterMs += allMs;
+            if (allMs > 5.0)
+            {
+                // (for the lag log: what the slow frame's water time was)
+                var sb = new System.Text.StringBuilder();
+                for (int k = 0; k < PartNames.Length; k++) if (partNow[k] > 1.0) sb.Append(sb.Length > 0 ? ", " : "").Append(PartNames[k]).Append(' ').Append(partNow[k].ToString("0.0"));
+                FPSBase.Core.LagParts.WaterWhat = sb.ToString();
+            }
+            System.Array.Clear(partNow, 0, partNow.Length);
+        }
+
+        /// <summary>(Dec 2 2026, "still getting hitching ... when driving": the log's slow frames were 20-48 ms of river water, with nothing
+        /// to say which part) the frame's water work in parts, for the lag log and the tests: totals, and the worst frame of each.</summary>
+        public static readonly string[] PartNames = { "waiting for its steps", "wear and silt", "the window following you", "ground read again", "measuring", "drawing", "flecks and stones", "the rest" };
+        public static readonly double[] PartMs = new double[8], PartWorst = new double[8];
+        static readonly double[] partNow = new double[8];
+        static void Part(int k, ref long t0)
+        {
+            double ms = FPSBase.Core.LagParts.Since(t0);
+            PartMs[k] += ms; partNow[k] += ms; if (ms > PartWorst[k]) PartWorst[k] = ms;
+            t0 = FPSBase.Core.LagParts.T();
         }
 
         /// <summary>(tests) put the window round a point now, everything in it read in.</summary>
@@ -324,7 +377,8 @@ namespace FPSBase.World
         {
             var c = new Vector2Int(Mathf.FloorToInt(eye.x / ChunkM), Mathf.FloorToInt(eye.z / ChunkM));
             var o = c - new Vector2Int(NC / 2, NC / 2);
-            if (!placed || o != origin) Move(o);
+            // (the window moving and a piece read in aren't done in the one frame)
+            if (!placed || o != origin) { bool first = !placed; Move(o); if (!first) return; }
             ReadyOne();
         }
 
@@ -392,12 +446,26 @@ namespace FPSBase.World
             int ci = best % NC, cj = best / NC;
             var key = origin + new Vector2Int(ci, cj);
             pieces.TryGetValue(key, out var pc);
+            // where there's no dig ground the hills as drawn, read for the whole piece at once the first time one's wanted
+            // (asked point by point they cost a few thousandths of a second a piece)
+            bool drawn = false;
             for (int z = cj * ChunkCells; z < (cj + 1) * ChunkCells; z++)
                 for (int x = ci * ChunkCells; x < (ci + 1) * ChunkCells; x++)
                 {
                     int i = I(x, z);
                     float wx = CellX(x), wz = CellZ(z);
-                    g[i] = Ground(wx, wz); erod[i] = Soft(wx, wz);
+                    if (!SiteGround(wx, wz, out g[i]))
+                    {
+                        if (!drawn)
+                        {
+                            drawn = true;
+                            System.Array.Clear(pieceGot, 0, pieceGot.Length);
+                            LowPolyTerrain.DrawnHeights(CellX(ci * ChunkCells), CellZ(cj * ChunkCells), C, ChunkCells, pieceH, pieceGot);
+                        }
+                        int lx = x - ci * ChunkCells, lz = z - cj * ChunkCells;
+                        g[i] = pieceGot[lz, lx] ? pieceH[lz, lx] : 1e4f;
+                    }
+                    erod[i] = Soft(wx, wz);
                     h[i] = pc != null && pc.stored != null ? pc.stored[(z - cj * ChunkCells) * ChunkCells + (x - ci * ChunkCells)] : Natural(wx, wz, g[i]);
                     if (g[i] > OffMap) h[i] = 0f;
                     fx[i] = fz[i] = 0f;
@@ -405,7 +473,15 @@ namespace FPSBase.World
                 }
             if (pc != null) { pc.stored = null; pc.kept = false; pc.changed = 1f; }
             ready[best] = true;
-            RingGround();
+            // the ground just outside the window, along this piece only (the rest of it hasn't changed)
+            for (int t = 0; t < ChunkCells; t++)
+            {
+                int x = ci * ChunkCells + t, z = cj * ChunkCells + t;
+                if (cj == 0) SetRing(x, -1, x, 0);
+                if (cj == NC - 1) SetRing(x, N, x, N - 1);
+                if (ci == 0) SetRing(-1, z, 0, z);
+                if (ci == NC - 1) SetRing(N, z, N - 1, z);
+            }
             FindInlets();
             FarShown();
         }

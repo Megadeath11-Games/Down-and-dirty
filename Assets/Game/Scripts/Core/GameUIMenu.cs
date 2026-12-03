@@ -74,8 +74,11 @@ namespace FPSBase.Core
             string name = AutoSaveName();
             if (name == null) return "in a friend's world";
             var mode = SaveGame.ModeFor(name, FPSBase.Net.NetSession.InSession);
-            string err = SaveGame.Save(name, mode);
-            if (err == null) { saveName = name; Debug.Log($"[Save] {why}: saved \"{name}\""); }
+            // (an autosave while playing: gathered in this frame, squeezed and written alongside; any other is whole before it returns)
+            bool alongside = why == "autosave";
+            string err = SaveGame.Save(name, mode, alongside);
+            if (!alongside) SaveGame.WaitForWrite();
+            if (err == null) { saveName = name; Debug.Log($"[Save] {why}: saved \"{name}\" ({SaveGame.LastGatherMs:0} ms in the frame{(alongside ? ", the file written alongside" : $", {SaveGame.LastWriteMs:0} ms writing the file")}{(SaveGame.LastParts.Length > 0 ? ": " + SaveGame.LastParts : "")})"); }
             else Debug.LogWarning($"[Save] {why}: couldn't save: {err}");
             return err;
         }

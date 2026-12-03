@@ -109,6 +109,30 @@ namespace FPSBase.Mining
 
         public const int NetCellBytes = 4 + 6 * 4 + 1;
 
+        /// <summary>The cells as <see cref="WriteCell"/> writes them, the same bytes, straight into an array (for the saves:
+        /// through a writer one number at a time a big worked ground took most of a tenth of a second, the game stood still).</summary>
+        public int WriteCells(List<int> cells, ref byte[] buf)
+        {
+            int need = cells.Count * NetCellBytes;
+            if (buf == null || buf.Length < need) buf = new byte[need];
+            var b = new System.Span<byte>(buf);
+            int o = 0;
+            foreach (int i in cells)
+            {
+                int x = i % res, z = i / res;
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b.Slice(o), i); o += 4;
+                F(b, ref o, native[z, x]); F(b, ref o, loose[z, x]); F(b, ref o, looseGold[z, x]);
+                F(b, ref o, looseSand[z, x]); F(b, ref o, looseGravel[z, x]); F(b, ref o, looseClay[z, x]);
+                b[o++] = (byte)((trampled[z, x] ? 1 : 0) | (UnityEngine.Mathf.RoundToInt(UnityEngine.Mathf.Clamp01(packed[z, x]) * 127f) << 1));
+            }
+            return o;
+        }
+
+        static void F(System.Span<byte> b, ref int o, float v)
+        {
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b.Slice(o), System.BitConverter.SingleToInt32Bits(v)); o += 4;
+        }
+
         public void WriteCell(BinaryWriter w, int i)
         {
             int x = i % res, z = i / res;

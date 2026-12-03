@@ -87,6 +87,7 @@ namespace FPSBase.DebugTools
                         else if (v == "curl0") MiniExcavator.CurlCarries = false;
                         else if (v == "pack0") MiniExcavator.PackOutOfCut = false;
                         else if (v == "flush0") DigSite.SharedFlush = false;
+                        else if (v == "max") { FPSBase.World.RiverWater.SetWindow(9); FPSBase.World.CountryGround.SetRange(160f); FPSBase.World.CountryNature.SetRockRange(80f); } // (Options: every distance as far as it goes)
                         else if (v == "country1") { FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; FPSBase.Core.MoveJobs.Spread = false; }
                         else if (v == "beach0") { BodyDirt.Squash = false; MiniExcavator.HouseResist = false; }
                         else if (v == "froad0") FPSBase.World.WorldGen.ForestRoadsOn = false;
@@ -608,6 +609,20 @@ namespace FPSBase.DebugTools
             var listed = SaveGame.List(SaveGame.Mode.SinglePlayer).Find(s => s.name == "smoke test world");
             Check(listed != null && SaveGame.List(SaveGame.Mode.Multiplayer).Find(s => s.name == "smoke test world") == null, "the save is listed under single player (not multiplayer)");
             if (listed == null) yield break;
+            {
+                // (Dec 2 2026, "fix the 1 second freeze too") an autosave's file, squeezed and written alongside the game, is the same file
+                byte[] whole = System.IO.File.ReadAllBytes(listed.path);
+                double syncGather = SaveGame.LastGatherMs, syncWrite = SaveGame.LastWriteMs;
+                string errA = SaveGame.Save("smoke test world", SaveGame.Mode.SinglePlayer, true);
+                double sideGather = SaveGame.LastGatherMs;
+                log.AppendLine($"INFO  the autosave's frame went on: {SaveGame.LastParts}");
+                SaveGame.WaitForWrite();
+                byte[] side = System.IO.File.ReadAllBytes(listed.path);
+                int differ = whole.Length == side.Length ? 0 : -1, t0 = 10 + "smoke test world".Length; // (the time it was saved at: 8 bytes after the name)
+                if (differ == 0) for (int i = 0; i < whole.Length; i++) if (whole[i] != side[i] && (i < t0 || i >= t0 + 8)) differ++;
+                Check(errA == null && differ == 0, $"saved again as an autosave is (gathered in the frame, written alongside), the file's the same ({whole.Length / 1024} KB and {side.Length / 1024} KB, {differ} bytes differ)");
+                log.AppendLine($"INFO  the save: {syncGather:0.0} ms gathering and {syncWrite:0.0} ms squeezing and writing, all in the frame; as an autosave {sideGather:0.0} ms in the frame, {SaveGame.LastWriteMs:0.0} ms alongside");
+            }
             {
                 // closing a hosted world (Alt+F4) can end the session before it saves: it still saves as multiplayer
                 string wasName = SaveGame.CurrentName; var wasMode = SaveGame.CurrentMode;
@@ -14860,6 +14875,11 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO    a frame on average: {totals}");
                 { var CGt = FPSBase.World.CountryGround.Made - made0; log.AppendLine($"INFO    each piece made: {(FPSBase.World.CountryGround.MakeMs - mk0) / Mathf.Max(1, CGt):0.0} ms in all (heights {(FPSBase.World.CountryGround.HeightsMs - hs0) / Mathf.Max(1, CGt):0.0}, what can't be dug {(FPSBase.World.CountryGround.HardMs - hd0) / Mathf.Max(1, CGt):0.0}, the piece itself {(FPSBase.World.CountryGround.WakeMs - wk0) / Mathf.Max(1, CGt):0.0}; the hills round it {(FPSBase.World.CountryGround.LandMs - ld0) / Mathf.Max(1, CGt):0.0})"); }
                 log.AppendLine($"INFO    the slowest step of making one: {FPSBase.World.CountryGround.SlowStep}"); FPSBase.World.CountryGround.ResetSlowStep();
+                {
+                    var wp = new System.Text.StringBuilder();
+                    for (int k = 0; k < FPSBase.World.RiverWater.PartNames.Length; k++) { wp.Append($"{FPSBase.World.RiverWater.PartNames[k]} {FPSBase.World.RiverWater.PartMs[k] / Mathf.Max(1, n):0.00} (worst {FPSBase.World.RiverWater.PartWorst[k]:0.0}), "); FPSBase.World.RiverWater.PartMs[k] = 0; FPSBase.World.RiverWater.PartWorst[k] = 0; }
+                    log.AppendLine($"INFO    river water ({FPSBase.World.RiverWater.WindowPieces} pieces a side), ms a frame: {wp}");
+                }
                 for (int k = 0; k < frames.Count && k < 8; k++) log.AppendLine($"INFO    {frames[k].ms:0} ms: {frames[k].what}");
                 if (FPSBase.Grains.GrainSim.I != null) log.AppendLine($"INFO    grains: {FPSBase.Grains.GrainSim.I.AliveCount} ({FPSBase.Grains.GrainSim.I.AwakeCount} awake), last step {FPSBase.Grains.GrainSim.I.StepMs:0.0} ms");
                 if (FPSBase.World.CountryGround.Spread && FPSBase.World.CountryNature.Spread && run.speed < 50f)
@@ -15104,7 +15124,13 @@ namespace FPSBase.DebugTools
             {
                 FPSBase.World.CountryGround.SetRange(150f);
                 Vector3 off = p - dir * 135f; off.y = 0f;
-                yield return Stand(p, 160);
+                // (the pieces are made over several frames each now: wait till no more are coming, not a set number of frames)
+                for (int q4 = 0, same = 0, last = -1; q4 < 80 && same < 4; q4++)
+                {
+                    yield return Stand(p, 30);
+                    int now = FPSBase.World.CountryGround.AliveCount;
+                    same = now == last ? same + 1 : 0; last = now;
+                }
                 int alive = FPSBase.World.CountryGround.AliveCount;
                 bool far1 = FPSBase.World.CountryGround.Covers(off.x, off.z) || FPSBase.World.WorldGen.Protected(off.x, off.z) > 0.01f;
                 FPSBase.World.CountryGround.SetRange(70f);
@@ -15114,9 +15140,17 @@ namespace FPSBase.DebugTools
             }
             yield return Stand(p, 20);
             yield return ShotAt(p + side * 16f + new Vector3(0f, 7f, 0f) - dir * 14f, p - dir * 4f, "Screenshots/river_dammed.png");
-            // a ditch dug out from it fills
-            Vector3 dStart = up + side * (rivers[ri].halfWidth + 1f), dEnd = up + side * (rivers[ri].halfWidth + 16f);
-            float floor = Top(up) - 1f;
+            // a ditch dug out from it fills (dug where no forest road crosses: the ground under a bridge can't be dug)
+            Vector3 dUp = up;
+            for (int k = 6; k <= 14; k++)
+            {
+                Vector3 c = rp[pj - k]; c.y = 0f;
+                bool clear = true;
+                for (float u = -2f; u <= 17f && clear; u += 1f) { Vector3 q = c + side * (rivers[ri].halfWidth + u); clear = !FPSBase.World.WorldGen.OnForestRoad(q.x, q.z, 3f); }
+                if (clear) { dUp = c; break; }
+            }
+            Vector3 dStart = dUp + side * (rivers[ri].halfWidth + 1f), dEnd = dUp + side * (rivers[ri].halfWidth + 16f);
+            float floor = Top(dUp) - 1f;
             float Ditch(float x, float z)
             {
                 var l = new Vector3(x - dStart.x, 0f, z - dStart.z);
@@ -15124,9 +15158,9 @@ namespace FPSBase.DebugTools
                 return u > -2f && u < 15.5f && Mathf.Abs(w) < 0.8f ? floor : 1e6f;
             }
             Vector3 dMid = (dStart + dEnd) * 0.5f;
+            Vector3 dTip = dUp + side * (rivers[ri].halfWidth + 14.5f);
             foreach (var s in DigSite.All) if (s != null && s.countryTile && s.Live) s.TestCut(dMid, 12f, 12f, Ditch);
             FPSBase.World.RiverWater.Run(45f);
-            Vector3 dTip = up + side * (rivers[ri].halfWidth + 14.5f);
             float dd = Depth(dTip);
             Check(dd > 0.3f, $"a ditch dug out from it fills with water ({dd:0.00} m deep at its far end)");
             yield return Stand(dTip, 10);

@@ -85,51 +85,137 @@ namespace FPSBase.Core
 
         // ------------------------------------------------------------------ save
 
-        /// <summary>Write the world to the save called `name`. Returns null, or what went wrong.</summary>
-        public static string Save(string name, Mode mode)
+        // (Dec 2 2026, "fix the 1 second freeze too": every autosave was 0.7 to 1 s in one frame, most of it squeezing the dug ground's
+        // squares small and writing the file) an autosave gathers what's to be saved in the frame and leaves the squeezing and the
+        // file to another core. The file's the same either way. Anything that reads or writes saves waits for one still being written.
+        class Later { public long at; public byte[] raw; public int len; }
+        static List<Later> later;
+        static System.Threading.Tasks.Task pending;
+        /// <summary>(tests, the log) the last save: ms gathered in the frame, ms squeezing and writing (alongside or not), bytes.</summary>
+        public static double LastGatherMs, LastWriteMs; public static long LastBytes;
+
+        /// <summary>A block of the save squeezed small: its packed length, then the packed bytes. `raw` mustn't be changed afterwards.</summary>
+        public static void WritePacked(BinaryWriter w, byte[] raw, int len)
+        {
+            if (later != null) { w.Flush(); later.Add(new Later { at = w.BaseStream.Position, raw = raw, len = len }); return; }
+            var packed = Pack(raw, len);
+            w.Write((int)packed.Length); w.Write(packed.GetBuffer(), 0, (int)packed.Length);
+        }
+
+        static MemoryStream Pack(byte[] raw, int len)
+        {
+            var packed = new MemoryStream();
+            using (var z = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(raw, 0, len);
+            return packed;
+        }
+
+        /// <summary>Wait for a save still being written alongside (before saves are read, written, listed or the game closes).</summary>
+        public static void WaitForWrite()
+        {
+            var p = pending; pending = null;
+            if (p == null) return;
+            try { p.Wait(); } catch (Exception e) { Debug.LogException(e); }
+        }
+
+        /// <summary>The gathered save, its blocks squeezed in where they go, written to the file and swapped in whole.</summary>
+        static void Finish(byte[] main, int mainLen, List<Later> blocks, string path)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            string tmp = path + ".tmp";
+            long bytes;
+            using (var f = File.Create(tmp))
+            {
+                int from = 0;
+                var four = new byte[4];
+                if (blocks != null)
+                    foreach (var b in blocks)
+                    {
+                        f.Write(main, from, (int)b.at - from); from = (int)b.at;
+                        var packed = Pack(b.raw, b.len);
+                        int n = (int)packed.Length;
+                        four[0] = (byte)n; four[1] = (byte)(n >> 8); four[2] = (byte)(n >> 16); four[3] = (byte)(n >> 24);
+                        f.Write(four, 0, 4); f.Write(packed.GetBuffer(), 0, n);
+                    }
+                f.Write(main, from, mainLen - from);
+                bytes = f.Length;
+            }
+            // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
+            if (File.Exists(path))
+            {
+                try { File.Replace(tmp, path, path + ".bak", true); }
+                catch (Exception) { File.Copy(path, path + ".bak", true); File.Copy(tmp, path, true); File.Delete(tmp); }
+            }
+            else File.Move(tmp, path);
+            LastWriteMs = sw.Elapsed.TotalMilliseconds; LastBytes = bytes;
+        }
+
+        /// <summary>Write the world to the save called `name`. Returns null, or what went wrong. `alongside`: what's to be saved is
+        /// gathered now, and squeezed and written on another core (an autosave while playing); what goes wrong there goes to the log.</summary>
+        // what the gathering was spent on, for the log (the parts over 5 ms)
+        static readonly System.Text.StringBuilder laps = new();
+        static double lapAt; static System.Diagnostics.Stopwatch lapGather;
+        public static string LastParts => laps.ToString();
+        static void Lap(string what)
+        {
+            double now = lapGather.Elapsed.TotalMilliseconds, ms = now - lapAt; lapAt = now;
+            if (ms > 5.0) laps.Append(laps.Length > 0 ? ", " : "").Append(what).Append(' ').Append(ms.ToString("0")).Append(" ms");
+        }
+
+        public static string Save(string name, Mode mode, bool alongside = false)
         {
             if (string.IsNullOrWhiteSpace(name)) return "Give the world a name";
+            WaitForWrite();
             try
             {
+                var gather = System.Diagnostics.Stopwatch.StartNew();
                 Directory.CreateDirectory(Folder);
-                string path = PathFor(name), tmp = path + ".tmp";
-                using (var w = new BinaryWriter(File.Create(tmp)))
+                string path = PathFor(name);
+                var mainStream = new MemoryStream(1 << 20);
+                later = alongside ? new List<Later>() : null;
+                using (var w = new BinaryWriter(mainStream, System.Text.Encoding.UTF8, true))
                 {
                     var eco = Economy.Instance;
                     w.Write(Magic); w.Write(Version); w.Write((byte)mode); w.Write(name.Trim()); w.Write(DateTime.Now.Ticks);
                     w.Write(eco != null ? eco.Money : 0f);
                     w.Write(eco != null ? eco.GoldGrams : 0f);
+                    lapAt = gather.Elapsed.TotalMilliseconds; lapGather = gather; laps.Clear();
                     FPSBase.World.WorldGen.Current.Write(w);
                     WritePlayer(w);
-                    FPSBase.Grains.GrainSim.I?.SettleLoose(); // (grain dirt: loose grains are ground again first, or the save would miss them)
-                    WriteGround(w);
-                    WriteMachines(w);
-                    WritePiles(w);
-                    WritePlants(w);
-                    WriteTown(w);
-                    WriteBlocks(w);
-                    WriteSites(w);
-                    WritePoses(w);
-                    WriteTrees(w);
-                    WriteGauges(w);
-                    WriteLots(w);
-                    FPSBase.World.CountryGround.Write(w); // (the worked country dig ground)
-                    FPSBase.World.RiverWater.Write(w); // (water left changed: a river dammed, a ditch filled)
-                    WritePoles(w); // (the line truck's poles)
-                    WriteCountryRocks(w); // (the country's rocks that have been moved, loosened or taken)
-                    WriteDrivers(w); // (the drivers hired for the dump trucks)
+                    FPSBase.Grains.GrainSim.I?.SettleLoose(); Lap("grains settled"); // (grain dirt: loose grains are ground again first, or the save would miss them)
+                    WriteGround(w); Lap("the claim's ground");
+                    WriteMachines(w); Lap("machines");
+                    WritePiles(w); Lap("piles");
+                    WritePlants(w); Lap("plants");
+                    WriteTown(w); Lap("town jobs");
+                    WriteBlocks(w); Lap("blocks");
+                    WriteSites(w); Lap("dig sites");
+                    WritePoses(w); Lap("poses");
+                    WriteTrees(w); Lap("trees");
+                    WriteGauges(w); Lap("gauges");
+                    WriteLots(w); Lap("lots");
+                    FPSBase.World.CountryGround.Write(w); Lap("country ground"); // (the worked country dig ground)
+                    FPSBase.World.RiverWater.Write(w); Lap("water"); // (water left changed: a river dammed, a ditch filled)
+                    WritePoles(w); Lap("poles"); // (the line truck's poles)
+                    WriteCountryRocks(w); Lap("rocks"); // (the country's rocks that have been moved, loosened or taken)
+                    WriteDrivers(w); Lap("drivers"); // (the drivers hired for the dump trucks)
                 }
-                // swap the new file in whole: the old one is kept as .bak (and is never gone before the new one is there)
-                if (File.Exists(path))
+                var blocks = later; later = null;
+                byte[] main = mainStream.GetBuffer(); int mainLen = (int)mainStream.Length;
+                LastGatherMs = gather.Elapsed.TotalMilliseconds;
+                if (alongside)
                 {
-                    try { File.Replace(tmp, path, path + ".bak", true); }
-                    catch (Exception) { File.Copy(path, path + ".bak", true); File.Copy(tmp, path, true); File.Delete(tmp); }
+                    string shown = name.Trim();
+                    pending = System.Threading.Tasks.Task.Run(() =>
+                    {
+                        try { Finish(main, mainLen, blocks, path); }
+                        catch (Exception e) { Debug.LogWarning($"[Save] couldn't write \"{shown}\": {e.Message}"); }
+                    });
                 }
-                else File.Move(tmp, path);
+                else Finish(main, mainLen, blocks, path);
                 CurrentName = name.Trim(); CurrentMode = mode;
                 return null;
             }
-            catch (Exception e) { Debug.LogException(e); return e.Message; }
+            catch (Exception e) { later = null; Debug.LogException(e); return e.Message; }
         }
 
         static void WritePlayer(BinaryWriter w)
@@ -152,13 +238,9 @@ namespace FPSBase.Core
         {
             var cells = site != null ? site.TakeChangedCells(true) : new List<int>();
             w.Write(-1); w.Write(site != null ? site.Res : 0); // (how many squares a side the cells are on)
-            var raw = new MemoryStream(cells.Count * DigSite.NetCellBytes + 16);
-            var rw = new BinaryWriter(raw);
-            foreach (int i in cells) site.WriteCell(rw, i);
-            rw.Flush();
-            var packed = new MemoryStream();
-            using (var z = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Optimal, true)) z.Write(raw.GetBuffer(), 0, (int)raw.Length);
-            w.Write(cells.Count); w.Write((int)packed.Length); w.Write(packed.GetBuffer(), 0, (int)packed.Length);
+            byte[] raw = null;
+            int len = site != null ? site.WriteCells(cells, ref raw) : 0;
+            w.Write(cells.Count); WritePacked(w, raw ?? new byte[0], len);
         }
 
         /// <summary>The machines that go in the save, in the order they're written.</summary>
@@ -257,6 +339,7 @@ namespace FPSBase.Core
             var sites = DigSite.Ordered();
             w.Write(TownTag); w.Write(sites.Count - 1);
             for (int i = 1; i < sites.Count; i++) WriteGround(w, sites[i]);
+            Lap("town ground");
             var ms = new MemoryStream();
             FPSBase.City.Jobs.Instance?.Write(new BinaryWriter(ms));
             w.Write((int)ms.Length); w.Write(ms.GetBuffer(), 0, (int)ms.Length);
@@ -495,6 +578,7 @@ namespace FPSBase.Core
         public static IEnumerator Load(string path, Action<string> done)
         {
             byte[] data;
+            WaitForWrite();
             try { data = File.ReadAllBytes(path); }
             catch (Exception e) { done?.Invoke(e.Message); yield break; }
             var r = new BinaryReader(new MemoryStream(data));

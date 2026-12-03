@@ -505,13 +505,26 @@ namespace FPSBase.Core
                 info = ReadHeader(r, path);
                 if (info == null) { done?.Invoke("Not a save from this game (or from a newer version)"); yield break; }
                 money = info.money; gold = r.ReadSingle();
+            }
+            catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
+            // (Dec 2026, "it just freezes for like 10 seconds then loads the loading screen") the land, then the ground, then the
+            // machines, each said on the loading screen before it's begun, with a frame drawn between: they ran in one go on the click
+            LoadCurtain.Step("Building the land"); yield return null;
+            try
+            {
                 if (info.version >= 4) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r, info.version >= 5)); // (the land first: everything stands on it)
                 havePlayer = r.ReadBoolean(); playerAt = RV3(r); yaw = r.ReadSingle();
+            }
+            catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
+            LoadCurtain.Step("Putting the ground back as you left it"); yield return null;
+            try
+            {
                 FPSBase.Grains.GrainSim.I?.ClearAll(); // (grain dirt in play belongs to the world being left: the saved ground has its own)
                 ReadGround(r);
                 FPSBase.Grains.GrainSim.I?.ForceRefresh();
             }
             catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
+            LoadCurtain.Step("Parking the machines"); yield return null;
 
             // clear out what was bought in this scene (and the lowboys that came with semis), and the piles
             foreach (var b in UnityEngine.Object.FindObjectsByType<BoughtFrom>(FindObjectsSortMode.None))

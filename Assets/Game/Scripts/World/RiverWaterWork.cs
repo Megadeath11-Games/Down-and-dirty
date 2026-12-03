@@ -268,6 +268,9 @@ namespace FPSBase.World
                     list.Add(new Pipe { ca = ca, cb = cb, za = r.a.y - r.bore * 0.5f, zb = r.b.y - r.bore * 0.5f, bore = r.bore, q = q, run = r, na = 1, nb = 1 });
                 }
             pipes = list.ToArray();
+            // (Dec 2 2026) a culvert no longer worked out here (out of the water that's run, or the pipes stopped) has nothing going
+            // through it: the last flow left on it read as water still running (and was drawn in the pipe)
+            foreach (var r in Culverts) { bool on = false; foreach (var o in pipes) if (o.run == r) on = true; if (!on) r.flow = 0f; }
             pipesVersion = CulvertsVersion; pipesOrigin = origin;
         }
 

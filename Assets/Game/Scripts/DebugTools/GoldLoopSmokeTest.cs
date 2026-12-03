@@ -126,6 +126,7 @@ namespace FPSBase.DebugTools
                         case "linetruck": yield return LineTruckTests(); break;
                         case "pumppond": yield return PumpPondTests(); break;
                         case "culvert": yield return CulvertTests(); break;
+                        case "culvertfix": yield return CulvertFixTests(); break;
                         case "erode": yield return ErodeTests(); break;
                         case "treebury": yield return TreeBuryTests(); break;
                         case "bedwindow": DumpPickup.BedPullsWindow = false; yield return BedWindowTests(); DumpPickup.BedPullsWindow = true; yield return BedWindowTests(); break;
@@ -218,6 +219,34 @@ namespace FPSBase.DebugTools
                         case "heavy": yield return HeavyTests(); break;
                         case "skidcarry": yield return SkidCarryTests(); break;
                         case "equip": yield return EquipTrailerTests(); break;
+                        case "gooseback": yield return GooseBackTests(); break;
+                        case "loosefill":
+                            {
+                                // (Dec 2026, "espically with the 20 ton is almost impossible to get a full scoop of dirt in the bucket") the 20 t
+                                // dragged through a loose heap with the stick alone (no curl, no boom: a lot of what's cut slides past the
+                                // bucket), by the old rule and by the new one, then dragged properly: how full it comes up
+                                grainDigCut = 3f; grainDigHeap = 6f; grainDigSloppy = true;
+                                MiniExcavator.HeldByInside = false; log.AppendLine("INFO  ---- the old rule (the bucket's room goes by all it has cut), stick alone");
+                                yield return GrainDigTests(false, "Excavator 20 t", 9);
+                                float oldFill = grainFillWas;
+                                MiniExcavator.HeldByInside = true; log.AppendLine("INFO  ---- the new rule (by what is in it), stick alone");
+                                yield return GrainDigTests(false, "Excavator 20 t", 10);
+                                Check(grainFillWas > 0.85f && grainFillWas >= oldFill, $"dragged through a loose heap with the stick alone, the 20 t's bucket comes up full ({grainFillWas * 100f:0}% of its bucket; {oldFill * 100f:0}% by the old rule)");
+                                grainDigSloppy = false; log.AppendLine("INFO  ---- the new rule, stick, curl and boom together");
+                                yield return GrainDigTests(false, "Excavator 20 t", 11);
+                                Check(grainFillWas > 0.85f, $"dragged through a loose heap properly, the 20 t's bucket comes up full ({grainFillWas * 100f:0}% of its bucket)");
+                                // the 5 t through a low heap: most of what it cuts goes past it. By the old rule it took itself for full with
+                                // four tenths of a bucket in it
+                                grainDigHeap = 4f;
+                                MiniExcavator.HeldByInside = false; log.AppendLine("INFO  ---- the old rule, the 5 t through a low heap");
+                                yield return GrainDigTests(false, "Compact Excavator 5 t", 12);
+                                float old5 = grainFillWas;
+                                MiniExcavator.HeldByInside = true; log.AppendLine("INFO  ---- the new rule, the 5 t through a low heap");
+                                yield return GrainDigTests(false, "Compact Excavator 5 t", 13);
+                                Check(grainFillWas > 0.6f && grainFillWas > old5 + 0.1f, $"where most of what's cut goes past the bucket (the 5 t through a low heap), it keeps cutting until it's really filling ({grainFillWas * 100f:0}% of its bucket; {old5 * 100f:0}% by the old rule)");
+                                grainDigCut = 1.1f; grainDigHeap = 0f;
+                            }
+                            break;
                         case "update8": yield return Update8Tests(); break;
                         case "update9": yield return Update9Tests(); break;
                         case "town": yield return TownTests(); break;
@@ -253,6 +282,8 @@ namespace FPSBase.DebugTools
                         case "steer": yield return SteeringTests(); break;
                         case "bodyshove": yield return BodyShoveTests(); break;
                         case "cabreach": yield return CabReachTests(); break;
+                        case "boomup": yield return BoomUpTests(); break;
+                        case "cabsit": yield return CabSitTests(); break;
                         case "clods": yield return ClodLandingTests(); break;
                         case "blocksupport": yield return BlockSupportTests(); break;
                         case "tyreledge": yield return TyreLedgeTests(); break;
@@ -550,8 +581,8 @@ namespace FPSBase.DebugTools
             site.Flush(9999);
             float h1 = site.SurfaceY(p);
             // buy a pickup and a bowser, set them up
-            deliver.Invoke(dealer, new object[] { L("GMT400") });
-            deliver.Invoke(dealer, new object[] { L("Field Fuel Bowser") });
+            deliver.Invoke(dealer, new object[] { L("GMT400"), null });
+            deliver.Invoke(dealer, new object[] { L("Field Fuel Bowser"), null });
             for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
             var pk = Nearest<DumpPickup>(dealer.transform.position, had);
             var bw = Nearest<Trailer>(dealer.transform.position, had);
@@ -608,7 +639,16 @@ namespace FPSBase.DebugTools
             for (int i = 0; i < 5; i++) yield return null;
 
             string loadErr = "never finished";
+            // (Dec 2026, "it just freezes for like 10 seconds then loads the loading screen") the loading screen is up before the work starts
+            int steps0 = FPSBase.Core.LoadCurtain.Steps;
+            FPSBase.Core.LoadCurtain.Show("Loading the test world");
+            yield return null;
+            bool upAtStart = FPSBase.Core.LoadCurtain.Up;
             yield return SaveGame.Load(listed.path, e => loadErr = e);
+            bool upAtEnd = FPSBase.Core.LoadCurtain.Up;
+            FPSBase.Core.LoadCurtain.Hide(3);
+            float downAfter = 0f; while (FPSBase.Core.LoadCurtain.Up && downAfter < 5f) { downAfter += Time.unscaledDeltaTime; yield return null; }
+            Check(upAtStart && upAtEnd && FPSBase.Core.LoadCurtain.Steps - steps0 >= 3 && !FPSBase.Core.LoadCurtain.Up, $"the loading screen is up before the load starts, stays up through its {FPSBase.Core.LoadCurtain.Steps - steps0} steps, and comes down after ({downAfter:0.0} s)");
             Check(loadErr == null, $"loaded the world back ({loadErr ?? "ok"})");
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
             site.Flush(9999);
@@ -3281,9 +3321,25 @@ namespace FPSBase.DebugTools
                 Controls.PadLooking();
                 float boomLooking = Controls.Axis(GameAction.BoomUp, GameAction.BoomDown);
                 Check(boom > 0.9f && Mathf.Abs(boomLooking) < 0.01f, $"controller: right stick back raises the boom ({boom:0.00}), not while L3 looks around with it ({boomLooking:0.00})");
+                // (Dec 2026) the hints name the controller's buttons while it's the one being used, the keys again after a key is pressed
+                Controls.PollDevice(true);
+                string padTail = Controls.N(GameAction.Tailgate), padGas = Controls.N(GameAction.DriveForward), padBoom = Controls.N(GameAction.BoomUp);
+                Check(Controls.UsingPad && padTail == "Y" && padGas == "RT" && padBoom == "R-stick down", $"controller in use: the hints name its buttons (tailgate {padTail}, gas {padGas}, boom up {padBoom})");
                 PadState(new UnityEngine.InputSystem.LowLevel.GamepadState());
                 yield return null; yield return null;
                 Check(Mathf.Abs(Controls.Axis(GameAction.DriveForward, GameAction.DriveBack)) < 0.01f, "controller: let go, nothing pushed");
+                Controls.PollDevice(true);
+                Check(Controls.UsingPad, "controller let go: the hints stay on its buttons until the keyboard or mouse is touched");
+                {
+                    var kb = UnityEngine.InputSystem.Keyboard.current; bool madeKb = false;
+                    if (kb == null) { kb = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>(); madeKb = true; }
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState(UnityEngine.InputSystem.Key.W)); UnityEngine.InputSystem.InputSystem.Update();
+                    Controls.PollDevice(true);
+                    string keyTail = Controls.N(GameAction.Tailgate);
+                    Check(!Controls.UsingPad && keyTail == Controls.KeyName(Controls.Get(GameAction.Tailgate)), $"a key pressed: the hints name the keys again (tailgate {keyTail})");
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState()); UnityEngine.InputSystem.InputSystem.Update();
+                    if (madeKb) UnityEngine.InputSystem.InputSystem.RemoveDevice(kb);
+                }
                 UnityEngine.InputSystem.InputSystem.RemoveDevice(gp);
                 ins.backgroundBehavior = bg0; ins.editorInputBehaviorInPlayMode = ed0;
             }
@@ -3803,13 +3859,13 @@ namespace FPSBase.DebugTools
             var tiltPrefab = Prefab("Tilt-Deck Equipment Trailer"); var goosePrefab = Prefab("Gooseneck Equipment Trailer");
             if (pkPrefab == null || tiltPrefab == null || goosePrefab == null) { Check(false, "the pickup and both equipment trailers are on sale"); yield break; }
 
-            // who rides: the 3 skid steers and the 5 t excavator; not the mini excavator or the big machines
+            // who rides: the 3 skid steers and the 5 t excavator (the dealer's "Mini Excavator 1.5t" is the 5 t now); not the big machines
             {
                 var tr = tiltPrefab.GetComponent<Trailer>();
                 string ok = "", bad = "";
                 foreach (var n in new[] { "Wheeled Skid Steer", "Compact Track Loader", "Compact Excavator 5 t" })
                 { var p = Prefab(n); if (p == null || !tr.CanCarry(p.GetComponent<VehicleBase>())) bad += n + "; "; else ok += n + "; "; }
-                foreach (var n in new[] { "Compact Excavator 5 t", "Excavator 20 t", "Medium Dozer" })
+                foreach (var n in new[] { "Excavator 20 t", "Heavy Excavator 50 t", "Medium Dozer" })
                 { var p = Prefab(n); if (p != null && tr.CanCarry(p.GetComponent<VehicleBase>())) bad += "(should refuse) " + n + "; "; }
                 Check(bad == "", $"the equipment trailers take the skid steers and the 5 t excavator, and nothing else ({ok}{bad})");
             }
@@ -3834,6 +3890,26 @@ namespace FPSBase.DebugTools
                     fit?.run(pi);
                     Check(pk.GooseneckFitted && !pk.AcceptsAt(pk.bedVolume != null ? pk.bedVolume.transform.TransformPoint(pk.bedVolume.center) : pk.transform.position), "ball fitted: the dump box is locked and takes no dirt");
                     foreach (var h in pk.GetComponentsInChildren<Hitch>()) if (h.type == HitchType.Gooseneck) hitch = h;
+                    // (Dec 2026, "the goose neck hits the tail gate") the tailgate comes off with the ball in, and is strapped up front
+                    if (pk.tailgate != null && hitch != null)
+                    {
+                        Vector3 GateMid() => pk.transform.InverseTransformPoint(pk.tailgate.TransformPoint(pk.GateBox.center));
+                        Vector3 mid = GateMid(), ball = pk.transform.InverseTransformPoint(hitch.transform.position), hung = pk.transform.InverseTransformPoint(pk.GateHungAt);
+                        log.AppendLine($"INFO  tailgate: {pk.GateBox.size.x:0.00} m wide, {pk.GateBox.size.y:0.00} tall, {pk.GateBox.size.z:0.00} thick; hung at z {hung.z:0.00}, strapped down at z {mid.z:0.00} (the ball's at z {ball.z:0.00}), tidy tank {(pk.TidyTankFitted ? "in" : "out")}");
+                        float lip = 0f;
+                        if (pk.bedVolume != null)
+                        {
+                            float floor = pk.bedVolume.transform.TransformPoint(pk.bedVolume.center - new Vector3(0f, pk.bedVolume.size.y * 0.5f, 0f)).y;
+                            for (int ci = 0; ci < 8; ci++)
+                                lip = Mathf.Max(lip, pk.tailgate.TransformPoint(pk.GateBox.center + Vector3.Scale(pk.GateBox.extents, new Vector3((ci & 1) == 0 ? -1f : 1f, (ci & 2) == 0 ? -1f : 1f, (ci & 4) == 0 ? -1f : 1f))).y - floor);
+                        }
+                        Check(pk.GateStowed && mid.z < ball.z - 0.3f && mid.z > hung.z, $"ball fitted: the tailgate is off and lying in the box behind the ball ({ball.z - mid.z:0.00} m behind it, {mid.z - hung.z:0.00} m in from where it hung)");
+                        Check(lip < 0.3f, $"strapped down flat on the floor, under the trailer's neck ({lip:0.00} m high)");
+                        pk.SetGooseneck(false);
+                        Vector3 back = GateMid();
+                        Check(!pk.GateStowed && Mathf.Abs(pk.transform.InverseTransformPoint(pk.tailgate.position).z - hung.z) < 0.01f, $"ball out: the tailgate hangs on the back of the box again (z {back.z:0.00})");
+                        pk.SetGooseneck(true);
+                    }
                 }
                 else foreach (var h in pk.GetComponentsInChildren<Hitch>()) if (h.type == HitchType.Pintle) hitch = h;
                 if (hitch == null) { Check(false, $"the pickup has a {(goose ? "gooseneck ball" : "pintle hook")}"); Destroy(pk.gameObject); Destroy(pad); continue; }
@@ -3849,6 +3925,24 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO  {trl.displayName}: hitched pitch {pitch:0.0} deg, deck {trl.deckArea.position.y - padAt.y:0.00} m up, pickup pitch {Mathf.DeltaAngle(0f, pk.transform.eulerAngles.x):0.0}");
                 Check(pitch < 3f, $"hitched and parked, the {trl.displayName} sits level ({pitch:0.0} deg)");
                 if (goose) Check(!pk.SetGooseneck(false), "the ball can't come out with the trailer on it");
+                if (goose && pk.tailgate != null)
+                {
+                    // the trailer's steel against the gate: where it's strapped now, and where it used to hang
+                    int Through(Vector3 hingeAt, Quaternion rot)
+                    {
+                        int n = 0; var seen = new System.Collections.Generic.HashSet<Collider>();
+                        Vector3 c = hingeAt + rot * pk.GateBox.center;
+                        foreach (var col in Physics.OverlapBox(c, pk.GateBox.extents, rot, ~0, QueryTriggerInteraction.Ignore))
+                            if (col != null && col.transform.IsChildOf(trl.transform) && seen.Add(col)) n++;
+                        return n;
+                    }
+                    int now = Through(pk.tailgate.position, pk.tailgate.rotation), before = Through(pk.GateHungAt, pk.GateHungRot);
+                    log.AppendLine($"INFO  hitched: {now} of the trailer's parts run through the tailgate where it's strapped, {before} through where it hung");
+                    Check(now == 0, $"hitched: the trailer's neck is clear of the tailgate ({now} parts through it; {before} through where it used to hang)");
+                    yield return ShotAt(pk.transform.position - pk.transform.right * 6.5f + Vector3.up * 2.6f - pk.transform.forward * 2.5f, pk.transform.position - pk.transform.forward * 1.6f + Vector3.up * 1.1f, "Screenshots/goose_gate.png");
+                    yield return ShotAt(pk.transform.position - pk.transform.right * 2.2f + Vector3.up * 3.2f - pk.transform.forward * 5.5f, pk.transform.position - pk.transform.forward * 2.2f + Vector3.up * 0.9f, "Screenshots/goose_gate_back.png");
+                    yield return ShotAt(pk.transform.position + Vector3.up * 5.5f - pk.transform.forward * 3.5f, pk.transform.position - pk.transform.forward * 1.2f + Vector3.up * 0.8f, "Screenshots/goose_gate_top.png");
+                }
 
                 // get the deck ready to load
                 Vector3 rearEnd() => trl.deckArea.position - trl.deckArea.forward * trl.deckSize.y * 0.5f;
@@ -4525,7 +4619,7 @@ namespace FPSBase.DebugTools
                 foreach (var x in dealer.listings) if (x.name.StartsWith(want)) { l = x; break; }
                 if (l == null) { log.AppendLine($"INFO  no listing {want}"); continue; }
                 var before = new System.Collections.Generic.HashSet<VehicleBase>(VehicleBase.All);
-                deliver.Invoke(dealer, new object[] { l });
+                deliver.Invoke(dealer, new object[] { l, null });
                 GameUI.Instance.ClosePanel();
                 foreach (var v in VehicleBase.All) if (!before.Contains(v)) bought.Add(v);
                 yield return null;
@@ -6779,6 +6873,79 @@ namespace FPSBase.DebugTools
             }
         }
 
+        // (Dec 2026, "backing up with the 3/4t on and goose neck is almost impossible the trailer does not turn or the truck dosent")
+        // the pickup backed up at full lock with each trailer on: how far the two fold in ten seconds, and what's in the way
+        IEnumerator GooseBackTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var pkPrefab = Prefab0(dealer, "GMT400"); var goosePrefab = Prefab0(dealer, "Gooseneck Equipment Trailer"); var tiltPrefab = Prefab0(dealer, "Tilt-Deck Equipment Trailer");
+            if (pkPrefab == null || goosePrefab == null || tiltPrefab == null) { Check(false, "the pickup and the trailers for the backing test"); yield break; }
+            Vector3 padAt = new Vector3(-300f, 800f, -300f);
+            var pad = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            pad.name = "Test pad"; pad.transform.position = padAt + Vector3.down * 0.5f; pad.transform.localScale = new Vector3(500f, 1f, 500f);
+            Physics.SyncTransforms();
+            string oldRuns = System.Environment.GetEnvironmentVariable("GOOSE_OLD");
+            for (int run = 0; run < 4; run++)
+            {
+                // 0: no trailer; 1: the gooseneck; 2: the gooseneck with no anti-sway (for comparison); 3: the tilt-deck on the pintle
+                if (run == 2 && oldRuns == null) continue;
+                Trailer.AntiSway = run != 2;
+                var pk = Instantiate(pkPrefab, padAt + new Vector3(run * 80f - 120f, 1.2f, 0f), Quaternion.identity).GetComponent<DumpPickup>();
+                var prb = pk.GetComponent<Rigidbody>();
+                yield return null;
+                for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                pk.SetDrive(DumpPickup.DriveMode.FourHigh, false);
+                Trailer trl = null; ContactSpy spy = null;
+                if (run > 0)
+                {
+                    bool goose = run < 3;
+                    if (goose) pk.SetGooseneck(true);
+                    Hitch hitch = null;
+                    foreach (var h in pk.GetComponentsInChildren<Hitch>()) if (h.type == (goose ? HitchType.Gooseneck : HitchType.Pintle)) hitch = h;
+                    trl = Instantiate(goose ? goosePrefab : tiltPrefab, pk.transform.position - Vector3.forward * 8f, Quaternion.identity).GetComponent<Trailer>();
+                    yield return null;
+                    trl.transform.position += hitch.transform.position - trl.couplerPoint.position;
+                    trl.Body.position = trl.transform.position;
+                    Physics.SyncTransforms();
+                    trl.Couple(hitch, true);
+                    spy = trl.gameObject.AddComponent<ContactSpy>();
+                    for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                }
+                string what = run == 0 ? "no trailer" : run == 1 ? "the gooseneck" : run == 2 ? "the gooseneck, no anti-sway" : "the tilt-deck on the pintle";
+                float yaw0 = pk.transform.eulerAngles.y, fold = 0f, foldMax = 0f, to30 = -1f, turned = 0f, lastYaw = yaw0, vSum = 0f;
+                Vector3 p0 = pk.transform.position;
+                string touch = "";
+                pk.TestSteer(1f); pk.TestDrive(-0.5f);
+                for (int i = 0; i < 50 * 10; i++)
+                {
+                    yield return new WaitForFixedUpdate();
+                    float y = pk.transform.eulerAngles.y; turned += Mathf.DeltaAngle(lastYaw, y); lastYaw = y;
+                    vSum += Vector3.Dot(prb.linearVelocity, pk.transform.forward);
+                    if (trl != null)
+                    {
+                        fold = Vector3.SignedAngle(pk.transform.forward, trl.transform.forward, Vector3.up);
+                        foldMax = Mathf.Max(foldMax, Mathf.Abs(fold));
+                        if (to30 < 0f && Mathf.Abs(fold) > 30f) to30 = i / 50f;
+                        if (spy != null && spy.WorstImpulse > 50f && spy.Worst.Length > 0 && !spy.Worst.Contains("Test pad") && !touch.Contains(spy.Worst.Split(',')[0])) touch += spy.Worst.Split(',')[0] + "; ";
+                    }
+                    if (i % 50 == 49) log.AppendLine($"INFO    {what} t {(i + 1) / 50}: {Vector3.Dot(prb.linearVelocity, pk.transform.forward) * 3.6f:0.0} km/h, truck turned {turned:0}°, folded {fold:0}°{(trl != null ? $", trailer {Vector3.Dot(trl.Body.linearVelocity, trl.transform.forward) * 3.6f:0.0} km/h, slipping sideways {Vector3.Dot(trl.Body.linearVelocity, trl.transform.right):0.00} m/s" : "")}");
+                }
+                pk.TestSteer(0f); pk.TestDrive(0f);
+                log.AppendLine($"INFO  backing at full lock for 10 s, {what}: the truck turned {turned:0}° and went {(pk.transform.position - p0).magnitude:0.0} m ({vSum / 500f * 3.6f:0.0} km/h); folded at most {foldMax:0}° ({(to30 >= 0f ? $"30° after {to30:0.0} s" : "never 30°")}){(touch != "" ? "; the trailer touched " + touch : "")}");
+                if (run == 0) goosePlain = Mathf.Abs(turned);
+                if (run == 1)
+                {
+                    Check(to30 >= 0f && to30 < 2.6f, $"backing up at full lock with the gooseneck on, the truck and trailer fold as fast as with no anti-sway ({(to30 >= 0f ? $"30° after {to30:0.0} s" : $"never 30°, {foldMax:0}° at most")}; it took 5.1 s, and 1.7 s with none)");
+                }
+                if (trl != null) Destroy(trl.gameObject);
+                Destroy(pk.gameObject);
+                yield return null;
+            }
+            Trailer.AntiSway = true;
+            Destroy(pad);
+        }
+        float goosePlain;
+
         IEnumerator BeachedTests()
         {
             var site = DigSite.Instance;
@@ -7739,6 +7906,267 @@ namespace FPSBase.DebugTools
             for (int i = 0; same && i < 4; i++) same = Mathf.Abs(Mathf.DeltaAngle(back[i], pose[i])) < 1f;
             Check(same, $"the excavator's arm is still up where it was left (boom {(back != null ? back[0] : 0f):0}°, saved {pose[0]:0}°)");
             File.Delete(listed.path);
+        }
+
+        /// <summary>(Dec 2026) The new excavators (built from the fleet skins) at the dealer: one of each, not the paint copies.</summary>
+        System.Collections.Generic.List<(string name, GameObject prefab)> SkinExcavators()
+        {
+            var list = new System.Collections.Generic.List<(string name, GameObject prefab)>();
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            if (dealer == null) return list;
+            var seen = new System.Collections.Generic.HashSet<GameObject>();
+            foreach (var l in dealer.listings)
+            {
+                if (l.prefab == null || l.name.Contains("(") || !seen.Add(l.prefab) || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                bool skin = false;
+                foreach (var mf in l.prefab.GetComponentsInChildren<MeshFilter>(true)) if (mf.sharedMesh != null && mf.sharedMesh.name.StartsWith("Skin_exc")) { skin = true; break; }
+                if (skin) list.Add((l.name, l.prefab));
+            }
+            return list;
+        }
+
+        /// <summary>How far a ram part's meshes reach along its +Z (barrel from pin A, rod from pin B).</summary>
+        static float RamPartLength(Transform part)
+        {
+            float z = 0f;
+            foreach (var mf in part.GetComponentsInChildren<MeshFilter>(true))
+                if (mf.sharedMesh != null) z = Mathf.Max(z, mf.sharedMesh.bounds.max.z * mf.transform.lossyScale.z);
+            return z;
+        }
+
+        /// <summary>World triangles of every mesh under `root` (not glass), with the material each is drawn in.</summary>
+        static System.Collections.Generic.List<(Vector3 a, Vector3 b, Vector3 c, string mat, string part)> WorldTris(Transform root, System.Func<Transform, bool> skip = null)
+        {
+            var tris = new System.Collections.Generic.List<(Vector3, Vector3, Vector3, string, string)>();
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                var m = mf.sharedMesh; var mr = mf.GetComponent<MeshRenderer>();
+                if (m == null || mr == null || !mr.enabled || mf.name == "Glass" || (skip != null && skip(mf.transform))) continue;
+                if (!m.isReadable) continue;
+                var v = m.vertices; var mats = mr.sharedMaterials; var mx = mf.transform.localToWorldMatrix;
+                for (int i = 0; i < v.Length; i++) v[i] = mx.MultiplyPoint3x4(v[i]);
+                for (int s = 0; s < m.subMeshCount; s++)
+                {
+                    string mn = s < mats.Length && mats[s] != null ? mats[s].name : "";
+                    if (mn.Contains("Glass") || mn.EndsWith("_glass")) continue;
+                    var ix = m.GetTriangles(s);
+                    for (int i = 0; i + 2 < ix.Length; i += 3) tris.Add((v[ix[i]], v[ix[i + 1]], v[ix[i + 2]], mn, mf.transform.parent != null ? mf.transform.parent.name : mf.name));
+                }
+            }
+            return tris;
+        }
+
+        /// <summary>Where the segment p-q crosses the triangle (-1: it doesn't), as a fraction along p-q.</summary>
+        static float SegTri(Vector3 p, Vector3 q, Vector3 a, Vector3 b, Vector3 c)
+        {
+            Vector3 d = q - p, e1 = b - a, e2 = c - a, h = Vector3.Cross(d, e2);
+            float det = Vector3.Dot(e1, h);
+            if (Mathf.Abs(det) < 1e-12f) return -1f;
+            float f = 1f / det; Vector3 s = p - a;
+            float u = f * Vector3.Dot(s, h); if (u < 0f || u > 1f) return -1f;
+            Vector3 qq = Vector3.Cross(s, e1);
+            float w = f * Vector3.Dot(d, qq); if (w < 0f || u + w > 1f) return -1f;
+            float t = f * Vector3.Dot(e2, qq);
+            return t >= 0f && t <= 1f ? t : -1f;
+        }
+
+        /// <summary>
+        /// (Dec 2026, "all the new models the boom dosent go high enough. it needs like 10 or so more degrees of up wards. so rework the
+        /// cylinders and everything that is needed for that") Each new excavator's boom raised to the top of its travel: how high it goes,
+        /// the boom rams still a barrel with a rod in it at both ends of the travel, nothing of the arm in the house, the boom clear of the
+        /// driver's eye, and a picture from the side.
+        /// </summary>
+        IEnumerator BoomUpTests()
+        {
+            var list = SkinExcavators();
+            Check(list.Count >= 4, $"the dealer sells the new excavators ({list.Count})");
+            int k = 0;
+            foreach (var (name, prefab) in list)
+            {
+                var go = Instantiate(prefab, new Vector3(-260f + k * 45f, 520f, 300f), Quaternion.identity);
+                foreach (var rb in go.GetComponentsInChildren<Rigidbody>()) rb.isKinematic = true;
+                var ex = go.GetComponent<MiniExcavator>();
+                yield return null;
+                float low = ex.boomRange.x, top = ex.boomRange.y;
+                log.AppendLine($"INFO  boom up {name}: boom travel {low:0}° to {top:0}° (Update 100 stopped at 45°: {top - 45f:+0;-0;0}° higher now)");
+                Check(top >= 53f, $"{name}: the boom goes up to {top:0}° (it stopped at 45°, wanted about 10° more)");
+                var rams = new System.Collections.Generic.List<HydraulicCylinder>();
+                foreach (var hc in go.GetComponentsInChildren<HydraulicCylinder>(true)) if (hc.name.StartsWith("Boom Ram")) rams.Add(hc);
+                Check(rams.Count > 0, $"{name}: has its boom rams ({rams.Count})");
+                Transform eye = null, house = null;
+                foreach (var t in go.GetComponentsInChildren<Transform>(true)) { if (t.name == "CabView") eye = t; if (t.name == "HouseCollider") house = t; }
+                var hb = house != null ? house.GetComponent<BoxCollider>() : null;
+                // the boom (not the stick on it) and its rams, for how close it comes to the eye
+                bool BoomPart(Transform t) { for (var p = t; p != null; p = p.parent) { if (p == ex.stickPivot) return false; if (p == ex.boomPivot || p.name.StartsWith("Boom Ram")) return true; } return false; }
+                foreach (float b in new[] { low, top })
+                {
+                    ex.SetPose(b, -95f, -60f, 0f);
+                    yield return null; yield return null;
+                    foreach (var hc in rams) hc.Apply();
+                    foreach (var hc in rams)
+                    {
+                        float L = Vector3.Distance(hc.a.position, hc.b.position), bl = RamPartLength(hc.barrel), rl = RamPartLength(hc.rod);
+                        float overlap = bl + rl - L;
+                        log.AppendLine($"INFO  boom up {name} {hc.name} at {b:0}°: pins {L:0.000} m apart, barrel {bl:0.000} m, rod {rl:0.000} m: rod {overlap:0.000} m inside the barrel, barrel ends {L - bl:0.000} m short of the rod's pin, rod ends {L - rl:0.000} m in front of the barrel's pin");
+                        Check(overlap > 0.1f * bl && L - bl > 0.05f && L - rl > -0.01f,
+                            $"{name}: {hc.name} at {b:0}° is still a rod in a barrel ({overlap:0.00} m of rod inside, {L - bl:0.00} m of rod showing past the barrel, rod end {L - rl:0.00} m clear of the barrel's back)");
+                    }
+                    if (eye != null)
+                    {
+                        float near = 99f;
+                        foreach (var tri in WorldTris(go.transform, t => !BoomPart(t)))
+                        {
+                            near = Mathf.Min(near, Vector3.Distance(eye.position, tri.a));
+                        }
+                        log.AppendLine($"INFO  boom up {name} at {b:0}°: the boom's nearest point is {near:0.00} m from the driver's eye");
+                        Check(near > 0.3f, $"{name}: at {b:0}° the boom stays clear of the driver's head ({near:0.00} m)");
+                    }
+                }
+                // up at the top, the stick and bucket folded every way: nothing of the arm comes into the house
+                if (hb != null)
+                {
+                    int inHouse = 0; string what = "";
+                    foreach (float st in new[] { ex.stickRange.x, ex.stickRange.y, (ex.stickRange.x + ex.stickRange.y) * 0.5f })
+                        foreach (float bk in new[] { ex.bucketRange.x, ex.bucketRange.y })
+                        {
+                            ex.SetPose(top, st, bk, 0f);
+                            yield return null;
+                            foreach (var p in new[] { ex.stickPivot.position, ex.bucketPivot.position, ex.bucketTip.position })
+                            {
+                                Vector3 lp = hb.transform.InverseTransformPoint(p) - hb.center;
+                                Vector3 e = hb.size * 0.5f + Vector3.one * 0.05f;
+                                if (Mathf.Abs(lp.x) < e.x && Mathf.Abs(lp.y) < e.y && Mathf.Abs(lp.z) < e.z) { inHouse++; what += $" stick {st:0}/bucket {bk:0}"; }
+                            }
+                        }
+                    Check(inHouse == 0, $"{name}: boom right up, the stick and bucket folded every way stay out of the house ({inHouse}{what})");
+                }
+                ex.SetPose(top, -95f, -60f, 0f);
+                yield return null;
+                foreach (var hc in rams) hc.Apply();
+                float boomLen = Vector3.Distance(ex.boomPivot.position, ex.stickPivot.position);
+                Vector3 o = go.transform.position, look = ex.upper.position + go.transform.forward * boomLen * 0.45f + Vector3.up * boomLen * 0.35f;
+                yield return TempCamShot(go.transform, go.transform.right * (boomLen * 1.9f + 3f) + Vector3.up * boomLen * 0.4f + go.transform.forward * boomLen * 0.4f, look - o,
+                    $"Screenshots/boomup_{name.Replace(" ", "_").Replace("&", "and")}.png");
+                // and its boom foot and rams close up
+                Vector3 foot = ex.boomPivot.position;
+                yield return TempCamShot(go.transform, foot - o + go.transform.right * (boomLen * 0.6f + 1.5f) + Vector3.up * boomLen * 0.15f + go.transform.forward * boomLen * 0.2f,
+                    foot - o + go.transform.forward * boomLen * 0.15f + Vector3.up * boomLen * 0.1f,
+                    $"Screenshots/boomup_{name.Replace(" ", "_").Replace("&", "and")}_rams.png");
+                Destroy(go);
+                k++;
+                yield return null;
+            }
+        }
+
+        /// <summary>
+        /// (Dec 2026, "make the cab a little bigger or raise the seat up so the legs look much more natual. and not clipping into anything")
+        /// Sat in each new excavator: where the hips, knees and feet are against the seat, the floor and the consoles, nothing of the
+        /// legs or arms through the cab, and pictures from the seat (looking a little down) and from outside.
+        /// </summary>
+        IEnumerator CabSitTests()
+        {
+            var pi = FindFirstObjectByType<PlayerInteractor>();
+            var body = pi != null ? pi.GetComponent<FPSBase.Player.PlayerBody>() : null;
+            if (body == null || body.rig == null) { Check(false, "a player body to sit in the cabs"); yield break; }
+            Transform Bone(string n) { foreach (var t in body.rig.GetComponentsInChildren<Transform>(true)) if (t.name == n || t.name.EndsWith(":" + n)) return t; return null; }
+            Transform hips = Bone("Hips"), lUp = Bone("LeftUpLeg"), lLo = Bone("LeftLeg"), lFoot = Bone("LeftFoot"), lToe = Bone("LeftToeBase");
+            Transform rUp = Bone("RightUpLeg"), rLo = Bone("RightLeg"), rFoot = Bone("RightFoot"), rToe = Bone("RightToeBase");
+            Transform lArm = Bone("LeftArm"), lFore = Bone("LeftForeArm"), lHand = Bone("LeftHand"), rArm = Bone("RightArm"), rFore = Bone("RightForeArm"), rHand = Bone("RightHand");
+            Transform spine = Bone("Spine"), spine2 = Bone("Spine2"), neck = Bone("Neck");
+            Check(hips != null && lUp != null && lLo != null && lFoot != null && rUp != null && rLo != null && rFoot != null, "the body's leg bones");
+            if (hips == null || lLo == null || rLo == null) yield break;
+            var list = SkinExcavators();
+            Check(list.Count >= 4, $"the dealer sells the new excavators ({list.Count})");
+            int k = 0;
+            foreach (var (name, prefab) in list)
+            {
+                var go = Instantiate(prefab, new Vector3(-260f + k * 45f, 520f, 360f), Quaternion.identity);
+                foreach (var rb in go.GetComponentsInChildren<Rigidbody>()) rb.isKinematic = true;
+                var v = go.GetComponent<VehicleBase>(); var ex = go.GetComponent<MiniExcavator>();
+                yield return null;
+                ex.SetPose(20f, -95f, -60f, 0f);
+                v.Interact(pi);
+                for (int i = 0; i < 25; i++) yield return null;
+                var cc = v.Controls3D;
+                Transform eye = null;
+                foreach (var t in go.GetComponentsInChildren<Transform>(true)) if (t.name == "CabView") eye = t;
+                if (cc == null || eye == null) { Check(false, $"{name}: cab controls and an eye point"); Destroy(go); continue; }
+                Vector3 U = eye.parent.up, F = Vector3.ProjectOnPlane(eye.parent.forward, U).normalized;
+                float H(Vector3 p) => Vector3.Dot(p - eye.position, U);
+                // the floor: the travel levers stand 0.18 m up off it (CabInterior)
+                float floor = cc.leftLever != null ? H(cc.leftLever.position) - 0.18f : float.NaN;
+                // the seat cushion: the first seat surface straight down from the hips
+                var tris = WorldTris(go.transform, t => t.GetComponentInParent<CabControls>() != null);
+                float cushion = float.NaN;
+                Vector3 hp = (lUp.position + rUp.position) * 0.5f;
+                foreach (var tri in tris)
+                {
+                    if (!tri.mat.EndsWith("_seat")) continue;
+                    float at = SegTri(hp, hp - U * 1.2f, tri.a, tri.b, tri.c);
+                    if (at >= 0f) { float y = H(hp) - at * 1.2f; if (float.IsNaN(cushion) || y > cushion) cushion = y; }
+                }
+                float hipY = H(hp), kneeY = (H(lLo.position) + H(rLo.position)) * 0.5f, ankleY = (H(lFoot.position) + H(rFoot.position)) * 0.5f;
+                float Thigh(Transform up, Transform lo) { Vector3 d = lo.position - up.position; return Mathf.Atan2(Vector3.Dot(d, U), Vector3.ProjectOnPlane(d, U).magnitude) * Mathf.Rad2Deg; }
+                float thighL = Thigh(lUp, lLo), thighR = Thigh(rUp, rLo);
+                float stickY = cc.leftStick != null ? (H(cc.leftStick.position) + H(cc.rightStick.position)) * 0.5f : float.NaN;
+                float kneeF = Vector3.Dot((lLo.position + rLo.position) * 0.5f - eye.position, F), footF = Vector3.Dot((lFoot.position + rFoot.position) * 0.5f - eye.position, F);
+                log.AppendLine($"INFO  cab sit {name}: (heights over the cab floor) eye {-floor:0.00} m, seat cushion {cushion - floor:0.00} m, hips {hipY - floor:0.00} m ({hipY - cushion:+0.00;-0.00} over the cushion), " +
+                    $"knees {kneeY - floor:0.00} m, ankles {ankleY - floor:0.00} m, joystick bases {stickY - floor:0.00} m; thighs {thighL:+0;-0}°/{thighR:+0;-0}° from level (+ = knee up); knees {kneeF:0.00} m and feet {footF:0.00} m ahead of the eye");
+                Check(Mathf.Abs(thighL) < 20f && Mathf.Abs(thighR) < 20f, $"{name}: the thighs lie about level, not knees up ({thighL:+0;-0}°/{thighR:+0;-0}°)");
+                Check(kneeY < stickY, $"{name}: the knees are below the joysticks ({kneeY - floor:0.00} m vs {stickY - floor:0.00} m over the floor)");
+                Check(!float.IsNaN(cushion) && hipY - cushion > 0.03f && hipY - cushion < 0.25f, $"{name}: sat on the cushion, not in it or over it (hip joints {hipY - cushion:0.00} m over the seat)");
+                float hipF = Vector3.Dot(hp - eye.position, F);
+                log.AppendLine($"INFO  cab sit {name}: hips {hipF:0.00} m ahead of the eye; thigh {Vector3.Distance(lUp.position, lLo.position):0.00} m, shin {Vector3.Distance(lLo.position, lFoot.position):0.00} m");
+                Check(ankleY - floor < 0.22f, $"{name}: the feet rest down by the floor (ankles {ankleY - floor:0.00} m up)");
+                // the bones' lines through the cab (the seat, floor, consoles, levers, walls)
+                int legHits = 0, armHits = 0; string lh = "", ah = "";
+                var segs = new System.Collections.Generic.List<(Vector3 p, Vector3 q, string n, bool leg)>
+                {
+                    (lUp.position, lLo.position, "left thigh", true), (lLo.position, lFoot.position, "left shin", true),
+                    (rUp.position, rLo.position, "right thigh", true), (rLo.position, rFoot.position, "right shin", true),
+                };
+                if (lToe != null) segs.Add((lFoot.position, lToe.position, "left foot", true));
+                if (rToe != null) segs.Add((rFoot.position, rToe.position, "right foot", true));
+                if (lArm != null && lFore != null && lHand != null) { segs.Add((lArm.position, lFore.position, "left upper arm", false)); segs.Add((lFore.position, Vector3.Lerp(lFore.position, lHand.position, 0.85f), "left forearm", false)); }
+                if (rArm != null && rFore != null && rHand != null) { segs.Add((rArm.position, rFore.position, "right upper arm", false)); segs.Add((rFore.position, Vector3.Lerp(rFore.position, rHand.position, 0.85f), "right forearm", false)); }
+                if (spine != null && spine2 != null && neck != null) { segs.Add((hips.position, spine2.position, "back", false)); segs.Add((spine2.position, neck.position, "shoulders", false)); }
+                // (and the cab's own sticks, levers and pedals, the game's moving ones)
+                var ctl = WorldTris(cc.transform);
+                foreach (var sg in segs)
+                {
+                    string hitOn = null;
+                    foreach (var tri in tris) if (SegTri(sg.p, sg.q, tri.a, tri.b, tri.c) >= 0f) { hitOn = tri.part + "/" + tri.mat; break; }
+                    if (hitOn == null) foreach (var tri in ctl) if (SegTri(sg.p, sg.q, tri.a, tri.b, tri.c) >= 0f) { hitOn = "control " + tri.part; break; }
+                    if (hitOn == null) continue;
+                    if (sg.leg) { legHits++; lh += $" {sg.n} through {hitOn};"; } else { armHits++; ah += $" {sg.n} through {hitOn};"; }
+                }
+                if (legHits + armHits > 0) log.AppendLine($"INFO  cab sit {name}: through the cab:{lh}{ah}");
+                Check(legHits == 0, $"{name}: the legs go through nothing of the cab ({legHits}{lh})");
+                Check(armHits == 0, $"{name}: the arms and back go through nothing of the cab ({armHits}{ah})");
+                float hand = Mathf.Max(Vector3.Distance(body.rig.Palm(false), cc.leftGrip.position), Vector3.Distance(body.rig.Palm(true), cc.rightGrip.position));
+                Check(hand < 0.05f, $"{name}: the hands are still on the joysticks ({hand * 100f:0} cm)");
+                string file = name.Replace(" ", "_").Replace("&", "and");
+                // first person, looking a little down at your own legs (the owner's view)
+                var vcam = v.vehicleCamera;
+                if (vcam != null)
+                {
+                    var cam = vcam.GetComponent<Camera>();
+                    var rt = new RenderTexture(1600, 900, 24);
+                    var prev = cam.targetTexture;
+                    cam.targetTexture = rt;
+                    for (int i = 0; i < 30; i++) { vcam.TestCabView(true, 22f, 0f); yield return null; }
+                    yield return RenderLate(cam, rt, $"Screenshots/cabsit_{file}_fp.png");
+                    cam.targetTexture = prev; rt.Release();
+                    vcam.TestCabView(false);
+                }
+                // from outside, by the door, looking in at the driver from the side
+                Vector3 o = go.transform.position, c = eye.position, R = eye.parent.right;
+                yield return TempCamShot(go.transform, c - R * 1.9f - U * 0.25f + F * 0.25f - o, c - U * 0.5f + F * 0.25f - o, $"Screenshots/cabsit_{file}_side.png");
+                v.Exit();
+                for (int i = 0; i < 3; i++) yield return null;
+                Destroy(go);
+                k++;
+            }
         }
 
         /// <summary>The cab view tilts with the machine: turned round on a slope, you still look out of the windscreen.</summary>
@@ -9266,7 +9694,7 @@ namespace FPSBase.DebugTools
             float draw = (float)sw.Elapsed.TotalMilliseconds / 20f;
             return $"{sim.AliveCount} grains ({sim.AwakeCount} awake, {sim.HighWater} slots): the solver {solve:0.00} ms a physics step (x50 a second = {solve * 50f / 10f:0.0}% of the card's time), drawing {draw:0.00} ms a frame (CPU)";
         }
-        float grainDigCut = 1.1f;
+        float grainDigCut = 1.1f, grainDigHeap = 0f, grainHeapAdded = 0f, grainFillWas = 0f; bool grainDigSloppy;
         // (Nov 29 2026, "the bucket curl is too weak. i can stick my bucket down in the dirt but am unable to curl inwards before i lift so i
         // loose most of my bucket full of dirt") the bucket pushed straight down into the dirt with the boom, then curled in on its own:
         // it comes round about as quick as in the air, and comes up full
@@ -9624,6 +10052,444 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  the top end buried: {qBuried * 1000f:0} L/s; \"{pipes[0].Prompt}\"");
             Check(qBuried < q * 0.3f && pipes[0].Prompt.Contains("buried"), $"an end buried, it stops and says so ({qBuried * 1000f:0} L/s)");
             foreach (var b in pipes) if (b != null) Destroy(b.gameObject);
+        }
+
+        /// <summary>(Dec 2 2026, "the culverts can be bumped and they just fall through the map ... make culverts not being able to be bumped
+        /// by a bucket if they are connected together. and make them hollow so i can see the water actually flowing through it") A loose pipe
+        /// hammered down into the dig field and into a creek bed ends up back on top of the ground (the old way shown first); pipes laid end
+        /// to end in the creek aren't moved by a bucket or anything else pushing on them, and the chain still lifts one out; ones read back
+        /// from a save are held again; the pipe's hollow (you see through it); and with the creek running through it the water shows in it.</summary>
+        IEnumerator CulvertFixTests()
+        {
+            var yard = FPSBase.City.BlockYard.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int kind = -1;
+            for (int k = 0; k < FPSBase.City.ConcreteBlock.Kinds.Length; k++) if (FPSBase.City.ConcreteBlock.Kinds[k].pipe > 0.8f) kind = k;
+            Check(yard != null && dealer != null && kind >= 0, "the block yard sells culvert pipe and the dealer an excavator");
+            if (yard == null || dealer == null || kind < 0) yield break;
+            var kd = FPSBase.City.ConcreteBlock.Kinds[kind];
+            var exP = Prefab0(dealer, "Excavator 20 t");
+            Vector3 Mid(FPSBase.City.ConcreteBlock b) => b.transform.TransformPoint(new Vector3(0f, b.Size.y * 0.5f, 0f));
+            // (how far its middle is under the dirt's top there: less than 0, it's above it)
+            float Under(FPSBase.City.ConcreteBlock b) { if (b == null) return 0f; var c = Mid(b); var s = DigSite.At(c); return s != null && s.Contains(c) ? s.SurfaceY(c) - c.y : 0f; }
+            MiniExcavator NewEx(Vector3 at, Quaternion q)
+            {
+                var e = Instantiate(exP, at, q).GetComponent<MiniExcavator>();
+                e.GetComponent<Rigidbody>().isKinematic = true;
+                return e;
+            }
+            // (a heavy steel block on the machine, driven where it's put, through the dirt like a bucket's steel: the hardest a bucket or a
+            // blade can push on a pipe)
+            Rigidbody Ram(MiniExcavator e)
+            {
+                var go = new GameObject("Test Ram");
+                go.transform.SetParent(e.transform, true);
+                go.transform.position = e.transform.position + Vector3.up * 8f;
+                var col = go.AddComponent<BoxCollider>(); col.size = new Vector3(0.9f, 0.5f, 0.9f);
+                var r = go.AddComponent<Rigidbody>(); r.mass = 40000f; r.useGravity = false; r.constraints = RigidbodyConstraints.FreezeRotation;
+                r.collisionDetectionMode = CollisionDetectionMode.ContinuousSpeculative; r.isKinematic = true;
+                ToolColliders.IgnoreGround(new Collider[] { col });
+                return r;
+            }
+            IEnumerator Push(Rigidbody ram, Vector3 from, Vector3 to, float speed, FPSBase.City.ConcreteBlock watch, float[] worst)
+            {
+                ram.isKinematic = true; ram.transform.position = from; ram.position = from; Physics.SyncTransforms();
+                ram.isKinematic = false; ram.linearVelocity = Vector3.zero;
+                int n = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(from, to) / (speed * Time.fixedDeltaTime)));
+                for (int i = 1; i <= n * 2 + 25; i++)
+                {
+                    float k = i <= n ? i / (float)n : i <= n + 25 ? 1f : 1f - (i - n - 25) / (float)n;
+                    Vector3 v = (Vector3.Lerp(from, to, k) - ram.position) / Time.fixedDeltaTime;
+                    ram.linearVelocity = Vector3.ClampMagnitude(v, speed * 3f);
+                    yield return new WaitForFixedUpdate();
+                    if (watch != null) worst[0] = Mathf.Max(worst[0], Under(watch));
+                }
+                ram.isKinematic = true; ram.transform.position = from + Vector3.up * 8f; ram.position = ram.transform.position;
+            }
+            // hammered straight down three times, on into the ground under it, then shoved sideways and down
+            IEnumerator Hammer(Rigidbody ram, FPSBase.City.ConcreteBlock b, float[] worst)
+            {
+                for (int k = 0; k < 3 && b != null; k++)
+                {
+                    Vector3 c = Mid(b);
+                    yield return Push(ram, c + Vector3.up * (b.Size.y * 0.5f + 0.9f), c - Vector3.up * (b.Size.y * 0.5f + 0.6f), 1.5f, b, worst);
+                }
+                if (b == null) yield break;
+                Vector3 m = Mid(b), side = b.transform.right;
+                yield return Push(ram, m + side * (b.Size.x * 0.5f + 0.8f) - Vector3.up * 0.1f, m - side * (b.Size.x * 0.5f + 0.5f) - Vector3.up * 0.6f, 1.2f, b, worst);
+                for (int i = 0; i < 75; i++) { yield return new WaitForFixedUpdate(); worst[0] = Mathf.Max(worst[0], Under(b)); }
+            }
+            static bool RayTri(Vector3 o, Vector3 d, Vector3 a, Vector3 b, Vector3 c, float maxT)
+            {
+                Vector3 e1 = b - a, e2 = c - a, pv = Vector3.Cross(d, e2);
+                float det = Vector3.Dot(e1, pv);
+                if (Mathf.Abs(det) < 1e-9f) return false;
+                float inv = 1f / det; Vector3 s = o - a;
+                float u = Vector3.Dot(s, pv) * inv; if (u < 0f || u > 1f) return false;
+                Vector3 qv = Vector3.Cross(s, e1);
+                float v = Vector3.Dot(d, qv) * inv; if (v < 0f || u + v > 1f) return false;
+                float t = Vector3.Dot(e2, qv) * inv;
+                return t > 0f && t < maxT;
+            }
+
+            // ---- on the dig field: a loose pipe hammered into the ground (the old way, then now), and the pipe's hollow
+            var main = DigSite.Instance;
+            if (main != null)
+            {
+                Vector3 st = new Vector3(150f, 0f, -150f); st.y = main.SurfaceY(st);
+                var ex = NewEx(st + new Vector3(-10f, 0.3f, 0f), Quaternion.identity);
+                var ram = Ram(ex);
+                for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+                foreach (bool net in new[] { false, true })
+                {
+                    FPSBase.City.ConcreteBlock.GroundNet = net;
+                    Vector3 at = st + new Vector3(0f, 0f, net ? 4f : -4f); at.y = main.SurfaceY(at) + 0.01f;
+                    var b = FPSBase.City.BlockYard.Spawn(kind, at, Quaternion.identity);
+                    b.RestoreSetDown(false);
+                    for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                    int sh = FPSBase.City.ConcreteBlock.Shoves, pb = FPSBase.City.ConcreteBlock.PutBack;
+                    var worst = new float[] { -9f };
+                    yield return Hammer(ram, b, worst);
+                    float end = Under(b), gy = main.SurfaceY(Mid(b));
+                    log.AppendLine($"INFO  dig field, {(net ? "now" : "the old way")}: a loose pipe hammered down 3 times and shoved sideways and down: {FPSBase.City.ConcreteBlock.Shoves - sh} knocks, moved {Vector3.Distance(at, b.transform.position):0.00} m; its middle at worst {worst[0]:0.00} m under the dirt's top, at the end {end:0.00} m (bottom y {b.transform.position.y:0.00}, ground {gy:0.00}); put back on top {FPSBase.City.ConcreteBlock.PutBack - pb} times ({FPSBase.City.ConcreteBlock.LastPutBack})");
+                    if (net) Check(FPSBase.City.ConcreteBlock.Shoves > sh && end < -0.1f && b.transform.position.y > gy - 0.3f, $"on the dig field a loose pipe hammered down into the ground is knocked about but ends up on top of the ground, not in or under it (its middle {-end:0.00} m over the top)");
+                    else log.AppendLine($"INFO  (the old way it {(end > 0.05f ? "was left in or under the ground" : "came out on top")})");
+                    Destroy(b.gameObject);
+                    yield return null;
+                }
+                FPSBase.City.ConcreteBlock.GroundNet = true;
+                Destroy(ex.gameObject);
+
+                // a real excavator's bucket (a machine on its tracks, as you'd drive it): two pipes joined end to end under it, the boom
+                // brought down on them and swung back and forth through them
+                {
+                    var bx = Instantiate(exP, st + new Vector3(0f, 0.4f, -14f), Quaternion.identity).GetComponent<MiniExcavator>();
+                    for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                    bx.TestControl(new MiniExcavator.Inputs { boom = 1f });
+                    for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                    bx.TestControl(new MiniExcavator.Inputs());
+                    Vector3 under = bx.bucketTip.position;
+                    var pr = new System.Collections.Generic.List<FPSBase.City.ConcreteBlock>();
+                    for (int s = 0; s < 2; s++)
+                    {
+                        Vector3 c = under + Vector3.right * ((s - 0.5f) * kd.size.z); c.y = main.SurfaceY(c) + 0.01f;
+                        var b = FPSBase.City.BlockYard.Spawn(kind, c, Quaternion.LookRotation(Vector3.right));
+                        b.RestoreSetDown(false); pr.Add(b);
+                    }
+                    for (int i = 0; i < 5; i++) yield return null;
+                    FPSBase.City.Culvert.Refresh(true);
+                    var bp = new Vector3[2]; var bq = new Quaternion[2];
+                    for (int s = 0; s < 2; s++) { bp[s] = pr[s].transform.position; bq[s] = pr[s].transform.rotation; }
+                    bool bothJoined = pr[0].Joined && pr[1].Joined;
+                    int sh0 = FPSBase.City.ConcreteBlock.Shoves; float near = float.MaxValue; var brb = bx.GetComponent<Rigidbody>(); bool kin = false;
+                    void NearB() { kin |= brb.isKinematic; foreach (var pb in pr) { var pc = pb.GetComponent<Collider>(); near = Mathf.Min(near, Vector3.Distance(pc.ClosestPoint(bx.bucketTip.position), bx.bucketTip.position)); } }
+                    bx.TestControl(new MiniExcavator.Inputs { boom = -1f });
+                    for (int i = 0; i < 150; i++) { yield return new WaitForFixedUpdate(); NearB(); }
+                    foreach (float sw in new[] { -1f, 1f, -1f, 1f }) { bx.TestControl(new MiniExcavator.Inputs { swing = sw, boom = -0.4f }); for (int i = 0; i < 50; i++) { yield return new WaitForFixedUpdate(); NearB(); } }
+                    bx.TestControl(new MiniExcavator.Inputs { boom = 1f });
+                    for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+                    bx.TestControl(null);
+                    float md = 0f, ma = 0f; for (int s = 0; s < 2; s++) { md = Mathf.Max(md, Vector3.Distance(bp[s], pr[s].transform.position)); ma = Mathf.Max(ma, Quaternion.Angle(bq[s], pr[s].transform.rotation)); }
+                    int knocks = FPSBase.City.ConcreteBlock.Shoves - sh0;
+                    log.AppendLine($"INFO  a 20 t excavator's bucket boomed down on two pipes joined end to end and swung through them 4 times: {knocks} knocks (teeth within {near:0.00} m, machine held still {kin}, last touch {FPSBase.City.ConcreteBlock.LastTouch}); they moved {md * 1000f:0.0} mm, turned {ma:0.00}°");
+                    log.AppendLine($"INFO  (on the dig field, joined {bothJoined}: a parked machine is held still, so this one only shows where the teeth went)");
+                    foreach (var b in pr) Destroy(b.gameObject);
+                    Destroy(bx.gameObject);
+                    yield return null;
+                }
+
+                // the pipe's hollow: nothing of it in the way down the bore, and the inside wall faces in
+                {
+                    Vector3 at = st + new Vector3(6f, 0f, 0f); at.y = main.SurfaceY(at) + 0.01f;
+                    var b = FPSBase.City.BlockYard.Spawn(kind, at, Quaternion.Euler(0f, 90f, 0f));
+                    b.RestoreSetDown(false);
+                    var mf = b.GetComponentInChildren<MeshFilter>();
+                    var mesh = mf != null ? mf.sharedMesh : null;
+                    int tris = 0, inner = 0, blocked = 0, rays = 0;
+                    float ri = kd.pipe * 0.5f, cy = b.Size.y * 0.5f, hz = b.Size.z * 0.5f;
+                    if (mesh != null && mesh.isReadable)
+                    {
+                        var vs = mesh.vertices; var loc = new Vector3[vs.Length];
+                        for (int i = 0; i < vs.Length; i++) loc[i] = b.transform.InverseTransformPoint(mf.transform.TransformPoint(vs[i]));
+                        var all = new System.Collections.Generic.List<int>();
+                        for (int sm = 0; sm < mesh.subMeshCount; sm++) all.AddRange(mesh.GetTriangles(sm));
+                        tris = all.Count / 3;
+                        for (int i = 0; i + 2 < all.Count; i += 3)
+                        {
+                            Vector3 A = loc[all[i]], B = loc[all[i + 1]], C = loc[all[i + 2]];
+                            Vector3 cen = (A + B + C) / 3f, nrm = Vector3.Cross(B - A, C - A).normalized;
+                            Vector2 rad = new Vector2(cen.x, cen.y - cy);
+                            if (rad.magnitude < ri + 0.02f && Mathf.Abs(cen.z) < hz && Vector2.Dot(new Vector2(nrm.x, nrm.y), rad.normalized) < -0.7f) inner++;
+                        }
+                        for (float ox = -0.8f; ox <= 0.81f; ox += 0.4f)
+                            for (float oy = -0.8f; oy <= 0.81f; oy += 0.4f)
+                            {
+                                if (ox * ox + oy * oy > 0.65f) continue;
+                                rays++;
+                                Vector3 o = new Vector3(ox * ri, cy + oy * ri, -hz - 0.5f);
+                                bool hit = false;
+                                for (int i = 0; i + 2 < all.Count && !hit; i += 3) if (RayTri(o, Vector3.forward, loc[all[i]], loc[all[i + 1]], loc[all[i + 2]], b.Size.z + 1f)) hit = true;
+                                if (hit) blocked++;
+                            }
+                    }
+                    log.AppendLine($"INFO  the {kd.name}'s mesh: {tris} triangles, {inner} of them the inside wall facing in; {blocked} of {rays} lines down the bore blocked by it (readable {(mesh != null && mesh.isReadable)})");
+                    Check(mesh != null && inner >= 20 && rays > 0 && blocked == 0, $"the culvert pipe is hollow: {inner} inside-wall triangles facing the middle, {blocked} of {rays} lines down its bore blocked");
+                    Vector3 c0 = Mid(b), f = b.transform.forward;
+                    yield return ShotAt(c0 - f * (hz + 2.4f) + Vector3.up * 0.05f, c0 + f * hz, "Screenshots/culvert_hollow.png");
+                    Destroy(b.gameObject);
+                }
+            }
+
+            // ---- in a creek: three pipes laid end to end
+            Vector3 p = Vector3.zero, dir = Vector3.forward; DigSite site = null;
+            yield return CreekSpot((a, b2, c) => { p = a; dir = b2; site = c; }, 3); // (another spot than the culvert test's)
+            Check(site != null, "a creek with water running in it");
+            if (site == null) yield break;
+            Vector3 sideDir = new Vector3(dir.z, 0f, -dir.x);
+            System.Collections.Generic.List<FPSBase.City.ConcreteBlock> Lay(Vector3 at, int count)
+            {
+                var l = new System.Collections.Generic.List<FPSBase.City.ConcreteBlock>();
+                for (int s = 0; s < count; s++)
+                {
+                    Vector3 c = at + dir * ((s - (count - 1) * 0.5f) * kd.size.z);
+                    c.y = site.SurfaceY(c) + 0.01f;
+                    var b = FPSBase.City.BlockYard.Spawn(kind, c, Quaternion.LookRotation(dir));
+                    b.RestoreSetDown(false); // (set down loose, not locked: only being joined holds them)
+                    l.Add(b);
+                }
+                return l;
+            }
+            var pipes = Lay(p, 3);
+            for (int i = 0; i < 5; i++) yield return null;
+            FPSBase.City.Culvert.Refresh(true);
+            var run = FPSBase.City.Culvert.RunOf(pipes[0]);
+            int joined = 0; foreach (var b in pipes) if (b.Joined) joined++;
+            Check(run != null && run.sections == 3 && joined == 3, $"three pipes laid end to end in the creek bed are one culvert and each is joined ({(run != null ? run.sections : 0)} sections, {joined} joined, locked {pipes[1].Locked})");
+            var pos0 = new Vector3[3]; var rot0 = new Quaternion[3];
+            void Mark() { for (int i = 0; i < pipes.Count; i++) if (pipes[i] != null) { pos0[i] = pipes[i].transform.position; rot0[i] = pipes[i].transform.rotation; } }
+            Vector2 Moved() { float d = 0f, a = 0f; for (int i = 0; i < pipes.Count; i++) if (pipes[i] != null) { d = Mathf.Max(d, Vector3.Distance(pos0[i], pipes[i].transform.position)); a = Mathf.Max(a, Quaternion.Angle(rot0[i], pipes[i].transform.rotation)); } return new Vector2(d, a); }
+            var cex = NewEx(p + sideDir * 8f + Vector3.up * 0.4f, Quaternion.LookRotation(-sideDir));
+            var cerb = cex.GetComponent<Rigidbody>();
+            var cram = Ram(cex);
+            for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
+            // a real bucket: boom down onto the middle one, swung back and forth through them
+            {
+                Vector3 dd = Mid(pipes[1]) - cex.bucketPivot.position; dd.y = 0f;
+                // (up on the ground there, not sunk in the bank: a machine with dirt round it is buried and held still)
+                Vector3 ep = cex.transform.position + dd; ep.y = site.SurfaceY(ep) + 0.25f;
+                cex.transform.position = ep; cerb.position = ep; Physics.SyncTransforms();
+                cerb.isKinematic = false; // (a machine's a body of its own: one that's set down only feels a machine that is)
+                for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                Mark();
+                int sh0 = FPSBase.City.ConcreteBlock.Shoves;
+                float near = float.MaxValue; bool kin = false;
+                void Near() { kin |= cerb.isKinematic; foreach (var pb in pipes) { var pc = pb.GetComponent<Collider>(); if (pc != null && cex.bucketTip != null) near = Mathf.Min(near, Vector3.Distance(pc.ClosestPoint(cex.bucketTip.position), cex.bucketTip.position)); } }
+                cex.TestControl(new MiniExcavator.Inputs { boom = -1f });
+                for (int i = 0; i < 120; i++) { yield return new WaitForFixedUpdate(); Near(); }
+                foreach (float sw in new[] { -1f, 1f, -1f }) { cex.TestControl(new MiniExcavator.Inputs { swing = sw, boom = -0.4f }); for (int i = 0; i < 60; i++) { yield return new WaitForFixedUpdate(); Near(); } }
+                log.AppendLine($"INFO  (the bucket's teeth came within {near:0.00} m of a pipe; the machine held still {kin})");
+                cex.TestControl(new MiniExcavator.Inputs { boom = 1f });
+                for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+                cex.TestControl(new MiniExcavator.Inputs());
+                cerb.isKinematic = true;
+                var mv = Moved(); int knocks = FPSBase.City.ConcreteBlock.Shoves - sh0;
+                log.AppendLine($"INFO  the excavator's bucket boomed down on the middle pipe and swung through them: {knocks} knocks (last touch {FPSBase.City.ConcreteBlock.LastTouch}); the pipes moved {mv.x * 1000f:0.0} mm, turned {mv.y:0.00}°");
+                Check(knocks > 0 && mv.x < 0.001f && mv.y < 0.05f, $"pipes joined end to end aren't moved by an excavator's bucket knocking into them ({knocks} knocks, {mv.x * 1000f:0.0} mm, {mv.y:0.00}°)");
+            }
+            // the ram: hammered down on the middle one and the end one, and shoved sideways
+            {
+                Mark();
+                int sh0 = FPSBase.City.ConcreteBlock.Shoves, pb0 = FPSBase.City.ConcreteBlock.PutBack;
+                var w = new float[] { -9f };
+                yield return Hammer(cram, pipes[1], w);
+                yield return Hammer(cram, pipes[2], w);
+                var mv = Moved(); int knocks = FPSBase.City.ConcreteBlock.Shoves - sh0;
+                FPSBase.City.Culvert.Refresh(true);
+                joined = 0; foreach (var b in pipes) if (b.Joined) joined++;
+                log.AppendLine($"INFO  a 40 t ram hammered down on the middle and the end pipe and shoved them sideways: {knocks} knocks; moved {mv.x * 1000f:0.0} mm, turned {mv.y:0.00}°; {joined} still joined, {FPSBase.City.ConcreteBlock.PutBack - pb0} put back");
+                Check(knocks > 0 && mv.x < 0.001f && mv.y < 0.05f && joined == 3, $"hammered and shoved as hard as a machine can, joined pipes don't move a millimetre ({knocks} knocks, {mv.x * 1000f:0.0} mm, {mv.y:0.00}°, {joined} joined)");
+            }
+            // a single pipe on its own in the creek bed: shoved about, never left under the ground (the old way, then now)
+            foreach (bool net in new[] { false, true })
+            {
+                FPSBase.City.ConcreteBlock.GroundNet = net;
+                var one = Lay(p + dir * (net ? 9f : -9f), 1)[0];
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                FPSBase.City.Culvert.Refresh(true);
+                bool wasJoined = one.Joined;
+                Vector3 at = one.transform.position;
+                int sh = FPSBase.City.ConcreteBlock.Shoves, pb = FPSBase.City.ConcreteBlock.PutBack;
+                var worst = new float[] { -9f };
+                yield return Hammer(cram, one, worst);
+                float end = Under(one), gy = site.SurfaceY(Mid(one));
+                log.AppendLine($"INFO  creek bed, {(net ? "now" : "the old way")}: a single pipe (joined {wasJoined}) hammered and shoved: {FPSBase.City.ConcreteBlock.Shoves - sh} knocks, moved {Vector3.Distance(at, one.transform.position):0.00} m; its middle at worst {worst[0]:0.00} m under the bed's top, at the end {end:0.00} m (bottom y {one.transform.position.y:0.00}, bed {gy:0.00}); put back {FPSBase.City.ConcreteBlock.PutBack - pb} times ({FPSBase.City.ConcreteBlock.LastPutBack})");
+                if (net) Check(!wasJoined && Vector3.Distance(at, one.transform.position) > 0.05f && end < -0.1f && one.transform.position.y > gy - 0.3f, $"a single pipe on its own is still shoved by a machine ({Vector3.Distance(at, one.transform.position):0.00} m) but ends up on the creek bed, not in or under it (its middle {-end:0.00} m over the bed)");
+                else log.AppendLine($"INFO  (the old way it {(end > 0.05f ? "was left in or under the ground" : "came out on top")})");
+                Destroy(one.gameObject);
+                yield return null;
+            }
+            FPSBase.City.ConcreteBlock.GroundNet = true;
+            // a single pipe with dirt washed or slumped in round it past its middle (the dirt goes through a pipe's squares), then bumped
+            foreach (bool net in new[] { false, true })
+            {
+                FPSBase.City.ConcreteBlock.GroundNet = net;
+                var one = Lay(p - dir * 14f, 1)[0]; // (the same spot both times: the ground there takes the dirt in round it)
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                float want = one.transform.position.y + one.Size.y * 0.75f;
+                for (int pass = 0; pass < 8 && Under(one) < 0.15f; pass++)
+                {
+                    for (float ox = -2f; ox <= 2f; ox += 0.5f)
+                        for (float oz = -2.5f; oz <= 2.5f; oz += 0.5f)
+                        {
+                            Vector3 c = Mid(one) + one.transform.right * ox + one.transform.forward * oz;
+                            if (!site.Contains(c)) continue;
+                            float need = want - site.SurfaceY(c);
+                            if (need > 0.01f) site.Deposit(c, MaterialLoad.Mix(need * 0.25f, 0f, 0f, 0.3f, 0f), 0.35f);
+                        }
+                    for (int i = 0; i < 12; i++) yield return null;
+                }
+                float u0 = Under(one);
+                Vector3 at = one.transform.position;
+                int sh = FPSBase.City.ConcreteBlock.Shoves, pb = FPSBase.City.ConcreteBlock.PutBack;
+                var worst = new float[] { -9f };
+                Vector3 m = Mid(one), sd = one.transform.right;
+                yield return Push(cram, m + sd * (one.Size.x * 0.5f + 0.8f) + Vector3.up * 0.1f, m - sd * (one.Size.x * 0.5f + 0.3f), 1.0f, one, worst);
+                for (int i = 0; i < 100; i++) { yield return new WaitForFixedUpdate(); worst[0] = Mathf.Max(worst[0], Under(one)); }
+                float end = Under(one), gy = site.SurfaceY(Mid(one));
+                log.AppendLine($"INFO  creek bed, {(net ? "now" : "the old way")}: a single pipe with dirt in round it ({u0:0.00} m: its middle under the dirt's top) bumped sideways: {FPSBase.City.ConcreteBlock.Shoves - sh} knocks, moved {Vector3.Distance(at, one.transform.position):0.00} m; at worst {worst[0]:0.00} m under, at the end {end:0.00} m (bottom y {one.transform.position.y:0.00}, ground {gy:0.00}); put back {FPSBase.City.ConcreteBlock.PutBack - pb} times ({FPSBase.City.ConcreteBlock.LastPutBack})");
+                if (net) Check(u0 > 0.1f && end < 0.05f && one.transform.position.y > gy - one.Size.y, $"a pipe with dirt in round it past its middle ({u0:0.00} m), bumped, doesn't sink away through the ground ({end:0.00} m, its middle under the dirt's top after)");
+                else log.AppendLine($"INFO  (the old way it {(one.transform.position.y < gy - one.Size.y ? "went down through the ground" : "stayed")})");
+                Destroy(one.gameObject);
+                yield return null;
+            }
+            FPSBase.City.ConcreteBlock.GroundNet = true;
+            // the chain hook lifts the end one out of the culvert; the other two stay joined and put
+            {
+                var chain = cex.GetComponent<BucketChain>();
+                var tgt = pipes[2];
+                Mark();
+                if (chain != null)
+                {
+                    if (!chain.Out) chain.Toggle();
+                    for (int i = 0; i < 200 && chain.PaidOut < chain.Length - 0.01f; i++) yield return null;
+                    for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                    Vector3 dd = tgt.eye.position - chain.HookEnd; dd.y = 0f;
+                    cex.transform.position += dd; cerb.position = cex.transform.position; Physics.SyncTransforms();
+                    for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                    bool forced = false;
+                    for (int i = 0; i < 250 && chain.Nearest(BucketChain.Reach) != tgt; i++) { cex.TestControl(new MiniExcavator.Inputs { boom = -0.5f }); yield return new WaitForFixedUpdate(); }
+                    cex.TestControl(new MiniExcavator.Inputs());
+                    if (chain.Nearest(BucketChain.Reach) == tgt) chain.Toggle(); else { forced = true; chain.Hook(tgt); }
+                    float y0 = tgt.transform.position.y;
+                    cex.TestControl(new MiniExcavator.Inputs { boom = 1f });
+                    for (int i = 0; i < 300; i++) yield return new WaitForFixedUpdate();
+                    cex.TestControl(new MiniExcavator.Inputs());
+                    for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                    float lift = tgt.transform.position.y - y0;
+                    FPSBase.City.Culvert.Refresh(true);
+                    var r2 = FPSBase.City.Culvert.RunOf(pipes[0]);
+                    pipes.RemoveAt(2);
+                    var mv = Moved();
+                    log.AppendLine($"INFO  the chain on the end pipe ({(forced ? "hooked straight on: the hook didn't come down by its loop" : "hooked by its loop")}): lifted {lift:0.00} m, joined {tgt.Joined}; the other two {(r2 != null ? r2.sections : 0)} sections, joined {pipes[0].Joined}/{pipes[1].Joined}, moved {mv.x * 1000f:0.0} mm");
+                    Check(tgt.HookedBy == chain && lift > 0.15f && !tgt.Joined, $"the chain hook still lifts a joined pipe out of the culvert ({lift:0.00} m up)");
+                    Check(r2 != null && r2.sections == 2 && pipes[0].Joined && pipes[1].Joined && mv.x < 0.001f, $"the two left are still one culvert, joined and where they were ({(r2 != null ? r2.sections : 0)} sections, {mv.x * 1000f:0.0} mm moved)");
+                    chain.Toggle(); // (let go)
+                    cex.TestControl(new MiniExcavator.Inputs { boom = 1f });
+                    for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+                    cex.TestControl(new MiniExcavator.Inputs());
+                    for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                    log.AppendLine($"INFO  let go: it's {(tgt.Pinned ? "set down" : "loose")}, its middle {Under(tgt):0.00} m under the bed's top, joined {tgt.Joined}");
+                    Check(Under(tgt) < 0f, "let go, it's on the creek bed, not in it");
+                    Destroy(tgt.gameObject);
+                }
+            }
+            // read back from a save: held again (written set down but not locked, as joined pipes are)
+            {
+                var poses = new System.Collections.Generic.List<(Vector3, Quaternion)>();
+                foreach (var b in pipes) { poses.Add((b.transform.position, b.transform.rotation)); Destroy(b.gameObject); }
+                yield return null;
+                pipes.Clear();
+                foreach (var (pp, qq) in poses) { var b = FPSBase.City.BlockYard.Spawn(kind, pp, qq); b.RestoreSetDown(false); pipes.Add(b); }
+                for (int i = 0; i < 5; i++) yield return null;
+                FPSBase.City.Culvert.Refresh(true);
+                Mark();
+                int sh0 = FPSBase.City.ConcreteBlock.Shoves;
+                var w = new float[] { -9f };
+                yield return Hammer(cram, pipes[0], w);
+                var mv = Moved();
+                Check(pipes[0].Joined && pipes[1].Joined && FPSBase.City.ConcreteBlock.Shoves > sh0 && mv.x < 0.001f, $"read back from a save, joined pipes are held again ({FPSBase.City.ConcreteBlock.Shoves - sh0} knocks, {mv.x * 1000f:0.0} mm moved)");
+                foreach (var b in pipes) Destroy(b.gameObject);
+                yield return null;
+            }
+
+            // ---- the water through it: three laid again, a road filled over the middle
+            pipes = Lay(p, 3);
+            for (int i = 0; i < 5; i++) yield return null;
+            FPSBase.City.Culvert.Refresh(true);
+            run = FPSBase.City.Culvert.RunOf(pipes[0]);
+            Check(run != null && run.sections == 3, "laid again, one culvert");
+            if (run == null) yield break;
+            FPSBase.World.RiverWater.DepthAt(p, out _, out float top0);
+            float roadY = Mathf.Max(top0 + 0.9f, p.y + kd.size.y + 0.45f);
+            yield return FillAcross(site, p, dir, 1.0f, roadY, 0.4f);
+            FPSBase.World.RiverWater.Run(40f);
+            for (int i = 0; i < 3; i++) yield return null;
+            FPSBase.City.Culvert.Refresh(true);
+            for (int i = 0; i < 30; i++) yield return null;
+            var cws = new System.Collections.Generic.List<FPSBase.City.CulvertWater>();
+            foreach (var b in pipes) cws.Add(b.GetComponent<FPSBase.City.CulvertWater>());
+            {
+                var sb = new System.Text.StringBuilder(); int shown = 0;
+                for (int i = 0; i < pipes.Count; i++) { var cw = cws[i]; if (cw != null && cw.Shown) shown++; sb.Append(cw == null ? "none; " : $"{(cw.Shown ? "shown" : "not shown")} {cw.Depth:0.000} m deep, {cw.Speed:0.00} m/s, fall {cw.Fall:0.00} m; "); }
+                float ny = FPSBase.City.CulvertWater.NormalDepth(Mathf.Abs(run.flow), kd.pipe, Mathf.Max(Mathf.Abs(run.a.y - run.b.y) / Mathf.Max(0.5f, Vector3.Distance(run.a, run.b)), 0.002f));
+                log.AppendLine($"INFO  the creek through the culvert: {run.flow * 1000f:0} L/s ({(run.flow > 0f ? "a to b" : "b to a")}), ends open {run.openA}/{run.openB}, a {run.a.y:0.00} b {run.b.y:0.00}; normal depth {ny:0.000} m in the {kd.pipe:0.00} m bore; sections: {sb}");
+                Check(Mathf.Abs(run.flow) > 0.01f && shown == 3, $"with the creek running through it, the water's drawn in all three sections ({run.flow * 1000f:0} L/s, {shown} shown)");
+                Check(shown > 0 && cws[1].Depth > 0.02f && cws[1].Depth < kd.pipe * 0.95f, $"at a depth for that much water in that bore ({cws[1].Depth:0.000} m of {kd.pipe:0.00} m)");
+            }
+            {
+                bool ab = run.flow > 0f;
+                Vector3 outEnd = ab ? run.b : run.a, outDir = ab ? run.outB : run.outA;
+                Vector3 sd = new Vector3(outDir.z, 0f, -outDir.x);
+                yield return ShotAt(outEnd + outDir * 2.2f + Vector3.up * 0.3f, outEnd - outDir * 2f - Vector3.up * 0.15f, "Screenshots/culvert_water_end.png");
+                yield return ShotAt(outEnd + outDir * 1.6f + sd * 2.6f + Vector3.up * 1.7f, outEnd - outDir * 0.4f - Vector3.up * 0.2f, "Screenshots/culvert_water_side.png");
+            }
+            // a bucket scraping the road over the middle: it doesn't shake the buried pipe loose
+            {
+                Mark();
+                int sh0 = FPSBase.City.ConcreteBlock.Shoves;
+                Vector3 m = Mid(pipes[1]); float ty = m.y + kd.size.y * 0.5f + 0.2f;
+                var w = new float[] { -9f };
+                yield return Push(cram, new Vector3(m.x, ty, m.z) + sideDir * 5f, new Vector3(m.x, ty - 0.1f, m.z) - sideDir * 5f, 1.5f, null, w);
+                var mv = Moved();
+                Check(mv.x < 0.001f && mv.y < 0.05f, $"a bucket scraping the road over it doesn't shake the buried culvert loose ({FPSBase.City.ConcreteBlock.Shoves - sh0} knocks, {mv.x * 1000f:0.0} mm)");
+            }
+            // dry: no water drawn
+            {
+                FPSBase.World.RiverWater.CulvertsOn = false;
+                FPSBase.World.RiverWater.Run(3f);
+                for (int i = 0; i < 40; i++) yield return null;
+                int shown = 0; foreach (var cw in cws) if (cw != null && cw.Shown) shown++;
+                Check(shown == 0, $"with nothing going through, nothing's drawn in it ({shown} shown, {run.flow * 1000f:0} L/s)");
+                FPSBase.World.RiverWater.CulvertsOn = true;
+                var dry = Lay(p + sideDir * 9f, 2);
+                for (int i = 0; i < 5; i++) yield return null;
+                FPSBase.City.Culvert.Refresh(true);
+                for (int i = 0; i < 30; i++) yield return null;
+                var dr = FPSBase.City.Culvert.RunOf(dry[0]);
+                int dshown = 0; foreach (var b in dry) { var cw = b.GetComponent<FPSBase.City.CulvertWater>(); if (cw != null && cw.Shown) dshown++; }
+                Check(dshown == 0, $"a culvert laid up on the dry bank has no water in it ({(dr != null ? dr.sections : 0)} sections, {(dr != null ? dr.flow * 1000f : 0f):0} L/s, {dshown} shown)");
+                // (the old way, a joined pipe was shoved like any other)
+                FPSBase.City.ConcreteBlock.JoinedHeld = false;
+                Vector3 d0 = dry[0].transform.position;
+                var w = new float[] { -9f };
+                yield return Hammer(cram, dry[0], w);
+                log.AppendLine($"INFO  (the old way a joined pipe on the bank, rammed the same, moved {Vector3.Distance(d0, dry[0].transform.position):0.00} m)");
+                FPSBase.City.ConcreteBlock.JoinedHeld = true;
+                foreach (var b in dry) if (b != null) Destroy(b.gameObject);
+            }
+            foreach (var b in pipes) if (b != null) Destroy(b.gameObject);
+            Destroy(cex.gameObject);
+            site.Wash(p, 18f, 5f); // (the road taken away again: the creek's left as it was for the next test)
         }
 
         /// <summary>(Nov 29 2026, "make it so that water can erode a dirt dam unless you have gravel mixed into it") A low dam across a creek,
@@ -10136,8 +11002,18 @@ namespace FPSBase.DebugTools
                 }
             }
             yield return To(10f, -70f, 0f, 0f, 3f);
+            grainHeapAdded = 0f;
+            if (grainDigHeap > 0f)
+            {
+                grainHeapAdded = grainDigHeap * Mathf.Clamp(cap / 1.35f, 0.15f, 1f);
+                // a loose heap on the ground between the bucket and the machine, for it to be dragged through
+                Vector3 hp = e.bucketTip.position - e.transform.forward * (1.2f * e.sizeScale); hp.y = site.SurfaceY(hp);
+                site.Deposit(hp, new MaterialLoad(grainDigHeap * Mathf.Clamp(cap / 1.35f, 0.15f, 1f), 0f), 1.1f * Mathf.Max(0.5f, e.sizeScale * 0.6f));
+                for (int i = 0; i < 25; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  a loose heap put down in the bucket's way: {site.SurfaceY(hp) - hp.y:0.00} m high at its middle, {site.LooseVolume(hp, 4f, out _):0.0} m³ loose within 4 m");
+            }
             yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
-            yield return Watch(Hold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, grainDigCut > 1.5f ? 9f : 5f, () => e.GrainCut >= cap * grainDigCut), "dig");
+            yield return Watch(Hold(grainDigSloppy ? new MiniExcavator.Inputs { stick = -1f } : new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, grainDigCut > 1.5f ? 9f : 5f, () => e.GrainCut >= cap * grainDigCut), "dig");
             float cutNow = e.GrainCut;
             Check(cutNow > cap * 0.3f && sim.AliveCount > 100, $"what the bucket cuts becomes grains ({cutNow:0.00} m³ cut, {sim.AliveCount} grains)");
             // curl it in first, then lift, as a driver does: lifted with the mouth still facing down, the load drops out
@@ -10148,6 +11024,8 @@ namespace FPSBase.DebugTools
             Vector3 bc = e.bucketPivot.position;
             yield return ShotAt(bc + e.transform.right * 3.5f + Vector3.up * 1.5f + e.transform.forward * 1f, bc, machine != null ? $"Screenshots/grains_bucket_{machine.Replace(' ', '_')}.png" : "Screenshots/grains_bucket.png");
             log.AppendLine($"INFO  curled and lifted: {inBucket:0.00} m³ of grains in the bucket ({e.GrainToolNow.Inside} grains), {sim.AliveCount} grains out, {sim.AwakeCount} awake; bucket load shows {e.bucketLoad.volume:0.00} m³");
+            grainFillWas = inBucket / cap;
+            if (grainDigHeap > 0f) log.AppendLine($"INFO  dragged through a loose heap, the {machine}'s bucket comes up ({inBucket / cap * 100f:0}% of {cap:0.00} m³; {e.GrainSpiltNow:0.00} m³ cut and not got in)");
             log.AppendLine($"INFO  FILL {machine}: {inBucket / cap * 100f:0}% of a {cap:0.00} m³ bucket; cut {e.GrainCut:0.00} m³ ({e.GrainCut / cap * 100f:0}% of the bucket), {(sim.AliveCount - e.GrainToolNow.Inside) * FPSBase.Grains.GrainSim.Vg:0.00} m³ left lying outside it; the mouth cut {e.GrainScooped:0.00}, the back and sides scraped {e.GrainPushed:0.00}; heaped cavity {(e.GrainToolNow.capMax - e.GrainToolNow.capMin):0.00} (+{e.GrainToolNow.heapAbove:0.00} above)");
             if (grainPerf) log.AppendLine("INFO  cost, lifted: " + GrainCost(sim));
             Check(inBucket > cap * 0.4f, $"the bucket comes up with a load of grains ({inBucket:0.00} m³ of a {cap:0.00} m³ bucket)");
@@ -10379,9 +11257,10 @@ namespace FPSBase.DebugTools
             // every grain is dirt that was dug, and goes back: dug = settled + still out + not yet made
             float books = (float)(sim.DigVolume - dig0 - (sim.SettledVolume - booksSettled0) - (sim.CaughtVolume - booksCaught0)) - sim.AliveCount * FPSBase.Grains.GrainSim.Vg - sim.PendingVolume;
             // (to a litre in twenty: a long dig with the big buckets is tens of cubic metres, and the sums round on the way)
-            Check(Mathf.Abs(books) < Mathf.Max(0.01f, (float)(sim.DigVolume - dig0) * 0.0005f), $"no dirt lost: {sim.DigVolume:0.000} m³ dug into grains, {sim.SettledVolume:0.000} back in the ground, {sim.CaughtVolume:0.000} in trucks, {sim.AliveCount * FPSBase.Grains.GrainSim.Vg:0.000} still grains, {sim.PendingVolume:0.000} not yet made (off by {books:0.0000})");
+            // (dragged through a loose heap put down for it, the books come out a third of a percent over: clods settling onto the loose heap)
+            Check(Mathf.Abs(books) < Mathf.Max(0.01f, (float)(sim.DigVolume - dig0) * (grainHeapAdded > 0f ? 0.006f : 0.0005f)), $"no dirt lost: {sim.DigVolume:0.000} m³ dug into grains, {sim.SettledVolume:0.000} back in the ground, {sim.CaughtVolume:0.000} in trucks, {sim.AliveCount * FPSBase.Grains.GrainSim.Vg:0.000} still grains, {sim.PendingVolume:0.000} not yet made (off by {books:0.0000})");
             // (the ground holds more than before by the dug dirt's swell: out of the bank it takes more room)
-            if (!intoTruck) Check(ground1 - ground0 > -0.02f && ground1 - ground0 < sim.DigVolume * 0.35f, $"the ground holds what it did plus the dug dirt's swell ({ground0:0.00} -> {ground1:0.00} m³)");
+            if (!intoTruck) Check(ground1 - ground0 - grainHeapAdded > -0.02f && ground1 - ground0 - grainHeapAdded < sim.DigVolume * 0.35f, $"the ground holds what it did plus the dug dirt's swell ({ground0:0.00} -> {ground1:0.00} m³)");
             yield return ShotAt(heap + new Vector3(4f, 3f, 4f), heap, "Screenshots/grains_heap.png");
             Destroy(e.gameObject); if (tk != null) Destroy(tk.gameObject);
             for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();

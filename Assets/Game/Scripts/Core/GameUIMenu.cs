@@ -763,9 +763,14 @@ namespace FPSBase.Core
             NewWorldBlock("START NEW WORLD", () =>
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.SinglePlayer;
-                FPSBase.World.WorldGen.Generate(newMap);
-                CloseMenu();
-                Toast($"New world \"{SaveGame.CurrentName}\". Save it from the pause menu (Esc)");
+                loading = true;
+                LoadCurtain.Run("Building the new world", () =>
+                {
+                    try { FPSBase.World.WorldGen.Generate(newMap); }
+                    finally { loading = false; }
+                    CloseMenu();
+                    Toast($"New world \"{SaveGame.CurrentName}\". Save it from the pause menu (Esc)");
+                });
             });
             GUILayout.Space(MT.Px(28));
             SaveCards(info => LoadWorld(info, false));
@@ -793,10 +798,15 @@ namespace FPSBase.Core
             NewWorldBlock("HOST NEW WORLD", () =>
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.Multiplayer;
-                FPSBase.World.WorldGen.Generate(newMap);
-                net.Host();
-                CloseMenu();
-                Toast("Starting the game: invite friends with F2");
+                loading = true;
+                LoadCurtain.Run("Building the new world", () =>
+                {
+                    try { FPSBase.World.WorldGen.Generate(newMap); }
+                    finally { loading = false; }
+                    net.Host();
+                    CloseMenu();
+                    Toast("Starting the game: invite friends with F2");
+                });
             });
             GUILayout.Space(P(28));
             SaveCards(info => LoadWorld(info, true));
@@ -858,16 +868,27 @@ namespace FPSBase.Core
         void LoadWorld(SaveGame.Info info, bool host)
         {
             loading = true; hostAfterLoad = host; menuMessage = null;
+            LoadCurtain.Show($"Loading {info.name}");
+            StartCoroutine(LoadWorldRun(info));
+            GUIUtility.ExitGUI();
+        }
+
+        // (the loading screen first, then the work: the click used to do all of it before anything was drawn)
+        System.Collections.IEnumerator LoadWorldRun(SaveGame.Info info)
+        {
+            yield return null; yield return null;
             FPSBase.UI.MenuScene.Want(false); // (the machines behind the menu packed up and their ground put back first)
-            StartCoroutine(SaveGame.Load(info.path, err =>
+            yield return null;
+            yield return SaveGame.Load(info.path, err =>
             {
                 loading = false;
+                LoadCurtain.Hide(3);
                 if (err != null) { menuMessage = "Couldn't load: " + err; return; }
                 CloseMenu();
                 if (hostAfterLoad && FPSBase.Net.NetSession.Instance != null) FPSBase.Net.NetSession.Instance.Host();
                 Toast(hostAfterLoad ? $"Hosting \"{info.name}\": invite friends with F2" : $"Loaded \"{info.name}\"");
-            }));
-            GUIUtility.ExitGUI();
+            });
+            if (loading) { loading = false; LoadCurtain.Hide(3); }
         }
 
         static void QuitGame()
@@ -915,11 +936,15 @@ namespace FPSBase.Core
             {
                 if (!confirmQuitToMenu) { confirmQuitToMenu = true; return; }
                 confirmQuitToMenu = false;
-                SaveNow("back to the main menu");
-                if (FPSBase.Net.NetSession.InSession) FPSBase.Net.NetSession.Instance.Leave(false);
-                SaveGame.CurrentName = null;
-                Time.timeScale = 1f;
-                SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+                // (Dec 2026, "same when leaving") the screen says it's saving before the save and the reload start, not after
+                if (LoadCurtain.Up) return;
+                LoadCurtain.Reload("Saving and leaving", () =>
+                {
+                    SaveNow("back to the main menu");
+                    if (FPSBase.Net.NetSession.InSession) FPSBase.Net.NetSession.Instance.Leave(false);
+                    SaveGame.CurrentName = null;
+                    Time.timeScale = 1f;
+                });
             }
         }
     }

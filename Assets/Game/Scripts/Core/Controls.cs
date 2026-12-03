@@ -399,8 +399,35 @@ namespace FPSBase.Core
             var p => p.ToString(),
         };
 
-        /// <summary>Short display name of the key bound to an action, e.g. "F", "Space", "L-Shift".</summary>
-        public static string N(GameAction a) => KeyName(Get(a));
+        /// <summary>Short display name of the key bound to an action, e.g. "F", "Space", "L-Shift": the controller's button for it
+        /// ("RT", "L-stick up") while the controller is what's being used.</summary>
+        public static string N(GameAction a) => UsingPad && PadName(a) is string p ? p : KeyName(Get(a));
+
+        // (Dec 2026, "when going from keyboard and mouse to controller make all the controler hot keys etc switch to controller in
+        // the bottom left so i know what does what") whichever was touched last, the controller or the keyboard and mouse: the
+        // hints on screen name that one's buttons.
+        static bool usingPad; static int polledFrame = -1; static float padAt = -9f;
+        /// <summary>The controller was the last thing used (not the keyboard or the mouse).</summary>
+        public static bool UsingPad { get { PollDevice(); return usingPad; } }
+        /// <summary>Looks at what's being used now (once a frame; GameUI calls it every frame so a tap isn't missed).</summary>
+        public static void PollDevice(bool now = false)
+        {
+            if (!now && polledFrame == Time.frameCount) return;
+            polledFrame = Time.frameCount;
+            var gp = Gamepad.current;
+            if (gp == null) { usingPad = false; return; }
+            bool pad = gp.leftStick.ReadValue().sqrMagnitude > 0.16f || gp.rightStick.ReadValue().sqrMagnitude > 0.16f || gp.dpad.ReadValue().sqrMagnitude > 0.16f
+                || gp.leftTrigger.ReadValue() > 0.3f || gp.rightTrigger.ReadValue() > 0.3f
+                || gp.buttonSouth.isPressed || gp.buttonEast.isPressed || gp.buttonWest.isPressed || gp.buttonNorth.isPressed
+                || gp.leftShoulder.isPressed || gp.rightShoulder.isPressed || gp.leftStickButton.isPressed || gp.rightStickButton.isPressed
+                || gp.startButton.isPressed || gp.selectButton.isPressed;
+            if (pad) { usingPad = true; padAt = Time.unscaledTime; return; }
+            var kb = Keyboard.current; var ms = Mouse.current;
+            bool keys = (kb != null && kb.anyKey.isPressed) || (ms != null && (ms.leftButton.isPressed || ms.rightButton.isPressed || ms.middleButton.isPressed || ms.scroll.ReadValue().sqrMagnitude > 0.01f));
+            // (the controller moves the pointer on the menus: the mouse "moving" right after the stick was let go isn't the mouse)
+            if (!keys && ms != null && Time.unscaledTime - padAt > 0.5f && ms.delta.ReadValue().sqrMagnitude > 9f) keys = true;
+            if (keys) usingPad = false;
+        }
 
         public static string KeyName(Key k) => k switch
         {

@@ -142,6 +142,9 @@ namespace FPSBase.EditorTools
             var m = s.Marker("CabView");
             if (m == null || m.pos == null || !s.parts.TryGetValue(m.node, out var chunks)) return;
             Vector3 e = SkV(m.pos);
+            // (Dec 2026, "make the cab a little bigger or raise the seat up so the legs look much more natual") an excavator's seat (and
+            // the eye over it) up off the floor first: the head room below is then looked for over the raised seat
+            if (s.d.kind == "excavator") e.y += SkinRaiseSeat(s, m, chunks, e);
             var hits = new List<(float y, bool seat)>();
             foreach (var ch in chunks)
             {
@@ -190,7 +193,9 @@ namespace FPSBase.EditorTools
                 bool zLim = m.node == "root" && s.val.ContainsKey("Z_cabX") && s.val.ContainsKey("Z_cabL");
                 float z0 = s.V("Z_cabX") - s.V("Z_cabL") * 0.5f - 0.15f, z1 = s.V("Z_cabX") + s.V("Z_cabL") * 0.5f + 0.15f;
                 float cut = top - 0.05f;
-                bool In(Vector3 p) => p.y > cut && (!zLim || p.z > z0 && p.z < z1);
+                // (an excavator's house: only the cab's own column, not the engine deck or rails of a big one if they stand higher)
+                bool exc = s.d.kind == "excavator";
+                bool In(Vector3 p) => p.y > cut && (!zLim || p.z > z0 && p.z < z1) && (!exc || Mathf.Abs(p.x - e.x) < 0.9f && Mathf.Abs(p.z - e.z) < 1.6f);
                 foreach (var ch in chunks)
                     for (int k = 0; k < ch.v.Length; k++) if (In(ch.v[k])) ch.v[k].y += raise;
                 foreach (var mk in s.d.markers)
@@ -200,6 +205,173 @@ namespace FPSBase.EditorTools
             float eye = Mathf.Clamp(e.y, bottom + 0.7f, top - 0.15f);
             Debug.Log($"[SkinFit] {s.id}: seat {bottom:0.00}, roof {top - Mathf.Max(0f, raise):0.00}, raised {Mathf.Max(0f, raise):0.00}, eye {e.y:0.00} -> {eye:0.00}");
             m.pos[1] = eye;
+        }
+
+        /// <summary>(Dec 2026) How much higher than the fleet viewer's checked travel the new excavators' booms now go (degrees).</summary>
+        const float BoomExtraUp = 10f;
+
+        /// <summary>
+        /// (Dec 2026, "all the new models the boom dosent go high enough. it needs like 10 or so more degrees of up wards. so rework the
+        /// cylinders and everything that is needed for that") The boom goes <see cref="BoomExtraUp"/> higher than the viewer checked it. Its
+        /// rams are drawn fixed-length (HydraulicCylinder: the barrel on one pin, the rod on the other): at the old top the rod was already
+        /// most of the way out of the barrel (the 5 t's had 4 cm left in it), so 10 degrees more pulled it right out. Each boom ram's barrel
+        /// is drawn longer (its front end, the gland, moved out along it) until at the new top the rod is still as far into it as it was at
+        /// the old top (at least a quarter of the barrel), as long as, with the boom right down, the barrel still ends short of the rod's pin.
+        /// </summary>
+        static void SkinBoomRams(Skin s)
+        {
+            var boomNode = System.Array.Find(s.d.nodes, n => n.name == "boom");
+            if (boomNode == null) return;
+            Vector3 bp = SkV(boomNode.pos);
+            float top = s.V("boomMax"), low = s.V("boomMin");
+            // (the game turns the boom pivot by Euler(-boom, 0, 0): + is up)
+            Vector3 PinAt(SkAnchor b, float deg) => bp + Quaternion.Euler(-deg, 0f, 0f) * SkV(b.pos);
+            float Reach(List<SkChunk> l) { float z = 0f; foreach (var ch in l) foreach (var p in ch.v) z = Mathf.Max(z, p.z); return z; }
+            for (int i = 0; i < s.d.rams.Length; i++)
+            {
+                var r = s.d.rams[i];
+                if (r.stages > 0 || r.a.node != "upper" || r.b.node != "boom") continue;
+                if (!s.parts.TryGetValue($"ram{i}:barrel", out var barrel) || !s.parts.TryGetValue($"ram{i}:rod", out var rod)) continue;
+                float bl = Reach(barrel), rl = Reach(rod);
+                Vector3 a = SkV(r.a.pos);
+                float lOld = Vector3.Distance(a, PinAt(r.b, top)), lNew = Vector3.Distance(a, PinAt(r.b, top + BoomExtraUp)), lMin = Vector3.Distance(a, PinAt(r.b, low));
+                float keep = Mathf.Max(bl + rl - lOld, 0.25f * bl);
+                float grow = Mathf.Min(lNew + keep - (bl + rl), lMin - bl - 2.5f * r.rr);
+                if (grow > 0.001f)
+                    foreach (var ch in barrel)
+                        for (int k = 0; k < ch.v.Length; k++) if (ch.v[k].z > bl * 0.5f) ch.v[k].z += grow;
+                r.max = lNew;
+                Debug.Log($"[SkinBoom] {s.id} {r.name}: pins {lMin:0.000}-{lOld:0.000} m apart, now to {lNew:0.000} m; barrel {bl:0.000} -> {bl + Mathf.Max(0f, grow):0.000} m, rod {rl:0.000} m: rod {bl + rl - lOld:0.000} m in the barrel at the old top, {bl + Mathf.Max(0f, grow) + rl - lNew:0.000} m at the new");
+            }
+        }
+
+        /// <summary>The heights where a straight up-and-down line at (x, z) crosses the chunks' triangles.</summary>
+        static List<float> SkinHitsY(List<SkChunk> chunks, float x, float z)
+        {
+            var ys = new List<float>();
+            foreach (var ch in chunks)
+            {
+                var v = ch.v;
+                for (int i = 0; i + 2 < ch.i.Length; i += 3)
+                {
+                    Vector3 a = v[ch.i[i]], b = v[ch.i[i + 1]], c = v[ch.i[i + 2]];
+                    float d = (b.z - c.z) * (a.x - c.x) + (c.x - b.x) * (a.z - c.z);
+                    if (Mathf.Abs(d) < 1e-9f) continue;
+                    float u = ((b.z - c.z) * (x - c.x) + (c.x - b.x) * (z - c.z)) / d;
+                    float w = ((c.z - a.z) * (x - c.x) + (a.x - c.x) * (z - c.z)) / d;
+                    if (u < 0f || w < 0f || u + w > 1f) continue;
+                    ys.Add(u * a.y + w * b.y + (1f - u - w) * c.y);
+                }
+            }
+            return ys;
+        }
+
+        /// <summary>A chunk's separate pieces (its triangles joined where they share a corner), as lists of vertex indices.</summary>
+        static List<List<int>> SkinIslands(SkChunk ch)
+        {
+            int n = ch.v.Length;
+            var par = new int[n];
+            for (int k = 0; k < n; k++) par[k] = k;
+            int Find(int a) { while (par[a] != a) { par[a] = par[par[a]]; a = par[a]; } return a; }
+            void Join(int a, int b) { a = Find(a); b = Find(b); if (a != b) par[b] = a; }
+            var at = new Dictionary<Vector3Int, int>();
+            for (int k = 0; k < n; k++)
+            {
+                var key = Vector3Int.RoundToInt(ch.v[k] * 1000f);
+                if (at.TryGetValue(key, out int o)) Join(o, k); else at[key] = k;
+            }
+            for (int i = 0; i + 2 < ch.i.Length; i += 3) { Join(ch.i[i], ch.i[i + 1]); Join(ch.i[i], ch.i[i + 2]); }
+            var groups = new Dictionary<int, List<int>>();
+            for (int k = 0; k < n; k++)
+            {
+                int r = Find(k);
+                if (!groups.TryGetValue(r, out var g)) groups[r] = g = new List<int>();
+                g.Add(k);
+            }
+            return new List<List<int>>(groups.Values);
+        }
+
+        /// <summary>The eye's height over the cab floor the excavators' seats are put up to (the game's own cabs are laid out for 1.24 m).</summary>
+        const float SeatEyeOverFloor = 1.22f;
+        /// <summary>How far the excavators' seats (cushion, back, post) are moved forward under the eye, so the driver sits back in them.</summary>
+        const float SeatForward = 0.12f;
+
+        /// <summary>
+        /// (Dec 2026, "make the cab a little bigger or raise the seat up so the legs look much more natual. and not clipping into anything")
+        /// The fleet viewer's excavator seats sit right down on the cab floor (the 20 t's cushion 11 cm over it, the 5 t's 20): sat on one,
+        /// the driver's hips were nearly on the floor and the knees folded up round the joysticks. The seat, the post under it and the
+        /// joystick consoles on either side of it (each its own piece, all in the box round the seat) go up together until the eye over the
+        /// seat is <see cref="SeatEyeOverFloor"/> over the floor; the post is stretched down to stand on the floor. Returns how far (m);
+        /// the eye marker is moved with it. (The roof then goes up by the head room rule in SkinFitCab if it has to.)
+        /// </summary>
+        static float SkinRaiseSeat(Skin s, SkMarker m, List<SkChunk> chunks, Vector3 e)
+        {
+            // the floor: the farthest of the first surfaces down from a few points in front of the seat (a pedal under one stands proud of it)
+            float floor = float.PositiveInfinity;
+            foreach (float dx in new[] { -0.15f, 0f, 0.15f })
+                foreach (float dz in new[] { 0.25f, 0.45f })
+                {
+                    float first = float.NegativeInfinity;
+                    foreach (float y in SkinHitsY(chunks, e.x + dx, e.z + dz)) if (y < e.y - 0.6f && y > e.y - 2.2f) first = Mathf.Max(first, y);
+                    if (!float.IsNegativeInfinity(first)) floor = Mathf.Min(floor, first);
+                }
+            if (float.IsPositiveInfinity(floor)) return 0f;
+            // (the model's own travel levers and their pedals don't move, and the game's working ones (CabInterior) stand just in front
+            // of them: on the 5 t they stood right under the driver's thighs. Taken out, as a truck's fixed steering wheel is: the pieces
+            // in front of the seat, either side of the middle, standing up off the floor)
+            int gone = 0;
+            foreach (var ch in chunks)
+            {
+                if (ch.mat < 0 || ch.mat >= s.d.mats.Length || s.d.mats[ch.mat].glass) continue;
+                string mn = s.d.mats[ch.mat].name;
+                if (mn != "steel" && mn != "rubber") continue;
+                var drop = new HashSet<int>();
+                foreach (var isl in SkinIslands(ch))
+                {
+                    Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+                    foreach (int k in isl) { lo = Vector3.Min(lo, ch.v[k]); hi = Vector3.Max(hi, ch.v[k]); }
+                    float cx = (lo.x + hi.x) * 0.5f - e.x;
+                    if (Mathf.Abs(cx) > 0.2f || lo.z - e.z < 0.15f || hi.z - e.z > 0.75f || lo.y < floor - 0.03f || hi.y > e.y - 0.2f || hi.y - lo.y < 0.04f) continue;
+                    foreach (int k in isl) drop.Add(k);
+                    gone++;
+                }
+                if (drop.Count == 0) continue;
+                var keep = new List<int>(ch.i.Length);
+                for (int i = 0; i + 2 < ch.i.Length; i += 3)
+                    if (!drop.Contains(ch.i[i])) { keep.Add(ch.i[i]); keep.Add(ch.i[i + 1]); keep.Add(ch.i[i + 2]); }
+                ch.i = keep.ToArray();
+            }
+            float lift = Mathf.Min(0.45f, SeatEyeOverFloor - (e.y - floor));
+            if (lift < 0.02f) { Debug.Log($"[SkinSeat] {s.id}: eye {e.y - floor:0.00} m over the floor, the seat stays ({gone} fixed lever pieces out)"); return 0f; }
+            int moved = 0;
+            foreach (var ch in chunks)
+            {
+                if (ch.mat >= 0 && ch.mat < s.d.mats.Length && s.d.mats[ch.mat].glass) continue;
+                foreach (var isl in SkinIslands(ch))
+                {
+                    Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+                    foreach (int k in isl) { lo = Vector3.Min(lo, ch.v[k]); hi = Vector3.Max(hi, ch.v[k]); }
+                    lo -= e; hi -= e;
+                    // the seat's pieces: in the box round it, back of the joysticks (the travel levers, pedals and the monitor are further
+                    // forward, the floor plate and the cab's walls bigger than the box)
+                    if (lo.x < -0.5f || hi.x > 0.5f || lo.z < -0.6f || hi.z > 0.23f || lo.y < -1.25f || hi.y > 0.1f) continue;
+                    // (the post under the cushion goes down into the house: its foot is stood on the floor)
+                    bool post = lo.y < -0.98f;
+                    float mid = e.y + (lo.y + hi.y) * 0.5f, footShift = floor - 0.02f - (e.y + lo.y);
+                    // (and the seat itself, not its consoles, a hand forward: sat with the head at the eye the driver's back was a hand's
+                    // width off the backrest, sat on the front edge of the cushion)
+                    bool seat = lo.x > -0.26f && hi.x < 0.26f;
+                    foreach (int k in isl)
+                    {
+                        ch.v[k].y += post && ch.v[k].y < mid ? Mathf.Min(lift, footShift) : lift;
+                        if (seat) ch.v[k].z += SeatForward;
+                    }
+                    moved++;
+                }
+            }
+            m.pos[1] += lift;
+            Debug.Log($"[SkinSeat] {s.id}: floor {floor:0.00}, eye {e.y - floor:0.00} m over it -> the seat raised {lift:0.00} m ({moved} pieces), eye {e.y + lift - floor:0.00} m over the floor; {gone} fixed lever pieces out");
+            return lift;
         }
 
         static Color SkColor(float[] c, float a = 1f) => new Color(c[0], c[1], c[2], a);
@@ -438,7 +610,16 @@ namespace FPSBase.EditorTools
                     drop = Mathf.Max(drop, SkinFloorBelow(root, eye.position + R * x + F * z, 0.6f, 2.2f));
             float above = drop > 0f ? Mathf.Clamp(drop, 0.8f, 1.5f) : 1.24f;
             Debug.Log($"[SkinCab] {id}: floor {drop:0.00} m under the eye");
-            CabInterior(eye, style, CabMatsFrom(fm, fm.dark), id, above, ownSeat: true, bare: true);
+            var cc = CabInterior(eye, style, CabMatsFrom(fm, fm.dark), id, above, ownSeat: true, bare: true);
+            // (Dec 2026, "raise the seat up so the legs look much more natual. and not clipping into anything") in the excavators the feet
+            // went onto the travel levers' pedals, 20 cm up and only a hand's width in front of the knees: the shins went back through the
+            // levers and the knees folded up. Now the feet rest flat on the floor either side of the levers, a shin's length out in front
+            // of the raised seat, the thighs about level
+            if (style == CabStyle.Excavator && cc != null)
+            {
+                cc.leftFoot = Node(cc.transform, "Left Foot Rest", new Vector3(-0.21f, -above + 0.04f, 0.5f));
+                cc.rightFoot = Node(cc.transform, "Right Foot Rest", new Vector3(0.21f, -above + 0.04f, 0.5f));
+            }
         }
 
         /// <summary>How far straight down (or up) from `from` the model's first surface is, past `min` (-1: none within `max`).</summary>
@@ -1357,7 +1538,8 @@ namespace FPSBase.EditorTools
                 ColBox(t, "Front Frame", new Vector3(0f, fr - 0.06f, (x0 - 0.1f) * 0.5f), new Vector3(W * 0.6f, 0.14f, -x0 + 0.1f));
                 deckArea = SkinMarker(k, map, "DeckArea");
                 trl.tiltDeck = deck;
-                trl.tiltMax = k.V("tiltMax", 10.5f);
+                // (Dec 2026: at the model's 10.5 degrees the back edge of the deck stopped 0.3 m off the ground, a step to climb. 14 puts it down)
+                trl.tiltMax = Mathf.Max(k.V("tiltMax", 10.5f), 14f);
             }
             ApplyRams(SkinRams(k, map));
             rb.centerOfMass = new Vector3(0f, k.V("T_by", 0.6f), SkV(wl[0].center).z * 0.5f + SkV(wl[wl.Count - 1].center).z * 0.5f + 0.2f);
@@ -1442,6 +1624,8 @@ namespace FPSBase.EditorTools
 
             // every part's mesh on its node
             SkinAttachAll(s, map);
+            // (Dec 2026: the boom goes 10 degrees higher than the viewer's travel: its rams' barrels drawn longer to keep the rod in them)
+            SkinBoomRams(s);
             var rams = SkinRams(s, map, new Dictionary<string, Transform> { ["#linkjoint"] = joint });
             SkinBelts(s, root, fm.shoe);
 
@@ -1527,7 +1711,9 @@ namespace FPSBase.EditorTools
             ex.exhaust = exhaustTop;
             ex.bucketMouth = new Vector3(s.V("mouthX"), s.V("mouthY"), s.V("mouthZ"));
             // the joints' travel: what the viewer's geometry and rams were checked over (no part runs through another)
-            ex.boomRange = new Vector2(s.V("boomMin"), s.V("boomMax"));
+            // (Dec 2026, "all the new models the boom dosent go high enough. it needs like 10 or so more degrees of up wards") the boom
+            // goes BoomExtraUp past the viewer's top; its rams were redrawn for it in SkinBoomRams
+            ex.boomRange = new Vector2(s.V("boomMin"), s.V("boomMax") + BoomExtraUp);
             ex.stickRange = new Vector2(s.V("stickMin"), s.V("stickMax"));
             ex.bucketRange = new Vector2(s.V("bucketMin"), s.V("bucketMax"));
             ex.dumpAngle = ex.bucketRange.y - 45f;

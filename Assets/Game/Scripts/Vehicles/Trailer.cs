@@ -454,9 +454,10 @@ namespace FPSBase.Vehicles
                 float L = Mathf.Max(1.5f, Vector3.ProjectOnPlane(com - hp, Vector3.up).magnitude);
                 float d = rb.mass * L * L * 2.5f; // (about a 0.4 s settle for its swing about the ball)
                 joint.rotationDriveMode = RotationDriveMode.XYAndZ;
-                joint.angularYZDrive = new JointDrive { positionSpring = 0f, positionDamper = d, maximumForce = float.MaxValue };
-                joint.angularXDrive = new JointDrive { positionSpring = 0f, positionDamper = d * 0.3f, maximumForce = float.MaxValue };
+                swayD = d; swayK = -1f;
+                SwayStep();
             }
+            else swayD = 0f;
             h.Attached = this;
             Hitched = h;
             // only the bits that meet at the hitch pass through each other (tongue, ring, jack vs the truck's back end):
@@ -467,6 +468,27 @@ namespace FPSBase.Vehicles
             SetBrake(false);
             rb.isKinematic = false;
             rb.WakeUp();
+        }
+
+        // (Dec 2026, "backing up with the 3/4t on and goose neck is almost impossible the trailer does not turn or the truck dosent")
+        // The anti-sway is for the road: it's what stops a trailer wagging behind the truck at speed. Backing up and creeping
+        // about a yard it only got in the way: its grip on the hitch goes by the trailer's weight and length, and on the long
+        // gooseneck it was stronger than the pickup's steering, so the two wouldn't fold: 30 degrees took five seconds at full
+        // lock, under two without it. It comes in with speed going forward (none under 10 km/h, all of it from 30), and there's
+        // none in reverse.
+        float swayD, swayK = -1f;
+        public static float SwayFrom = 2.8f, SwayFull = 8.5f;
+        /// <summary>(tests) how much of the anti-sway is on now (0 to 1).</summary>
+        public float SwayNow => swayD > 0f && joint != null ? Mathf.Max(0f, swayK) : 0f;
+        void SwayStep()
+        {
+            if (joint == null || swayD <= 0f) return;
+            float v = Vector3.Dot(rb.linearVelocity, transform.forward);
+            float k = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(SwayFrom, SwayFull, v));
+            if (swayK >= 0f && Mathf.Abs(k - swayK) < 0.04f && !(k <= 0f && swayK > 0f) && !(k >= 1f && swayK < 1f)) return;
+            swayK = k;
+            joint.angularYZDrive = new JointDrive { positionSpring = 0f, positionDamper = swayD * k, maximumForce = float.MaxValue };
+            joint.angularXDrive = new JointDrive { positionSpring = 0f, positionDamper = swayD * 0.3f * k, maximumForce = float.MaxValue };
         }
 
         public void Uncouple()
@@ -720,7 +742,7 @@ namespace FPSBase.Vehicles
             UpdateMass();
             RejoinStep();
             TipStep();
-            if (Hitched != null) BrakeStep();
+            if (Hitched != null) { BrakeStep(); SwayStep(); }
             DeckStep(Time.fixedDeltaTime);
             if (deckArea == null || busy) return;
             if ((scanTimer -= Time.fixedDeltaTime) > 0f) return;

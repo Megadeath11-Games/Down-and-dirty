@@ -72,6 +72,9 @@ namespace FPSBase.City
             cols = GetComponentsInChildren<Collider>();
             if (rb != null) rb.mass = Info.kg;
             if (NetId == 0) NetId = Random.Range(1, int.MaxValue);
+            madeAt = Time.time;
+            // (Dec 2 2026, "make them hollow so i can see the water actually flowing through it") a pipe section shows the water going through it
+            if (Info.pipe > 0f && GetComponent<CulvertWater>() == null) gameObject.AddComponent<CulvertWater>();
         }
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
         void OnDisable() { all.Remove(this); Unregister(); }
@@ -698,9 +701,13 @@ namespace FPSBase.City
         {
             if (c.collider != null) LastTouch = $"{c.collider.name} ({(c.collider.attachedRigidbody != null ? c.collider.attachedRigidbody.name : "static")}), pinned {Pinned}";
             // (locked in its place, a machine bumping it doesn't move it: only the chain does. Just dropped, it's shoved)
-            if (!Pinned || !IsEquipment(c.collider)) return;
+            if (!IsEquipment(c.collider)) return;
+            // (a culvert pipe joined to the next and not pinned yet, a machine against it: pinned now, before it's pushed anywhere)
+            if (!Pinned) { if (NetMine && Joined) Pin(); return; }
             Shoves++;
-            if (Locked) return;
+            // (Dec 2 2026) nor is a culvert pipe joined to the next one, or one buried in a road filled over it (a bucket scraping the
+            // fill mustn't shake it loose)
+            if (Locked || Joined || BuriedIn()) return;
             Unregister();
             still = 0f;
         }
@@ -708,6 +715,106 @@ namespace FPSBase.City
         public static int Shoves;
         /// <summary>What last touched a block (for the test).</summary>
         public static string LastTouch = "";
+
+        /// <summary>
+        /// (Dec 2 2026, "the culverts can be bumped and they just fall through the map ... make culverts not being able to be bumped by a
+        /// bucket if they are connected together") A culvert pipe laid end to end with another (part of a culvert of two sections or
+        /// more): held where it lies, like a block in a wall. A bucket, a blade, a track, a friend's machine: none of it shifts it. Only
+        /// the chain hook lifts it out (that frees it), or the ground dug out from under it lets it drop, as for any block. Worked out the
+        /// same on every game from where the pipes lie, so a friend's game holds it too; and a save read back has it joined again.
+        /// </summary>
+        public bool Joined
+        {
+            get
+            {
+                if (!JoinedHeld || Info.pipe <= 0f || HookedBy != null || ChainedTo != null || !Registered) return false;
+                var r = Culvert.RunOf(this);
+                return r != null && r.sections >= 2;
+            }
+        }
+        /// <summary>(tests) false: a pipe joined to the next is shoved like a loose one (the old way).</summary>
+        public static bool JoinedHeld = true;
+
+        /// <summary>A culvert pipe with dirt over its top (a road filled over it): a bucket scraping the fill doesn't knock it loose.</summary>
+        bool BuriedIn()
+        {
+            if (Info.pipe <= 0f || restSite == null) return false;
+            Vector3 top = transform.TransformPoint(new Vector3(0f, Size.y, 0f));
+            return restSite.SurfaceY(top) > top.y + 0.05f;
+        }
+
+        // ------------------------------------------------------------------ never in or under the ground
+
+        /// <summary>(tests) false: a block pushed into the ground is left there to go on through (the old way).</summary>
+        public static bool GroundNet = true;
+        /// <summary>How many times a block was found in or under the ground and put back on top of it, and the last one (for the test).</summary>
+        public static int PutBack;
+        public static string LastPutBack = "";
+        float groundTick, madeAt;
+        Vector3 lastGood; bool hasGood;
+
+        /// <summary>
+        /// (Dec 2 2026, "the culverts can be bumped and they just fall through the map") A loose block a machine pushed down into the dirt
+        /// (a bucket pressing it into the ground, a blade riding over it: the ground's collider can't hold a 2 t pipe against a 20 t
+        /// machine) is put straight back on top of the ground, still, as soon as more than half of it is in: left there it went on down
+        /// through and out of the world. A block that fell out of the world anywhere else is put back on whatever's under it.
+        /// </summary>
+        void FixedUpdate()
+        {
+            // (not one on the chain: the machine holding it has it, and it's let go somewhere first)
+            // (nor one just made: whoever made it put it where it is, the yard, a save, a friend's game)
+            if (!GroundNet || !NetMine || ChainedTo != null || HookedBy != null || Time.time - madeAt < 1f) return;
+            var body = Body;
+            if (body == null || body.isKinematic) return;
+            // (every step while it's moving; now and then lying still, or asleep under the ground)
+            if (body.IsSleeping() && (groundTick -= Time.fixedDeltaTime) > 0f) return;
+            groundTick = 0.5f;
+            Vector3 c = transform.TransformPoint(new Vector3(0f, Size.y * 0.5f, 0f));
+            var site = DigSite.At(c);
+            if (site != null && site.Contains(c))
+            {
+                // its middle under the dirt's top: more than half of it in the ground, which the ground never lets a block be by itself
+                float g = site.SurfaceY(c);
+                if (c.y < g - 0.02f) { PutOnTop(site, $"its middle {g - c.y:0.00} m under the dirt"); return; }
+            }
+            else if (c.y < (FPSBase.World.WorldGen.Generated ? FPSBase.World.WorldGen.GroundY(c.x, c.z) - 40f : -300f))
+            { PutOnTop(null, $"out of the world at {c.y:0} m"); return; }
+            if (body.linearVelocity.sqrMagnitude < 0.25f) { lastGood = transform.position; hasGood = true; }
+        }
+
+        /// <summary>Put back resting on the ground at the spot it's at, its speed taken off.</summary>
+        void PutOnTop(DigSite site, string why)
+        {
+            var body = Body;
+            Vector3 p = transform.position;
+            if (site != null)
+            {
+                // up till none of it is under the dirt's top
+                float lift = 0f; Vector3 h = Size * 0.5f;
+                for (int i = 0; i < 9; i++)
+                {
+                    Vector3 k = i == 8 ? transform.TransformPoint(new Vector3(0f, Size.y * 0.5f, 0f)) : transform.TransformPoint(new Vector3((i & 1) == 0 ? -h.x : h.x, (i & 2) == 0 ? 0f : Size.y, (i & 4) == 0 ? -h.z : h.z));
+                    if (i == 8) k.y -= Mathf.Min(h.x, Mathf.Min(h.y, h.z));
+                    if (site.Contains(k)) lift = Mathf.Max(lift, site.SurfaceY(k) - k.y);
+                }
+                p.y += lift + 0.02f;
+            }
+            else
+            {
+                // onto whatever's solid straight under it (a pad, a road, the ground), else back where it last lay still
+                float top = float.MinValue;
+                foreach (var hit in Physics.RaycastAll(new Vector3(p.x, 3000f, p.z), Vector3.down, 6000f, ~0, QueryTriggerInteraction.Ignore))
+                    if (!hit.collider.transform.IsChildOf(transform) && hit.collider.attachedRigidbody == null && hit.point.y > top) top = hit.point.y;
+                if (top > float.MinValue) p.y = top + Size.y * 0.5f + 0.05f;
+                else if (hasGood) p = lastGood;
+                else return;
+            }
+            transform.position = p; body.position = p;
+            body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero;
+            lastPos = p; still = 0f;
+            NetDirty = true;
+            PutBack++; LastPutBack = $"{Info.name}: {why}";
+        }
 
         /// <summary>Pinned: the ground dug (or slumped) from under it lets it drop.</summary>
         void PinGround(float dt)
@@ -745,7 +852,8 @@ namespace FPSBase.City
             {
                 // pinned once nothing of a machine is against it (a block pinned against a bucket or a track would
                 // be an immovable lump the machine jolts off)
-                if (!Pinned && NetMine && (pinCheck -= dt) <= 0f) { pinCheck = 0.3f; if (!TouchingEquipment()) Pin(); }
+                // (a culvert pipe joined to the next: pinned even with a machine against it, it's held like a block in a wall)
+                if (!Pinned && NetMine && (pinCheck -= dt) <= 0f) { pinCheck = 0.3f; if (Joined || !TouchingEquipment()) Pin(); }
                 if ((transform.position - regPos).sqrMagnitude > 0.0009f || Quaternion.Angle(transform.rotation, regRot) > 2f) { Unregister(); still = 0f; }
                 return;
             }

@@ -32,13 +32,16 @@ namespace FPSBase.EditorTools
                 var g = new Geo();
                 if (kd.pipe > 0f)
                 {
-                    // (Nov 29 2026) a culvert pipe section: the barrel along z, a bell at one end and the spigot at the other, its bore dark
+                    // (Nov 29 2026) a culvert pipe section: the barrel along z, a bell at one end and the spigot at the other.
+                    // (Dec 2 2026, "make them hollow so i can see the water actually flowing through it") a real tube: the outside, the bore
+                    // (its wall facing in, so it's lit from inside), ring ends; you see daylight through an empty one end to end
                     float ro = s.x * 0.5f, ri = kd.pipe * 0.5f, cy = s.y * 0.5f;
-                    g.Cyl(concrete, new Vector3(0f, cy, -0.06f), AxisFwd, ro * 0.93f, ro * 0.93f, s.z - 0.12f, 20);
-                    g.Cyl(worn, new Vector3(0f, cy, s.z * 0.5f - 0.14f), AxisFwd, ro, ro, 0.28f, 20); // the bell
-                    g.Cyl(worn, new Vector3(0f, cy, -s.z * 0.5f + 0.03f), AxisFwd, ro * 0.84f, ro * 0.84f, 0.06f, 20); // the spigot
-                    foreach (int e in new[] { -1, 1 })
-                        g.Cyl(pocket, new Vector3(0f, cy, e * (s.z * 0.5f + 0.002f)), AxisFwd, ri, ri, 0.004f, 20); // the bore, seen from the end
+                    const float spig = 0.1f, bell = 0.28f, sock = 0.12f;
+                    float rSp = ro * 0.86f; // (the spigot's outside: it fits in the next one's bell)
+                    PipeTube(g, concrete, new Vector3(0f, cy, (spig - sock) * 0.5f), ro * 0.93f, ri, s.z - spig - sock);
+                    // the bell: thicker, over the barrel's end and on past it as the socket the next pipe's spigot goes in
+                    PipeTube(g, worn, new Vector3(0f, cy, s.z * 0.5f - bell * 0.5f), ro, rSp + 0.006f, bell);
+                    PipeTube(g, worn, new Vector3(0f, cy, -s.z * 0.5f + spig * 0.5f), rSp, ri, spig); // the spigot
                     float plh = 0.07f, plw = 0.1f, prr = 0.012f;
                     g.Box(rebar, new Vector3(-plw / 2f, s.y + plh / 2f - 0.02f, 0f), new Vector3(prr * 2f, plh + 0.04f, prr * 2f));
                     g.Box(rebar, new Vector3(plw / 2f, s.y + plh / 2f - 0.02f, 0f), new Vector3(prr * 2f, plh + 0.04f, prr * 2f));
@@ -99,6 +102,26 @@ namespace FPSBase.EditorTools
                 prefabs[k] = SavePrefab(go);
             }
             return prefabs;
+        }
+
+        /// <summary>
+        /// (Dec 2 2026) A concrete tube along z centred on `c`: its outside, its inside wall (facing in, to the middle, so it's drawn and lit
+        /// seen from inside the bore, not culled) and a flat ring at each end.
+        /// </summary>
+        static void PipeTube(Geo g, Material m, Vector3 c, float rOut, float rIn, float len, int sides = 24)
+        {
+            float z0 = c.z - len * 0.5f, z1 = c.z + len * 0.5f;
+            for (int i = 0; i < sides; i++)
+            {
+                float a0 = i * Mathf.PI * 2f / sides, a1 = (i + 1) * Mathf.PI * 2f / sides;
+                Vector3 d0 = new Vector3(Mathf.Cos(a0), Mathf.Sin(a0), 0f), d1 = new Vector3(Mathf.Cos(a1), Mathf.Sin(a1), 0f);
+                Vector3 o = (d0 + d1).normalized;
+                Vector3 o0 = new Vector3(c.x, c.y, z0), o1 = new Vector3(c.x, c.y, z1);
+                g.Quad(m, o0 + d0 * rOut, o0 + d1 * rOut, o1 + d1 * rOut, o1 + d0 * rOut, o);                 // the outside
+                g.Quad(m, o0 + d0 * rIn, o0 + d1 * rIn, o1 + d1 * rIn, o1 + d0 * rIn, -o);                    // the bore, facing in
+                g.Quad(m, o1 + d0 * rIn, o1 + d1 * rIn, o1 + d1 * rOut, o1 + d0 * rOut, Vector3.forward);    // the end rings
+                g.Quad(m, o0 + d0 * rIn, o0 + d1 * rIn, o0 + d1 * rOut, o0 + d0 * rOut, Vector3.back);
+            }
         }
 
         /// <summary>The block yard: east of the landscape supply's pad (`supply` is that pad's centre).</summary>

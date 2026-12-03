@@ -195,6 +195,7 @@ namespace FPSBase.Core
 
         void Update()
         {
+            Controls.PollDevice();
             FPSBase.UI.MenuScene.Want(menuOpen && !loading && !FPSBase.Net.NetSession.InSession);
             var kb = Keyboard.current;
             // Shift+Tab: the Steam overlay (in the menus too)

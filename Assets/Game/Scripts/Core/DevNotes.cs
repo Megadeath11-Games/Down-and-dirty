@@ -13,6 +13,19 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 101  ·  Dec 2, 2026", title = "A tailgate that comes off, a gooseneck you can back up, hollow culverts, higher booms and a proper seat",
+                body =
+                "• The pickup's tailgate comes off for the gooseneck. Fit the gooseneck ball in the box and the tailgate is taken off and strapped down flat on the box floor behind the ball. The trailer's neck used to run straight through it. Take the ball out and the tailgate is hung again." + "\n" +
+                "• Backing up with a trailer works. The anti-sway that keeps a trailer straight on the road was also holding it straight at walking pace: at full lock a gooseneck took 5 seconds to start turning. It now only comes in above about 10 km/h going forwards (all of it by 30). Backing up, the trailer turns as soon as the truck does (30 degrees in 1.7 s), and on the road it's as steady as it was." + "\n" +
+                "• Culvert pipes laid end to end are held. A bucket, blade, tracks or a friend's machine can't knock a joined culvert about any more, nor a single pipe with fill over it. Lift them with the chain as before. They used to be knocked loose, and one with silt washed in round it was dragged down through the ground. No block falls through the ground now: one found under the dirt is put back on top." + "\n" +
+                "• Culvert pipes are hollow. You can see through an empty one, and when the creek runs through it you see the water in the pipe, moving, and pouring out of the low end." + "\n" +
+                "• Fuller buckets. An excavator's bucket took itself for full by how much it had cut, not by what was in it. Where a lot of the cut dirt slides past (loose heaps, shallow drags) it stopped cutting with the bucket half empty and dragged like a full one. It now goes by what's really in the bucket. The 5 t dragged through a low loose heap came up with 41% of a bucket; the same drag now fills it." + "\n" +
+                "• The new excavators' booms lift 10 degrees higher (55, was 45), on the 5 t, 20 t, 20 t High & Wide, 50 t and 100 t. The boom cylinders' barrels are longer so the rods stay inside them at the top." + "\n" +
+                "• You sit properly in the new excavators. The seat was almost on the cab floor, so your knees came up to the joysticks and your shins went through the levers. The seat, its post and the joystick consoles are raised, the cab roof is higher where it needed to be, the model's own fixed travel levers (right under your thighs on the 5 t) are gone, and your feet rest flat on the floor." + "\n" +
+                "• Controller buttons in the hints. Touch the controller and every hint on screen names the controller's buttons (Y, RT, R-stick down...); touch the keyboard or mouse and they name the keys again." + "\n" +
+                "• The loading screen comes up at once. Loading a world, starting a new one and leaving to the menu used to freeze on the menu for several seconds before anything showed. The loading screen is now up straight away and says what it's doing (building the land, putting the ground back as you left it, parking the machines). The work itself takes as long as it did." + "\n" +
+                "• The tilt-deck trailer's deck now comes right down. Tilted, its back edge stopped 0.3 m off the ground, a step to climb; it tilts to 14 degrees (was 10.5) and the edge is down."
+            },
             new Post { date = "Update 100  ·  Dec 2, 2026", title = "Dust off the digging, drivers that are saved, and big excavators that stay put",
                 body =
                 "• Dust where the steel bites. An excavator's teeth, a dozer's or grader's blade and a loader's bucket put up dust the colour of the soil as they cut: more the faster they go through the dirt, less on wet ground, none under water. A dumped bucket puts up a puff where the dirt lands, on the ground or in a truck's box." + "\n" +
@@ -820,6 +833,16 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Fit the gooseneck ball in the 3/4 t's box: the tailgate comes off and lies strapped down in the box. Hitch the gooseneck trailer: nothing runs through the tailgate. Take the ball out: the tailgate is hung again",
+            "Back up with the gooseneck trailer on, steering hard over: the trailer starts to turn right away. On the road at speed it still doesn't sway",
+            "Lay 3 culvert pipes end to end in a creek and bump them hard with a bucket: they don't move, and none falls through the ground. The chain still lifts them",
+            "Look through an empty culvert pipe: it's hollow. Fill a road over the middle of a culvert in a creek: you see the water run through the pipe and out of the low end",
+            "Dig with the 20 t and the 5 t, through loose heaps too: the bucket keeps cutting until it's really full",
+            "Raise the boom all the way on each new excavator: it goes about 10 degrees higher than before and the cylinders look right",
+            "Sit in each new excavator and look down: your legs are level, feet flat on the floor, nothing going through the levers",
+            "Pick up the controller: the hints bottom left switch to controller buttons. Touch the keyboard or mouse: back to keys",
+            "Load a world, start a new one, and leave to the main menu: the loading screen comes up at once, no frozen menu first",
+            "Tilt the tilt-deck trailer's deck down: its back edge comes down to the ground and a skid steer drives on",
             "Dig a deep narrow pit between a hired driver's truck and where it dumps, then send it: it drives round the pit, not into it",
             "Drive from the gold field toward town: where the two roads meet it's one smooth road with a curve, no square end, corner or kink in the lines",
             "Settings, Graphics: move Rocks simulated out to down to 15 m and up to 80 m: rocks you pushed stay where you left them either way, and far ones only roll once you're that near",

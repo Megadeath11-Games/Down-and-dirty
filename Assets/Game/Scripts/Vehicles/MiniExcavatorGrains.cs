@@ -483,8 +483,30 @@ namespace FPSBase.Vehicles
         float gRecent, gRecentAt, gCutAt = -10f;
         /// <summary>How much grain dirt the bucket has, for the room left: what's in it, or what it cut lately less half a bucket (a good
         /// scoop spills some off its heap: that's not the bucket shoved on into the bank) if that's more.</summary>
+        // (Dec 2026, "espically with the 20 ton is almost impossible to get a full scoop of dirt in the bucket") The room left went by
+        // all the dirt cut since the bucket went in, less half a bucket, for as long as it kept cutting. Digging through loose heaps,
+        // or shallow, where half of what's cut slides past the sides and never gets in, it had cut a bucketful and three quarters
+        // with the bucket half empty, took itself for heaped full, and cut no more until it was lifted clear. Now it goes by what
+        // is really in it, plus what was cut in the last half second and hasn't landed yet. What's cut and doesn't get in is
+        // counted on its own (gSpilt, forgotten over a few seconds): past a bucketful of that the cut stops as it did, so a stick
+        // shoved on into the bank still can't cut on and on into clods.
+        public static bool HeldByInside = true;
+        float gFresh, gSpilt, gInsideWas;
+        /// <summary>(tests) dirt cut that hasn't got into the bucket (m3, forgotten over a few seconds).</summary>
+        public float GrainSpiltNow => gSpilt;
         public float GrainHeld()
         {
+            if (HeldByInside)
+            {
+                float now = Time.time, gap = Mathf.Max(0f, now - gRecentAt);
+                gRecentAt = now;
+                float inNow = gTool != null ? (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg : 0f;
+                if (gap > 0f) { gFresh *= Mathf.Exp(-gap / 0.5f); gSpilt *= Mathf.Exp(-gap / 4f); }
+                float came = inNow - gInsideWas; gInsideWas = inNow;
+                if (came > 0f) gSpilt = Mathf.Max(0f, gSpilt - came);   // (it got in: not spilt)
+                if (gSpilt > bucketCapacity * 1.5f) return bucketCapacity * GrainHeaped;   // (a bucketful and a half lying outside it: no more cut for now)
+                return inNow + Mathf.Min(gFresh, gSpilt);
+            }
             float from = Mathf.Max(gRecentAt, gCutAt + 0.3f);
             if (Time.time > from) gRecent *= Mathf.Exp(-(Time.time - from) / 1.5f);
             gRecentAt = Time.time;
@@ -528,7 +550,7 @@ namespace FPSBase.Vehicles
                 gGrade = Mathf.Lerp(gGrade, scooped.Grade, Mathf.Clamp01(scooped.volume / Mathf.Max(0.01f, bucketCapacity)));
                 sim.Emit(sAt, Mathf.Max(site.Cell, hw * 0.8f), sAt.y + Mathf.Max(0.1f, hw * 0.3f), scooped);
                 GrainCut += scooped.volume;
-                GrainHeld(); gRecent += scooped.volume;
+                GrainHeld(); gRecent += scooped.volume; gFresh += scooped.volume; gSpilt += scooped.volume;
             }
             if (!scooped.IsEmpty) GrainScooped += scooped.volume;
             if (pushed.IsEmpty) return;

@@ -110,14 +110,14 @@ namespace FPSBase.Vehicles
             // their box tipped and the load went down: draw it pouring out of the tailgate here too
             if (was.volume - load.volume > 1e-4f && netTilt > pourStartTilt * 0.8f) { netSpill += was.volume - load.volume; netSpillMix = was; }
             bool goose = r.ReadBoolean();
-            if (gooseneckBall != null && goose != gooseneckFitted) { gooseneckFitted = goose; gooseneckBall.SetActive(goose); }
+            if (gooseneckBall != null && goose != gooseneckFitted) { gooseneckFitted = goose; gooseneckBall.SetActive(goose); PlaceGate(); }
         }
         protected override void NetShow(float dt)
         {
             if (float.IsNaN(netTilt)) return;
             SetTilt(NetIO.Ease(tilt, netTilt, dt));
             gateSwing = NetIO.Ease(gateSwing, netGate, dt);
-            if (tailgate != null) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
+            if (tailgate != null && !gateStowed) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
             UpdateContents();
             RemoteGrainLook();
             NetWheels();
@@ -171,6 +171,7 @@ namespace FPSBase.Vehicles
                 if (bedVolume != null) { fullVolC = bedVolume.center; fullVolS = bedVolume.size; }
                 if (tidyTank != null) ApplyBed(tidyTankFitted);
             }
+            PlaceGate();
             if (bedContents != null)
             {
                 // the load rides in the bed as live clumps that shake about and slide out of the tailgate when tipped
@@ -440,7 +441,89 @@ namespace FPSBase.Vehicles
             if (!fit && GooseHitch != null && GooseHitch.Attached != null) return false;
             gooseneckFitted = fit;
             gooseneckBall.SetActive(fit);
+            PlaceGate();
             return true;
+        }
+
+        // (Dec 2026, "the goose neck hits the tail gate") with the gooseneck ball in the box the tailgate is off its hinges and
+        // strapped down flat on the floor at the back of the box: the trailer's neck comes in over the back of the box, right
+        // through where the gate hung. (Not stood up at the front: with the tidy tank in there's a hand's width between it and
+        // the neck's nose, which swings as the truck turns.) It's hung again when the ball comes out.
+        bool gateStowed, gateHomeKnown; Vector3 gateHomePos; Quaternion gateHomeRot; GameObject gateStraps; Bounds gateBox;
+        /// <summary>The tailgate is off its hinges and strapped in at the front of the box (the gooseneck ball is fitted).</summary>
+        public bool GateStowed => gateStowed;
+        /// <summary>(tests) the tailgate's own box in its hinge's frame, and where its hinge is when it hangs on the box (world).</summary>
+        public Bounds GateBox => gateBox;
+        public Vector3 GateHungAt => tailgate != null && tailgate.parent != null && gateHomeKnown ? tailgate.parent.TransformPoint(gateHomePos) : Vector3.zero;
+        public Quaternion GateHungRot => tailgate != null && tailgate.parent != null && gateHomeKnown ? tailgate.parent.rotation * gateHomeRot : Quaternion.identity;
+        void PlaceGate()
+        {
+            if (tailgate == null || tailgate.parent == null || gooseneckBall == null) return;
+            if (!gateHomeKnown)
+            {
+                gateHomePos = tailgate.localPosition; gateHomeRot = tailgate.localRotation; gateHomeKnown = true;
+                // the gate's own size, in its hinge's frame
+                bool any = false;
+                foreach (var mf in tailgate.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    if (mf.sharedMesh == null) continue;
+                    var mb = mf.sharedMesh.bounds;
+                    for (int i = 0; i < 8; i++)
+                    {
+                        Vector3 c = mb.center + Vector3.Scale(mb.extents, new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                        Vector3 l = tailgate.InverseTransformPoint(mf.transform.TransformPoint(c));
+                        if (!any) { gateBox = new Bounds(l, Vector3.zero); any = true; } else gateBox.Encapsulate(l);
+                    }
+                }
+                if (!any) gateBox = new Bounds(new Vector3(0f, -0.25f, 0f), new Vector3(1.4f, 0.5f, 0.06f));
+            }
+            gateStowed = GooseneckFitted;
+            if (!gateStowed)
+            {
+                tailgate.localPosition = gateHomePos; tailgate.localRotation = gateHomeRot * Quaternion.Euler(gateSwing, 0f, 0f);
+                if (gateStraps != null) gateStraps.SetActive(false);
+                return;
+            }
+            gateSwing = 0f; gateVel = 0f;
+            var par = tailgate.parent;
+            // the box's floor and its back end, in the frame the gate hangs in
+            float floorY = gateHomePos.y - Mathf.Max(0.3f, gateBox.size.y), rearZ = gateHomePos.z;
+            if (bedVolume != null)
+            {
+                Vector3 low = par.InverseTransformPoint(bedVolume.transform.TransformPoint(bedVolume.center - new Vector3(0f, bedVolume.size.y * 0.5f, bedVolume.size.z * 0.5f)));
+                floorY = low.y + 0.03f; rearZ = low.z;
+            }
+            // laid down on its inside face, its bottom edge toward the cab: how far its steel reaches down and back from its hinge
+            Quaternion lie = gateHomeRot * Quaternion.Euler(-90f, 0f, 0f);
+            float minY = float.MaxValue, minZ = float.MaxValue;
+            for (int i = 0; i < 8; i++)
+            {
+                Vector3 c = gateBox.center + Vector3.Scale(gateBox.extents, new Vector3((i & 1) == 0 ? -1f : 1f, (i & 2) == 0 ? -1f : 1f, (i & 4) == 0 ? -1f : 1f));
+                Vector3 q = lie * Vector3.Scale(c, tailgate.localScale);
+                minY = Mathf.Min(minY, q.y); minZ = Mathf.Min(minZ, q.z);
+            }
+            tailgate.localRotation = lie;
+            tailgate.localPosition = new Vector3(gateHomePos.x, floorY - minY, rearZ + 0.03f - minZ);
+            if (gateStraps == null)
+            {
+                gateStraps = new GameObject("Tailgate straps");
+                gateStraps.transform.SetParent(tailgate, false);
+                var sh = Shader.Find("HDRP/Lit");
+                Material mat = sh != null ? new Material(sh) { name = "Tailgate strap" } : null;
+                if (mat != null) { mat.SetColor("_BaseColor", new Color(0.85f, 0.55f, 0.08f)); mat.color = new Color(0.85f, 0.55f, 0.08f); mat.SetFloat("_Smoothness", 0.2f); }
+                void Band(Vector3 c, Vector3 s)
+                {
+                    var g = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                    var gc = g.GetComponent<Collider>(); if (gc != null) { gc.enabled = false; Destroy(gc); }
+                    g.name = "Strap"; g.transform.SetParent(gateStraps.transform, false);
+                    g.transform.localPosition = c; g.transform.localScale = s;
+                    if (mat != null) g.GetComponent<MeshRenderer>().sharedMaterial = mat;
+                }
+                // two ratchet straps over it, down to the floor each end
+                Vector3 bc = gateBox.center, bs = gateBox.size;
+                foreach (int sd in new[] { -1, 1 }) Band(new Vector3(bc.x + sd * bs.x * 0.28f, bc.y, bc.z), new Vector3(0.05f, bs.y + 0.14f, bs.z + 0.016f));
+            }
+            gateStraps.SetActive(true);
         }
 
         /// <summary>Fit or take out the tidy tank (only with the bed empty and down). Returns false if it can't.</summary>
@@ -458,12 +541,16 @@ namespace FPSBase.Vehicles
             if (tidyTank != null) tidyTank.gameObject.SetActive(fit);
             float cut = fit ? tidyTankLength + 0.05f : 0f;
             bedInnerSize = new Vector3(fullInner.x, fullInner.y, Mathf.Max(0.5f, fullInner.z - cut));
+            gatePlaceAfterBed = true;
             capacity = fullCap * bedInnerSize.z / fullInner.z;
             var p = bedContents.localPosition; p.z = fullContentsZ - cut * 0.5f; bedContents.localPosition = p;
             if (bedVolume != null) { bedVolume.center = fullVolC - new Vector3(0f, 0f, cut * 0.5f); bedVolume.size = fullVolS - new Vector3(0f, 0f, cut); }
             if (clumps != null)
                 clumps.Reshape(new Vector3(bedContents.localPosition.x, 0.05f + bedInnerSize.y * 0.5f, bedContents.localPosition.z), bedInnerSize, capacity);
+            // (the tank in or out with the gate strapped up front: the gate stands behind the tank, or back at the headboard)
+            if (gatePlaceAfterBed && gateHomeKnown) PlaceGate();
         }
+        bool gatePlaceAfterBed;
 
         protected override void ExtraOptions(System.Collections.Generic.List<InteractOption> list)
         {
@@ -471,15 +558,15 @@ namespace FPSBase.Vehicles
             {
                 bool empty = load.IsEmpty && tilt < 1f && !Occupied && !NetRemoteDriven;
                 if (!GooseneckFitted)
-                    list.Add(new InteractOption { label = "Fit the gooseneck ball   (for gooseneck trailers: locks the dump box down)", enabled = empty,
+                    list.Add(new InteractOption { label = "Fit the gooseneck ball   (for gooseneck trailers: locks the dump box down, the tailgate comes off and is strapped down in the box)", enabled = empty,
                         note = !load.IsEmpty ? "empty the dump box first" : tilt >= 1f ? "lower the dump box first" : "someone's in the truck",
-                        run = p => { if (SetGooseneck(true)) GameUI.Toast("Gooseneck ball fitted in the bed: back up under a gooseneck trailer's coupler"); } });
+                        run = p => { if (SetGooseneck(true)) GameUI.Toast("Gooseneck ball fitted in the bed, tailgate off and strapped down in the box: back up under a gooseneck trailer's coupler"); } });
                 else
                 {
                     bool hooked = GooseHitch != null && GooseHitch.Attached != null;
-                    list.Add(new InteractOption { label = "Take the gooseneck ball out   (dump box free again)", enabled = !hooked && !Occupied,
+                    list.Add(new InteractOption { label = "Take the gooseneck ball out   (dump box free again, tailgate back on)", enabled = !hooked && !Occupied,
                         note = hooked ? "unhitch the gooseneck trailer first" : "someone's in the truck",
-                        run = p => { if (SetGooseneck(false)) GameUI.Toast("Gooseneck ball out: the dump box works again"); } });
+                        run = p => { if (SetGooseneck(false)) GameUI.Toast("Gooseneck ball out, tailgate hung again: the dump box works again"); } });
                 }
             }
             if (tidyTank == null) return;
@@ -598,7 +685,7 @@ namespace FPSBase.Vehicles
                 float want = tilt > pourStartTilt * 0.6f ? gate * tailgateMaxSwing * Mathf.Clamp01((tilt - pourStartTilt * 0.6f) / 12f) : 0f;
                 gateSwing = Mathf.MoveTowards(gateSwing, want, 90f * dt);
             }
-            if (tailgate != null) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
+            if (tailgate != null && !gateStowed) tailgate.localRotation = Quaternion.Euler(gateSwing, 0f, 0f); // swings out the back
             GrainVisuals();
             if (gBedOn) { pourTrail = false; return; }   // grains: the load slides out by itself
             if (!flowing || tailgatePour == null) { pourTrail = false; return; }

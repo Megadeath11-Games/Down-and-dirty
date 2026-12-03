@@ -18,8 +18,9 @@ namespace FPSBase.World
         public static bool On = true;
         /// <summary>(tests) flecks and dust puffs put out so far.</summary>
         public static int FlecksMade, DustMade;
-        /// <summary>(tests) why nothing came off: no world, no camera, no feet, not on the dig ground, off the ground, in water, too slow.</summary>
-        public static readonly int[] Skips = new int[7];
+        /// <summary>(tests) why nothing came off: no world, no camera, no feet, not on the dig ground, off the ground, in water, too slow,
+        /// on paving (or on anything built that isn't the dirt).</summary>
+        public static readonly int[] Skips = new int[8];
         const float Reach = 80f;
 
         class Feet { public Vector3[] local; public WheelCollider[] wheels; public Rigidbody rb; public float at; public float[] timer; }
@@ -114,7 +115,7 @@ namespace FPSBase.World
             Vector3 fwd = t.forward;
             for (int i = 0; i < f.local.Length; i++)
             {
-                Vector3 at; float r; float spin = 0f;
+                Vector3 at; float r; float spin = 0f; Collider under = null; bool looked = false;
                 if (f.wheels != null)
                 {
                     var wc = f.wheels[i];
@@ -124,7 +125,7 @@ namespace FPSBase.World
                     else
                     {
                     if (!wc.enabled || !wc.GetGroundHit(out var hit)) continue;
-                    at = hit.point;
+                    at = hit.point; under = hit.collider; looked = true;
                     // (spinning on the spot: a wheel throws a rooster tail)
                     spin = Mathf.Abs(hit.forwardSlip) * 4f;
                     }
@@ -140,6 +141,9 @@ namespace FPSBase.World
                 // (off the ground: a track's body sits up off it on its rollers)
                 if (at.y - gy > (f.wheels != null ? 0.45f : 1.1f) || at.y - gy < -1.2f) { Skips[4]++; continue; }
                 if (RiverWater.Instance != null && RiverWater.DepthAt(at, out float wd, out _) && wd > 0.02f) { Skips[5]++; continue; } // (the water splashes, not this)
+                // (Dec 2026, "when tracking on highway there should be no dirt particals. as im not on dirt.") nothing off the highway or the
+                // road across the field: the dig ground runs on under their asphalt, so it was kicked up as off the dirt beside them
+                if (OnPavedRoad(at)) { Skips[7]++; continue; }
                 Vector3 pv = f.rb.isKinematic ? fwd * v.NetSpeed : f.rb.GetPointVelocity(at);
                 Vector3 flat = new Vector3(pv.x, 0f, pv.z);
                 float speed = flat.magnitude + spin;
@@ -149,6 +153,10 @@ namespace FPSBase.World
                 f.timer[i] -= dt * rate;
                 if (f.timer[i] > 0f) continue;
                 f.timer[i] += R(0.15f, 0.3f);
+                // (nor off anything built it's on that isn't the dirt: the road to town, the town's streets and lots, a bridge or a trailer's
+                // deck, a slab. Looked for only when something would come off, not every frame)
+                if (!looked) under = GroundUnder(at, f.rb);
+                if (under != null && !DigSite.IsSiteCollider(under) && !(under is TerrainCollider)) { Skips[7]++; continue; }
                 Vector3 g = new Vector3(at.x, gy + 0.05f, at.z);
                 Vector3 back = speed > 0.01f && flat.sqrMagnitude > 0.0001f ? -flat.normalized : -fwd;
                 float sp = Mathf.Min(speed, 8f);
@@ -187,6 +195,27 @@ namespace FPSBase.World
                     DustMade++;
                 }
             }
+        }
+
+        /// <summary>(Dec 2026) On the highway's or the field road's asphalt (the dig ground runs on under both).</summary>
+        public static bool OnPavedRoad(Vector3 at) => WorldGen.OnHighway(at.x, at.z, 0.1f) || RoadPaint.OnFieldRoad(at.x, at.z, 0f);
+
+        static readonly RaycastHit[] underHits = new RaycastHit[12];
+        /// <summary>What a track stands on at `at`: the nearest thing straight down that isn't the machine itself (nor a loose rock or clod on
+        /// the ground). Null: nothing found.</summary>
+        static Collider GroundUnder(Vector3 at, Rigidbody own)
+        {
+            int n = Physics.RaycastNonAlloc(at + Vector3.up * 0.6f, Vector3.down, underHits, 1.8f, ~0, QueryTriggerInteraction.Ignore);
+            Collider best = null; float bd = float.MaxValue;
+            for (int i = 0; i < n; i++)
+            {
+                var c = underHits[i].collider;
+                if (c == null || underHits[i].distance >= bd) continue;
+                var cr = c.attachedRigidbody;
+                if (cr != null && (cr == own || (!cr.isKinematic && cr.mass < 1000f))) continue;
+                best = c; bd = underHits[i].distance;
+            }
+            return best;
         }
 
         void Make()

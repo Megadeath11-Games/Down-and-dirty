@@ -39,10 +39,31 @@ namespace FPSBase.Grains
             float grade = load.goldGrams / v;
             float sand = Mathf.Clamp(load.sand, 0f, v), gravel = Mathf.Clamp(load.gravel, 0f, v - sand), clay = Mathf.Clamp(load.clay, 0f, v - sand - gravel);
             float top = v - sand - gravel - clay;
+            GrainSim.EmitDamp = DampAt(at);
             if (top > 1e-6f) sim.Emit(at, half, surf, top, GrainSoil.Topsoil, grade);
             if (clay > 1e-6f) sim.Emit(at, half, surf, clay, GrainSoil.Clay, grade);
             if (sand > 1e-6f) sim.Emit(at, half, surf, sand, GrainSoil.Sand, grade);
             if (gravel > 1e-6f) sim.Emit(at, half, surf, gravel, GrainSoil.Gravel, grade);
+            GrainSim.EmitDamp = 0;
+        }
+
+        /// <summary>(tests) false: no dirt comes out of the ground damp.</summary>
+        public static bool DampDirt = true;
+        /// <summary>
+        /// (Dec 2026, "make the clods stick together if they are more damp or wet or are clay. they should stick together on there own")
+        /// How damp the dirt cut at a place is, 0 (dry: the top of the ground) to 3 (wet through). Wet ground (rain, a cut below the water
+        /// table, a river's edge) by how wet it is; and dirt from more than 0.8 m under where the ground first lay is a little damp, as
+        /// it is down any hole.
+        /// </summary>
+        public static int DampAt(Vector3 at)
+        {
+            if (!DampDirt) return 0;
+            var site = GrainGround.Site != null && GrainGround.Site.Contains(at) ? GrainGround.Site : DigSite.At(at);
+            if (site == null) return 0;
+            float wet = site.WetnessAt(at);
+            if (wet >= 0.7f) return 3;
+            if (wet >= 0.3f) return 2;
+            return site.OriginalY(at) - at.y > 0.8f ? 1 : 0;
         }
 
         /// <summary>

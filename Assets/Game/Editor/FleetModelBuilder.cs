@@ -136,11 +136,15 @@ namespace FPSBase.EditorTools
 
         static readonly HaulSpec[] HaulFleet =
         {
+            // (Dec 2026, "i filled the 10 ton dump truck up to the brim and its only says like half full") a box's size is the dirt it
+            // holds filled level with the top of its sides, measured by filling each one with dirt (the specs test): dirt is counted as it
+            // lies in the ground, and loose in a box it takes about a third more room, so the old numbers (the boxes' outsides, heaped)
+            // read half full at the brim. Heaped up over the sides it holds more and reads over 100 %
             new HaulSpec { key = "haul5", name = "Dump Truck 5 t (cab-over)", display = "Cab-Over Dump Truck 5 t", mass = 5000f, capacity = 3.6f, fuel = 150f, workBurn = 18f, topSpeed = 90f, hitch = true },
-            new HaulSpec { key = "haul10", name = "Dump Truck 10 t", display = "Conventional Dump Truck 10 t", mass = 10000f, capacity = 6.8f, fuel = 250f, workBurn = 28f, topSpeed = 88f, hitch = true },
+            new HaulSpec { key = "haul10", name = "Dump Truck 10 t", display = "Conventional Dump Truck 10 t", mass = 10000f, capacity = 3.2f, fuel = 250f, workBurn = 28f, topSpeed = 88f, hitch = true },
             // (the 25 t keeps the old haul truck's name: the menu scene and saves know it by that)
-            new HaulSpec { key = "haul25", name = "Haul Truck 25t", display = "Articulated Haul Truck 25 t", mass = 25000f, capacity = 15f, fuel = 400f, workBurn = 45f, topSpeed = 55f, hitch = true },
-            new HaulSpec { key = "haul50", name = "Articulated Haul Truck 50 t", display = "Articulated Haul Truck 50 t", mass = 48000f, capacity = 29.5f, fuel = 800f, workBurn = 72f, topSpeed = 50f },
+            new HaulSpec { key = "haul25", name = "Haul Truck 25t", display = "Articulated Haul Truck 25 t", mass = 25000f, capacity = 8f, fuel = 400f, workBurn = 45f, topSpeed = 55f, hitch = true },
+            new HaulSpec { key = "haul50", name = "Articulated Haul Truck 50 t", display = "Articulated Haul Truck 50 t", mass = 48000f, capacity = 13.5f, fuel = 800f, workBurn = 72f, topSpeed = 50f },
         };
 
         static GameObject BuildModelHauler(HaulSpec s, FleetMats fm, TransportMats tm, Material dirt)

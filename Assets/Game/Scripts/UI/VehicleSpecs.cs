@@ -78,7 +78,10 @@ namespace FPSBase.UI
 
             // the basics
             if (rb != null) s.Add(("Weight", rb.mass >= 1000f ? $"{rb.mass / 1000f:0.#} t" : $"{rb.mass:0} kg"));
-            var lb = VehicleSpot.LocalBounds(prefab.transform);
+            // (Dec 2026, "make sure all the specs are updated to the new models") measured off the meshes themselves: the shop's copy
+            // is never in the world, so its renderers' boxes were whatever they were when it was built (the 10 t dump truck read 3.0 m
+            // wide for its 2.65, the semis 18.9 m long with the lowboy, the line truck 12.2 m tall with its boom up as it was built)
+            var lb = MeshBounds(prefab.transform);
             s.Add(("Size (L x W x H)", $"{lb.size.z:0.#} x {lb.size.x:0.#} x {lb.size.y:0.#} m"));
             if (v != null)
             {
@@ -94,6 +97,24 @@ namespace FPSBase.UI
             }
             cache[prefab] = s;
             return s;
+        }
+
+        /// <summary>The machine's size as drawn: every shown mesh's corners in the machine's own frame.</summary>
+        public static Bounds MeshBounds(Transform root)
+        {
+            bool any = false; var b = new Bounds(Vector3.zero, Vector3.zero);
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>())
+            {
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (mf.sharedMesh == null || mr == null || !mr.enabled) continue;
+                var mb = mf.sharedMesh.bounds; var m = root.worldToLocalMatrix * mf.transform.localToWorldMatrix;
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 c = m.MultiplyPoint3x4(new Vector3((i & 1) == 0 ? mb.min.x : mb.max.x, (i & 2) == 0 ? mb.min.y : mb.max.y, (i & 4) == 0 ? mb.min.z : mb.max.z));
+                    if (!any) { b = new Bounds(c, Vector3.zero); any = true; } else b.Encapsulate(c);
+                }
+            }
+            return b;
         }
 
         static bool HasChild(GameObject go, string contains)

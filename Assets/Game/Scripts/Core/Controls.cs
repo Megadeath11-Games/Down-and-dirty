@@ -54,6 +54,8 @@ namespace FPSBase.Core
         Chat,
         // (Dec 2026) a machine's head and work lights
         Lights,
+        // (Dec 2026) the excavator's quick hitch: swap the digging bucket and the clean-up bucket
+        SwapBucket,
     }
 
     /// <summary>Controller inputs (Xbox names; a PlayStation pad is the same places: A = Cross, B = Circle, X = Square, Y = Triangle).</summary>
@@ -138,6 +140,7 @@ namespace FPSBase.Core
             new(GameAction.ChainTurnLeft, "Excavator chain", "Turn the block on the chain left", Key.Comma),
             new(GameAction.ChainTurnRight, "Excavator chain", "Turn the block on the chain right", Key.Period),
             new(GameAction.ChainLevel, "Excavator chain", "Land the block level when let go (on / off)", Key.Slash),
+            new(GameAction.SwapBucket, "Excavator quick hitch", "Swap bucket (quick hitch): digging / clean-up (bucket empty, held clear)", Key.X),
             new(GameAction.PlanRotateLeft, "Setting out a house", "Turn the plan left", Key.Q),
             new(GameAction.PlanRotateRight, "Setting out a house", "Turn the plan right", Key.E),
             new(GameAction.PlanRaise, "Setting out a house", "Pad higher (10 cm)", Key.PageUp),
@@ -213,7 +216,7 @@ namespace FPSBase.Core
             [GameAction.SwingLeft] = Pad.LLeft, [GameAction.SwingRight] = Pad.LRight, [GameAction.StickOut] = Pad.LUp, [GameAction.StickIn] = Pad.LDown,
             [GameAction.BoomUp] = Pad.RDown, [GameAction.BoomDown] = Pad.RUp, [GameAction.ExBucketCurl] = Pad.RLeft, [GameAction.ExBucketDump] = Pad.RRight,
             [GameAction.TracksForward] = Pad.RT, [GameAction.TracksBack] = Pad.LT, [GameAction.TracksLeft] = Pad.DLeft, [GameAction.TracksRight] = Pad.DRight,
-            [GameAction.ExBladeUp] = Pad.RB, [GameAction.ExBladeDown] = Pad.LB,
+            [GameAction.ExBladeUp] = Pad.RB, [GameAction.ExBladeDown] = Pad.LB, [GameAction.SwapBucket] = Pad.Y,
             // grader: right stick = blade lift and cross slope, bumpers turn the circle, D-pad side-shifts / pitches
             [GameAction.GraderBladeUp] = Pad.RDown, [GameAction.GraderBladeDown] = Pad.RUp, [GameAction.GraderTiltLeft] = Pad.RLeft, [GameAction.GraderTiltRight] = Pad.RRight,
             [GameAction.GraderCircleLeft] = Pad.LB, [GameAction.GraderCircleRight] = Pad.RB, [GameAction.GraderShiftLeft] = Pad.DLeft, [GameAction.GraderShiftRight] = Pad.DRight,
@@ -368,8 +371,11 @@ namespace FPSBase.Core
         }
 
         public static bool Held(GameAction a) => Down(a) || PadValue(a) > 0.5f;
+        /// <summary>Tests: actions pressed this frame as if a player pressed them.</summary>
+        public static readonly HashSet<GameAction> TestPressed = new();
         public static bool Pressed(GameAction a)
         {
+            if (TestPressed.Count > 0 && TestPressed.Contains(a)) return true;
             if (Typing || ScreenHeld) return false;
             if (Ctl(a)?.wasPressedThisFrame ?? false) return true;
             var p = PadOf(a);

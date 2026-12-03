@@ -241,6 +241,11 @@ namespace FPSBase.World
             FindBridges();
             // the lots (as they've always been laid out, on the ground as it is now), then the forest roads out to them, cut into it
             PropertyMarket.PlanLots();
+            // (Dec 2026, "you just fall through this bridge at the end of the map. also there is no sign with a coming soon. is that
+            // because there is no mountian so no tunnel?") the map never ends in a bare edge: tall mountains all round it, the highway
+            // going into a tunnel at each end (closed, "Coming Soon...")
+            PlaceTunnels();
+            RaiseEdgeRing(prot);
             PlanForestRoads(PropertyMarket.PlannedLots, PropertyMarket.PlannedCrown);
 
             // into the terrains (on a big map the seven more round them made first, or kept from the last big map)
@@ -714,6 +719,233 @@ namespace FPSBase.World
                 if (over && float.IsNaN(spanStart)) spanStart = z;
                 if (!over && !float.IsNaN(spanStart)) { BridgeSpans.Add(new Vector2(spanStart - 4f, z + 4f)); spanStart = float.NaN; }
             }
+            // (Dec 2026) a river still under the road where the map ends: its bridge was never made (the span was only closed on the far
+            // bank). Now it runs to the end
+            if (!float.IsNaN(spanStart)) BridgeSpans.Add(new Vector2(spanStart - 4f, Z0 + H));
+        }
+
+        // ---------------------------------------------------------------- the mountains round the edge, the tunnels
+
+        /// <summary>How far in from the map's edge its ring of mountains reaches (full height over the outer quarter of it).</summary>
+        public static float EdgeBand => Current.Big ? 150f : 100f;
+        /// <summary>How far in from the map's edge the highway's tunnels start.</summary>
+        static float MouthIn => Current.Big ? 85f : 55f;
+        static float mouthS = float.NaN, mouthN = float.NaN;
+        /// <summary>The highway's tunnel mouths: where the road goes in (its middle, at road height), and the way in (out of the map).</summary>
+        public static readonly List<(Vector3 at, Vector3 inward)> TunnelMouths = new();
+        /// <summary>The z the highway runs between (its tunnel mouths); the whole map's on the hand-made one.</summary>
+        public static float RoadZMin => float.IsNaN(mouthS) ? Z0 : mouthS;
+        public static float RoadZMax => float.IsNaN(mouthN) ? Z0 + H : mouthN;
+
+        /// <summary>
+        /// Where the highway goes into the mountains at each end of the map: as near <see cref="MouthIn"/> in from the edge as there's
+        /// no river or creek over the tunnel's first 45 m (its gorge would cut the mountain away behind the portal), always well inside
+        /// the ring of mountains (a bridge on the road nearer the edge than that is left out: the road's in the mountain there). No
+        /// such place: the usual distance.
+        /// </summary>
+        static void PlaceTunnels()
+        {
+            float Pick(float s)
+            {
+                float best = MouthIn, bestOff = float.MaxValue;
+                // (inside the ring first; failing that further in, the mountain over the tunnel then reaching in to it)
+                for (float d = 30f; d <= EdgeBand + 80f; d += 5f)
+                {
+                    if (d > EdgeBand - 15f && bestOff < float.MaxValue) break;
+                    float zm = s < 0f ? Z0 + d : Z0 + H - d;
+                    bool wet = false;
+                    for (float a = 0f; a <= Mathf.Min(45f, d) && !wet; a += 3f)
+                        foreach (float lat in new[] { -30f, -12f, 0f, 12f, 30f })
+                            if (WaterEdge(HighwayX(zm + s * a) + lat, zm + s * a) < 20f) { wet = true; break; }
+                    if (!wet && Mathf.Abs(d - MouthIn) < bestOff) { bestOff = Mathf.Abs(d - MouthIn); best = d; }
+                }
+                return s < 0f ? Z0 + best : Z0 + H - best;
+            }
+            mouthS = Pick(-1f); mouthN = Pick(1f);
+            BridgeSpans.RemoveAll(sp => sp.y < mouthS + 5f || sp.x > mouthN - 5f);
+            TunnelMouths.Clear();
+            foreach (var (s, zm) in new[] { (-1f, mouthS), (1f, mouthN) })
+            {
+                Vector3 f = new Vector3(HighwayX(zm + s * 2f) - HighwayX(zm - s * 2f), 0f, s * 4f).normalized;
+                TunnelMouths.Add((new Vector3(HighwayX(zm), HighwayY(zm), zm), f));
+            }
+            Debug.Log($"[WorldGen] the highway's tunnels: {mouthS - Z0:0} m in from the south edge, {Z0 + H - mouthN:0} m in from the north; {BridgeSpans.Count} bridges");
+        }
+
+        /// <summary>
+        /// (Dec 2026; Nov 28 2026, the standing rule: "never a blank drop-off" at the map's edge) Tall mountains all round the map: the
+        /// ground rises over the outer <see cref="EdgeBand"/> to 85..155 m (or 45 m over a hill that's there), full height over its
+        /// outer quarter. Rivers and creeks leaving the map go out through a gorge in it (their water and banks as they were). The
+        /// highway comes to each tunnel mouth in a cutting, and the mountain stands over the tunnel from the portal on. Not where the
+        /// start area or the town are kept as they were.
+        /// </summary>
+        static void RaiseEdgeRing(float[,] prot)
+        {
+            float band = EdgeBand;
+            // (Dec 2026, the lots: "check whether any lot's building, driveway or yard ends up buried in or floating off a mountain
+            // slope ... keep the mountains off the lots ... without changing the lots' layout or order") every lot for sale keeps its own
+            // ground: the mountains rise from LotGap off its edge, up over LotRamp. Crown land is the Crown's and takes them. A lot that
+            // runs out to the map's very edge has the mountain as a cliff along the last 2 m, behind it (never a bare drop-off)
+            const float LotGap = 2f, LotRamp = 40f;
+            var lotD = new float[ResZ, ResX];
+            for (int z = 0; z < ResZ; z++) for (int x = 0; x < ResX; x++) lotD[z, x] = LotGap + LotRamp + 1f;
+            if (PropertyMarket.PlannedLots != null)
+                foreach (var lot in PropertyMarket.PlannedLots)
+                {
+                    if (lot.crown) continue;
+                    var r = lot.r; float g = LotGap + LotRamp;
+                    int x0 = Mathf.Max(0, Mathf.FloorToInt((r.xMin - g - X0) / Cell)), x1 = Mathf.Min(ResX - 1, Mathf.CeilToInt((r.xMax + g - X0) / Cell));
+                    int z0 = Mathf.Max(0, Mathf.FloorToInt((r.yMin - g - Z0) / Cell)), z1 = Mathf.Min(ResZ - 1, Mathf.CeilToInt((r.yMax + g - Z0) / Cell));
+                    for (int z = z0; z <= z1; z++)
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            float wx = X0 + x * Cell, wz = Z0 + z * Cell;
+                            float dx = Mathf.Max(0f, Mathf.Max(r.xMin - wx, wx - r.xMax)), dz = Mathf.Max(0f, Mathf.Max(r.yMin - wz, wz - r.yMax));
+                            float d = Mathf.Sqrt(dx * dx + dz * dz);
+                            if (d < lotD[z, x]) lotD[z, x] = d;
+                        }
+                }
+            ringRise = new float[ResZ, ResX]; ringRiseRaw = new float[ResZ, ResX];
+            for (int z = 0; z < ResZ; z++)
+                for (int x = 0; x < ResX; x++)
+                {
+                    float wx = X0 + x * Cell, wz = Z0 + z * Cell;
+                    float e = Mathf.Min(Mathf.Min(wx - X0, X0 + W - wx), Mathf.Min(wz - Z0, Z0 + H - wz));
+                    float lat = Mathf.Abs(wx - HighwayX(wz));
+                    // (and the ground by the highway's ends further in, where a tunnel's been brought in past the ring)
+                    bool nearEnd = lat < 110f && (wz < mouthS + band || wz > mouthN - band);
+                    if (e >= band + 4f && !nearEnd) continue;
+                    float h = height[z, x];
+                    float k = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(band, band * 0.25f, e)) * (1f - prot[z, x]);
+                    float ridge = Mathf.PerlinNoise(wx / 95f + ox4, wz / 95f + oz4) * 0.7f + Mathf.PerlinNoise(wx / 31f + oz3, wz / 31f + ox3) * 0.3f;
+                    float top = Mathf.Min(BaseY + SizeY - 8f, Mathf.Max(h + 45f, 85f + 70f * ridge));
+                    float nh = Mathf.Lerp(h, top, k);
+                    if (lat < 110f) nh = HighwayEnd(wz, lat, h, nh, band);
+                    // (a river or creek leaving the map: out through a gorge, its water and banks as they were)
+                    if (riverD != null && waterHalf != null && riverD[z, x] < 60f)
+                    {
+                        float g = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(waterHalf[z, x] + 3f, waterHalf[z, x] + 22f, riverD[z, x]));
+                        nh = Mathf.Lerp(h, nh, g);
+                    }
+                    float rise = Mathf.Max(0f, nh - h);
+                    ringRiseRaw[z, x] = rise;
+                    // (off the lots; the mountain over a tunnel and its cutting stand however near a lot comes, but never on one)
+                    float hold = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(LotGap, LotGap + LotRamp, lotD[z, x]));
+                    // (the cliff along the map's last 2 m; the mountain over a tunnel, up steeply from LotGap off a lot beside it)
+                    if (e < 2f && lotD[z, x] > Cell * 0.5f) hold = 1f;
+                    else if (lat < HighwayHalf + 19f && (wz < mouthS + 2f || wz > mouthN - 2f))
+                        // (right over the tunnel, out to 8 m past the road's edge, always: no lot comes within 10 m of the highway)
+                        hold = lat < HighwayHalf + 8f ? 1f : Mathf.Max(hold, Mathf.InverseLerp(LotGap, LotGap + 6f, lotD[z, x]));
+                    if (lotD[z, x] <= 0f) hold = 0f;
+                    ringRise[z, x] = rise * hold;
+                    height[z, x] = h + rise * hold;
+                }
+        }
+
+        static float[,] ringRise, ringRiseRaw;
+        /// <summary>How far the ring of mountains raised the ground here (`raw`: as far as it would have, not held off the lots).</summary>
+        public static float RingRise(float x, float z, bool raw = false)
+        {
+            var a = raw ? ringRiseRaw : ringRise;
+            if (a == null) return 0f;
+            int ix = Mathf.Clamp(Mathf.RoundToInt((x - X0) / Cell), 0, ResX - 1), iz = Mathf.Clamp(Mathf.RoundToInt((z - Z0) / Cell), 0, ResZ - 1);
+            return a[iz, ix];
+        }
+
+        /// <summary>The ground by the highway near one of its ends: a cutting up to the tunnel mouth, the road's level just inside the
+        /// portal (the tunnel's floor), the mountain over the tunnel from there on.</summary>
+        static float HighwayEnd(float wz, float lat, float h, float nh, float band)
+        {
+            float road = HighwayY(Mathf.Clamp(wz, Z0, Z0 + H));
+            foreach (var (s, zm) in new[] { (-1f, mouthS), (1f, mouthN) })
+            {
+                float a = s * (wz - zm);   // (how far past the mouth, into the mountain)
+                if (a < -band) continue;
+                if (a <= 0f)
+                {
+                    if (lat < CorridorHalf + 1f) return h;
+                    // (the cutting's sides, easing out into the mountains further off)
+                    float cut = Mathf.Max(h, Mathf.Min(nh, road + (lat - CorridorHalf - 1f) * 1.1f));
+                    return Mathf.Lerp(cut, nh, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(60f, 110f, lat)));
+                }
+                if (a < 7f && lat < HighwayHalf + 3f) return h;
+                float over = Mathf.Min(BaseY + SizeY - 8f, road + 13f + a * 0.8f);
+                float w = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(30f, 60f, lat));
+                return Mathf.Max(nh, Mathf.Lerp(nh, over, w));
+            }
+            return nh;
+        }
+
+        /// <summary>A solid box where MeshKit.Strip draws one (the same place and slope).</summary>
+        static void SolidStrip(Transform parent, Vector3 a, Vector3 b, float half, float thick)
+        {
+            Vector3 d = b - a; d.y = 0f;
+            if (d.sqrMagnitude < 1e-6f) return;
+            var go = new GameObject("Solid");
+            go.transform.SetParent(parent, false);
+            go.transform.SetPositionAndRotation((a + b) * 0.5f - Vector3.up * thick * 0.5f,
+                Quaternion.LookRotation(d.normalized) * Quaternion.Euler(-Mathf.Atan2(b.y - a.y, d.magnitude) * Mathf.Rad2Deg, 0f, 0f));
+            go.AddComponent<BoxCollider>().size = new Vector3(half * 2f, thick, d.magnitude + 1f);
+        }
+
+        static void SolidBox(Transform parent, string name, Vector3 c, Vector3 size, Quaternion r)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
+            go.transform.SetPositionAndRotation(c, r);
+            go.AddComponent<BoxCollider>().size = size;
+        }
+
+        /// <summary>A tunnel mouth at one end of the highway: a concrete portal in the mountain's face, the tunnel's first few metres
+        /// (walls, roof, dark), a barrier across it and a "Coming Soon..." sign. Solid: nobody gets past it.</summary>
+        static void BuildTunnel(MeshKit kit, Transform parent, string name, Vector3 at, Vector3 inward, Material concrete)
+        {
+            var root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+            var rot = Quaternion.LookRotation(inward);
+            Vector3 right = rot * Vector3.right;
+            Vector3 At(float lat, float up, float a) => at + right * lat + Vector3.up * up + inward * a;
+            var dark = Mat("Tunnel dark", new Color(0.03f, 0.03f, 0.035f), 0.1f);
+            var red = Mat("Barrier red", new Color(0.75f, 0.08f, 0.06f), 0.3f);
+            var white = Mat("Barrier white", new Color(0.92f, 0.92f, 0.9f), 0.3f);
+            var post = Mat("Sign post", new Color(0.35f, 0.36f, 0.38f), 0.3f, 0.5f);
+            float open = HighwayHalf + 1.5f, wide = HighwayHalf + 18f, high = 7f, face = 16f;
+            void Piece(Material m, Vector3 c, Vector3 size, bool solid = true)
+            {
+                kit.Box(m, c, size, rot);
+                if (solid) SolidBox(root.transform, "Solid", c, size, rot);
+            }
+            // the portal's face, either side of the opening and over it (a metre into the ground)
+            foreach (int sd in new[] { -1, 1 })
+                Piece(concrete, At(sd * (open + wide) * 0.5f, face * 0.5f - 1.5f, 0.7f), new Vector3(wide - open, face + 1f, 2.4f));
+            Piece(concrete, At(0f, high + (face - high) * 0.5f - 0.5f, 0.7f), new Vector3(open * 2f, face - high, 2.4f));
+            // the tunnel's first few metres: walls, roof, dark at the back
+            foreach (int sd in new[] { -1, 1 })
+                Piece(concrete, At(sd * (open + 0.3f), high * 0.5f - 0.5f, 3.75f), new Vector3(0.6f, high + 1f, 7.6f));
+            Piece(concrete, At(0f, high + 0.3f, 3.75f), new Vector3(open * 2f + 3f, 0.6f, 7.6f));
+            Piece(dark, At(0f, high * 0.5f - 0.5f, 6.5f), new Vector3(open * 2f, high + 1f, 0.4f));
+            // a barrier right across (red and white boards on posts), and the sign over it
+            for (int i = 0; i < 8; i++)
+            {
+                float w = open * 2f / 8f;
+                Piece(i % 2 == 0 ? red : white, At(-open + w * (i + 0.5f), 1.05f, 2.6f), new Vector3(w, 0.4f, 0.12f), false);
+            }
+            foreach (int sd in new[] { -1, 1 })
+            {
+                Piece(post, At(sd * (open - 0.6f), 0.6f, 2.7f), new Vector3(0.15f, 1.4f, 0.15f), false);
+                Piece(post, At(sd * 2.6f, 2.4f, 2.75f), new Vector3(0.14f, 2.6f, 0.14f), false);
+            }
+            Piece(post, At(0f, 3.6f, 2.8f), new Vector3(6.4f, 2.1f, 0.12f), false);
+            var sign = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            Object.Destroy(sign.GetComponent<Collider>());
+            sign.name = "Coming Soon sign";
+            sign.transform.SetParent(root.transform, false);
+            sign.transform.SetPositionAndRotation(At(0f, 3.6f, 2.72f), rot);
+            sign.transform.localScale = new Vector3(6.2f, 1.95f, 1f);
+            sign.GetComponent<MeshRenderer>().sharedMaterial = SignText.Material(SignText.Make(320, 100, new Color(0.95f, 0.75f, 0.1f), new Color(0.08f, 0.07f, 0.05f),
+                new[] { ("COMING SOON...", 4), ("ROAD CLOSED", 2) }));
+            // nobody past the barrier: a wall right across the opening, from under the road to the roof
+            SolidBox(root.transform, "Closed", At(0f, high * 0.5f - 0.5f, 4.3f), new Vector3(open * 2f, high + 1f, 4f), rot);
         }
 
         static float HalfAtHighway(float z)
@@ -790,22 +1022,31 @@ namespace FPSBase.World
             // left thin wedge gaps on the outside of every bend, "theres also gaps in the road")
             var road = new MeshKit();
             var line = new List<Vector3>();
-            for (int i = 0; i < NZ; i += 2) line.Add(P(i + Z0, 0f, 0.04f));
-            if ((NZ - 1) % 2 != 0) line.Add(P(NZ - 1 + Z0, 0f, 0.04f));
+            // (Dec 2026: from one tunnel to the other, a few metres in past each mouth)
+            int i0 = Mathf.Clamp(Mathf.FloorToInt(RoadZMin - Z0) - 6, 0, NZ - 1), i1 = Mathf.Clamp(Mathf.CeilToInt(RoadZMax - Z0) + 6, 0, NZ - 1);
+            for (int i = i0; i < i1; i += 2) line.Add(P(i + Z0, 0f, 0.04f));
+            line.Add(P(i1 + Z0, 0f, 0.04f));
             // (Nov 29 2026, "the road lines still flicker") the lines are painted into the asphalt's own picture, not strips of their own laid
             // on it: far off a 15 cm strip is thinner than a pixel, so it's drawn on some pixels and not the next (dotted) and which ones
             // changes as you move (the flicker). Painted in, the picture's smaller copies for far off blend the line into the asphalt smoothly
             road.Ribbon(asphalt, line, 0f, HighwayHalf, 0f, PaintRepeat);
             // bridges: a deck slab and girders under the road, railings, piers down to the river bed
+            // (Dec 2026, "you just fall through this bridge at the end of the map") they were only drawn: nothing held you up on them
+            // but the ground under them, and the river's channel is cut in that. Now the deck (to the road's top) and the railings are
+            // solid, the whole length of the bridge and a little onto the road at each end
+            var solidBridges = new GameObject("Bridges (solid)");
+            solidBridges.transform.SetParent(built.transform, false);
             foreach (var span in BridgeSpans)
             {
                 for (float z = span.x; z < span.y; z += 2f)
                 {
                     float z2 = Mathf.Min(z + 2f, span.y);
                     road.Strip(concrete, P(z, 0f, -0.25f), P(z2, 0f, -0.25f), HighwayHalf + 0.6f, 0.55f);
+                    SolidStrip(solidBridges.transform, P(z <= span.x ? z - 3f : z, 0f, 0.04f), P(z2 >= span.y ? z2 + 3f : z2, 0f, 0.04f), HighwayHalf + 0.6f, 0.85f);
                     foreach (int sd in new[] { -1, 1 })
                     {
                         road.Strip(concrete, P(z, sd * (HighwayHalf + 0.35f), 0.45f), P(z2, sd * (HighwayHalf + 0.35f), 0.45f), 0.18f, 0.9f);
+                        SolidStrip(solidBridges.transform, P(z, sd * (HighwayHalf + 0.35f), 0.45f), P(z2, sd * (HighwayHalf + 0.35f), 0.45f), 0.18f, 0.9f);
                         road.Strip(concrete, P(z, sd * 2.5f, -0.9f), P(z2, sd * 2.5f, -0.9f), 0.35f, 0.9f);
                     }
                 }
@@ -823,7 +1064,7 @@ namespace FPSBase.World
             for (float z = Z0 + 4f; z <= Z0 + H - 4f; z += 45f)
             {
                 Vector3 b = P(z, px, 0f);
-                if (InBridge(z)) continue;
+                if (InBridge(z) || z < RoadZMin + 10f || z > RoadZMax - 10f) continue;
                 b.y = GroundY(b.x, b.z);
                 poles.Add(b);
                 road.Cyl(wood, b + Vector3.up * 5.5f, Quaternion.identity, 0.16f, 0.12f, 11f, 8);
@@ -846,6 +1087,18 @@ namespace FPSBase.World
                     }
                 }
             PowerPoles.Clear(); PowerPoles.AddRange(poles);
+            // the tunnels at the highway's ends
+            for (int t = 0; t < TunnelMouths.Count; t++)
+                BuildTunnel(road, built.transform, t == 0 ? "Tunnel (south)" : "Tunnel (north)", TunnelMouths[t].at, TunnelMouths[t].inward, concrete);
+            // and (Dec 2026) nobody walks, drives or falls off the world: a wall you can't see all round, just inside the edge (over the
+            // mountain tops and down past the river beds)
+            var walls = new GameObject("Map edge (solid)");
+            walls.transform.SetParent(built.transform, false);
+            float wy = BaseY + SizeY * 0.5f, wh = SizeY + 200f;
+            SolidBox(walls.transform, "West", new Vector3(X0 - 1f, wy, Z0 + H * 0.5f), new Vector3(4f, wh, H + 20f), Quaternion.identity);
+            SolidBox(walls.transform, "East", new Vector3(X0 + W + 1f, wy, Z0 + H * 0.5f), new Vector3(4f, wh, H + 20f), Quaternion.identity);
+            SolidBox(walls.transform, "South", new Vector3(X0 + W * 0.5f, wy, Z0 - 1f), new Vector3(W + 20f, wh, 4f), Quaternion.identity);
+            SolidBox(walls.transform, "North", new Vector3(X0 + W * 0.5f, wy, Z0 + H + 1f), new Vector3(W + 20f, wh, 4f), Quaternion.identity);
             // (the rivers' and creeks' water is RiverWater's: drawn far off, run near you)
             road.Build(built.transform, "Highway, bridges and power line");
             var forest = new MeshKit(); DrawForestRoads(forest, built.transform); forest.Build(built.transform, "Forest roads");
@@ -975,6 +1228,7 @@ namespace FPSBase.World
             DropTiles();
             X0 = -300f; Z0 = -300f; W = 1200f; H = 600f; ResX = 1025; ResZ = 513; farOut = 430f;
             Current = default; height = null; riverD = null; hwX = hwY = null; Rivers.Clear(); BridgeSpans.Clear(); PowerPoles.Clear(); PowerLine.Clear(); built = null;
+            TunnelMouths.Clear(); mouthS = mouthN = float.NaN; ringRise = ringRiseRaw = null;
         }
     }
 }

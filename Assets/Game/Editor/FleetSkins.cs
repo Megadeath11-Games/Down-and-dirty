@@ -130,6 +130,7 @@ namespace FPSBase.EditorTools
                 }
             }
             SkinFitCab(s);
+            SkinStripControls(s);
             return s;
         }
 
@@ -289,6 +290,84 @@ namespace FPSBase.EditorTools
                 g.Add(k);
             }
             return new List<List<int>>(groups.Values);
+        }
+
+        /// <summary>
+        /// (Dec 2026, "remove all the duplicate controls i noticed in the excavators and skid steer probably more then just those but they
+        /// have duplicate controls: ones your hands actually go on and move vs the model ones") The fleet models have their own joysticks
+        /// and pedals drawn in, fixed; the game puts its working ones (CabInterior, the ones the hands and feet go on and that move) in
+        /// the same places, so each was there twice. The model's own small pieces (rubber, steel, chrome, pins: a knob, a boot, a pedal
+        /// pad; nothing over 30 cm) whose middle is right round where a working joystick stands (either side of the seat) or, in a dozer
+        /// or a truck, where a working pedal is, are taken out. What only looks alike is left: a wheel loader's steering wheel (the game
+        /// has none), a skid steer's or loader's own foot pedals (the game's feet just rest), a truck's gear stick and third pedal, a
+        /// blade lever, armrests and lap bars.
+        /// </summary>
+        static void SkinStripControls(Skin s)
+        {
+            var m = s.Marker("CabView");
+            if (m == null || m.pos == null || !s.parts.TryGetValue(m.node, out var chunks)) return;
+            Vector3 e = SkV(m.pos);
+            string kind = s.d.kind;
+            bool truck = kind == "rigid" || kind == "semi" || kind == "adt" || kind == "pickup";
+            bool sticks = kind == "excavator" || kind == "dozer" || kind == "loader" || kind == "skid";
+            bool pedals = kind == "dozer" || truck;
+            if (!sticks && !pedals) return;
+            // the floor under the front of the seat (as SkinCab finds it for the working pedals)
+            float floor = float.PositiveInfinity;
+            foreach (float dx in new[] { -0.15f, 0f, 0.15f })
+                foreach (float dz in new[] { 0.25f, 0.45f })
+                {
+                    float first = float.NegativeInfinity;
+                    foreach (float y in SkinHitsY(chunks, e.x + dx, e.z + dz)) if (y < e.y - 0.6f && y > e.y - 2.2f) first = Mathf.Max(first, y);
+                    if (!float.IsNegativeInfinity(first)) floor = Mathf.Min(floor, first);
+                }
+            float above = !float.IsPositiveInfinity(floor) ? Mathf.Clamp(e.y - floor, 0.8f, 1.5f) : 1.24f;
+            // (the working joysticks: pivot 0.56 m under the eye, 0.3 m out, 0.16 m forward, the grip 0.17 m over it; the model's own
+            // stood level with them or, where the eye was put up over a low seat, lower: looked for from 0.3 m under the pivot to the grip)
+            bool InStick(Vector3 c)
+            {
+                if (!sticks) return false;
+                Vector3 d = c - e;
+                return Mathf.Abs(Mathf.Abs(d.x) - 0.3f) < 0.12f && Mathf.Abs(d.z - 0.16f) < 0.14f && d.y > -0.86f && d.y < -0.3f;
+            }
+            // (the working pedals: dozer decel / throttle 0.16 m either side, a truck's brake and throttle at -0.06 and 0.16 m; their
+            // pivots 4 cm off the floor, 0.36 m forward, the pads leaning back up to 0.2 m over it)
+            bool InPedal(Vector3 c)
+            {
+                if (!pedals) return false;
+                Vector3 d = c - e;
+                if (d.y < -above - 0.05f || d.y > -above + 0.32f || d.z < 0.2f || d.z > 0.62f) return false;
+                foreach (float px in truck ? new[] { -0.06f, 0.16f } : new[] { -0.16f, 0.16f }) if (Mathf.Abs(d.x - px) < 0.09f) return true;
+                return false;
+            }
+            int sticksOut = 0, pedalsOut = 0;
+            foreach (var ch in chunks)
+            {
+                if (ch.mat < 0 || ch.mat >= s.d.mats.Length || s.d.mats[ch.mat].glass) continue;
+                string mn = s.d.mats[ch.mat].name;
+                // (a joystick's own buttons too: the amber and coloured ones on its top, left floating once the grip under them was out)
+                bool button = mn == "amber" || mn == "accent";
+                if (mn != "rubber" && mn != "steel" && mn != "chrome" && mn != "pin" && !button) continue;
+                var drop = new HashSet<int>();
+                foreach (var isl in SkinIslands(ch))
+                {
+                    Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+                    foreach (int k in isl) { lo = Vector3.Min(lo, ch.v[k]); hi = Vector3.Max(hi, ch.v[k]); }
+                    Vector3 size = hi - lo, c = (lo + hi) * 0.5f;
+                    if (Mathf.Max(size.x, Mathf.Max(size.y, size.z)) > (button ? 0.05f : 0.3f)) continue;
+                    if (InStick(c)) sticksOut++;
+                    else if (button) continue;
+                    else if (InPedal(c)) pedalsOut++;
+                    else continue;
+                    foreach (int k in isl) drop.Add(k);
+                }
+                if (drop.Count == 0) continue;
+                var keep = new List<int>(ch.i.Length);
+                for (int i = 0; i + 2 < ch.i.Length; i += 3)
+                    if (!drop.Contains(ch.i[i])) { keep.Add(ch.i[i]); keep.Add(ch.i[i + 1]); keep.Add(ch.i[i + 2]); }
+                ch.i = keep.ToArray();
+            }
+            Debug.Log($"[SkinControls] {s.id} ({kind}): took out the model's own fixed copies of the working controls: {sticksOut} joystick pieces, {pedalsOut} pedal pieces");
         }
 
         /// <summary>The eye's height over the cab floor the excavators' seats are put up to (the game's own cabs are laid out for 1.24 m).</summary>
@@ -610,16 +689,8 @@ namespace FPSBase.EditorTools
                     drop = Mathf.Max(drop, SkinFloorBelow(root, eye.position + R * x + F * z, 0.6f, 2.2f));
             float above = drop > 0f ? Mathf.Clamp(drop, 0.8f, 1.5f) : 1.24f;
             Debug.Log($"[SkinCab] {id}: floor {drop:0.00} m under the eye");
-            var cc = CabInterior(eye, style, CabMatsFrom(fm, fm.dark), id, above, ownSeat: true, bare: true);
-            // (Dec 2026, "raise the seat up so the legs look much more natual. and not clipping into anything") in the excavators the feet
-            // went onto the travel levers' pedals, 20 cm up and only a hand's width in front of the knees: the shins went back through the
-            // levers and the knees folded up. Now the feet rest flat on the floor either side of the levers, a shin's length out in front
-            // of the raised seat, the thighs about level
-            if (style == CabStyle.Excavator && cc != null)
-            {
-                cc.leftFoot = Node(cc.transform, "Left Foot Rest", new Vector3(-0.21f, -above + 0.04f, 0.5f));
-                cc.rightFoot = Node(cc.transform, "Right Foot Rest", new Vector3(0.21f, -above + 0.04f, 0.5f));
-            }
+            // (an excavator's feet rest flat on the floor: CabInterior, Dec 2026 "remove the feet control sticks from all excavators")
+            CabInterior(eye, style, CabMatsFrom(fm, fm.dark), id, above, ownSeat: true, bare: true);
         }
 
         /// <summary>How far straight down (or up) from `from` the model's first surface is, past `min` (-1: none within `max`).</summary>
@@ -1000,9 +1071,11 @@ namespace FPSBase.EditorTools
             dz.bladeWidth = k.V("Z_bladeW") * 0.94f; dz.heapCapacity = c.bladeCapacity; dz.pushAhead = k.V("bladeDepth") * 0.8f + 0.45f;
             dz.bladeRange = new Vector2(k.V("bladeMinH"), k.V("bladeMaxH"));
             dz.bladeSpeed = c.tonnes > 40f ? 0.6f : 0.55f;
-            // (tilt on all of them; the small dozer's six-way blade also swivels, the 22 t's semi-U and the 66.5 t's U blade on their
-            // C-frames don't)
-            dz.maxTilt = bladeChunks != null ? (c.tonnes > 40f ? 6f : 8f) : 0f; dz.maxAngle = bladeChunks != null && c.tonnes < 15f ? 25f : 0f;
+            // (tilt on all of them)
+            // (Dec 2026, "the blade on the dozers also does not swivel now left and right.") and swivel on all of them too, as the dozers
+            // did before the new models: the 22 t's and the 66.5 t's were set not to (semi-U and U blades on C-frames), so G / H and the
+            // bumpers did nothing on them. The blade's own mesh is on the swivel, so the blade as drawn turns; the biggest a little less
+            dz.maxTilt = bladeChunks != null ? (c.tonnes > 40f ? 6f : 8f) : 0f; dz.maxAngle = bladeChunks != null ? (c.tonnes > 40f ? 20f : 25f) : 0f;
             if (pivots.TryGetValue("rip", out var rip))
             {
                 dz.ripperPivot = rip; dz.ripperShank = null;
@@ -1057,7 +1130,43 @@ namespace FPSBase.EditorTools
                 var order = SkinWheelOrder(k);
                 for (int i = 0; i < order.Count; i++) wheels.Add(SkinWheelOn(k, order[i], t, pivots, "Wheel " + i, false));
             }
-            else SkinAttachAll(k, map);
+            else
+            {
+                // (Dec 2026, "skid steer tracks arent moving when tracking") the model's rubber tracks were one fixed mesh on the frame: they
+                // never moved. They're taken out and drawn instead as live belts (TrackAnimator) on the same loop round the sprocket and
+                // idler, rubber, running as far as each side of the machine goes; the sprocket hubs turn with them
+                var tire = System.Array.FindIndex(k.d.mats, mm => mm.name == "tire");
+                var trackChunks = new List<SkChunk>();
+                if (tire >= 0 && k.parts.TryGetValue("root", out var rootChunks))
+                {
+                    trackChunks = rootChunks.FindAll(ch => ch.mat == tire);
+                    rootChunks.RemoveAll(ch => ch.mat == tire);
+                }
+                SkinAttachAll(k, map);
+                float hubR = 0.27f;
+                foreach (int side in new[] { -1, 1 })
+                {
+                    Vector3 lo = Vector3.positiveInfinity, hi = Vector3.negativeInfinity;
+                    foreach (var ch in trackChunks) foreach (var p in ch.v) if (p.x * side > 0f) { lo = Vector3.Min(lo, p); hi = Vector3.Max(hi, p); }
+                    if (float.IsInfinity(lo.x)) continue;
+                    float r = (hi.y - lo.y) * 0.5f, cy = lo.y + r;
+                    // (the plates' middle a little in from the outside of the model's track, the lugs standing out to it)
+                    float rr = r - 0.025f;
+                    hubR = rr;
+                    TrackAnimator.AddBelt(root, k.mats[tire], (lo.x + hi.x) * 0.5f, hi.x - lo.x, 0.03f, 0.09f,
+                        new Vector3(lo.z + r, cy, rr), new Vector3(hi.z - r, cy, rr));
+                    Debug.Log($"[SkinSkid] {id}: live {(side < 0 ? "left" : "right")} track, {hi.x - lo.x:0.00} m wide, round wheels at {lo.z + r:0.00} and {hi.z - r:0.00} m, radius {rr:0.00} m");
+                }
+                var ta = root.GetComponent<TrackAnimator>();
+                if (ta != null)
+                {
+                    ta.rubber = true;
+                    var hubs = new List<Transform>();
+                    foreach (var n in new[] { "spL", "spR" }) if (pivots.TryGetValue(n, out var hub) && hub != null) hubs.Add(hub);
+                    ta.sprockets = hubs.ToArray();
+                    ta.sprocketRadius = Mathf.Max(0.1f, hubR);
+                }
+            }
             var armPivot = pivots["arm"]; var bucketPivot = pivots["coupler"];
             SkinToolBox(k, map, "Arms", "Arms");
             SkinToolBox(k, map, "Bucket", "Bucket");
@@ -1201,7 +1310,11 @@ namespace FPSBase.EditorTools
             var pk = root.AddComponent<DumpPickup>();
             pk.displayName = "GMT400 3/4-Ton 4x4 Pickup";
             pk.fuelCapacity = 130f; pk.fuel = 90f; pk.idleBurn = 2.2f; pk.workBurn = 18f;
-            pk.capacity = k.V("Z_m3", 1.5f); pk.topSpeedKmh = 105f; // (the box's own size)
+            // (Dec 2026, "i filled the 10 ton dump truck up to the brim and its only says like half full") a box's size is the dirt it
+            // holds filled level with the top of its sides, measured by filling each one with dirt (the specs test): dirt is counted as it
+            // lies in the ground, and loose in a box it takes about a third more room, so the old numbers (the boxes' outsides, heaped)
+            // read half full at the brim. Heaped up over the sides it holds more and reads over 100 %
+            pk.capacity = 2.0f; pk.topSpeedKmh = 105f; // (the box's own size, the tidy tank out: 1.46 m3 with it in)
             pk.motorTorque = mass * 0.45f; pk.brakeTorque = mass * 1.35f;
             pk.transferCase = true; pk.lowRange = 2.6f; pk.lowRangeTopKmh = 38f; pk.driveMode = DumpPickup.DriveMode.FourHigh; pk.lowGearBoost = 1.8f;
             pk.bedPivot = bedPivot; pk.bedContents = contents.transform; pk.bedMound = mound.transform; pk.bedVolume = vol;
@@ -1486,7 +1599,8 @@ namespace FPSBase.EditorTools
             var map = SkinBranch(k, "root", t, n => !wheelParts.Contains(n), new Dictionary<string, string> { ["tilt"] = "Tilt Deck (pivot)", ["rampL"] = "Ramp L", ["rampR"] = "Ramp R" });
             SkinAttachAll(k, map, wheelParts);
             float W = k.V("T_W");
-            float tare = goose ? 2280f : 1540f, payload = goose ? 6790f : 4810f;
+            // (Dec 2026, "the 10 ton trailer") each carries what its name says: the gooseneck 10 t (was 6.8), the tilt deck 7 t (was 4.8)
+            float tare = goose ? 2280f : 1540f, payload = goose ? 10000f : 7000f;
             var wl = SkinWheelOrder(k);
             float perWheel = (tare + payload) * 0.85f / Mathf.Max(1, wl.Count);
             float rT = k.V("Z_r", 0.37f);
@@ -1560,6 +1674,21 @@ namespace FPSBase.EditorTools
             "Exc05" => "exc5", "Exc20" => "exc20", "Exc20HW" => "exc20", "Exc50" => "exc50", "Exc90" => "exc100", _ => null,
         };
 
+        /// <summary>The bucket as drawn (m3 heaped) for each excavator skin and paint design (0 Arctic, 1 Quarry Pro, 2 Blackout).</summary>
+        static float? SkinBucketM3(string key, int design)
+        {
+            float[] d = key switch
+            {
+                "exc5" => new[] { 0.17f, 0.16f, 0.17f },
+                "exc20" => new[] { 1.02f, 1.40f, 1.02f },
+                "exc20hw" => new[] { 1.02f, 1.37f, 1.02f },
+                "exc50" => new[] { 3.06f, 3.06f, 3.13f },
+                "exc100" => new[] { 7.68f, 7.66f, 7.68f },
+                _ => null,
+            };
+            return d != null && design >= 0 && design < d.Length ? d[design] : (float?)null;
+        }
+
         static GameObject BuildSkinExcavator(ExcavatorCfg c, FleetMats fm, string key)
         {
             var s = LoadSkin(key);
@@ -1621,6 +1750,8 @@ namespace FPSBase.EditorTools
             link.stick = stickPivot; link.bucketEar = ear; link.hLink = hLink; link.dogbone = dog;
             link.hLinkLength = s.V("linkL1"); link.dogboneLength = s.V("linkL2");
             map["link1"] = hLink; map["link2"] = dog;
+            // (Dec 2026, "also put the quick hitch to use") the digging bucket on a node of its own under the hitch, so it can come off
+            SkinHitchSplit(s, map);
 
             // every part's mesh on its node
             SkinAttachAll(s, map);
@@ -1703,6 +1834,9 @@ namespace FPSBase.EditorTools
             ex.centerOfMassHeight = TH * 0.45f + (hw ? HwRise * 0.4f : 0f);
             ex.fuelCapacity = c.fuel; ex.fuel = c.fuel * 0.8f; ex.idleBurn = c.workBurn * 0.25f; ex.workBurn = c.workBurn;
             ex.bucketCapacity = c.capacity; ex.digRate = c.capacity * 1.1f; ex.digRadius = bW * 0.45f; ex.dumpRate = c.capacity * 2.5f;
+            // (Dec 2026, "make sure all the specs are updated to the new models") what each drawn bucket holds (struck plus a 1:1 heap, as
+            // buckets are rated), measured off its plates: each paint is its own model, so its own number
+            if (SkinBucketM3(hw ? "exc20hw" : key, SkinDesign(key)) is float m3) ex.bucketCapacity = m3;
             ex.driveSpeed = c.drive; ex.turnSpeed = Mathf.Lerp(32f, 18f, heavy);
             ex.boomSpeed = Mathf.Lerp(28f, 16f, heavy); ex.stickSpeed = Mathf.Lerp(38f, 22f, heavy);
             ex.bucketSpeed = Mathf.Lerp(65f, 40f, heavy); ex.swingSpeed = Mathf.Lerp(40f, 20f, heavy);
@@ -1717,6 +1851,8 @@ namespace FPSBase.EditorTools
             ex.stickRange = new Vector2(s.V("stickMin"), s.V("stickMax"));
             ex.bucketRange = new Vector2(s.V("bucketMin"), s.V("bucketMax"));
             ex.dumpAngle = ex.bucketRange.y - 45f;
+            // (Dec 2026, "add a new clean up bucket. wider then the current ones. excavator specific") its clean-up bucket, stowed
+            SkinCleanBucket(s, map, t, ex);
             if (bladePivot != null)
             {
                 ex.blade = bladePivot; ex.bladeEdge = bladeEdge; ex.bladeWidth = s.V("bladeWidth", c.trackGauge + c.shoeWidth);

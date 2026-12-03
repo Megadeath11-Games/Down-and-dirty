@@ -33,6 +33,7 @@
 #define ACC_SCALE 4096.0
 #define WAKEP 32u
 #define ST_SUP 128u    // (exc5) "supported": touching steel, or resting on a supported grain; only supported grains are carried / held by a container (a grain falling through a container's air is not)
+#define DAMP_SHIFT 8u
 #define ST_NOCOH 64u   // agent exc3: a grain near a "shed" tool but outside its cavity and heap has no cohesion (set in Predict, read in Solve)
 
 uint SupGate;
@@ -40,6 +41,15 @@ uint OverflowNear;   // (Nov 29 2026) 1 = the overflow on a packed load comes to
 uint count, sleepSteps, sleepContacts, toolCount, subIdx, gridN, lastSub, settleSteps, settleCap, spawnN, killN;
 float dt, invDt, rad, grav, relaxK, compliance, warm, margin, maxCorr, wallCorr, maxSpeed, sleepMove, sleepWake;
 float holdSleepV;   // (Nov 28 2026) see packedIn in Velocity
+// (Dec 2026) FREE: a RESIST tool with no force at all (soft.x = 0), see Velocity. frameDamp (off at 0): a grain in its room, touching
+// something and slower than frameStop against the steel, loses that speed at up to frameDamp per second
+float frameDamp, frameStop, frameCarry, frameSleep;
+// (Dec 2026, "make the clods stick together if they are more damp or wet or are clay") what each soil's cohesion gains wet through; a
+// grain has a third of it for each level of damp it was dug with (the state's bits 8 and 9)
+float4 cohWet;
+// (Dec 2026) tool flag 1024: the roof (flag 16) is a table, 24 depths from z = lid.x to z = lid.y joined by straight lines, at the
+// tool's number (soft.y) times 6: a drawn bucket's floor from its back wall to its teeth
+float4 lidTab[72];
 float toolRelMax, plateRule, steelWins, groundWins, restStop, restDamp, capCum, corrMaxSpeed, contactDamp, carryShare, carrySpeed, anchorMax, grainMass, restThresh, gridX0, gridZ0, gridCell; float speedGain; float deepExit;
 // fluid worker: rollV > 0 fades the rolling-resistance part of friction out with tangential speed (a torque-like resistance: holds a grain on a slope, does not brake a stream); sleepW = weight of a sleeping neighbour in a contact (0 = immovable)
 float rollV, sleepW;
@@ -51,6 +61,7 @@ int gref; float slipDiv, rollK, settleReach;
 int tickMode, ageSteps; float tickDt, tickV;
 float4 mat0[4];   // muS, muD, rest, cohesion
 float4 mat1[4];   // invMass, muRoll
+float CohOf(uint m, uint s) { return mat0[m].w + cohWet[m] * ((float)((s >> DAMP_SHIFT) & 3u) * (1.0 / 3.0)); }
 
 struct ToolPose { float4 p0; float4 p1; float4 q0; float4 q1; };
 struct ToolInfo { float4 capMin; float4 capMax; float4 misc; float4 lid; float4 soft; float4 pp; float4 pq; };   // soft.x: RESIST's force (m/s2); pp, pq: where the tool was at the start of the last substep of the step before (RESIST: how its speed changed)   // cavity box capMin..capMax (the carry assist works inside it); capMax.w = how far the load count reaches out of the mouth (the heap above the rim: the mouth is the -y side); misc: boxStart, boxCount, reach, carry flag
@@ -79,7 +90,14 @@ bool MoundOK(ToolInfo ti, float3 l, float m) {
   float edge = min(min(l.x - ti.capMin.x, ti.capMax.x - l.x), min(l.z - ti.capMin.z, ti.capMax.z - l.z));
   return d <= 0.7 * max(edge, 0.0) + m;
 }
-bool LidOK(ToolInfo ti, float3 l, float m) { if (!MoundOK(ti, l, m)) return false; if ((((uint)(ti.misc.w + 0.5)) & 16u) == 0u) return true; return l.y <= ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z + m; }
+float LidY(ToolInfo ti, float z) {
+  if ((((uint)(ti.misc.w + 0.5)) & 1024u) == 0u) return ti.lid.x + (ti.lid.y + ti.lid.z * z) * z;
+  float u = saturate((z - ti.lid.x) / max(1.0e-4, ti.lid.y - ti.lid.x)) * 23.0;
+  uint k = min((uint)u, 22u); float f = u - (float)k; uint b = (uint)(ti.soft.y + 0.5) * 6u;
+  float4 r0 = lidTab[b + (k >> 2)], r1 = lidTab[b + ((k + 1u) >> 2)];
+  return lerp(r0[k & 3u], r1[(k + 1u) & 3u], f);
+}
+bool LidOK(ToolInfo ti, float3 l, float m) { if (!MoundOK(ti, l, m)) return false; if ((((uint)(ti.misc.w + 0.5)) & 16u) == 0u) return true; return l.y <= LidY(ti, l.z) + m; }
 // (Nov 29 2026, "i want the bucket to not lock the clods just hold them in there with a resistance. so they dont like pop when i reach
 // that point when they are unlocked") RESIST (tool flag 512): the container doesn't put its load to sleep and carry it rigidly. Every
 // supported grain in its hold region stays awake and is pulled toward moving with the steel by a force of at most soft.x (m/s2 a grain),
@@ -101,7 +119,7 @@ float SoftD(ToolInfo ti, float3 l) {
     float dm = ti.lid.w - l.y;
     if (dm > 0.0) { float edge = min(min(l.x - ti.capMin.x, ti.capMax.x - l.x), min(l.z - ti.capMin.z, ti.capMax.z - l.z)); d = max(d, (dm - 0.7 * max(edge, 0.0)) * 0.82); }
   }
-  if ((fl & 16u) != 0u) d = max(d, l.y - (ti.lid.x + (ti.lid.y + ti.lid.z * l.z) * l.z));
+  if ((fl & 16u) != 0u) d = max(d, l.y - LidY(ti, l.z));
   return d;
 }
 float SoftW(ToolInfo ti, float3 l) { return saturate(1.0 - SoftD(ti, l) / (2.0 * rad)); }   // how much of the hold's force it gets
@@ -206,6 +224,24 @@ RWStructuredBuffer<float4> copyDst; StructuredBuffer<float4> copySrc;
 [numthreads(256, 1, 1)] void Clear(uint3 id : SV_DispatchThreadID) { counts[id.x] = 0; fill[id.x] = 0; }
 [numthreads(256, 1, 1)] void ToolClear(uint3 id : SV_DispatchThreadID) { uint tn, tsd; toolAcc.GetDimensions(tn, tsd); if (id.x < tn) toolAcc[id.x] = 0; }
 
+// FREE (Dec 2026): how the steel's speed changed at a clod this substep (lf: where the clod is in the tool's frame), in that frame:
+// all of it (dvf), and, returned, what steel that backs the clod passes on to it: the floor toward the mouth (-y), the back wall
+// toward the teeth (+z) for what lies below its top, the cheeks either way (x) for what lies under their tops; and, the other way,
+// no more than gravity presses the clod on that steel (it follows a floor that sinks under it, not one that drops away)
+float3 FreePush(ToolPose tp, ToolInfo ti, uint ta, float3 p, float3 lf, out float3 dvf) {
+  float3 pbf = ti.pp.xyz; float4 qbf = ti.pq;
+  if (subIdx > 0u) { ToolPose tbf = toolPoses[(subIdx - 1u) * MAXT + ta]; pbf = tbf.p0.xyz; qbf = tbf.q0; }
+  float4 qi = qinv(tp.q0);
+  dvf = qrot(qi, ((tp.p1.xyz + qrot(tp.q1, lf)) - p) * invDt - (p - (pbf + qrot(qbf, lf))) * invDt);
+  float3 gf = qrot(qi, float3(0, -grav, 0)) * dt;
+  float uz = saturate((lf.z - ti.lid.x) / max(1.0e-4, ti.lid.y - ti.lid.x));
+  float3 kf = float3(0, 0, 0);
+  if (lf.y >= lerp(ti.lid.w, ti.lid.z, uz) - rad) kf.x = dvf.x;
+  if (dvf.y <= max(0.0, gf.y)) kf.y = dvf.y;
+  if (lf.y >= ti.lid.w - rad && dvf.z >= min(0.0, gf.z)) kf.z = dvf.z;
+  return kf;
+}
+
 // ---------------------------------------------------------------- predict
 [numthreads(256, 1, 1)]
 void Predict(uint3 id : SV_DispatchThreadID) {
@@ -246,6 +282,23 @@ void Predict(uint3 id : SV_DispatchThreadID) {
           p = tpw.p1.xyz + qrot(tpw.q1, lw); held = true; continue;
         }
       }
+      // FREE (Dec 2026): a load that has come to rest in the bucket rides in it at rest, asleep, as a settled load does - not
+      // locked: it is woken by what would move it. The steel's speed changing in a way no steel behind the clod passes on to
+      // it (the bucket jerked away from its load, a heap swung sideways with no cheek beside it) by more than gravity's grip
+      // and the clod's own stickiness hold (frameSleep m/s2 + its cohesion); the bucket tipping on (flag 2048, every few
+      // degrees its floor turns against gravity: the load is looked at again); the bucket letting go; anything hitting it.
+      // Awake all the time the bucket moved, the load never stopped trembling (5% of its steps shook, 15% with nothing at all)
+      if (frameSleep > 0.0 && !wake && !held && (flw & 1537u) == 1537u && (flw & 2048u) == 0u && tiw.soft.x <= 0.0 && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {
+        float3 lr = qrot(qinv(tpw.q0), p - tpw.p0.xyz);
+        if (lr.x >= tiw.capMin.x && lr.x <= tiw.capMax.x && lr.z >= tiw.capMin.z && lr.z <= tiw.capMax.z && lr.y >= tiw.capMin.y - tiw.capMax.w && lr.y <= LidY(tiw, lr.z)) {
+          float3 dvr; float3 kr = FreePush(tpw, tiw, tw, p, lr, dvr);
+          float3 ur = dvr - kr; float hr = (frameSleep + CohOf((st >> MAT_SHIFT) & 3u, st)) * dt;
+          if (dot(ur, ur) <= hr * hr && dot(dvr, dvr) <= 36.0) {
+            if (lastSub != 0u) InterlockedAdd(toolAcc[tw * 32 + 7], 1);
+            p = tpw.p1.xyz + qrot(tpw.q1, lr); held = true; continue;
+          }
+        }
+      }
       // (Nov 28 2026) held in one container, another tool moving near it doesn't wake it: woken, it started again at the world's zero speed
       // and fell out of the back of a moving bucket
       if (tm || held) continue;
@@ -280,7 +333,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       ToolPose tpz = toolPoses[subIdx * MAXT + tz]; ToolInfo tiz = tools[tz];
       if (tiz.misc.y < 0.5 || (!IsSoft(tiz) && (((uint)(tiz.misc.w + 0.5)) & 5u) != 5u) || LetGo(p, tz)) continue;
       float3 lz = qrot(qinv(tpz.q0), p - tpz.p0.xyz);
-      if (IsSoft(tiz) ? SoftBox(tiz, lz, 3.0 * rad) || SoftD(tiz, lz) < 3.0 * rad : (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
+      if (IsSoft(tiz) ? (tiz.soft.x > 0.0 ? SoftBox(tiz, lz, 3.0 * rad) || SoftD(tiz, lz) < 3.0 * rad : InCavity(p, tpz, tiz, 2.0 * rad)) : (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
     }
   }
   float3 vfree = v + float3(0, -grav, 0) * dt;
@@ -292,7 +345,24 @@ void Predict(uint3 id : SV_DispatchThreadID) {
     ToolPose tp = toolPoses[subIdx * MAXT + ta]; ToolInfo ti = tools[ta];
     if (ti.misc.y > 0.5 && IsSoft(ti)) {
       // RESIST: pulled toward moving with the steel under it, by no more than the hold's force (what's left over it slides with)
-      if (ti.soft.x <= 0.0 || ((st & ST_SUP) == 0u && NeedSup(ti))) continue;
+      if ((st & ST_SUP) == 0u && NeedSup(ti)) continue;
+      if (ti.soft.x <= 0.0) {
+        // FREE (Dec 2026): no force holds the load. But steel that backs a clod starts and stops it at once, as steel does: the
+        // bucket's change of speed at the clod (in the bucket's own frame) is the clod's too, in the ways steel can push it - the
+        // floor toward the mouth (-y), the back wall toward the teeth (+z) for what lies below its top, the cheeks either way (x) for
+        // what lies under their tops - and, the other way, no faster than gravity presses the clod on that steel (so it follows a
+        // floor that sinks under it, and is left behind by one that drops away). Never pulled: a bucket jerked away from its load
+        // leaves it. Without this the load was started through its outer layer and the heap rippled (15% of its steps shaking).
+        if (frameCarry <= 0.0 || woke || (((uint)(ti.misc.w + 0.5)) & 1024u) == 0u) continue;
+        if (LetGo(p, ta)) break;
+        float3 lf = qrot(qinv(tp.q0), p - tp.p0.xyz);
+        if (lf.x < ti.capMin.x || lf.x > ti.capMax.x || lf.z < ti.capMin.z || lf.z > ti.capMax.z || lf.y < ti.capMin.y - ti.capMax.w || lf.y > LidY(ti, lf.z)) continue;
+        float3 dvf; float3 kf = FreePush(tp, ti, ta, p, lf, dvf);
+        if (dot(dvf, dvf) > 36.0) continue;   // (a machine set down somewhere else in one step is not a push)
+        vn = vfree + qrot(tp.q0, kf) * frameCarry; pr = p + vn * dt;
+        AccTool(ta, -grainMass * (vn - vfree), pr - tp.p1.xyz, 0u);
+        break;
+      }
       if (LetGo(p, ta)) break;
       float3 ls = qrot(qinv(tp.q0), p - tp.p0.xyz);
       // (the overflow lying on the load, up to three radii out, gets none of the force but still takes the steel's starts and stops:
@@ -530,7 +600,7 @@ void Solve(uint3 id : SV_DispatchThreadID) {
     float3 n = dist > 1e-6 ? d / dist : float3(0, 1, 0);
     float C = dist - 2.0 * rad;
     float lamOld = cLam[i * K + s];
-    float coh = min(mat0[mat].w, mat0[matj].w);
+    float coh = min(CohOf(mat, st), CohOf(matj, sj));
     if (((st | sj) & ST_NOCOH) != 0u) coh = 0.0;   // (shed: no cohesion outside a shedding tool's load)
     if (C > 0.0 && coh <= 0.0 && lamOld <= 0.0) { cLam[i * K + s] = 0.0; continue; }   // open and carrying nothing; an open contact that still holds a (warm-started) push gives it back below
     float cap = capCum > 0.5 ? max(0.0, maxCorr * rad - dot(x - pr, n)) : maxCorr * rad;
@@ -710,13 +780,20 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     // world's zero. Braked against the world, it dragged behind on a swing, gathered the swing's speed off the heap's friction, and was flung
     // off when the bucket stopped. It still slides off the heap's sides by its own weight
     float3 vNear = float3(0, 0, 0); bool nearHold = false;
+    float3 vFrame = float3(0, 0, 0); bool inFrame = false, frameRide = false;
     for (uint th = 0; th < toolCount; th++) {
       ToolPose tph = toolPoses[subIdx * MAXT + th]; ToolInfo tih = tools[th];
       if (tih.misc.y < 0.5 || (!IsSoft(tih) && (((uint)(tih.misc.w + 0.5)) & 5u) != 5u) || (NeedSup(tih) && (st & ST_SUP) == 0u)) continue;
       float3 lh = qrot(qinv(tph.q1), x - tph.p1.xyz);
       if (IsSoft(tih)) {
         // RESIST: "still" for a grain it holds is moving with the steel; so it is for the overflow lying against the load
-        if (tih.soft.x <= 0.0) continue;
+        // FREE (Dec 2026, "i think we remove the resistance and just make the bucket perfect"): no force. All that is left is what
+        // "at rest" means for a clod in the bucket's room: riding with the steel, not standing still in the world (for going to
+        // sleep, and for whether it is quick enough to wake a sleeper it touches)
+        if (tih.soft.x <= 0.0) {
+          if (!inFrame && InCavity(x, tph, tih, 2.0 * rad) && LidOK(tih, lh, 2.0 * rad) && !LetGo(x, th)) { vFrame = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inFrame = true; frameRide = frameSleep > 0.0 && (((uint)(tih.misc.w + 0.5)) & 1024u) != 0u; }
+          continue;
+        }
         if (SoftW(tih, lh) > 0.0) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inHold = !LetGo(x, th); holdSoft = inHold; break; }
         if (!nearHold && OverflowNear != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
         continue;
@@ -725,6 +802,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
       if (!nearHold && OverflowNear != 0u && (((uint)(tih.misc.w + 0.5)) & 128u) != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
     }
     if (inHold) nearHold = false;
+    if (inFrame && !inHold) vHold = vFrame; else inFrame = false;
     // (RESIST: the speed it came into this substep with is the one the hold gave it, the steel's; counted as last substep's plus gravity,
     // a load riding a bucket that had just started to swing "hit" its own neighbours and the steel at the swing's speed and bounced off them)
     if (holdSoft) vpre = (predR[i].xyz - p0) * invDt;
@@ -858,6 +936,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     // a grain of a cohesionless soil that touches something loses its speed to what it lands on at mat1.z per second (it stops where it lands; the splash flattened the pile)
     // (only landing on something at rest: against moving steel or a moving mass of grains it held a load sliding down a tipped floor to a crawl)
     if (touchStill && mat1[mat].z > 0.0) { float3 vrel2 = v - vref; v = vref + vrel2 * saturate(1.0 - mat1[mat].z * dt); }
+    if (inFrame && frameDamp > 0.0 && (touching || nci > 0.5)) { float3 vrf = v - vHold; float spf = length(vrf); if (spf < frameStop) v = vHold + vrf * saturate(1.0 - frameDamp * dt * (1.0 - spf / frameStop)); }
     // pressed under the surface (squeezed by steel, or the ground rose too fast): counted, then put back on top at rest
     if (x.y < h - 0.5 * rad) { stats[8] = asuint(x.y); stats[9] = asuint(h); stats[10] = asuint(x.x); stats[11] = asuint(x.z); stats[12] = asuint(p0.y); stats[13] = st; stats[14] = asuint(length(velInR[i].xyz)); stats[15] = asuint(nci); InterlockedAdd(stats[0], 1u); x.y = h + rad; v = float3(0, 0, 0); }   // below the ground: a counter that must stay at zero (no teleport)
     // sleep / capture
@@ -875,6 +954,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     bool packedIn = inHold && holdPacked && (st & ST_SUP) != 0u;
     if (packedIn) still = true;
     if (holdSoft) still = false;   // (RESIST: held awake; asleep it would be a locked grain again)
+    if (inFrame && !frameRide && dot(vHold, vHold) > 1.0e-4) still = false;   // (FREE: nothing sleeps in a bucket on the move: asleep it would be left standing in the air)
     rc = still ? min(rc + (packedIn ? (uint)sleepSteps : 1u), 65535u) : 0u;
     if (!still) { if (spd >= sleepMove) InterlockedAdd(stats[5], 1u); else InterlockedAdd(stats[6], 1u); }
     st = (st & ~REST_MASK) | (rc << REST_SHIFT);
@@ -943,7 +1023,7 @@ void SpawnK(uint3 id : SV_DispatchThreadID) {
   posOut[slot] = float4(a.xyz, 0); posOut2[slot] = float4(a.xyz, 0);
   velOut[slot] = float4(b.xyz, 0); velOut2[slot] = float4(b.xyz, 0);
   loc[slot] = float4(0, 0, 0, 0);
-  stateW[slot] = ST_ALIVE | (((uint)a.w & 3u) << MAT_SHIFT) | ((((uint)a.w & 4u) != 0u) ? (ST_ASLEEP | ST_SUP | (1u << REST_SHIFT)) : 0u);   // (bank2) bit 4 = a restored load: born asleep, held, supported
+  stateW[slot] = ST_ALIVE | (((uint)a.w & 3u) << MAT_SHIFT) | ((((uint)a.w >> 3u) & 3u) << DAMP_SHIFT) | ((((uint)a.w & 4u) != 0u) ? (ST_ASLEEP | ST_SUP | (1u << REST_SHIFT)) : 0u);   // (bank2) bit 4 = a restored load: born asleep, held, supported
 }
 [numthreads(64, 1, 1)]
 void KillK(uint3 id : SV_DispatchThreadID) {

@@ -29,6 +29,15 @@ namespace FPSBase.Vehicles
         public Belt[] belts = new Belt[0];
         public Material shoeMaterial;
         public float drawDistance = 260f;
+        /// <summary>(Dec 2026, "skid steer tracks arent moving when tracking") rubber tracks (a compact track loader's): drawn in their own
+        /// rubber, not the silver steel of the crawlers' shoes.</summary>
+        public bool rubber;
+        /// <summary>(Dec 2026) the hubs that turn with the belts (a compact track loader's sprockets), each with the belt on its side;
+        /// turned about their own x by how far the belt has run round a wheel of `sprocketRadius`.</summary>
+        public Transform[] sprockets;
+        public float sprocketRadius = 0.27f;
+        Quaternion[] sprocketRest;
+        float[] sprocketSpun;
 
         Material mat;
         static Mesh cube;
@@ -103,7 +112,7 @@ namespace FPSBase.Vehicles
                 Destroy(go);
             }
             if (shoeMaterial != null)
-                mat = SteelShoes ? Steel(shoeMaterial) : shoeMaterial.enableInstancing ? shoeMaterial : new Material(shoeMaterial) { enableInstancing = true };
+                mat = SteelShoes && !rubber ? Steel(shoeMaterial) : shoeMaterial.enableInstancing ? shoeMaterial : new Material(shoeMaterial) { enableInstancing = true };
         }
 
         VehicleBase owner;
@@ -148,11 +157,36 @@ namespace FPSBase.Vehicles
                         // (stuck and spinning: the belts run on past what the machine moves)
                         float slip = owner != null ? owner.BeltSlip * Time.deltaTime : 0f;
                         b.offset = Mathf.Repeat(b.offset - v - slip, b.perimeter);
+                        Spin(b, v + slip);
                     }
                 }
                 b.lastWorld = w; b.has = true;
             }
             Draw();
+        }
+
+        /// <summary>The hubs on this belt's side turn on as far as it ran (forward: the top of the wheel goes forward).</summary>
+        void Spin(Belt b, float run)
+        {
+            if (sprockets == null || sprockets.Length == 0 || sprocketRadius <= 0f) return;
+            if (sprocketRest == null || sprocketRest.Length != sprockets.Length)
+            {
+                sprocketRest = new Quaternion[sprockets.Length];
+                sprocketSpun = new float[sprockets.Length];
+                for (int i = 0; i < sprockets.Length; i++) if (sprockets[i] != null) sprocketRest[i] = sprockets[i].localRotation;
+            }
+            for (int i = 0; i < sprockets.Length; i++)
+            {
+                var sp = sprockets[i];
+                if (sp == null) continue;
+                // (the belt nearest it, side to side)
+                float x = transform.InverseTransformPoint(sp.position).x;
+                Belt near = null;
+                foreach (var o in belts) if (near == null || Mathf.Abs(o.lateral - x) < Mathf.Abs(near.lateral - x)) near = o;
+                if (near != b) continue;
+                sprocketSpun[i] = Mathf.Repeat(sprocketSpun[i] + run / sprocketRadius * Mathf.Rad2Deg, 360f);
+                sp.localRotation = sprocketRest[i] * Quaternion.Euler(sprocketSpun[i], 0f, 0f);
+            }
         }
 
         void Draw()

@@ -24,10 +24,21 @@ namespace FPSBase.Grains {
     public bool resist; public float resistAcc;
     /// <summary>Where the tool was at the start of the last substep of the step before (so the solver knows how the steel's speed changed).</summary>
     internal Vector3 subPos; internal Quaternion subRot = Quaternion.identity; internal bool subOk;
+    /// <summary>(Dec 2026) Which way down was, in the tool's frame, when its sleeping load was last looked at again (FrameTiltWake).</summary>
+    internal Vector3 tiltRef;
     /// <summary>(agent exc3) Dirt next to this tool but outside its cavity box and the heap above the rim has no cohesion, so what clings to the outside of a lifted bucket falls (the tool's own load keeps its cohesion).</summary>
     public bool shed;
     /// <summary>(exc5) A curved container: the cavity box's upper (+y) face is a parabolic roof, y <= lid.x + lid.y z + lid.z z^2 in the tool frame, so the carry assist, hold, shed and load count do not reach the steel's outside under the belly. Off = the plain box.</summary>
     public bool hasLid; public Vector4 lid;
+    /// <summary>(Dec 2026) With hasLid: the roof is a table, not the curve. LidN depths (the tool's frame, +y: the floor of a drawn bucket,
+    /// looked down on from out of its mouth) from z = lid.x to z = lid.y, joined by straight lines.</summary>
+    public float[] lidTab; public const int LidN = 24;
+    /// <summary>The roof's height over z (the tool's frame).</summary>
+    public float LidY(float z) {
+      if (lidTab == null || lidTab.Length < LidN) return lid.x + (lid.y + lid.z * z) * z;
+      float u = Mathf.Clamp01((z - lid.x) / Mathf.Max(1e-4f, lid.y - lid.x)) * (LidN - 1); int k = Mathf.Min((int)u, LidN - 2);
+      return Mathf.Lerp(lidTab[k], lidTab[k + 1], u - k);
+    }
     /// <summary>(Nov 28 2026) A heaped container: past the rim (rimY in the tool's frame, the mouth on the -y side) it holds only a mound
     /// sloping 1 in 2 up from its edges, so a bucket full past that spills the rest over its sides as it's lifted.</summary>
     public bool mound; public float rimY;
@@ -110,13 +121,33 @@ namespace FPSBase.Grains {
     public static int Substeps = 8, Iters = 4;
     public static float GrainR = 0.075f;            // grain radius (m)
     public static float Packing = 0.64f;            // a grain stands for (4/3 pi r^3 / Packing) of bank dirt
-    public static float Density = 1800f;            // kg per m3 of bank dirt
+    // (Dec 2 2026, "fresh dirt should feel puffy and light") 1350 (was 1800): a grain stands for dirt as it lies loose, bulked up a
+    // quarter out of the bank, and loose dirt weighs about 1350 kg a m3. At the bank's own 1800 a bucketful weighed a third too much on
+    // the arm, and a heap of clods pushed back on the bucket a third too hard
+    public static float Density = 1350f;            // kg per m3 of loose dirt
     public static float Relax = 1.0f, Compliance = 0f, Warm = 0.8f, Margin = 0.12f, MaxCorr = 0.05f, WallCorr = 0.1f, MaxSpeed = 12f;
     // (Nov 24 2026, the reference's values: a grain rests after 4 ticks under 1 mm a tick = 0.06 m/s and wakes at 2 mm a tick; ours waited half a second under
     // 0.02 m/s, so a creeping pile never slept and took a long time to turn back into ground)
     public static float SleepMove = 0.04f, SleepWake = 0.12f, SleepSecs = 0.25f, SettleSecs = 0.5f;
     /// <summary>(Nov 28 2026) A supported grain in a carrying container moving slower than this relative to the steel (m/s) settles at once and rides held (-gholdv; 0 = off, the old rule).</summary>
     public static float HoldSleepV = 0.35f;
+    /// <summary>(Dec 2026) A grain in the room of a container that holds nothing by force (a bucket), touching something and slower than FrameStop (m/s) against
+    /// the steel, loses that speed at up to FrameDamp a second. 0 (as shipped): off.</summary>
+    public static float FrameDamp = 0f, FrameStop = 0.2f;
+    /// <summary>(Dec 2026) FREE buckets: how much of the steel's change of speed the clods it backs take at once (see Predict). 0 (tests): none, they are started by contact alone.</summary>
+    public static float FrameCarry = 1f;
+    /// <summary>(Dec 2026) FREE buckets: a load at rest in the bucket rides in it asleep until something would move it: the steel's speed
+    /// changing, in a way no steel behind the clod passes on, by more than FrameSleep (m/s2) and the clod's cohesion; or the bucket
+    /// tipping FrameTiltWake degrees on. FrameSleep 0 (tests): nothing sleeps in a bucket on the move.</summary>
+    public static float FrameSleep = 4f, FrameTiltWake = 3f;
+    /// <summary>(Dec 2026, "make the clods stick together if they are more damp or wet or are clay") What each soil's cohesion gains wet through (topsoil, clay, sand,
+    /// gravel); a grain has a third of it for each level of damp it was dug with. EmitDamp: the level (0..3) of the grains being made now.</summary>
+    public static Vector4 CohWet = new Vector4(5f, 5f, 6f, 2f); public static int EmitDamp;
+    /// <summary>(Dec 2026) Set round a bucket's cut (as EmitDamp is): what its mouth slices comes loose inside the bucket, on its floor behind
+    /// the cutting edge, row on row across its width, as dirt comes into a bucket - not on the ground about the cut. The clods were made on
+    /// the ground under the bucket and moved up through the steel that lay over them; under plates as thin as the drawn bucket's most of
+    /// them were left outside it, below its floor and beside its cheeks (742 of 1000, and the bucket came up a quarter full).</summary>
+    public static GrainTool EmitInto;
     // (Nov 27 2026, "swinging a full bucket I lose way too much") CarrySpeed 3 (was 1.5) and CarryShare 0.65 (was 0.5): the dirt in a swinging
     // bucket that had fallen 1.5 m/s behind the steel was let go and flung out
     public static float CarryShare = 0.65f, CarrySpeed = 3f, AnchorMax = 1.5f, RestThresh = 1.5f;
@@ -134,7 +165,10 @@ namespace FPSBase.Grains {
     public static float RestStop = ArgF("-greststop", 0.12f), RestDamp = ArgF("-grestdamp", 30f);
     // (Nov 27 2026, "pulling out of a trench the clods explode out over my excavator") 4 m/s (was 1000: no limit): a grain the bucket pinched against the
     // trench wall was pushed out of the overlap in one step and left at tens of metres a second
-    public static float CorrMaxSpeed = 4f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
+    // (Dec 2 2026, "the clods also spike up when pushing or pulling a large amount of dirt towards me") 1.5 m/s (was 4): clods squeezed
+    // together where the dirt's cut, or between the bucket and a heap, were pushed apart at up to 4 m/s, and the only way out is up: they
+    // shot out of the top of the heap, some a metre high. They ease out now no faster than the dirt round them is being shoved
+    public static float CorrMaxSpeed = 1.5f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
     /// <summary>(tests) 0: a grain inside a box of steel is pushed out through that box's nearest face even into the box beside it (the old way: it stayed in the steel).</summary>
     public static float DeepExit = 1f;
     public static int SleepContacts = 1;
@@ -180,7 +214,7 @@ namespace FPSBase.Grains {
       if (b != null) { var rows = b.Split(';'); for (int i = 0; i < 4 && i < rows.Length; i++) { float v; if (float.TryParse(rows[i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v)) Mat1[i].y = v; } }
     }
 
-    public const int MaxTools = 12, MaxBoxes = 384, MaxSub = 32, K = 12;   // (Nov 28 2026: 384 boxes, was 192: every machine's steel the shape it's drawn)
+    public const int MaxTools = 12, MaxBoxes = 1024, MaxSub = 32, K = 12;   // (Dec 2026: 1024 boxes, was 384: a drawn bucket's steel is a hundred thin plates on its faces)   // (Nov 28 2026: 384 boxes, was 192: every machine's steel the shape it's drawn)
       // (Nov 26 2026: 12 tools, 192 boxes, was 8 and 128: the dump boxes are tools too)
     /// <summary>Ground window nodes per side: 56 m whatever the ground cell size (112 at 0.5 m on the Nakusp map, 224 at 0.25 m in the Dirt Lab).</summary>
     public static int GN { get { if (gnCached == 0) gnCached = Mathf.Max(16, Mathf.RoundToInt(56f / GrainGround.FC)); return gnCached; } }
@@ -572,7 +606,7 @@ namespace FPSBase.Grains {
     public int SpawnRaw(Vector3 p, Vector3 v, int mat, bool bornHeld = false, float gold = 0f) {
       if (spawnData.Count >= 8192) return -1;
       int s = AllocSlot(); if (s < 0) return -1;
-      spawnData.Add(new Vector4(p.x, p.y, p.z, mat + (bornHeld ? 4 : 0))); spawnData.Add(new Vector4(v.x, v.y, v.z, 0)); spawnSlots.Add((uint)s);
+      spawnData.Add(new Vector4(p.x, p.y, p.z, mat + (bornHeld ? 4 : 0) + (Mathf.Clamp(EmitDamp, 0, 3) << 3))); spawnData.Add(new Vector4(v.x, v.y, v.z, 0)); spawnSlots.Add((uint)s);
       alive[s] = true; slotStep[s] = stepNo + 1; slotSoil[s] = (byte)Mathf.Clamp(mat, 0, 3); slotGold[s] = gold; AliveCount++; SpawnedGrains++; spawnedV += Vg;
       return s;
     }
@@ -590,6 +624,13 @@ namespace FPSBase.Grains {
       int want = Mathf.FloorToInt(v / Vg + 0.001f);
       float d = 2f * GrainR, sp = 1.25f * d;
       int n = Mathf.Max(1, Mathf.FloorToInt(2f * half / sp) + 1), perLayer = n * n;
+      var into = EmitInto != null && EmitInto.active && EmitInto.hasLid && EmitInto.lidTab != null && EmitInto.lidTab.Length >= GrainTool.LidN ? EmitInto : null;
+      int intoNx = 1, intoNz = 1; float intoX = 0f, intoZ = 0f;
+      if (into != null) {
+        float wx = (into.capMax.x - into.capMin.x) - 5f * GrainR, lz = into.lid.y - into.lid.x;
+        intoNx = Mathf.Max(1, Mathf.FloorToInt(wx / sp) + 1); intoNz = Mathf.Clamp(Mathf.RoundToInt(0.3f * lz / sp), 3, 8); perLayer = intoNx * intoNz;
+        intoX = 0.5f * (into.capMin.x + into.capMax.x) - 0.5f * (intoNx - 1) * sp - 0.125f * sp; intoZ = into.lid.x + 0.78f * lz;
+      }
       float bottom = at.y + GrainR, top = Mathf.Max(surf - GrainR, bottom);
       int made = 0;
       for (int i = 0; i < want; i++) {
@@ -600,6 +641,12 @@ namespace FPSBase.Grains {
         float z = at.z + (iz - 0.5f * (n - 1)) * sp + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
         float y = Mathf.Clamp(at.y + GrainR + layer * 0.8f * d, bottom, top);
         y = Mathf.Max(y, GrainGround.Height(x, z) + GrainR + 0.005f + layer * 0.8f * d);   // the ground between cells is blended from its corners: never start a grain under the surface at its own spot (it would be taken as pressed-in dirt and settle at once)
+        if (into != null) {
+          float lz = intoZ - (k / intoNx) * sp + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
+          float lx = intoX + (k % intoNx) * sp + 0.5f * off + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
+          Vector3 w = into.pos + into.rot * new Vector3(lx, into.LidY(lz) - 2.5f * GrainR - layer * 0.8f * d, lz);
+          x = w.x; z = w.z; y = Mathf.Max(w.y, GrainGround.Height(x, z) + GrainR + 0.005f);
+        }
         pPo = GrainPerf.T(); Vector3 p = PushOutOfSteel(new Vector3(x, y, z)); GrainPerf.Add(GrainPerf.PushOut, pPo);
         if (SpawnRaw(p, Vector3.zero, mat, false, goldPerM3 * Vg) < 0) break; made++;   // (a full spawn queue: the rest waits in the remainder, it was lost)
       }
@@ -776,7 +823,7 @@ namespace FPSBase.Grains {
     }
 
     // (perf4) the three upload arrays were new every physics step (about 25 KB of garbage a step, 90 % of what the game allocated per frame); now kept and cleared (SetData copies at once). `-pnoupreuse` = new arrays as before
-    static readonly bool ReuseUp = !GrainArgs.Flag("-pnoupreuse"); TI[] upTi; BL[] upBl; TP[] upTp;
+    static readonly bool ReuseUp = !GrainArgs.Flag("-pnoupreuse"); TI[] upTi; BL[] upBl; TP[] upTp; readonly Vector4[] upLid = new Vector4[MaxTools * 6];
     void UploadTools(int S) {
       TI[] ti; BL[] bl; TP[] tp;
       if (ReuseUp) { if (upTi == null) { upTi = new TI[MaxTools]; upBl = new BL[MaxBoxes]; upTp = new TP[MaxSub * MaxTools]; } ti = upTi; bl = upBl; tp = upTp; System.Array.Clear(ti, 0, ti.Length); System.Array.Clear(bl, 0, bl.Length); System.Array.Clear(tp, 0, tp.Length); }
@@ -795,12 +842,14 @@ namespace FPSBase.Grains {
           reach = Mathf.Max(reach, Mathf.Max(tool.capMin.magnitude, tool.capMax.magnitude) + tool.heapAbove);
         }
         tool.reach = reach;
+        bool stir = false;
+        if (on && FrameSleep > 0f) { Vector3 gl = Quaternion.Inverse(tool.rot) * Vector3.down; if (Vector3.Angle(gl, tool.tiltRef) > FrameTiltWake) { tool.tiltRef = gl; stir = true; } }
         ti[t] = new TI {
           capMin = new Vector4(tool.capMin.x, tool.capMin.y, tool.capMin.z, tool.friction),
           capMax = new Vector4(tool.capMax.x, tool.capMax.y, tool.capMax.z, tool.heapAbove),
-          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f) + (on && tool.resist ? 512f : 0f)),
+          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.hasLid && tool.lidTab != null && tool.lidTab.Length >= GrainTool.LidN ? 1024f : 0f) + (stir ? 2048f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f) + (on && tool.resist ? 512f : 0f)),
           lid = new Vector4(tool.lid.x, tool.lid.y, tool.lid.z, tool.mound ? tool.rimY : tool.lid.w),
-          soft = new Vector4(on && tool.resist ? Mathf.Max(0f, tool.resistAcc) : 0f, 0f, 0f, 0f)
+          soft = new Vector4(on && tool.resist ? Mathf.Max(0f, tool.resistAcc) : 0f, t, 0f, 0f)
         };
         Vector3 pp = tool.posPrev - origin, pc = tool.pos - origin; Quaternion qp = tool.rotPrev, qc = tool.rot;
         if ((pc - pp).sqrMagnitude > 0.36f || Quaternion.Angle(qp, qc) > 40f) { pp = pc; qp = qc; if (tool.active && !tool.first) TeleportsSeen++; }       // a jump (the arm placed by a test or a teleport; 0.6 m in one tick is 36 m/s, no real arm does that): not motion
@@ -817,6 +866,12 @@ namespace FPSBase.Grains {
           last = pos; lastQ = q;
         }
       }
+      // (a drawn bucket's floor: its table of depths, at its tool's number)
+      for (int t = 0; t < tools.Count && t < MaxTools; t++) {
+        var lt = tools[t].lidTab; if (lt == null || lt.Length < GrainTool.LidN) continue;
+        for (int k = 0; k < 6; k++) upLid[t * 6 + k] = new Vector4(lt[k * 4], lt[k * 4 + 1], lt[k * 4 + 2], lt[k * 4 + 3]);
+      }
+      cs.SetVectorArray("lidTab", upLid);
       bTools.SetData(ti); bBoxes.SetData(bl); bPoses.SetData(tp);
     }
 
@@ -825,7 +880,7 @@ namespace FPSBase.Grains {
       cs.SetFloat("dt", dt); cs.SetFloat("invDt", 1f / dt); cs.SetFloat("rad", GrainR); cs.SetFloat("grav", 9.81f);
       cs.SetFloat("relaxK", Relax); cs.SetFloat("compliance", Compliance); cs.SetFloat("warm", Warm); cs.SetFloat("margin", Margin);
       cs.SetFloat("maxCorr", MaxCorr); cs.SetFloat("wallCorr", WallCorr); cs.SetFloat("maxSpeed", MaxSpeed);
-      cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake); cs.SetFloat("holdSleepV", HoldSleepV);
+      cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake); cs.SetFloat("holdSleepV", HoldSleepV); cs.SetFloat("frameDamp", FrameDamp); cs.SetFloat("frameCarry", FrameCarry); cs.SetFloat("frameSleep", FrameSleep); cs.SetFloat("frameStop", FrameStop); cs.SetVector("cohWet", CohWet);
       cs.SetInt("sleepSteps", Mathf.Max(2, Mathf.RoundToInt(SleepSecs / dt))); cs.SetInt("sleepContacts", SleepContacts);
       cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("deepExit", DeepExit); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0); cs.SetInt("OverflowNear", OverflowNear ? 1 : 0);
       cs.SetFloat("anchorMax", AnchorMax); cs.SetFloat("grainMass", GrainMass); cs.SetFloat("restThresh", RestThresh); cs.SetFloat("rollV", RollV); cs.SetFloat("sleepW", SleepW);
@@ -1020,7 +1075,7 @@ namespace FPSBase.Grains {
           float offX = (layer & 1) == 1 ? 0.5f * sp : 0f, offZ = (layer & 1) == 1 ? rowSp / 3f : 0f; int row = 0;
           for (float z = mn.z + offZ; z <= mx.z; z += rowSp, row++) for (float x = mn.x + offX + ((row & 1) == 1 ? 0.5f * sp : 0f); x <= mx.x; x += sp) {
             Vector3 l = new Vector3(x, yl, z);
-            if (t.hasLid && l.y > t.lid.x + (t.lid.y + t.lid.z * l.z) * l.z - r) continue;       // under the lid, a radius clear of it
+            if (t.hasLid && l.y > t.LidY(l.z) - r) continue;       // under the lid, a radius clear of it
             if (t.Near(t.pos + q * l, 1.0f * r)) continue;                                        // a radius clear of the steel
             pts.Add(l); inside.Add(l.y <= t.capMax.y && l.y >= t.capMin.y);
           }
@@ -1078,13 +1133,27 @@ namespace FPSBase.Grains {
     /// <summary>Every grain turns back into ground where it lies (the option was switched off).</summary>
     public void FlushAll() { FlushWhere(null); }
     /// <summary>(FPS-BaseBuilder: saving) Every grain not riding in a bucket or a truck box turns back into ground now, so the ground the save writes has it. The containers keep theirs (their load number is what's saved).</summary>
+    /// <summary>(Dec 2026, "during auto save buckets get emptied") A save used to leave a bucket's load alone only where the bucket was carrying it at
+    /// that moment: upright, and the load where the bucket was a frame or two before (the grains' places are read back late). Swinging, curling
+    /// out of the cut or starting to tip, the autosave turned the load into ground under the bucket. Now anything in or just round a container's
+    /// box, and the heap over its mouth, is left as it is, whichever way the container is turned.</summary>
+    public static float SaveKeepMargin = 0.35f;
+    bool InToolBox(Vector3 p, float m) {
+      if (m < 0f) return false;
+      foreach (var t in tools) {
+        if (t == null || !t.active || t.first || t.capMax.x <= t.capMin.x) continue;
+        Vector3 l = Quaternion.Inverse(t.rot) * (p - t.pos);
+        if (l.x >= t.capMin.x - m && l.x <= t.capMax.x + m && l.z >= t.capMin.z - m && l.z <= t.capMax.z + m && l.y >= t.capMin.y - t.heapAbove - m && l.y <= t.capMax.y + m) return true;
+      }
+      return false;
+    }
     public void SettleLoose() {
       if (!inited || AliveCount == 0) return;
       Snapshot(out var pos, out var st);
       for (int i = 0; i < hw; i++) {
         if (!alive[i] || (st[i] & 1u) == 0u) continue;
         Vector3 p = pos[i];
-        if (HeldBy(p) != null) continue;
+        if (HeldBy(p) != null || InToolBox(p, SaveKeepMargin)) continue;
         Settle(i, p); FlushedGrains++;
       }
     }
@@ -1095,7 +1164,7 @@ namespace FPSBase.Grains {
       foreach (var t in tools) {
         if (t == null || !t.active || !t.carry || t.first) continue;
         Vector3 l = Quaternion.Inverse(t.rot) * (p - t.pos);
-        if (l.x >= t.capMin.x && l.x <= t.capMax.x && l.z >= t.capMin.z && l.z <= t.capMax.z && l.y >= t.capMin.y - t.heapAbove && l.y <= t.capMax.y && (!t.hasLid || l.y <= t.lid.x + (t.lid.y + t.lid.z * l.z) * l.z) && t.UnderMound(l)) return t;   // (bank2: under the lid, the region the solver carries)   // (bank: the heap reaches out of the mouth, the -y side, only; it also reached under the floor)
+        if (l.x >= t.capMin.x && l.x <= t.capMax.x && l.z >= t.capMin.z && l.z <= t.capMax.z && l.y >= t.capMin.y - t.heapAbove && l.y <= t.capMax.y && (!t.hasLid || l.y <= t.LidY(l.z)) && t.UnderMound(l)) return t;   // (bank2: under the lid, the region the solver carries)   // (bank: the heap reaches out of the mouth, the -y side, only; it also reached under the floor)
       }
       return null;
     }

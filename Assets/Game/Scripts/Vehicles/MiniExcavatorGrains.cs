@@ -23,6 +23,8 @@ namespace FPSBase.Vehicles
         public float GrainCut { get; private set; }
         /// <summary>(tests) false: the linkage ears inside the bucket count as steel for the grains too.</summary>
         public static bool GrainEarsOff = true;
+        /// <summary>The grid a drawn bucket's steel is built on: this many cells along the bucket's longest side, and the most boxes it's merged into.</summary>
+        public static int GrainBucketCells = 14, GrainBucketMaxBoxes = 40;
         /// <summary>(tests) bucket sample points left out as the ears.</summary>
         public int GrainEarPoints { get; private set; }
         bool GrainsWanted => GrainDig.Wanted && bucketPivot != null && shellLocal != null && bucketTip != null;
@@ -102,6 +104,11 @@ namespace FPSBase.Vehicles
                 gTool.packed = false;
                 HoldG = hg;
             }
+            // (Dec 2026, "i think we remove the resistance and just make the bucket perfect ... they should stick together on there own not
+            // requiring external assistance from a resistance or locking them in manually") no force holds the load at all: the bucket's
+            // steel, the clods' own friction and how they stick to each other (more when damp, wet or clay) are all that keeps it in.
+            // Jerk the bucket and what its momentum takes out comes out
+            if (FreeBucket) { gTool.resist = true; gTool.resistAcc = 0f; gTool.packed = false; gTool.hold = false; HoldG = 0f; }
             // the load: the grains resting in the bucket (and their weight on the machine)
             float vol = (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg;
             bucketLoad = new MaterialLoad(Mathf.MoveTowards(bucketLoad.volume, vol, Mathf.Max(0.02f, 4f * bucketCapacity) * dt), 0f);
@@ -385,13 +392,15 @@ namespace FPSBase.Vehicles
                 for (int i = 0; i < n; i++) { var h = pourHits[i]; if (h.collider.transform.IsChildOf(transform)) continue; if (h.point.y > floor) floor = h.point.y; }
                 if (floor == float.MinValue) { var s = DigSite.At(at); floor = s != null ? s.SurfaceY(at) : at.y; }
                 float drop = Mathf.Max(0f, at.y - floor);
-                at += along.normalized * (GrainPourThrow * Mathf.Sqrt(Mathf.Max(0.1f, reach)) * Mathf.Sqrt(2f * drop / 9.81f));
+                at += along.normalized * ((FreeBucket ? GrainPourThrowFree : GrainPourThrow) * Mathf.Sqrt(Mathf.Max(0.1f, reach)) * Mathf.Sqrt(2f * drop / 9.81f));
             }
             return at;
         }
         static readonly RaycastHit[] pourHits = new RaycastHit[24];
         /// <summary>How fast the load is going forward as it leaves the teeth, m/s for a bucket a metre from pin to teeth (it goes with the square root of that); 0: no throw.</summary>
         public static float GrainPourThrow = 0.9f;
+        /// <summary>(Dec 2026) The same with nothing holding the load in: it slides off the floor sooner and faster, and came down 0.6 m past the marker (half of it over the far side of a truck's bed).</summary>
+        public static float GrainPourThrowFree = 1.55f;
 
         void GrainBoxes()
         {
@@ -402,7 +411,7 @@ namespace FPSBase.Vehicles
             var inv = Quaternion.Inverse(gFrame);
             if (GrainPlates && GrainShapeBoxes(inv, out var plates, out var pMin, out var pMax))
             {
-                GrainBoxCount = plates.Count;
+                GrainBoxCount = plates.Count; gSteelBoxes = plates;
                 if (GrainPlateCheck != null)
                 {
                     // (tests) the plates against the bucket's meshes: mesh points no plate is near, plates no mesh is near
@@ -425,6 +434,10 @@ namespace FPSBase.Vehicles
                 gTool.carry = true;
                 return;
             }
+            // (Dec 2026) a drawn bucket's steel: plates fitted to its faces (MiniExcavatorPlates.cs); the blocks below if it can't be read
+            if (GrainFitPlates && GrainFitBoxes()) return;
+            if (gTool != null) { gTool.hasLid = false; }
+            GrainFitNote = "";
             // the bucket's own plates, teeth and pin, not the linkage ears: on these models they hang down inside the bucket from its
             // top plate to the pin (a real bucket has them on its back), and the grains caught on them like shelves and never poured out
             Transform ear = null;
@@ -450,8 +463,9 @@ namespace FPSBase.Vehicles
             if (list.Count < 20) for (int i = 0; i < shellLocal.Length; i++) list.Add(inv * Vector3.Scale(gScale, shellLocal[i]));
             var pts = list.ToArray();
             var b = new Bounds(pts[0], Vector3.zero); foreach (var pt in pts) b.Encapsulate(pt);
-            float cell = Mathf.Max(0.04f, Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) / 14f);
-            var boxes = GrainDig.BoxesFromPoints(pts, cell, 0.01f, 40);
+            float cell = Mathf.Max(0.04f, Mathf.Max(b.size.x, Mathf.Max(b.size.y, b.size.z)) / GrainBucketCells);
+            var boxes = GrainDig.BoxesFromPoints(pts, cell, 0.01f, GrainBucketMaxBoxes);
+            gSteelBoxes = boxes;
             GrainEarPoints = earPts;
             if (gTool == null) return;
             gTool.SetBoxes(boxes);
@@ -548,7 +562,10 @@ namespace FPSBase.Vehicles
             if (!scooped.IsEmpty)
             {
                 gGrade = Mathf.Lerp(gGrade, scooped.Grade, Mathf.Clamp01(scooped.volume / Mathf.Max(0.01f, bucketCapacity)));
+                // (Dec 2026) what the mouth slices comes loose inside the bucket, behind its cutting edge (GrainSim.EmitInto)
+                GrainSim.EmitInto = GrainEmitInside && FreeBucket && gTool != null && gTool.hasLid && gTool.lidTab != null ? gTool : null;
                 sim.Emit(sAt, Mathf.Max(site.Cell, hw * 0.8f), sAt.y + Mathf.Max(0.1f, hw * 0.3f), scooped);
+                GrainSim.EmitInto = null;
                 GrainCut += scooped.volume;
                 GrainHeld(); gRecent += scooped.volume; gFresh += scooped.volume; gSpilt += scooped.volume;
             }
@@ -568,6 +585,10 @@ namespace FPSBase.Vehicles
             sim.Emit(pAt, Mathf.Max(site.Cell, hw * 0.6f), pAt.y + Mathf.Max(0.1f, hw * 0.3f), pushed); GrainCut += pushed.volume;
         }
 
+        /// <summary>(tests) false: the bucket's load is held in by a force (the old way, see ResistHold), not left to the steel and itself.</summary>
+        public static bool FreeBucket = true;
+        /// <summary>(tests) false: the dirt a bucket cuts comes loose on the ground about the cut and is moved up through the steel over it (the old way).</summary>
+        public static bool GrainEmitInside = true;
         /// <summary>(tests) false: a lifted bucket's load is locked to it (asleep, rigid) and let go all at once as it tips (the old way).</summary>
         public static bool ResistHold = true;
         /// <summary>The hold's force in an upright bucket and in the cut, in clod weights; how upright the mouth is (1 = straight up) where the hold is whole and where it's gone, tipping toward the dump.</summary>

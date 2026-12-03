@@ -121,6 +121,7 @@ namespace FPSBase.Vehicles
             ToolColliders.IgnoreGround(tools);
             // Groundbreak's diesel smoke out of the stack (the builder marks its top; the mini's is a visible pipe)
             ExhaustSmoke.Attach(this, ExhaustPoint(), Mathf.Pow(Mathf.Max(500f, rb.mass) / 20000f, 1f / 3f));
+            GrainFitWarm(); // (the bucket's steel for the clods, worked out in the background: MiniExcavatorPlates.cs)
         }
 
         [Header("Exhaust")]
@@ -138,6 +139,21 @@ namespace FPSBase.Vehicles
         public static bool PowerLimit = true;
         /// <summary>The cutting the hydraulics have the power for: this many times the dig rate (m³/s of unbroken ground).</summary>
         public static float PowerRate = 3.2f;
+        /// <summary>(Dec 2 2026, "i just think the bucket fills too fast") How much of that the cutting really gets (1 = all of it, the old
+        /// way). At 3.2 dig rates the arm went through unbroken ground at full speed whatever the bite, and cut a bucketful in a third
+        /// of a second: a 20 t was half full after 0.6 s and 20 cm of pull. Now the hydraulics have the power for about 0.4 of a bucket
+        /// of unbroken ground a second: a skim comes off at the arm's full speed, a proper bite slows the arm down in the dirt, as a real
+        /// one does, and a bucket takes a good two seconds of pulling to fill. Loose dirt (dumped, pushed, dug before) costs a third of
+        /// what unbroken ground does: it's light, and scoops up nearly as fast as the arm goes.</summary>
+        public static float FillPace = 0.11f, LooseCost = 0.3f;
+        /// <summary>The same for the bucket curling in. Its ram has the most force on the machine (the breakout force), and curling is
+        /// how a bucket's filled and comes out of the bank: held to the stick's pace, a bucket buried in a bite took 7 seconds to curl
+        /// round and most of what it had cut was left behind. A curl and a pull together are somewhere between.</summary>
+        public static float CurlPace = 0.35f;
+        /// <summary>The slowest the dig holds the rams to (of their full speed).</summary>
+        static float SlowFloor => FillPace < 0.99f ? 0.15f : 0.25f;
+        /// <summary>(tests) false: the clean-up bucket's edge leaves the ground as its cut left it (the old way), not evened out behind it.</summary>
+        public static bool CleanGrades = true;
         /// <summary>
         /// How much of the hydraulics' power the dig is asking for at the arm's speed (1 = all of it). Cutting costs power
         /// (clay more than sand, a deep bite more than a skim): past full power the rams slow to what the power can push
@@ -158,8 +174,8 @@ namespace FPSBase.Vehicles
         {
             DigPower = digPowerNow;
             // (what the dig would ask for at full speed: the arm was already slowed this frame)
-            float ask = digPowerNow / Mathf.Max(0.25f, DigSlow);
-            float want = PowerLimit && ask > 1f ? Mathf.Max(0.25f, 1f / ask) : 1f;
+            float ask = digPowerNow / Mathf.Max(SlowFloor, DigSlow);
+            float want = PowerLimit && ask > 1f ? Mathf.Max(SlowFloor, 1f / ask) : 1f;
             DigSlow = Mathf.MoveTowards(DigSlow, want, dt * (want < DigSlow ? 4f : 1.5f));
             float p = Mathf.Clamp01(ask);
             if (HeapDrag > 0.05f) p = Mathf.Max(p, 0.5f + 0.5f * HeapDrag);
@@ -177,6 +193,7 @@ namespace FPSBase.Vehicles
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             bool simplified = GameSettings.ExcavatorControls == ExcavatorControlMode.Simplified;
+            armOnMouse = simplified;
             if (vehicleCamera != null) vehicleCamera.AllowMouse = !simplified;
 
             float boomIn, stickIn, bucketIn, swingIn;
@@ -212,6 +229,7 @@ namespace FPSBase.Vehicles
             }
 
             float bladeIn = blade != null ? Controls.Axis(GameAction.ExBladeUp, GameAction.ExBladeDown) : 0f;
+            HitchKeys(); // (the quick hitch: MiniExcavatorBuckets.cs)
             Operate(boomIn, stickIn, bucketIn, swingIn, bladeIn, dt);
         }
 
@@ -705,7 +723,12 @@ namespace FPSBase.Vehicles
             // how much unbroken ground the hydraulics can cut this frame (clay is slower, sand quicker)
             site.GroundNameAt(bucketTip.position, out float ease);
             if (ease <= 0f) ease = 1f;
-            float budget = digRate * 2.5f * ease * dt * Mathf.Lerp(1f, 0.3f, steep);
+            // (no more than about twice what the power's for: past that the steel is held up by the ground, not let through it. Without
+            // this a hard bite still filled the bucket in two seconds with the arm slowed right down; with it, a good three)
+            float curlShare = LastInputs.bucket < -0.05f ? -LastInputs.bucket / (-LastInputs.bucket + Mathf.Abs(LastInputs.stick) + 1e-3f) : 0f;
+            float pace = FillPace < 0.99f ? Mathf.Lerp(FillPace, Mathf.Max(FillPace, CurlPace), curlShare) : FillPace;
+            float budget = digRate * Mathf.Min(2.5f, PowerRate * pace * 2.2f) * ease * dt * Mathf.Lerp(1f, 0.3f, steep);
+            double bankWas = DigSite.CutBankM3;
             // teeth that moved more than about a square since the last frame (a big bucket, or a slow frame) cut the
             // squares they passed through on the way as well, not just where they are now: else a stump of ground is
             // left standing in the middle of a bite
@@ -764,7 +787,22 @@ namespace FPSBase.Vehicles
                 if (over > 0f && cut >= budget * 0.9f && LastInputs.bucket > -0.1f) digPowerNow = Mathf.Max(digPowerNow, 1f + FullStall * over);   // (the rams at their relief setting)
             }
             // (the power it took: cutting ground costs the hydraulics, harder ground more)
-            digPowerNow = Mathf.Max(digPowerNow, cut / Mathf.Max(1e-6f, digRate * PowerRate * ease * dt));
+            // (unbroken ground at its full cost, bulked as it comes out; the loose dirt in the cut at a third of that, whatever the soil)
+            float cutNative = Mathf.Min(cut, (float)(DigSite.CutBankM3 - bankWas) * 1.25f);
+            float costly = FillPace < 0.99f ? cutNative + (cut - cutNative) * LooseCost * ease : cut;
+            digPowerNow = Mathf.Max(digPowerNow, costly / Mathf.Max(1e-6f, digRate * PowerRate * pace * ease * dt));
+            // (Dec 2 2026, "dosent leave the ground smooth enough ... when im just scraping with a clean up bucket") the clean-up bucket's
+            // straight edge evens the strip it has just passed over, as a grader's moldboard does: what stood above the edge it cut off,
+            // and the low spots behind it are filled to the line of the edge from the loose dirt it's rolling along in front
+            if (CleanGrades && CleanBucketOn && tsp > 0.05f && edgeIn)
+            {
+                Vector3 gradeV = vTip; gradeV.y = 0f;
+                if (gradeV.sqrMagnitude > 0.0025f)
+                {
+                    Vector3 edgeHalf = bucketPivot.right * (BucketWidthNow * 0.47f);
+                    site.GradeBehind(bucketTip.position - edgeHalf, bucketTip.position + edgeHalf, gradeV, Mathf.Max(0.01f, gradeV.magnitude * BucketWidthNow * 0.15f * dt));
+                }
+            }
             if (cut > 0f && scooping) lastCutAt = Time.time;
             if (cut > 0f) StatCut += cut;
             if (cut > 0f) FPSBase.World.DigDust.Bite(this, bucketTip.position, bucketTip.right * BucketHalfWidth(), cut / Mathf.Max(dt, 1e-4f)); // (dust where the teeth bite)
@@ -913,6 +951,7 @@ namespace FPSBase.Vehicles
             bool fuelOk = HasFuel;
             if (!fuelOk) { boomIn = stickIn = bucketIn = swingIn = trackInput = turnInput = 0f; bladeIn = Mathf.Min(bladeIn, 0f); }
             LastInputs = new Inputs { boom = boomIn, stick = stickIn, bucket = bucketIn, swing = swingIn, tracks = trackInput, turn = turnInput, blade = bladeIn };
+            DigLogTick(dt);
             // ISO pilot controls in the cab: left stick = swing / stick, right stick = bucket / boom (forward = down),
             // a travel lever per track, the blade lever on the right
             cab.left = new Vector2(Mathf.Clamp(swingIn, -1f, 1f), Mathf.Clamp(stickIn, -1f, 1f));
@@ -920,6 +959,8 @@ namespace FPSBase.Vehicles
             cab.leverL = Mathf.Clamp(trackInput + turnInput, -1f, 1f);
             cab.leverR = Mathf.Clamp(trackInput - turnInput, -1f, 1f);
             cab.aux = bladeIn;
+            // (the oil comes up to speed and stops over a moment: MiniExcavatorRamp.cs)
+            ArmRamps(ref boomIn, ref stickIn, ref bucketIn, ref swingIn, dt);
             bladeAngle = Mathf.Clamp(bladeAngle + bladeIn * bladeSpeed * dt, bladeRange.x, bladeRange.y);
             using (mBlade.Auto()) BladeWork();
 
@@ -1091,11 +1132,11 @@ namespace FPSBase.Vehicles
         {
             if (testInputs is Inputs t)
             {
-                trackInput = t.tracks; turnInput = t.turn;
+                trackInput = t.tracks; turnInput = t.turn; armOnMouse = false;
                 Operate(t.boom, t.stick, t.bucket, t.swing, t.blade, dt);
                 return;
             }
-            LastInputs = default;
+            LastInputs = default; ArmRampsReset();
             DumpStep(dt); UpdateBucketVisual();
         }
 
@@ -1362,6 +1403,7 @@ namespace FPSBase.Vehicles
             base.NetWrite(w);
             w.Write(boom); w.Write(stick); w.Write(bucket); w.Write(swing); w.Write(thumb != null ? thumbAngle : bladeAngle); // (a thumb machine has no blade)
             NetIO.Write(w, bucketLoad);
+            NetWriteHitch(w); // (which bucket's on the quick hitch)
         }
         public override void NetRead(System.IO.BinaryReader r)
         {
@@ -1371,6 +1413,7 @@ namespace FPSBase.Vehicles
             var was = bucketLoad; bucketLoad = NetIO.ReadLoad(r);
             // their bucket is open and emptying: draw it pouring here too
             if (was.volume - bucketLoad.volume > 1e-4f && netPose[2] > dumpAngle) { netSpill += was.volume - bucketLoad.volume; netSpillMix = was; }
+            NetReadHitch(r);
         }
         float netSpill; MaterialLoad netSpillMix;
         protected override void NetShow(float dt)
@@ -1389,7 +1432,7 @@ namespace FPSBase.Vehicles
             }
         }
 
-        public override float[] SavePose() => new[] { boom, stick, bucket, swing, thumb != null ? thumbAngle : bladeAngle };
+        public override float[] SavePose() => new[] { boom, stick, bucket, swing, thumb != null ? thumbAngle : bladeAngle, CleanBucketOn ? 1f : 0f };
         public override void LoadPose(float[] p)
         {
             if (p == null || p.Length < 5) return;
@@ -1397,6 +1440,7 @@ namespace FPSBase.Vehicles
             if (thumb != null) thumbAngle = p[4] <= 8.5f ? 0f : Mathf.Clamp(p[4], thumbRange.x, thumbRange.y);
             else bladeAngle = Mathf.Clamp(p[4], bladeRange.x, bladeRange.y);
             netPose = null;
+            if (p.Length >= 6) SetCleanBucket(p[5] > 0.5f, true); // (the bucket on the quick hitch; a save from before it: the digging bucket)
             SetPose(p[0], p[1], p[2], p[3]);
         }
 
@@ -1449,12 +1493,12 @@ namespace FPSBase.Vehicles
 
         public override string HudBody =>
             $"Fuel {fuel:0.0} / {fuelCapacity:0} L\n" +
-            $"Bucket: {bucketLoad.Describe()} · {bucketLoad.Grade:0.0} g/m³\n" +
+            $"Bucket: {BucketFill()}{bucketLoad.Describe()} · {bucketLoad.Grade:0.0} g/m³\n" +
             $"Bucket tip in: {TipGround} · Under bucket: {underBucket}\n" +
             $"Controls: {(GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic ? "Realistic" : "Simplified")} (change in Esc menu)\n" +
             $"Moving now: {MovingNow()}" +
             (blade != null ? $"\nFront blade {(bladeAngle < -1f ? "down (pushes when you drive forward)" : bladeAngle > 6f ? "up" : "at ground")} - {N(GameAction.ExBladeUp)}/{N(GameAction.ExBladeDown)} blade up/down" : "") +
-            ThumbLine +
+            ThumbLine + HitchLine +
             ChainLine();
 
         // (Nov 27 2026) no bucket bar: the bucket's full when it's heaped and spilling over, not at a number. The bar only comes up to warn of digging too hard
@@ -1467,8 +1511,8 @@ namespace FPSBase.Vehicles
             ? $"Tracks: {N(GameAction.TracksForward)}/{N(GameAction.TracksBack)}/{N(GameAction.TracksLeft)}/{N(GameAction.TracksRight)}\n" +
               $"{N(GameAction.StickOut)}/{N(GameAction.StickIn)} stick out/in · {N(GameAction.SwingLeft)}/{N(GameAction.SwingRight)} swing\n" +
               $"{N(GameAction.BoomDown)}/{N(GameAction.BoomUp)} boom down/up · {N(GameAction.ExBucketCurl)}/{N(GameAction.ExBucketDump)} bucket curl/dump{(Controls.UsingPad ? "" : " (or numpad 8/5, 4/6)")}\n" +
-              $"Dig: tip in the ground + curl or pull stick in · Dump: open bucket\n{N(GameAction.CabView)} cab view · {N(GameAction.Interact)} get out" + ChainKeys()
-            : $"{N(GameAction.DriveForward)}{N(GameAction.SteerLeft)}{N(GameAction.DriveBack)}{N(GameAction.SteerRight)}: drive tracks\nMouse X swing · Mouse Y boom · Scroll stick\nHold LMB curl/dig · Hold RMB dump\n{N(GameAction.CabView)} cab view · {N(GameAction.Interact)} get out" + ChainKeys();
+              $"Dig: tip in the ground + curl or pull stick in · Dump: open bucket\n{N(GameAction.CabView)} cab view · {N(GameAction.Interact)} get out" + HitchHint + ChainKeys()
+            : $"{N(GameAction.DriveForward)}{N(GameAction.SteerLeft)}{N(GameAction.DriveBack)}{N(GameAction.SteerRight)}: drive tracks\nMouse X swing · Mouse Y boom · Scroll stick\nHold LMB curl/dig · Hold RMB dump\n{N(GameAction.CabView)} cab view · {N(GameAction.Interact)} get out" + HitchHint + ChainKeys();
 
         /// <summary>The bucket chain's keys: always the chain itself, and the block keys while one's on the hook.</summary>
         string ChainKeys()

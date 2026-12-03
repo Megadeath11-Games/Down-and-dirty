@@ -83,20 +83,19 @@ namespace FPSBase.EditorTools
             {
                 case CabStyle.Excavator:
                 {
-                    // twin travel levers with their foot pedals, and a short blade lever on the right console
+                    // (Dec 2026, "remove the feet control sticks from all excavators") no travel levers or foot pedals any more: the tracks
+                    // are driven from the sticks / keys as before, and the feet rest flat on the floor either side of the middle, a shin's
+                    // length out in front of the seat. The levers' pivots are kept, empty (nothing drawn on them): the cab screen and the
+                    // tests know an excavator's cab by them, and the tracks still rock them (unseen)
                     foreach (int s in new[] { -1, 1 })
                     {
-                        var lv = Node(node, s < 0 ? "Left Travel Lever" : "Right Travel Lever", P(s * 0.1f, -1.06f + (bare ? fy : 0f), 0.48f));
-                        var gl = new Geo();
-                        gl.Box(m.dark, P(0f, 0.02f, 0f), P(0.07f, 0.05f, 0.06f));
-                        gl.Cyl(m.metal, P(0f, 0.25f, -0.06f), Quaternion.Euler(-14f, 0f, 0f), 0.012f, 0.012f, 0.46f, 6);
-                        gl.Box(m.seat, P(0f, 0.48f, -0.12f), P(0.05f, 0.09f, 0.04f));
-                        gl.Box(m.dark, P(0f, 0.04f, 0.1f), P(0.1f, 0.025f, 0.2f), Quaternion.Euler(-18f, 0f, 0f));
-                        gl.Attach(lv, id + (s < 0 ? "_Cab_TravelL" : "_Cab_TravelR"));
+                        float floorY = -1.2f + (bare ? fy : 0f);
+                        var lv = Node(node, s < 0 ? "Left Travel Lever" : "Right Travel Lever", P(s * 0.1f, floorY + 0.14f, 0.48f));
                         if (s < 0) cc.leftLever = lv; else cc.rightLever = lv;
-                        var foot = Node(lv, "Foot", P(0f, 0.06f, 0.08f));
+                        var foot = Node(node, s < 0 ? "Left Foot Rest" : "Right Foot Rest", P(s * 0.21f, floorY, 0.5f));
                         if (s < 0) cc.leftFoot = foot; else cc.rightFoot = foot;
                     }
+                    // and a short blade lever on the right console
                     var aux = Node(node, "Blade Lever", P(0.42f, -0.62f, 0.2f));
                     var ga = new Geo();
                     ga.Cyl(m.metal, P(0f, 0.08f, 0f), Quaternion.identity, 0.009f, 0.009f, 0.16f, 6);

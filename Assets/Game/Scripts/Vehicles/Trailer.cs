@@ -94,9 +94,16 @@ namespace FPSBase.Vehicles
         /// <summary>Chained machines ride on this: the tilting deck (so they tilt with it), else the trailer.</summary>
         Transform CargoParent => tiltDeck != null ? tiltDeck : transform;
 
+        /// <summary>(Dec 2026, "allow overloading of the 10ton trailer with the 20 ton excavator") The 10 t equipment trailer takes the
+        /// 20 t excavator too: twice what it's rated for, so it sits low on its springs and the truck pulls and stops it slowly.</summary>
+        bool TakesOverload(VehicleBase v) => (displayName.StartsWith("10 t") || (payloadTons >= 9f && payloadTons <= 12f)) && v != null && v.displayName.StartsWith("Excavator 20 t");
+        /// <summary>More on it than it's rated for.</summary>
+        public bool Overloaded => payloadTons > 0f && LoadTons > payloadTons * 1.05f;
+
         public bool CanCarry(VehicleBase v)
         {
             if (carriesOnly == null || carriesOnly.Length == 0) return true;
+            if (TakesOverload(v)) return true;
             foreach (var n in carriesOnly) if (!string.IsNullOrEmpty(n) && v.displayName.StartsWith(n)) return true;
             return false;
         }
@@ -808,6 +815,7 @@ namespace FPSBase.Vehicles
         {
             var c = new Cargo { v = v, rb = vrb, kin = vrb.isKinematic, interp = vrb.interpolation, parent = v.transform.parent, mass = vrb.mass };
             cargo.Add(c);
+            if (payloadTons > 0f && CargoTons > payloadTons * 1.05f) { loadAt = -1f; GameUI.Toast($"The {displayName} is overloaded: {CargoTons:0.#} t on a {payloadTons:0} t trailer. Take it slow"); }
             v.RidingTrailer = true;
             vrb.linearVelocity = Vector3.zero; vrb.angularVelocity = Vector3.zero;
             vrb.isKinematic = true;
@@ -930,7 +938,7 @@ namespace FPSBase.Vehicles
 
         public override void GetOptions(List<InteractOption> list)
         {
-            string load = Loaded ? $"   carrying {LoadTons:0.#} t" + (payloadTons > 0f ? $" of {payloadTons:0} t" : "") : payloadTons > 0f ? $"   rated {payloadTons:0} t" : "";
+            string load = Loaded ? $"   carrying {LoadTons:0.#} t" + (payloadTons > 0f ? $" of {payloadTons:0} t" : "") + (Overloaded ? " (overloaded)" : "") : payloadTons > 0f ? $"   rated {payloadTons:0} t" : "";
             list.Add(new InteractOption { label = displayName + load, enabled = false, note = Hitched != null ? $"hitched to {Tractor?.displayName}" : "standing on its own" });
             AddOptions(list);
         }

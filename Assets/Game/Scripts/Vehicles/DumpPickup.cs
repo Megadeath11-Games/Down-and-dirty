@@ -975,7 +975,8 @@ namespace FPSBase.Vehicles
         }
 
         public override float HudBar => load.volume / capacity;
-        public override string HudBarLabel => $"Dump box {load.volume:0.00} / {capacity:0.0} m³";
+        // (heaped over the sides it holds more than its size: says so instead of a bar past its end)
+        public override string HudBarLabel => $"Dump box {load.volume:0.00} / {capacity:0.0} m³" + (load.volume > capacity * 1.02f ? $"  (heaped, {load.volume / capacity * 100f:0} %)" : "");
 
         public override string HudBody
         {

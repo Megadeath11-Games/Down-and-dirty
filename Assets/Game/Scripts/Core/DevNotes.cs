@@ -13,6 +13,33 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 102  ·  Dec 3, 2026", title = "Buckets built from their real shape, no holding force, a quick hitch, and mountains at the map's edge",
+                body =
+                "• Excavator buckets are built from their real shape. The steel the dirt lands on used to be a set of blocks around the bucket that stuck out past the drawn bucket by a third to a half of its size, so the back of the bucket always looked empty and clods hung on the outside of it or seemed stuck to its bottom. It is now thin plates laid on the bucket's own faces on every excavator, in every paint. The dirt fills the bucket right to the back wall, and none comes through the sides or the floor." + "\n" +
+                "• Nothing holds the load in the bucket any more. There was an invisible force pulling the dirt along with the bucket. It is gone: the steel and the dirt's own stickiness keep the load in. Damp and wet ground and clay hold together more than dry dirt. Jerk a half-full bucket back and forth (sluffing) and the loose dirt comes out." + "\n" +
+                "• The dirt you cut now comes loose inside the bucket, just behind the cutting edge, the way dirt rolls into a real bucket. It used to appear on the ground and get pushed up through the steel, and much of it ended up outside the bucket." + "\n" +
+                "• Curled right in, the bucket lies on its back and a heaped load pours out over the back wall, as on a real machine. Ease the curl off a little to carry a heaped bucket." + "\n" +
+                "• The arm and swing pick up speed and slow down over a moment (about a fifth of a second for the bucket, up to seven tenths for the swing on the 20 t) instead of jumping to full speed in one frame. It feels a little softer on the sticks, and it stops the load being thrown about." + "\n" +
+                "• Saving no longer empties buckets. An auto save in the middle of a swing used to turn the bucket's load back into ground; it now stays in the bucket." + "\n" +
+                "• Each excavator's bucket size in the shop is now what its drawn bucket really holds. The Arctic and Blackout 20 t carry a smaller bucket (1.0 m³) than the Quarry Pro (1.4 m³)." + "\n" +
+                "• Excavators have a quick hitch. Press X (pad Y) in the seat with the bucket empty to swap to a wide, smooth-edged clean-up bucket, and press again to swap back. Each machine has its own, in its own paint." + "\n" +
+                "• The 10 t gooseneck trailer takes the 20 t excavator. It is over its rating, and the trailer says it's overloaded; the truck pulls it and stops it slowly." + "\n" +
+                "• Dump boxes show their real size. A box filled level with its sides reads full, and a heaped load reads over 100 %. The 10 t truck used to read about half full when it was full to the brim. The 10 t gooseneck and 7 t tilt trailers now carry what their names say." + "\n" +
+                "• The bucket fills more slowly and the arm slows in a hard bite: the digging bucket is half full after about 0.8 s and nearly full after about 2 s, and the clean-up bucket takes about 3.5 s. Curling the bucket has more power than pulling the stick, as on a real machine." + "\n" +
+                "• Loose dirt is lighter, 1350 kg a cubic metre (was 1800), and scoops up faster than unbroken ground." + "\n" +
+                "• Clods no longer shoot up out of a heap you're pushing or pulling: they rise a quarter of a metre at most (was up to three quarters)." + "\n" +
+                "• The ground you scrape is left smoother. Clods settle into an even layer, and the clean-up bucket's edge levels the strip behind it like a grader." + "\n" +
+                "• The 22 t and 66.5 t dozers' blades swivel left and right again, like the small dozer's." + "\n" +
+                "• Tracks and tyres no longer throw dirt and dust on the highway or paved roads." + "\n" +
+                "• Excavators no longer have foot levers or pedals: your feet rest on the cab floor. Cabs no longer show a second, frozen copy of the joysticks and pedals you actually work." + "\n" +
+                "• The Compact Track Loader's rubber tracks run when it drives, and its drive wheels turn with them." + "\n" +
+                "• The map ends in a ring of tall mountains. Each end of the highway runs into a closed tunnel with a Coming Soon sign and a barrier, and the highway bridges are solid to walk and drive on. You used to fall through the bridge at the end of the map." + "\n" +
+                "• Land for sale near the map's edge is not buried under the new mountains: the mountains rise behind the lots, as a cliff where a lot runs right to the edge." + "\n" +
+                "• Your digging is recorded to a file, diglog.csv, next to your saves (the last ten minutes of digging), so you can send it if a dig feels wrong." + "\n" +
+                "• No more hitches driving with the water and dig-able ground set right out. With every distance at its most, the river water read the ground for each new piece of it by asking every piece of dig ground in turn (over a hundred of them), up to 70 ms in one frame. It now finds the right piece straight off. Driving at 25 m/s in the test: worst frame 29 ms (was 80), no frames over 50 ms (was 10); at 60 m/s worst 34 ms (was 61)." + "\n" +
+                "• Each new piece of dig ground is quicker to make (24 ms in all, was 62): what's crown land is worked out in blocks, not square by square, and the hills under it are read from the one landscape tile they're on." + "\n" +
+                "• The autosave doesn't freeze the game. It held everything still for most of a second (22 times in one log). The world is now gathered up in the frame (16 ms in the test) and squeezed and written to the file alongside the game. The file is the same as before, byte for byte. Saving by hand still waits for the file, so you know it's done."
+            },
             new Post { date = "Update 101  ·  Dec 2, 2026", title = "A tailgate that comes off, a gooseneck you can back up, hollow culverts, higher booms and a proper seat",
                 body =
                 "• The pickup's tailgate comes off for the gooseneck. Fit the gooseneck ball in the box and the tailgate is taken off and strapped down flat on the box floor behind the ball. The trailer's neck used to run straight through it. Take the ball out and the tailgate is hung again." + "\n" +
@@ -24,10 +51,7 @@ namespace FPSBase.Core
                 "• You sit properly in the new excavators. The seat was almost on the cab floor, so your knees came up to the joysticks and your shins went through the levers. The seat, its post and the joystick consoles are raised, the cab roof is higher where it needed to be, the model's own fixed travel levers (right under your thighs on the 5 t) are gone, and your feet rest flat on the floor." + "\n" +
                 "• Controller buttons in the hints. Touch the controller and every hint on screen names the controller's buttons (Y, RT, R-stick down...); touch the keyboard or mouse and they name the keys again." + "\n" +
                 "• The loading screen comes up at once. Loading a world, starting a new one and leaving to the menu used to freeze on the menu for several seconds before anything showed. The loading screen is now up straight away and says what it's doing (building the land, putting the ground back as you left it, parking the machines). The work itself takes as long as it did." + "\n" +
-                "• The tilt-deck trailer's deck now comes right down. Tilted, its back edge stopped 0.3 m off the ground, a step to climb; it tilts to 14 degrees (was 10.5) and the edge is down." + "\n" +
-                "• No more hitches driving with the water and dig-able ground set right out. With every distance at its most, the river water read the ground for each new piece of it by asking every piece of dig ground in turn (over a hundred of them), up to 70 ms in one frame. It now finds the right piece straight off. Driving at 25 m/s in the test: worst frame 29 ms (was 80), no frames over 50 ms (was 10); at 60 m/s worst 34 ms (was 61)." + "\n" +
-                "• Each new piece of dig ground is quicker to make (24 ms in all, was 62): what's crown land is worked out in blocks, not square by square, and the hills under it are read from the one landscape tile they're on." + "\n" +
-                "• The autosave doesn't freeze the game. It held everything still for most of a second (22 times in one log). The world is now gathered up in the frame (16 ms in the test) and squeezed and written to the file alongside the game. The file is the same as before, byte for byte. Saving by hand still waits for the file, so you know it's done."
+                "• The tilt-deck trailer's deck now comes right down. Tilted, its back edge stopped 0.3 m off the ground, a step to climb; it tilts to 14 degrees (was 10.5) and the edge is down."
             },
             new Post { date = "Update 100  ·  Dec 2, 2026", title = "Dust off the digging, drivers that are saved, and big excavators that stay put",
                 body =
@@ -838,6 +862,25 @@ namespace FPSBase.Core
         {
             "Set the water range and how far the ground's dig-able to the most and drive fast across the country: no hitches as new ground and water come in",
             "Play past an autosave (a note says Autosaved): no freeze. Quit and load: everything's as it was",
+            "Dig a full bucket with the 20 t and look in from the side: the dirt goes right to the back wall, nothing hangs under the bucket",
+            "Swing a full bucket hard and stop: no clods come through the sides of the bucket",
+            "Half fill a bucket, tip it forward a little and jerk the stick back and forth: loose dirt comes out",
+            "Dig wet ground or clay and dry dirt: the wet and the clay clods hold together more",
+            "Curl a heaped bucket right in: the top of the heap runs out over the back. Ease off the curl: it stays",
+            "Let the game auto save while you swing a full bucket: the dirt is still in it afterwards",
+            "Load the 20 t excavator onto the 10 t gooseneck trailer: it goes on, and the trailer says it's overloaded",
+            "Fill the 10 t dump truck level with its sides: it reads about 100 %",
+            "In each excavator, press X (pad Y) with the bucket empty and lifted: the clean-up bucket goes on. With dirt in it, it says to empty it first. Save and load with it on",
+            "Swivel the 22 t and 66.5 t dozer blades with G and H or the pad bumpers",
+            "Drive a dozer and the 10 t truck on the highway: no dirt flies up. Then on dirt: dirt flies",
+            "Sit in each excavator and look down: no foot levers, no second copy of the joysticks",
+            "Drive the Compact Track Loader: its tracks move and the hubs turn with them",
+            "Visit a lot at the map's edge: its ground is clear, with the mountain or cliff rising behind it",
+            "Drive to each end of the highway: you reach a tunnel with a Coming Soon sign and can't get through. Drive over the bridges near the ends: you don't fall through",
+            "Pull the stick in with the digging bucket in the ground: it takes a couple of seconds to fill, and the arm slows in a hard bite",
+            "Curl the bucket in a hard bite: it curls through faster than the stick pulls",
+            "Scrape topsoil with the clean-up bucket: the strip behind it is smooth and the dirt scoops up light",
+            "Push or pull a big heap toward the machine: no clods shoot up out of it",
             "Fit the gooseneck ball in the 3/4 t's box: the tailgate comes off and lies strapped down in the box. Hitch the gooseneck trailer: nothing runs through the tailgate. Take the ball out: the tailgate is hung again",
             "Back up with the gooseneck trailer on, steering hard over: the trailer starts to turn right away. On the road at speed it still doesn't sway",
             "Lay 3 culvert pipes end to end in a creek and bump them hard with a bucket: they don't move, and none falls through the ground. The chain still lifts them",

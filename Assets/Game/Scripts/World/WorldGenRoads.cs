@@ -94,8 +94,10 @@ namespace FPSBase.World
                         if (!deep) foreach (var c in crown) if (c.r.Contains(new Vector2(x, z))) { deep = true; break; }
                         if (!deep) { b = false; easement[k] = true; }
                     }
+                    // (Dec 2026) not by a tunnel's mouth or over it: its cutting and the mountain over it stay as they are
+                    if (Mathf.Abs(x - HighwayX(z)) < 40f && (z < RoadZMin + 15f || z > RoadZMax - 15f)) { b = true; easement[k] = false; }
                     blocked[k] = b;
-                    net[k] = !InBridge(z - 20f) && !InBridge(z + 20f) && !InBridge(z) && Mathf.Abs(x - HighwayX(z)) < HighwayHalf + 4f && z > Z0 + 6f && z < Z0 + H - 6f;
+                    net[k] = !InBridge(z - 20f) && !InBridge(z + 20f) && !InBridge(z) && Mathf.Abs(x - HighwayX(z)) < HighwayHalf + 4f && z > RoadZMin + 25f && z < RoadZMax - 25f; // (Dec 2026: not off its ends, in the mountains)
                     if (net[k]) blocked[k] = false;
                 }
             // the cheapest way from everywhere to the highway, all at once: each lot's road is the way back from its edge, and two lots'

@@ -64,6 +64,8 @@ namespace FPSBase.Vehicles
         public static float TruckSteer { get => Get("set.tkSteer", 1f); set => Set("set.tkSteer", Mathf.Clamp(value, 0.25f, 2f)); }
         public static float TruckHoist { get => Get("set.tkHoist", 1f); set => Set("set.tkHoist", Mathf.Clamp(value, 0.25f, 2f)); }
         public static bool RearCamera { get => Get("set.rearCam", 1f) > 0.5f; set => Set("set.rearCam", value ? 1f : 0f); }
+        /// <summary>An excavator's 360 (bird's-eye) view beside the rear camera on its screen.</summary>
+        public static bool TopView { get => Get("set.topCam", 1f) > 0.5f; set => Set("set.topCam", value ? 1f : 0f); }
 
         public static WorkMode Mode(MachineKind k) => (WorkMode)Mathf.Clamp(Mathf.RoundToInt(Get("set.mode." + k, 1f)), 0, 2);
         public static void SetMode(MachineKind k, WorkMode m) => Set("set.mode." + k, (int)m);
@@ -144,6 +146,8 @@ namespace FPSBase.Vehicles
                     label = "Tailgate chains", show = () => pk.GateName,
                     step = d => pk.gateSetting = (pk.gateSetting + d + DumpPickup.GateSettings.Length) % DumpPickup.GateSettings.Length,
                 });
+            if (v is MiniExcavator)
+                l.Add(new Knob { label = "360 view", show = () => TopView ? "ON" : "OFF", step = d => TopView = !TopView });
             l.Add(new Knob { label = "Rear camera", show = () => RearCamera ? "ON" : "OFF", step = d => RearCamera = !RearCamera });
             return l;
         }
@@ -172,6 +176,11 @@ namespace FPSBase.Vehicles
         public RenderTexture rearTex;
         /// <summary>Frames the rear camera has drawn (for the tests).</summary>
         public int RearFrames { get; private set; }
+        /// <summary>(excavators) the 360 view: a camera straight down over the house, the cab's way up the picture.</summary>
+        public Camera topCam;
+        public RenderTexture topTex;
+        /// <summary>Frames the 360 view has drawn (for the tests).</summary>
+        public int TopFrames { get; private set; }
         /// <summary>The text on the screen right now (for the tests).</summary>
         public string Shown
         {
@@ -187,7 +196,9 @@ namespace FPSBase.Vehicles
         static readonly string[] Pages = { "STATS", "SENSITIVITY", "MODE" };
         const float W = 800f;
         Canvas canvas; RectTransform cRect;
-        Text header, tabs, foot, strip; RawImage rear; Image bg, hi, pointer;
+        Text header, tabs, foot, strip; RawImage rear, top; Image bg, hi, pointer;
+        /// <summary>How wide the 360 view is on the screen, beside the rear camera (canvas units).</summary>
+        const float TopW = 360f;
         const int Rows = 8;
         readonly Text[] rowL = new Text[Rows], rowV = new Text[Rows];
         float H;
@@ -300,6 +311,9 @@ namespace FPSBase.Vehicles
             Place(rear.rectTransform, 0f, 0f, W, H);
             rear.uvRect = new Rect(1f, 0f, -1f, 1f); // a backup camera's picture is mirrored, like a mirror
             rear.color = Color.white;
+            top = new GameObject("360 View", typeof(RectTransform)).AddComponent<RawImage>();
+            Place(top.rectTransform, 0f, 0f, TopW, H);
+            top.color = Color.white; top.enabled = false;
             hi = Img("Selected", new Color(0.95f, 0.62f, 0.1f, 0.28f), 0f, 0f, W, 10f);
             header = Txt("Header", 25, TextAnchor.MiddleLeft, 18f, H - 64f, W - 36f - TabsW, 58f);
             tabs = Txt("Pages", 29, TextAnchor.MiddleRight, W - 18f - TabsW, H - 64f, TabsW, 58f);
@@ -376,12 +390,62 @@ namespace FPSBase.Vehicles
             }
             catch (System.Exception e) { Debug.LogWarning("rear camera frame settings: " + e.Message); }
             rear.texture = rearTex;
+            if (vehicle is MiniExcavator) BuildTopCamera(parent, lo);
+        }
+
+        /// <summary>
+        /// (Dec 2026, "I want a 360 top down view like the new trucks have for the excavators on the screen aswell") a bird's-eye view, as on
+        /// a new machine with cameras all round: straight down from over the house, the way the cab faces up the picture, the machine in the
+        /// middle with the ground a couple of metres out all round it, past the counterweight's swing.
+        /// </summary>
+        void BuildTopCamera(Transform house, Vector3 houseLo)
+        {
+            float aspect = TopW / H;
+            float k = vehicle is MiniExcavator mx ? Mathf.Max(0.5f, mx.sizeScale) : 1f;
+            // round the swing centre: the tracks' ends and sides, and the back of the house (the counterweight's swing)
+            float reach = -houseLo.z;
+            var hull = vehicle.GetComponent<BoxCollider>();
+            if (hull != null)
+            {
+                Vector3 hs = Vector3.Scale(hull.size, vehicle.transform.lossyScale) * 0.5f, hc = Vector3.Scale(hull.center, vehicle.transform.lossyScale);
+                reach = Mathf.Max(reach, Mathf.Min(hs.z, Mathf.Abs(hc.z) + hs.z), hs.x);
+            }
+            reach = Mathf.Max(reach, 1.2f * k);
+            // (the machine big in the picture: a couple of metres of ground ahead and behind, a metre or so past the counterweight's swing at the sides)
+            float halfH = Mathf.Max(reach + 2f * k, (reach + 0.8f * k) / aspect);
+            float topY = 0f;
+            foreach (var r in vehicle.GetComponentsInChildren<MeshRenderer>(true)) { var b = r.bounds; if (b.size.magnitude < 40f) topY = Mathf.Max(topY, house.InverseTransformPoint(b.max).y); }
+            var go = new GameObject("360 Camera");
+            go.transform.SetParent(house, false);
+            go.transform.localPosition = new Vector3(0f, topY + 8f, 0f);
+            go.transform.localRotation = Quaternion.Euler(90f, 0f, 0f);   // looking straight down, the house's forward up the picture
+            topCam = go.AddComponent<Camera>();
+            topCam.enabled = false;
+            topCam.orthographic = true; topCam.orthographicSize = halfH;
+            topCam.nearClipPlane = 0.3f; topCam.farClipPlane = topY + 8f + 60f;
+            topTex = new RenderTexture(Mathf.RoundToInt(448f * aspect), 448, 24, RenderTextureFormat.ARGB32) { name = "360 View" };
+            topCam.targetTexture = topTex;
+            try
+            {
+                var hd = go.AddComponent<HDAdditionalCameraData>();
+                hd.customRenderingSettings = true;
+                foreach (var f in new[] { FrameSettingsField.Volumetrics, FrameSettingsField.SSR, FrameSettingsField.SSAO, FrameSettingsField.ContactShadows,
+                                          FrameSettingsField.MotionVectors, FrameSettingsField.SSGI, FrameSettingsField.Decals, FrameSettingsField.TransparentObjects,
+                                          FrameSettingsField.ScreenSpaceShadows, FrameSettingsField.SubsurfaceScattering, FrameSettingsField.AtmosphericScattering })
+                {
+                    hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true;
+                    hd.renderingPathCustomFrameSettings.SetEnabled(f, false);
+                }
+            }
+            catch (System.Exception e) { Debug.LogWarning("360 camera frame settings: " + e.Message); }
+            top.texture = topTex;
         }
 
         void OnDestroy()
         {
             if (Open == this) Close();
             if (rearTex != null) { rearTex.Release(); Destroy(rearTex); }
+            if (topTex != null) { topTex.Release(); Destroy(topTex); }
         }
 
         // ------------------------------------------------------------------ using it
@@ -509,6 +573,28 @@ namespace FPSBase.Vehicles
 
         // ------------------------------------------------------------------ drawing it
 
+        /// <summary>How many times a second the rear camera and the 360 view are each drawn.</summary>
+        public static float CamRate = 12f;
+        /// <summary>(tests) false: drawn whether or not the screen is in your view (the way before).</summary>
+        public static bool CamsOnlySeen = true;
+        static int camFrame = -1; float rearDue, topDue;
+        static readonly Vector3[] seenCorners = new Vector3[4];
+        /// <summary>Is any of the screen in the picture you're looking at (a corner or its middle)?</summary>
+        bool ScreenSeen()
+        {
+            if (!CamsOnlySeen || cRect == null) return true;
+            var c = FPSBase.Mining.TuftRenderer.ActiveCamera();
+            if (c == null) return true;
+            cRect.GetWorldCorners(seenCorners);
+            Vector3 mid = (seenCorners[0] + seenCorners[2]) * 0.5f;
+            for (int i = 0; i < 5; i++)
+            {
+                Vector3 v = c.WorldToViewportPoint(i < 4 ? seenCorners[i] : mid);
+                if (v.z > 0f && v.x > -0.05f && v.x < 1.05f && v.y > -0.05f && v.y < 1.05f) return true;
+            }
+            return false;
+        }
+
         float drawAt = -1f;
         void Draw()
         {
@@ -520,8 +606,27 @@ namespace FPSBase.Vehicles
             // the rear camera: only while you're driving it and the screen can be seen (the cab view, or working the screen)
             var vc = vehicle.vehicleCamera;
             bool showRear = power && !open && CabTuning.RearCamera && vc != null && vc.CabView;
-            if (showRear && rearCam != null && Time.frameCount % 3 == 0) { rearCam.Render(); RearFrames++; }
+            // (Dec 4 2026, "render them by time ... never render both in the same frame ... skip them when the screen is out of view")
+            // each picture is a whole drawing of the world (3-4 ms): CamRate times a second each, whatever the frame rate (every 3rd
+            // frame was 30-50 a second each), one camera a frame between every cab screen there is, and none while the screen itself
+            // isn't in your view
+            bool camSeen = power && !open && ScreenSeen(); float camNow = Time.unscaledTime;
+            // (the one that's waited longest goes first: at a low frame rate the rear camera took every frame and the 360 view never came)
+            bool topFirst = topCam != null && CabTuning.TopView && vc != null && vc.CabView && topDue < rearDue;
+            if (showRear && rearCam != null && camSeen && camNow >= rearDue && !topFirst && camFrame != Time.frameCount) { camFrame = Time.frameCount; rearDue = camNow + 1f / CamRate; rearCam.Render(); RearFrames++; }
             rear.enabled = showRear;
+            if (topCam != null)
+            {
+                // (an excavator) the 360 view on the left, the rear camera beside it, each its own shape (the rear's picture trimmed at the sides)
+                bool showTop = power && !open && CabTuning.TopView && vc != null && vc.CabView;
+                if (showTop && camSeen && camNow >= topDue && camFrame != Time.frameCount) { camFrame = Time.frameCount; topDue = camNow + 1f / CamRate; topCam.Render(); TopFrames++; }
+                top.enabled = showTop;
+                float rx = showTop ? TopW : 0f;
+                Place(top.rectTransform, showRear ? 0f : (W - TopW) * 0.5f, 0f, TopW, H);
+                Place(rear.rectTransform, rx, 0f, W - rx, H);
+                float uw = rearTex != null ? Mathf.Min(1f, (W - rx) / H / (rearTex.width / (float)rearTex.height)) : 1f;
+                rear.uvRect = new Rect(0.5f + uw * 0.5f, 0f, -uw, 1f);
+            }
             bg.color = power ? new Color(0.02f, 0.035f, 0.055f) : new Color(0.005f, 0.005f, 0.008f);
             strip.enabled = power && !open;
             header.enabled = tabs.enabled = foot.enabled = hi.enabled = pointer.enabled = open;
@@ -531,7 +636,7 @@ namespace FPSBase.Vehicles
             {
                 if (Time.unscaledTime - drawAt < 0.25f) return;
                 drawAt = Time.unscaledTime;
-                strip.text = (CabTuning.RearCamera ? "<color=#f0a030>REAR</color>   " : "") +
+                strip.text = (topCam != null && CabTuning.TopView ? "<color=#f0a030>360</color>   " : "") + (CabTuning.RearCamera ? "<color=#f0a030>REAR</color>   " : "") +
                     $"{T(g.coolant)} coolant   {T(g.hyd)} hyd   {g.hours:0.0} h";
                 return;
             }

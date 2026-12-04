@@ -13,6 +13,9 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 105  ·  Dec 4, 2026", title = "A 360 view for the excavators",
+                body =
+                "• Excavators have a 360 view on the cab screen, like the new trucks: the machine from straight above with the ground all round it, on the left of the screen beside the rear camera. The picture turns with the cab, so the cab always points up it, and the machine fills most of it. Switch it off on the screen's Mode page (\"360 view\")." },
             new Post { date = "Update 104  ·  Dec 3, 2026", title = "Friends see your chain and your blade",
                 body =
                 "• Multiplayer: your friends now see your excavator's lifting chain. Let it down and it hangs and swings from the bucket on their screen, as long as yours; stow it and it reels up. Before, they only saw it with a block hanging on it." + "\n" +
@@ -894,6 +897,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Sit in an excavator and look at the cab screen: the 360 view shows the machine from above beside the rear camera, turning with the cab as you swing. Switch it off and on from the screen's Mode page",
             "Dig a full bucket with the 5 t excavator, swing and tip it: the frame rate should stay close to what it is standing still, and the machine should not tip or rock differently from before",
             "Fill a truck or trailer and drive off: it should feel as heavy as before, and lighter again once tipped",
             "Stand on the highest hill looking over the rivers, then walk along a river: no long freezes, and the water still flows, fills holes and washes dirt as before",

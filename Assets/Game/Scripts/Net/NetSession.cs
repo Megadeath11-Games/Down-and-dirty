@@ -360,7 +360,7 @@ namespace FPSBase.Net
             }
             lobby = CSteamID.Nil;
             hostAtStart = CSteamID.Nil;
-            backlog.Clear();
+            backlog.Clear(); linkRoom.Clear();
             peers.Clear();
             foreach (var a in avatars.Values) if (a.root != null) Destroy(a.root);
             avatars.Clear();
@@ -483,13 +483,58 @@ namespace FPSBase.Net
             foreach (var p in peers) if (skip == null || p != skip.Value) SendBytes(p, ms.GetBuffer(), (int)ms.Length, reliable);
         }
 
+        /// <summary>
+        /// (Dec 3 2026, "the movements also get very desynced like up to 10 seconds behind") How much more may go into Steam's
+        /// queue to a friend this frame. Everything to a friend goes out in the order it was queued, the machines' and players'
+        /// moves too, and Steam would take up to 8 MB (the ground being dug, the grains and clods of a 100 t's bucket): on a
+        /// slower link the moves waited behind seconds of it. Now Steam's queue is kept to about a sixth of a second (what it
+        /// sends in that time); the rest waits here, in order, and the moves go straight past it.
+        /// </summary>
+        readonly Dictionary<ulong, (int frame, long room)> linkRoom = new();
+        /// <summary>(lag log) the most Steam's queue to a friend held back since the lag log last looked, in ms, and their ping.</summary>
+        public static float WorstQueueMs; public static int Ping;
+        const float QueueAim = 0.16f;
+
+        bool LinkHasRoom(CSteamID to)
+        {
+            if (lan != null) return true; // (the test link on this PC has no Steam queue to keep short)
+            int f = Time.frameCount;
+            if (!linkRoom.TryGetValue(to.m_SteamID, out var lr) || lr.frame != f)
+            {
+                long room = long.MaxValue;
+                try
+                {
+                    var id = new SteamNetworkingIdentity(); id.SetSteamID(to);
+                    var state = SteamNetworkingMessages.GetSessionConnectionInfo(ref id, out _, out SteamNetConnectionRealTimeStatus_t st);
+                    if (state == ESteamNetworkingConnectionState.k_ESteamNetworkingConnectionState_Connected)
+                    {
+                        long rate = Mathf.Max(32 * 1024, st.m_nSendRateBytesPerSecond);
+                        long queued = (long)st.m_cbPendingReliable + st.m_cbPendingUnreliable;
+                        room = (long)(rate * QueueAim) - queued;
+                        WorstQueueMs = Mathf.Max(WorstQueueMs, queued * 1000f / rate); Ping = st.m_nPing;
+                    }
+                }
+                catch { }
+                lr = (f, room);
+            }
+            linkRoom[to.m_SteamID] = lr;
+            return lr.room > 0;
+        }
+        void UsedRoom(CSteamID to, int len)
+        {
+            if (lan != null) return;
+            if (linkRoom.TryGetValue(to.m_SteamID, out var lr) && lr.room != long.MaxValue) linkRoom[to.m_SteamID] = (lr.frame, lr.room - len);
+        }
+
         void SendBytes(CSteamID to, byte[] data, int len, bool reliable)
         {
-            if (reliable && backlog.TryGetValue(to.m_SteamID, out var q) && q.Count > 0)
+            if (reliable && ((backlog.TryGetValue(to.m_SteamID, out var q) && q.Count > 0) || !LinkHasRoom(to)))
             {
+                if (q == null) backlog[to.m_SteamID] = q = new Queue<byte[]>();
                 var copy = new byte[len]; Buffer.BlockCopy(data, 0, copy, 0, len); q.Enqueue(copy); return;
             }
             var r = RawSend(to, data, len, reliable);
+            if (r == EResult.k_EResultOK) UsedRoom(to, len);
             if (reliable && (r == EResult.k_EResultLimitExceeded || r == EResult.k_EResultRateLimitExceeded))
             {
                 if (!backlog.TryGetValue(to.m_SteamID, out q)) backlog[to.m_SteamID] = q = new Queue<byte[]>();
@@ -517,12 +562,14 @@ namespace FPSBase.Net
             foreach (var kv in backlog)
             {
                 var q = kv.Value;
-                while (q.Count > 0)
+                var to = new CSteamID(kv.Key);
+                while (q.Count > 0 && LinkHasRoom(to))
                 {
                     var b = q.Peek();
-                    var r = RawSend(new CSteamID(kv.Key), b, b.Length, true);
+                    var r = RawSend(to, b, b.Length, true);
                     if (r == EResult.k_EResultLimitExceeded || r == EResult.k_EResultRateLimitExceeded) break;
                     q.Dequeue();
+                    if (r == EResult.k_EResultOK) UsedRoom(to, b.Length);
                 }
             }
         }

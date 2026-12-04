@@ -26,7 +26,9 @@ namespace FPSBase.Core
                 "• Slam the stick the other way and the ram stops at once, as real hydraulics do. Let go or ease off and it still slows down over a moment, so a load rides along as before." + "\n" +
                 "• Trailers sit lower on their springs with a machine chained on, as much as the weight should push them. The 20 t pushes the 10 t gooseneck down about 11 cm, and the 5 t pushes the tilt trailer down about 7 cm. Before, they only sank when you pressed down on them with the bucket." + "\n" +
                 "• The clean-up bucket holds about a third more than the digging bucket (1.86 m³ on the 20 t). It read three times as much before." + "\n" +
-                "• Towing to the fuel pump no longer parks the truck and bowser on top of the pump's roof." },
+                "• Towing to the fuel pump no longer parks the truck and bowser on top of the pump's roof." + "\n" +
+                "• Multiplayer: your friend no longer sees your bucket's load in the wrong place (a heap floating by the cab), or still in the bucket after you've dumped it. Their game found the bucket by counting the machine's parts, and on their copy the driver sitting in your cab is one more part, so it counted to the wrong one. Now it finds the bucket by name." + "\n" +
+                "• Multiplayer: machines and players no longer fall seconds behind while a big excavator digs. All the dug ground, grains and clods were queued up in Steam ahead of everyone's moves (up to 8 MB of it). Now only about a sixth of a second of it goes into Steam's queue at a time, the rest waits its turn, and the moves go straight past it." },
             new Post { date = "Update 102  ·  Dec 3, 2026", title = "Buckets built from their real shape, no holding force, a quick hitch, and mountains at the map's edge",
                 body =
                 "• Excavator buckets are built from their real shape. The steel the dirt lands on used to be a set of blocks around the bucket that stuck out past the drawn bucket by a third to a half of its size, so the back of the bucket always looked empty and clods hung on the outside of it or seemed stuck to its bottom. It is now thin plates laid on the bucket's own faces on every excavator, in every paint. The dirt fills the bucket right to the back wall, and none comes through the sides or the floor." + "\n" +
@@ -874,6 +876,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Multiplayer: dig with the 100 t while your friend watches: the load sits in your bucket on their screen, and when you dump it the bucket is empty for them too",
+            "Multiplayer: dig hard with a big excavator while your friend drives around: you each see the other move with no seconds-long lag",
             "Hold the bucket flat, mouth up, and pull the stick in with the teeth just in the ground: it skims a layer of dirt into the bucket",
             "With a little dirt in the flat bucket, slam the stick the other way: the arm stops at once and the dirt flies out toward the machine. Ease off gently instead and it stays in",
             "Unload the clean-up bucket from the excavator's menu: it's set down on the ground in front of the machine",

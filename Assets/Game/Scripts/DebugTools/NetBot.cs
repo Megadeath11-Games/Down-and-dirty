@@ -1695,6 +1695,9 @@ namespace FPSBase.DebugTools
             if (!host) { yield return Get("ex"); exId = int.Parse(got ?? "0"); }
             yield return Expect(() => ById(exId) != null, 10f, "the host's excavator is on both games");
             if (!host) ex = ById(exId) as MiniExcavator;
+            // (Dec 3 2026, "my friend sees my bucket is still full of clods when i dumped it") on a friend's game the machine has
+            // parts the driver's has not (whoever sits in the cab is put in it there): one more, ahead of all the rest, here
+            if (!host && ex != null) { var extra = new GameObject("Seated Driver (test)"); extra.transform.SetParent(ex.transform, false); extra.transform.SetAsFirstSibling(); new GameObject("Rig").transform.SetParent(extra.transform, false); }
             yield return Sync("placed");
             // ---------------- dig a bucketful and lift it
             if (host)
@@ -1772,7 +1775,14 @@ namespace FPSBase.DebugTools
             if (host) ex.TestControl(new MiniExcavator.Inputs());
             if (!host) Check(maxVisual == 0, $"no clods made up here for the host's dump ({maxVisual})");
             yield return Seconds(1f);
+            if (host) Share("left-in", (BucketGrains().Split('|').Length - 1).ToString()); // (as GrainNet sends them: rim and all)
             yield return Sync("dumped");
+            if (!host)
+            {
+                yield return Get("left-in"); int leftIn = int.Parse(got ?? "0");
+                int here = FPSBase.Grains.GrainNet.GhostsIn(exId);
+                Check(here <= leftIn + 5 + leftIn / 20, $"the host's emptied bucket is empty on your game too ({here} grains still in it here, {leftIn} on theirs)");
+            }
             // where the dumped grains lie still now (the host's copy and the friend's), and the ground
             string AllGrains()
             {

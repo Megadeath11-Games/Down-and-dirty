@@ -44,7 +44,7 @@ namespace FPSBase.Grains
         static readonly Dictionary<int, Sent> sent = new();
         static int lastReads = -1; static bool resetNext = true, hadSim;
         static readonly List<(GrainTool t, Vector3 p, Quaternion q)> copyTools = new();
-        static readonly Dictionary<VehicleBase, Transform[]> paths = new();
+        static readonly Dictionary<Transform, string> paths = new();
         /// <summary>(tests) grains sent and taken in, all told.</summary>
         public static long SentGrains, ReadGrains, SentGone, ReadGone, WriteCalls, WriteStale;
         public static int SentCount => sent.Count;
@@ -52,15 +52,50 @@ namespace FPSBase.Grains
         /// <summary>A friend joined (or our copies were lost): everything again from scratch.</summary>
         public static void ResendAll() { resetNext = true; }
 
-        class FrameOut { public int netId, path; public Vector3 fp; public Quaternion fr, inv; public Vector3 p; public GrainTool t; }
+        class FrameOut { public int netId; public string path; public Vector3 fp; public Quaternion fr, inv; public Vector3 p; public GrainTool t; }
         static readonly List<FrameOut> framesOut = new();
 
-        static int PathOf(VehicleBase v, Transform t)
+        /// <summary>
+        /// (Dec 3 2026, "my friend sees my bucket is still full of clods when i dumped it") Which part of the machine a load rides
+        /// on, by the names down from the machine to it ("Boom/Stick/Bucket Pivot", "#k" for the k-th of the same name), not by its
+        /// place in the list of all its parts: on a friend's game that list is different (the driver sitting in the cab is put in
+        /// the machine there, and parts are added as it's played), so the load was drawn on some other part (a heap by the cab) and
+        /// stayed there after the bucket was emptied.
+        /// </summary>
+        static string PathOf(VehicleBase v, Transform t)
         {
-            if (!paths.TryGetValue(v, out var a) || a == null) { a = v.GetComponentsInChildren<Transform>(true); paths[v] = a; }
-            int i = System.Array.IndexOf(a, t);
-            if (i < 0) { a = v.GetComponentsInChildren<Transform>(true); paths[v] = a; i = System.Array.IndexOf(a, t); }
-            return i;
+            if (paths.TryGetValue(t, out var s) && s != null) return s;
+            var sb = new System.Text.StringBuilder();
+            var root = v.transform;
+            for (var c = t; c != root; c = c.parent)
+            {
+                if (c == null) return null; // (not in this machine)
+                int k = 0; var par = c.parent;
+                if (par != null) for (int j = 0; j < par.childCount; j++) { var o = par.GetChild(j); if (o == c) break; if (o.name == c.name) k++; }
+                string seg = k > 0 ? c.name + "#" + k : c.name;
+                sb.Insert(0, sb.Length > 0 ? seg + "/" : seg);
+            }
+            s = sb.ToString();
+            if (paths.Count > 256) paths.Clear();
+            paths[t] = s;
+            return s;
+        }
+
+        /// <summary>A friend's machine's part by those names (null: it hasn't got it).</summary>
+        static Transform Resolve(Transform root, string path)
+        {
+            if (string.IsNullOrEmpty(path)) return root;
+            var t = root;
+            foreach (var seg in path.Split('/'))
+            {
+                string name = seg; int k = 0, h = seg.LastIndexOf('#');
+                if (h > 0 && int.TryParse(seg.Substring(h + 1), out int kk)) { name = seg.Substring(0, h); k = kk; }
+                Transform next = null;
+                for (int j = 0; j < t.childCount; j++) { var o = t.GetChild(j); if (o.name != name) continue; if (k-- == 0) { next = o; break; } }
+                if (next == null) return null;
+                t = next;
+            }
+            return t;
         }
 
         /// <summary>Our grains as they've changed since last time: false when there's nothing new to send.</summary>
@@ -107,8 +142,8 @@ namespace FPSBase.Grains
             foreach (var (t, p, q) in copyTools)
             {
                 if (!t.hasOwner || !(t.owner is VehicleBase v) || v == null || v.NetId == 0 || v.NetRemote || t.follow == null) continue;
-                int path = PathOf(v, t.follow);
-                if (path < 0) continue;
+                string path = PathOf(v, t.follow);
+                if (path == null) continue;
                 framesOut.Add(new FrameOut { netId = v.NetId, path = path, fp = t.followPos, fr = t.followRot, inv = Quaternion.Inverse(q), p = p, t = t });
             }
             w.Write(reset); w.Write(o.x); w.Write(o.y); w.Write(o.z); w.Write(ct);
@@ -202,9 +237,9 @@ namespace FPSBase.Grains
 
         // ------------------------------------------------------------------ a friend's grains
 
-        class Frame { public int netId, path; public Vector3 fp; public Quaternion fr = Quaternion.identity; public Transform follow; public float lookAt = -9f; }
+        class Frame { public int netId; public string path; public Vector3 fp; public Quaternion fr = Quaternion.identity; public Transform follow; public float lookAt = -9f; }
         class Ghost { public byte soil; public bool awake; public Frame f; public Vector3 l, p, v; public float t; public Matrix4x4 look; }
-        class Sender { public readonly Dictionary<int, Ghost> g = new(); public readonly Dictionary<int, Frame> frames = new(); }
+        class Sender { public readonly Dictionary<int, Ghost> g = new(); public readonly Dictionary<(int, string), Frame> frames = new(); }
         static readonly Dictionary<ulong, Sender> senders = new();
         static readonly Dictionary<int, float> streamedAt = new();
 
@@ -234,9 +269,9 @@ namespace FPSBase.Grains
             var fl = new Frame[nf];
             for (int k = 0; k < nf; k++)
             {
-                int id = r.ReadInt32(), path = r.ReadInt32(); Vector3 fp = R3(r); Quaternion fr = RQ(r);
-                if (!sd.frames.TryGetValue(id, out var f)) sd.frames[id] = f = new Frame { netId = id };
-                if (f.path != path) { f.path = path; f.follow = null; f.lookAt = -9f; }
+                int id = r.ReadInt32(); string path = r.ReadString(); Vector3 fp = R3(r); Quaternion fr = RQ(r);
+                // (by machine and part: a machine with two things holding dirt had them both drawn on the one)
+                if (!sd.frames.TryGetValue((id, path), out var f)) sd.frames[(id, path)] = f = new Frame { netId = id, path = path };
                 f.fp = fp; f.fr = fr;
                 fl[k] = f;
                 streamedAt[id] = Time.time;
@@ -293,8 +328,7 @@ namespace FPSBase.Grains
                     foreach (var v in VehicleBase.All)
                         if (v != null && v.NetId == f.netId)
                         {
-                            if (!paths.TryGetValue(v, out var a) || a == null) { a = v.GetComponentsInChildren<Transform>(true); paths[v] = a; }
-                            if (f.path >= 0 && f.path < a.Length) f.follow = a[f.path];
+                            f.follow = Resolve(v.transform, f.path);
                             break;
                         }
                 }

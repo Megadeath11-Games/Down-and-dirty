@@ -179,7 +179,8 @@ namespace FPSBase.Core
             {
                 if (Time.unscaledTime > 20f)
                 {
-                    Debug.Log($"[Lag] last {sumTimer:0} s: {frames / sumTimer:0} fps average, worst frame {worst:0} ms, {hitches} frames over {HitchMs:0} ms, {gcs} memory clean-ups, network {sumOut / 1024f / sumTimer:0.0} KB/s out, {sumIn / 1024f / sumTimer:0.0} KB/s in{(NetSession.InSession ? (NetSession.Instance.IsHost ? " (hosting)" : " (joined)") : "")}");
+                    Debug.Log($"[Lag] last {sumTimer:0} s: {frames / sumTimer:0} fps average, worst frame {worst:0} ms, {hitches} frames over {HitchMs:0} ms, {gcs} memory clean-ups, network {sumOut / 1024f / sumTimer:0.0} KB/s out, {sumIn / 1024f / sumTimer:0.0} KB/s in{(NetSession.InSession ? (NetSession.Instance.IsHost ? " (hosting)" : " (joined)") : "")}{(NetSession.InSession && NetSession.Ping > 0 ? $", ping {NetSession.Ping} ms, Steam's queue {NetSession.WorstQueueMs:0} ms at most" : "")}");
+                    NetSession.WorstQueueMs = 0f;
                     int f = Mathf.Max(1, frames);
                     Debug.Log($"[Lag]   average frame: physics-step scripts {sFixed / f:0.0} ms, physics engine {sPhys / f:0.0} ms, frame scripts {sUpd / f:0.0} ms, drawing and waiting {sRest / f:0.0} ms; graphics card {(nGpu > 0 ? $"{sGpu / nGpu:0.0} ms (worst {wGpu:0.0})" : "n/a")}, render thread {(nGpu > 0 ? $"{sRender / nGpu:0.0} ms" : "n/a")}; {Setup()}");
                 }

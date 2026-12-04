@@ -18,7 +18,7 @@ namespace FPSBase.DebugTools
     {
         static readonly FrameTiming[] ft = new FrameTiming[1];
 
-        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; public List<(float ms, string what)> slow = new(); }
+        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; public List<(float ms, string what)> slow = new(); public List<string> card = new(); }
 
         static IEnumerator Measure(int frames, Result o, System.Action each = null, System.Func<bool> until = null)
         {
@@ -28,6 +28,7 @@ namespace FPSBase.DebugTools
             var rd = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Draw Calls Count");
             double main = 0, render = 0, gpu = 0, scripts = 0, physics = 0, batches = 0, setPass = 0, tris = 0, draws = 0; int ng = 0;
             var each1 = new List<float>(frames);
+            var cardMs = new List<float>(frames); var did = new List<string>(frames); int rb0 = Mining.DigSite.Rebuilds;
             var all = System.Diagnostics.Stopwatch.StartNew(); var one = new System.Diagnostics.Stopwatch();
             int asked = frames; frames = 0;
             for (int i = 0; i < asked && (until == null || frames < 30 || !until()); i++)
@@ -47,12 +48,31 @@ namespace FPSBase.DebugTools
                 }
                 FrameTimingManager.CaptureFrameTimings();
                 if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { main += ft[0].cpuMainThreadFrameTime; render += ft[0].cpuRenderThreadFrameTime; gpu += ft[0].gpuFrameTime; ng++; }
+                // (the graphics card's time frame by frame, and what was made in each: its slow ones come a few frames after their cause)
+                cardMs.Add((float)ft[0].gpuFrameTime);
+                did.Add($"{(World.CountryGround.SlowStep.Length > 0 ? World.CountryGround.SlowStep : "-")}{(Mining.DigSite.Rebuilds != rb0 ? $", {Mining.DigSite.Rebuilds - rb0} pieces redrawn" : "")}{(World.RiverWater.MovedFrame >= Time.frameCount - 1 ? ", river window moved" : "")}");
+                rb0 = Mining.DigSite.Rebuilds;
                 scripts += LagTiming.LastUpdate + LagTiming.LastFixedScripts; physics += LagTiming.LastPhysics;
                 batches += rb.LastValue; setPass += rs.LastValue; tris += rt.LastValue / 1000.0; draws += rd.LastValue;
             }
             o.frames = frames; o.ms = all.Elapsed.TotalMilliseconds / frames;
             o.main = ng > 0 ? main / ng : -1; o.render = ng > 0 ? render / ng : -1; o.gpu = ng > 0 ? gpu / ng : -1;
             o.scripts = scripts / frames; o.physics = physics / frames; o.batches = batches / frames; o.setPass = setPass / frames; o.tris = tris / frames; o.draws = draws / frames;
+            {
+                var order = new List<int>(); for (int i = 0; i < cardMs.Count; i++) order.Add(i);
+                order.Sort((a, b) => cardMs[b].CompareTo(cardMs[a]));
+                var seen = new HashSet<int>();
+                foreach (int i in order)
+                {
+                    if (o.card.Count >= 6 || cardMs[i] < 14f) break;
+                    bool near = false; for (int k = -3; k <= 3; k++) if (seen.Contains(i + k)) near = true;
+                    if (near) continue;
+                    seen.Add(i);
+                    var sbc = new StringBuilder($"graphics card {cardMs[i]:0.0} ms at frame {i}; the frames up to it:");
+                    for (int k = Mathf.Max(0, i - 6); k <= i; k++) sbc.Append($" [{k}: card {cardMs[k]:0.0}, frame {each1[k]:0.0}; {did[k]}]");
+                    o.card.Add(sbc.ToString());
+                }
+            }
             each1.Sort();
             o.worst = each1[each1.Count - 1]; o.p99 = each1[Mathf.Clamp(Mathf.CeilToInt(each1.Count * 0.99f) - 1, 0, each1.Count - 1)];
             o.over14 = 0; foreach (float f in each1) if (f > 14f) o.over14++;
@@ -80,6 +100,7 @@ namespace FPSBase.DebugTools
             int steps0 = World.RiverWater.Steps, cuts0 = World.RiverWater.Cuts;
             yield return Measure(frames, r, each);
             log.AppendLine($"INFO  {name}: {Line(r)}");
+            foreach (var c in r.card) log.AppendLine($"INFO    {c}");
             for (int si = 0; si < Mathf.Min(8, r.slow.Count); si++) log.AppendLine($"INFO    a {r.slow[si].ms:0.0} ms frame: {r.slow[si].what}");
             var w = World.RiverWater.Instance;
             log.AppendLine($"INFO    {name}: river water {World.RiverWater.ActiveBlocks} blocks running, its steps {World.RiverWater.StepMs:0.0} ms ({World.RiverWater.Steps - steps0} steps in {frames} frames, cut short {World.RiverWater.Cuts - cuts0} times); {Mining.DirtGrains.Live} clods; {Physics.simulationMode}, {Time.fixedDeltaTime * 1000f:0} ms steps");

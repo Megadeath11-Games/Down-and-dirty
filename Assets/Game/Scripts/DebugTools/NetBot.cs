@@ -146,6 +146,7 @@ namespace FPSBase.DebugTools
         IEnumerator Run()
         {
             Info($"{role} starting (frame {Time.frameCount}), {crew} players, connection: {LanLink.SimInfo}");
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "vrperf") { yield return VrPerf.RunNet(role, dir, crew); yield break; }
             if (role == "join2") { yield return Observer(); yield break; }
             yield return Frames(120);
             var net = NetSession.Instance;

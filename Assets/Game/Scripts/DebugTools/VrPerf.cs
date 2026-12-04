@@ -320,5 +320,173 @@ namespace FPSBase.DebugTools
             QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
             log.AppendLine("PASS  measured");
         }
+
+        // ------------------------------------------------------------------ four players, four excavators (NETBOT_SCRIPT=vrperf)
+
+        /// <summary>
+        /// (Dec 4 2026, "make sure 3-4 excavators can be digging and dumping at the same time with frames holding at 50-60") The same
+        /// four excavators in a row, as it is in a real game with friends: four copies of the game on this PC over the local test
+        /// link, each player sat in their own machine, digging and tipping. Only the host's frames count (the others are small
+        /// windows): its PC works one machine and shows the other three. Run by the bot: -nettest host|join 27960 -netbot folder
+        /// role 4, with NETBOT_SCRIPT=vrperf. Roles: host, join, join2, join3.
+        /// </summary>
+        public static IEnumerator RunNet(string role, string dir, int crew)
+        {
+            var log = new StringBuilder();
+            string[] roles = { "host", "join", "join2", "join3" };
+            int me = System.Math.Max(0, System.Array.IndexOf(roles, role));
+            bool host = me == 0;
+            string reportPath = System.IO.Path.Combine(dir, role + ".txt");
+            void Flush() { try { System.IO.File.WriteAllText(reportPath, log.ToString()); } catch { } }
+            void Mark(string step) { try { System.IO.File.WriteAllText(System.IO.Path.Combine(dir, $"{role}.{step}"), ""); } catch { } }
+            bool Has(string who, string step) => System.IO.File.Exists(System.IO.Path.Combine(dir, $"{who}.{step}"));
+            bool AllAt(string step) { for (int k = 0; k < crew; k++) if (!Has(roles[k], step)) return false; return true; }
+            IEnumerator Until(System.Func<bool> c, float secs, string what)
+            {
+                float u0 = Time.realtimeSinceStartup; bool ok = false;
+                while (Time.realtimeSinceStartup - u0 < secs) { try { ok = c(); } catch { ok = false; } if (ok) break; yield return null; }
+                log.AppendLine($"{(ok ? "PASS" : "FAIL")}  {what}  ({Time.realtimeSinceStartup - u0:0.0} s)"); Flush();
+            }
+            var net = Net.NetSession.Instance;
+            if (net == null) { log.AppendLine("FAIL  the multiplayer is there"); Flush(); Application.Quit(); yield break; }
+            QualitySettings.vSyncCount = 0; Application.targetFrameRate = host ? -1 : 60;
+            if (host) { net.Host(); yield return Until(() => Net.NetSession.InSession && net.IsHost, 10f, "the host's game is up"); Mark("hosted"); }
+            else
+            {
+                yield return Until(() => Has("host", "hosted"), 180f, "the host is up");
+                float w0 = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - w0 < 2f + me * 4f) yield return null;
+                net.JoinLan();
+                yield return Until(() => Net.NetSession.InSession && !net.IsHost, 40f, "joined the host's game");
+            }
+            yield return Until(() => net.CrewSize == crew, 120f, $"all {crew} players are in");
+            yield return Until(() => GameUI.Instance != null && !GameUI.Instance.InMainMenu, 30f, "in the world");
+            Mark("in");
+            yield return Until(() => AllAt("in"), 120f, "everyone is in the world");
+            for (int i = 0; i < 120; i++) yield return null;
+
+            var site = Mining.DigSite.Instance;
+            var dealer = Object.FindFirstObjectByType<Mining.VehicleDealer>();
+            var pi = Object.FindFirstObjectByType<PlayerInteractor>(FindObjectsInactive.Include);
+            if (site == null || dealer == null || pi == null) { log.AppendLine("FAIL  the mine, the dealer and you are there"); Flush(); Mark("placed"); Mark("digging"); Mark("done"); Application.Quit(); yield break; }
+            string[] want = { "Compact Excavator 5 t", "Excavator 20 t", "Excavator 20 t High", "Excavator 20 t" };
+            Vector3 pit = new Vector3(41f, 0f, -125f);
+            Vector3 Place(int k) { Vector3 a = pit + new Vector3((k - 1.5f) * 4.2f, 0f, 0f); a.y = site.SurfaceY(a) + 0.4f; return a; }
+            Vector3 at = Place(me);
+            pi.PlaceAt(Mining.VehicleDealer.GroundAt(at + new Vector3(0f, 0f, -5f)) + Vector3.up * 0.3f, 0f);
+            { float w0 = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - w0 < me * 1.5f) yield return null; }
+            int li = -1; for (int i = 0; i < dealer.listings.Length; i++) if (li < 0 && !dealer.listings[i].hidden && dealer.listings[i].prefab != null && dealer.listings[i].name.Contains(want[me]) && dealer.listings[i].prefab.GetComponent<MiniExcavator>() != null) li = i;
+            if (li >= 0) dealer.DevDeliver(li);
+            for (int i = 0; i < 10; i++) yield return null;
+            MiniExcavator ex = null;
+            foreach (var v in VehicleBase.All) if (v is MiniExcavator m && m != null && m.NetId >= Net.NetSession.SpawnIdBase && !m.NetRemote) ex = m;
+            if (ex == null) { log.AppendLine($"FAIL  a {want[me]} of your own from the dealer"); Flush(); Mark("placed"); Mark("digging"); Mark("done"); if (!host) Application.Quit(); yield break; }
+            {
+                var rb = ex.GetComponent<Rigidbody>();
+                rb.isKinematic = true; ex.transform.SetPositionAndRotation(at, Quaternion.identity); rb.position = at; rb.rotation = Quaternion.identity; rb.isKinematic = false;
+                Physics.SyncTransforms();
+                ex.fuel = ex.fuelCapacity;
+            }
+            for (int i = 0; i < 30; i++) yield return null;
+            ex.Interact(pi);
+            for (int i = 0; i < 30; i++) yield return null;
+            log.AppendLine($"INFO  {role}: in the {ex.displayName} at {ex.transform.position:0.0} (sat in it: {ex.Occupied}), {Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}");
+            Mark("placed");
+            yield return Until(() => AllAt("placed"), 120f, "everyone is sat in their excavator");
+
+            var vcam = ex.vehicleCamera;
+            float yawLook = 0f;
+            Camera friendCam = null;
+            bool friendsIdle = System.Environment.GetEnvironmentVariable("VRPERF_IDLE") == "1";
+            if (friendsIdle) log.AppendLine("INFO  the friends sit still in their machines this time");
+            float t0 = Time.time;
+            System.Action work = () =>
+            {
+                if (vcam != null && vcam.enabled) vcam.TestCabView(true, 12f, yawLook);
+                // (a friend's copy draws into a corner of its window: four full pictures at once is the graphics card's work, not the game's)
+                if (!host) foreach (var c in Camera.allCameras) { if (c.rect.width > 0.2f) c.rect = new Rect(0f, 0f, 0.05f, 0.05f); if (friendCam == null) friendCam = c; else if (c != friendCam) c.enabled = false; }
+                if (!host && Time.frameCount % 4 != 0 && friendCam != null) friendCam.enabled = false; else if (!host && friendCam != null) friendCam.enabled = true;
+                float t = (Time.time - t0 + me * 2.7f) % 11f;
+                var inp = new MiniExcavator.Inputs();
+                // (VRPERF_IDLE=1: the friends sit still in their machines, to tell their digging from four copies sharing one PC)
+                if (!host && friendsIdle) { }
+                else if (t < 2.5f) { inp.boom = -0.8f; inp.stick = 0.6f; }
+                else if (t < 5.5f) { inp.stick = -1f; inp.bucket = -0.7f; inp.boom = -0.15f; }
+                else if (t < 7.5f) { inp.boom = 1f; inp.swing = -0.2f; inp.bucket = -0.3f; }
+                else if (t < 9f) { inp.bucket = 1f; inp.stick = 0.5f; }
+                else { inp.swing = 0.2f; inp.boom = -0.3f; }
+                ex.TestControl(inp);
+            };
+            Mark("digging");
+            if (!host)
+            {
+                // a friend: dig till the host has its numbers, say how this copy ran, and go
+                var sw = System.Diagnostics.Stopwatch.StartNew(); int frames = 0; float worst = 0f; var one = System.Diagnostics.Stopwatch.StartNew();
+                while (!Has("host", "done") && sw.Elapsed.TotalSeconds < 600.0) { work(); one.Restart(); yield return null; frames++; if (frames > 300) worst = Mathf.Max(worst, (float)one.Elapsed.TotalMilliseconds); }
+                log.AppendLine($"INFO  {role}: dug for {sw.Elapsed.TotalSeconds:0} s at {frames / System.Math.Max(0.1, sw.Elapsed.TotalSeconds):0} frames a second (worst frame {worst:0} ms); cut {ex.StatCut:0.00} m3, tilted {ex.MaxTilt:0} deg at most; {(Grains.GrainSim.I != null ? Grains.GrainSim.I.AliveCount : 0)} grains of its own");
+                Flush();
+                Application.Quit();
+                yield break;
+            }
+            yield return Until(() => AllAt("digging"), 60f, "everyone is digging");
+            // the friends' machines, as this game has them
+            var theirs = new List<MiniExcavator>();
+            foreach (var v in VehicleBase.All) if (v is MiniExcavator m && m != null && m != ex && m.NetRemote && m.NetId >= Net.NetSession.SpawnIdBase) theirs.Add(m);
+            Camera Cam() => Camera.main != null ? Camera.main : Mining.TuftRenderer.ActiveCamera();
+            int InView()
+            {
+                var c = Cam(); if (c == null) return -1;
+                var planes = GeometryUtility.CalculateFrustumPlanes(c); int n = 0;
+                foreach (var m in theirs) { if (m == null) continue; var b = new Bounds(m.transform.position + Vector3.up * 1.5f, Vector3.one * 3f); if (GeometryUtility.TestPlanesAABB(planes, b)) n++; }
+                return n;
+            }
+            // look across at the others from the cab: whichever way has them in view
+            int bestSeen = -1; float bestYaw = 0f;
+            foreach (float y in new[] { 55f, -55f, 35f, -35f })
+            {
+                yawLook = y; for (int i = 0; i < 20; i++) { work(); yield return null; }
+                int s = InView(); if (s > bestSeen) { bestSeen = s; bestYaw = y; }
+            }
+            yawLook = bestYaw;
+            for (int i = 0; i < 900; i++) { work(); yield return null; }
+            int driven = 0, streamed = 0; foreach (var m in theirs) { if (m.NetRemoteDriven) driven++; if (Grains.GrainNet.Streamed(m.NetId)) streamed++; }
+            log.AppendLine($"INFO  the host sees {theirs.Count} friends' excavators: {driven} being driven, {streamed} with their bucket's dirt shown grain for grain; {InView()} of them in view from the cab");
+            int moved0 = Grains.GrainSim.I != null ? Grains.GrainSim.I.Recentres : 0;
+            var r = new Result();
+            yield return Measure(1500, r, work);
+            log.AppendLine($"INFO  host, from the cab, {crew} players each digging and tipping: {Line(r)}");
+            log.AppendLine($"INFO    {Mining.DirtGrains.Live} clods; loose dirt worked here: {(Grains.GrainSim.I != null ? Grains.GrainSim.I.AliveCount : 0)} grains, its patch moved {(Grains.GrainSim.I != null ? Grains.GrainSim.I.Recentres - moved0 : 0)} times; friends' grains shown here: {Grains.GrainNet.GhostCount}");
+            double cabMs = r.ms;
+            Flush();
+            yield return Spot(log, reportPath, "host, from the cab (again, recorded)", 20, 300, work);
+            Flush();
+            // from outside, all four in view (the same view as the four worked on one PC)
+            Vector3 mid = (Place(0) + Place(crew - 1)) * 0.5f;
+            var cam = Cam();
+            double outMs = -1;
+            if (cam != null)
+            {
+                if (vcam != null) vcam.enabled = false;
+                Vector3 cp = mid + new Vector3(0f, 7f, -20f); Quaternion cq = Quaternion.LookRotation(mid + new Vector3(0f, 1f, 0f) - cp);
+                System.Action outside = () => { cam.transform.SetPositionAndRotation(cp, cq); work(); };
+                for (int i = 0; i < 200; i++) { outside(); yield return null; }
+                var r2 = new Result();
+                int seen = InView();
+                yield return Measure(1200, r2, outside);
+                log.AppendLine($"INFO  host, watching from outside ({seen} friends' machines in view): {Line(r2)}");
+                outMs = r2.ms;
+                yield return Spot(log, reportPath, "host, from outside (again, recorded)", 21, 300, outside);
+                if (vcam != null) vcam.enabled = true;
+            }
+            foreach (var m in theirs) if (m != null) log.AppendLine($"INFO    friend's {m.displayName}: at {m.transform.position:0.0}, driven {m.NetRemoteDriven}");
+            log.AppendLine($"INFO    host's {ex.displayName}: cut {ex.StatCut:0.00} m3, tilted {ex.MaxTilt:0} deg at most");
+            double slow = System.Math.Max(cabMs, outMs);
+            bool fair = theirs.Count == crew - 1 && driven == crew - 1;
+            if (!fair) log.AppendLine($"INFO  not a fair reading: {theirs.Count} friends' excavators here, {driven} of them driven");
+            else log.AppendLine($"{(1000.0 / slow >= 50.0 ? "PASS" : "FAIL")}  {crew} players each digging and tipping with their own excavator: the host holds 50 frames a second ({1000.0 / cabMs:0} from the cab, {(outMs > 0 ? 1000.0 / outMs : 0):0} from outside)");
+            Flush();
+            Mark("done");
+            { float w0 = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - w0 < 4f) yield return null; }
+            Application.Quit();
+        }
     }
 }

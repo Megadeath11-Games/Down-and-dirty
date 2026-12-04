@@ -56,8 +56,10 @@ namespace FPSBase.World
             var root = GameObject.Find("Nature");
             if (root == null || NatureBatcher.Version == 0) return false;
             // (a new map: the old one's real trees and rocks go with it)
-            foreach (var s in trees) if (s.done) DropTree(s);
-            foreach (var s in rocks) if (s.done) DropRock(s);
+            // (Dec 4 2026: a tree that was real when a new map was made came back as scenery wherever it stood, on the new map's
+            // forest roads and in its rivers too: the map had passed it over, hidden as it was. Now it's only shown where the map keeps trees)
+            foreach (var s in trees) if (s.done) { DropTree(s); if (s.t != null && !MapKeeps(s.t.position)) NatureBatcher.Hide(s.t); }
+            foreach (var s in rocks) if (s.done) { DropRock(s); if (s.t != null && !MapKeeps(s.t.position)) NatureBatcher.Hide(s.t); }
             trees.Clear(); rocks.Clear();
             foreach (Transform t in root.transform)
             {
@@ -131,6 +133,10 @@ namespace FPSBase.World
             TreesMade++;
             return k;
         }
+
+        /// <summary>Where a generated map keeps its scenery trees and rocks (as WorldGen clears them: off the highway, the forest roads, the water and the cliffs).</summary>
+        static bool MapKeeps(Vector3 p) => !WorldGen.Generated || WorldGen.Protected(p.x, p.z) > 0.999f ||
+            (Mathf.Abs(p.x - WorldGen.HighwayX(p.z)) > 15f && WorldGen.WaterEdge(p.x, p.z) > 3f && WorldGen.Slope(p.x, p.z) < 0.9f && !WorldGen.OnForestRoad(p.x, p.z, 3f));
 
         static void DropTree(Spot s)
         {

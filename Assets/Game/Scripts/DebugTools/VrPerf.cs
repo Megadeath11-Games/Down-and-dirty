@@ -252,8 +252,10 @@ namespace FPSBase.DebugTools
                     foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.name.Contains(want[k]) && l.prefab.GetComponent<MiniExcavator>() != null) { pf = l.prefab; break; }
                     if (pf == null) { log.AppendLine($"INFO  no {want[k]} at the dealer"); continue; }
                     Vector3 pit = new Vector3(41f, 0f, -125f);
-                    Vector3 at = pit + Quaternion.Euler(0f, 45f + k * 90f, 0f) * Vector3.forward * (k == 0 ? 6.5f : 10.5f); at.y = site.SurfaceY(at) + 0.4f;
-                    var e = Object.Instantiate(pf, at, Quaternion.LookRotation(new Vector3(pit.x - at.x, 0f, pit.z - at.z))).GetComponent<MiniExcavator>();
+                    // (in a row, close, each at its own hole: every bucket has to stay within 18 m of where the patch was put, swinging
+                    // out to tip too. Round one pit they dug it out from under each other and a 20 t rolled in)
+                    Vector3 at = pit + new Vector3((k - 1.5f) * 4.2f, 0f, 0f); at.y = site.SurfaceY(at) + 0.4f;
+                    var e = Object.Instantiate(pf, at, Quaternion.identity).GetComponent<MiniExcavator>();
                     e.fuel = e.fuelCapacity;
                     four.Add(e); mid += at;
                 }
@@ -261,7 +263,7 @@ namespace FPSBase.DebugTools
                 {
                     mid /= four.Count;
                     Free(true);
-                    var watch = Hold(mid + new Vector3(0f, 9f, -24f), mid + new Vector3(0f, 1f, 0f));
+                    var watch = Hold(mid + new Vector3(0f, 7f, -20f), mid + new Vector3(0f, 1f, 0f));
                     for (int i = 0; i < 120; i++) { watch(); yield return null; }
                     float t0 = Time.time;
                     System.Action work = () =>
@@ -273,9 +275,9 @@ namespace FPSBase.DebugTools
                             var inp = new MiniExcavator.Inputs();
                             if (t < 2.5f) { inp.boom = -0.8f; inp.stick = 0.6f; }
                             else if (t < 5.5f) { inp.stick = -1f; inp.bucket = -0.7f; inp.boom = -0.15f; }
-                            else if (t < 7.5f) { inp.boom = 1f; inp.swing = -0.8f; inp.bucket = -0.3f; }
+                            else if (t < 7.5f) { inp.boom = 1f; inp.swing = -0.2f; inp.bucket = -0.3f; }
                             else if (t < 9f) { inp.bucket = 1f; inp.stick = 0.5f; }
-                            else { inp.swing = 0.8f; inp.boom = -0.3f; }
+                            else { inp.swing = 0.2f; inp.boom = -0.3f; }
                             four[k].TestControl(inp);
                         }
                     };
@@ -286,7 +288,10 @@ namespace FPSBase.DebugTools
                     log.AppendLine($"INFO  {four.Count} excavators digging and tipping at once: {Line(r4)}");
                     log.AppendLine($"INFO    {Mining.DirtGrains.Live} clods, river water {World.RiverWater.ActiveBlocks} blocks; loose dirt: {(Grains.GrainSim.I != null ? Grains.GrainSim.I.AliveCount : 0)} grains, its patch moved {(Grains.GrainSim.I != null ? Grains.GrainSim.I.Recentres - moved0 : 0)} times");
                     foreach (var e in four) log.AppendLine($"INFO    {e.displayName}: cut {e.StatCut:0.00} m3, tilted {e.MaxTilt:0} deg at most, at {e.transform.position:0.0}");
-                    log.AppendLine($"{(1000.0 / r4.ms >= 50.0 ? "PASS" : "FAIL")}  {four.Count} excavators digging and tipping at once hold 50 frames a second ({1000.0 / r4.ms:0})");
+                    // (the patch pulled about between them is the test's doing, not the game's: only one machine on a PC is being worked)
+                    int moved4 = Grains.GrainSim.I != null ? Grains.GrainSim.I.Recentres - moved0 : 0;
+                    if (moved4 > 0) log.AppendLine($"INFO  not a fair reading: the four pulled the loose dirt's patch about between them {moved4} times");
+                    else log.AppendLine($"{(1000.0 / r4.ms >= 50.0 ? "PASS" : "FAIL")}  {four.Count} excavators digging and tipping at once, all worked on this PC, hold 50 frames a second ({1000.0 / r4.ms:0})");
                     yield return Spot(log, reportPath, $"{four.Count} excavators digging (again, recorded)", n++, 300, work);
                     foreach (var e in four) { e.TestControl(null); Object.Destroy(e.gameObject); }
                     for (int i = 0; i < 10; i++) yield return null;

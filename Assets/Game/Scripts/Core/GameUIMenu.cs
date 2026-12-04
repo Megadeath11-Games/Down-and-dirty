@@ -48,7 +48,7 @@ namespace FPSBase.Core
                 if (autoSaveOffState == 0)
                 {
                     var args = System.Environment.GetCommandLineArgs();
-                    autoSaveOffState = Application.isBatchMode || System.Array.IndexOf(args, "-menushot") >= 0 || System.Array.IndexOf(args, "-vehshot") >= 0 || System.Array.IndexOf(args, "-allocprobe") >= 0 || System.Array.IndexOf(args, "-smoke") >= 0 ? 1 : 2;
+                    autoSaveOffState = Application.isBatchMode || System.Array.IndexOf(args, "-menushot") >= 0 || System.Array.IndexOf(args, "-loadshot") >= 0 || System.Array.IndexOf(args, "-vehshot") >= 0 || System.Array.IndexOf(args, "-allocprobe") >= 0 || System.Array.IndexOf(args, "-smoke") >= 0 ? 1 : 2;
                 }
                 return autoSaveOffState == 1;
             }
@@ -125,6 +125,9 @@ namespace FPSBase.Core
             var args = System.Environment.GetCommandLineArgs();
             int a = System.Array.IndexOf(args, "-menushot");
             if (a >= 0 && a + 1 < args.Length) StartCoroutine(MenuShots(args[a + 1]));
+            // dev: "-loadshot <folder>": the loading screen through a new world being made, then the map and a tow, then quits
+            int ls = System.Array.IndexOf(args, "-loadshot");
+            if (ls >= 0 && ls + 1 < args.Length) StartCoroutine(LoadShots(args[ls + 1]));
             // dev: "-vehshot <folder> <name part>,<name part>,..." photographs those dealer machines close up, then quits
             int vs = System.Array.IndexOf(args, "-vehshot");
             if (vs >= 0 && vs + 2 < args.Length) { menuOpen = false; StartCoroutine(VehicleShots(args[vs + 1], args[vs + 2].Split(','))); }
@@ -249,6 +252,84 @@ namespace FPSBase.Core
                 Destroy(go);
                 yield return null;
             }
+            Application.Quit();
+        }
+
+        /// <summary>(dev, "-loadshot") pictures of the loading screen as a new big world is made, the map, and a tow being set up.</summary>
+        System.Collections.IEnumerator LoadShots(string folder)
+        {
+            System.IO.Directory.CreateDirectory(folder);
+            var log = new System.Text.StringBuilder();
+            for (int i = 0; i < 120; i++) yield return null;
+            newMap = FPSBase.World.MapSettings.Default; newMap.seed = 822204; newMap.hills = 1f; newMap.cliffs = 1f; newMap.mountains = 1f;
+            SaveGame.CurrentName = "Load shot"; SaveGame.CurrentMode = SaveGame.Mode.SinglePlayer;
+            loading = true;
+            float t0 = Time.realtimeSinceStartup;
+            StartCoroutine(BuildNewWorld(() => CloseMenu()));
+            yield return null;
+            int n = 0; float last = -1f;
+            while (LoadCurtain.Up && Time.realtimeSinceStartup - t0 < 120f)
+            {
+                if (n < 12 && LoadCurtain.Goal - last > 0.05f)
+                {
+                    last = LoadCurtain.Goal;
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, $"load_{n:00}.png"));
+                    log.AppendLine($"load_{n:00}: {LoadCurtain.Goal * 100f:0}% wanted, {LoadCurtain.Filled * 100f:0}% drawn, {Time.realtimeSinceStartup - t0:0.0} s");
+                    n++;
+                }
+                yield return null;
+            }
+            log.AppendLine($"loading screen down after {Time.realtimeSinceStartup - t0:0.0} s; world steps: {FPSBase.World.WorldGen.StepTimes}");
+            for (int i = 0; i < 60; i++) yield return null;
+            MapView.Instance?.BakeAll();
+            OpenMap();
+            for (int i = 0; i < 600 && (i < 20 || FPSBase.UI.VehiclePreviews.TopsPending > 0); i++) yield return null;
+            for (int i = 0; i < 20; i++) yield return null;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "map.png"));
+            for (int i = 0; i < 10; i++) yield return null;
+            {
+                // a lot pointed at, and a ping
+                var here = player != null ? player.transform.position : Vector3.zero;
+                mapView = new Rect(here.x - 300f, here.z - 300f, 600f, 600f);
+                MapPings.Place(new Vector2(here.x + 90f, here.z + 60f), 0f);
+                MapView.TestHover = true;
+                for (int i = 0; i < 20; i++) yield return null;
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "map_hover.png"));
+                for (int i = 0; i < 10; i++) yield return null;
+                MapView.TestHover = false;
+            }
+            var yard = FPSBase.Vehicles.VehicleBase.All.Count > 0 ? FPSBase.Vehicles.VehicleBase.All[0].transform.position : Vector3.zero;
+            mapView = new Rect(yard.x - 45f, yard.z - 45f, 90f, 90f);
+            for (int i = 0; i < 600 && (i < 20 || FPSBase.UI.VehiclePreviews.TopsPending > 0); i++) yield return null;
+            for (int i = 0; i < 10; i++) yield return null;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "map_machines.png"));
+            for (int i = 0; i < 10; i++) yield return null;
+            log.AppendLine($"map pictures made: {FPSBase.UI.VehiclePreviews.TopsMade}, still to make {FPSBase.UI.VehiclePreviews.TopsPending}; machines {FPSBase.Vehicles.VehicleBase.All.Count}");
+            FPSBase.Vehicles.VehicleBase tv = null;
+            foreach (var v in FPSBase.Vehicles.VehicleBase.All) if (v != null && !v.Occupied) { tv = v; break; }
+            if (tv != null)
+            {
+                OpenTow(tv);
+                for (int i = 0; i < 10; i++) yield return null;
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "tow_pick.png"));
+                for (int i = 0; i < 10; i++) yield return null;
+                towDest = FPSBase.Mining.VehicleDealer.GroundAt(tv.transform.position + new Vector3(120f, 0f, 60f));
+                for (int i = 0; i < 10; i++) yield return null;
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "tow_cost.png"));
+                for (int i = 0; i < 10; i++) yield return null;
+            }
+            ClosePanel();
+            {
+                // a ping ahead of you: on the compass and the minimap
+                var cam = Camera.main; var here = player != null ? player.transform.position : Vector3.zero;
+                var fw = cam != null ? Vector3.ProjectOnPlane(cam.transform.forward, Vector3.up).normalized : Vector3.forward;
+                var at = here + Quaternion.Euler(0f, 20f, 0f) * fw * 60f;
+                MapPings.Place(new Vector2(at.x, at.z), 0f);
+            }
+            for (int i = 0; i < 30; i++) yield return null;
+            ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "hud_minimap.png"));
+            for (int i = 0; i < 10; i++) yield return null;
+            System.IO.File.WriteAllText(System.IO.Path.Combine(folder, "loadshot.txt"), log.ToString());
             Application.Quit();
         }
 
@@ -767,13 +848,11 @@ namespace FPSBase.Core
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.SinglePlayer;
                 loading = true;
-                LoadCurtain.Run("Building the new world", () =>
+                StartCoroutine(BuildNewWorld(() =>
                 {
-                    try { FPSBase.World.WorldGen.Generate(newMap); }
-                    finally { loading = false; }
                     CloseMenu();
                     Toast($"New world \"{SaveGame.CurrentName}\". Save it from the pause menu (Esc)");
-                });
+                }));
             });
             GUILayout.Space(MT.Px(28));
             SaveCards(info => LoadWorld(info, false));
@@ -802,14 +881,12 @@ namespace FPSBase.Core
             {
                 SaveGame.CurrentName = newWorldName.Trim(); SaveGame.CurrentMode = SaveGame.Mode.Multiplayer;
                 loading = true;
-                LoadCurtain.Run("Building the new world", () =>
+                StartCoroutine(BuildNewWorld(() =>
                 {
-                    try { FPSBase.World.WorldGen.Generate(newMap); }
-                    finally { loading = false; }
                     net.Host();
                     CloseMenu();
                     Toast("Starting the game: invite friends with F2");
-                });
+                }));
             });
             GUILayout.Space(P(28));
             SaveCards(info => LoadWorld(info, true));
@@ -876,9 +953,25 @@ namespace FPSBase.Core
             GUIUtility.ExitGUI();
         }
 
+        /// <summary>
+        /// (Dec 4 2026, "a proper loading bar") A new world: the loading screen up, then the land made a step a frame with the bar
+        /// going along (it was made in one go, the screen standing still for as much as 8 s), then `after`.
+        /// </summary>
+        System.Collections.IEnumerator BuildNewWorld(System.Action after)
+        {
+            LoadCurtain.Show("Building the new world");
+            yield return null; yield return null;
+            bool ok = true;
+            yield return LoadCurtain.Track(FPSBase.World.WorldGen.GenerateSteps(newMap), 0f, 0.97f, () => FPSBase.World.WorldGen.Doing, e => { ok = false; Debug.LogException(e); menuMessage = "Couldn't make the world: " + e.Message; });
+            loading = false;
+            try { if (ok) after?.Invoke(); }
+            finally { LoadCurtain.Hide(3); }
+        }
+
         // (the loading screen first, then the work: the click used to do all of it before anything was drawn)
         System.Collections.IEnumerator LoadWorldRun(SaveGame.Info info)
         {
+            LoadCurtain.Step("Packing up", 0.01f);
             yield return null; yield return null;
             FPSBase.UI.MenuScene.Want(false); // (the machines behind the menu packed up and their ground put back first)
             yield return null;

@@ -301,7 +301,7 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (!WorldGen.Generated || far.Count == 0) return;
+            if (!WorldGen.Generated || WorldGen.Busy || far.Count == 0) return;
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;
             Vector3 eye = cam.transform.position;
@@ -1251,7 +1251,7 @@ namespace FPSBase.World
         void LateUpdate()
         {
             // (cheap: a piece's stones are made again a while after the ground in it last changed)
-            if (dirtyStones.Count == 0) return;
+            if (dirtyStones.Count == 0 || WorldGen.Busy) return;
             stoneDrop.Clear();
             foreach (var kv in dirtyStones) if (Time.time > kv.Value) stoneDrop.Add(kv.Key);
             foreach (var key in stoneDrop) { dirtyStones.Remove(key); stones.Remove(key); stoneIds.Remove(key); }

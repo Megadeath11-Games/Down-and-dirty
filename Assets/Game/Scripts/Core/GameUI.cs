@@ -124,7 +124,7 @@ namespace FPSBase.Core
         /// <summary>The open panel's title (null when none is open).</summary>
         public string PanelTitle => panelDraw != null ? panelTitle : null;
         public bool Paused => paused || menuOpen;
-        public void OpenMap() { mapView = default; OpenPanel("Map", DrawMap, 1120f); }
+        public void OpenMap() { mapView = default; towing = null; towDest = null; OpenShop("Map", DrawMapRect, MapWindow); }
 
         void Awake() { Instance = this; MenuAwake(); if (GetComponent<MapView>() == null) gameObject.AddComponent<MapView>(); }
 
@@ -227,7 +227,7 @@ namespace FPSBase.Core
             else if (!paused && panelDraw == null && FPSBase.Net.NetSession.InSession && ChatKeyPressed()) OpenChat();
             else if (!paused && Controls.Pressed(GameAction.Map))
             {
-                if (panelTitle == "Map" && panelDraw != null) ClosePanel(); else OpenPanel("Map", DrawMap, 1120f);
+                if (panelTitle == "Map" && panelDraw != null) ClosePanel(); else OpenMap();
             }
             else if (!paused && Controls.Pressed(GameAction.Help))
             {
@@ -456,6 +456,8 @@ namespace FPSBase.Core
             foreach (var m in MapMarker.All) if (m.compass) Mark(m.transform.position, m.label, m.color);
             var last = FPSBase.Vehicles.VehicleBase.LastDriven;
             if (last != null && !ReferenceEquals(last, ActiveVehicle)) Mark(last.transform.position, last.displayName, new Color(0.55f, 0.85f, 1f));
+            // (Dec 4 2026, "players can ping on the map and that shows on the compass") yours and your friends'
+            foreach (var p in MapPings.All) Mark(new Vector3(p.at.x, 0f, p.at.y), p.mine ? "Your ping" : $"{p.name}'s ping", p.mine ? MapPings.Mine : MapPings.Theirs);
 
             // pins on the strip
             foreach (var (x, _, col) in marks) { GUI.color = col; GUI.DrawTexture(new Rect(x - 5, r.yMax - 11, 10, 10), MapView.Pin); }
@@ -491,7 +493,7 @@ namespace FPSBase.Core
             if (mv == null || !mv.Ready) return;
             var r = MinimapRect;
             GUI.Box(new Rect(r.x - 5, r.y - 5, r.width + 10, r.height + 10), GUIContent.none, box);
-            mv.Draw(r, new Rect(here.x - minimapRange / 2f, here.z - minimapRange / 2f, minimapRange, minimapRange), false, here, CamYaw());
+            mv.Draw(r, new Rect(here.x - minimapRange / 2f, here.z - minimapRange / 2f, minimapRange, minimapRange), false, here, MyYaw());
             miniNote ??= new GUIStyle(hudSmall) { fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             GUI.color = new Color(0f, 0f, 0f, 0.55f); GUI.DrawTexture(new Rect(r.center.x - 11, r.y + 2, 22, 18), Texture2D.whiteTexture);
             GUI.color = new Color(1f, 0.6f, 0.45f); GUI.Label(new Rect(r.center.x - 11, r.y + 2, 22, 18), "N", miniNote);
@@ -564,8 +566,9 @@ namespace FPSBase.Core
         /// <summary>Open the map to pick where a tow truck should take `v` (you ride along).</summary>
         public void OpenTow(FPSBase.Vehicles.VehicleBase v)
         {
-            towing = v; towDest = null; mapView = default;
-            OpenPanel("Map", DrawMap, 1120f);
+            mapView = default;
+            OpenShop("Map", DrawMapRect, MapWindow);
+            towing = v; towDest = null;
         }
 
         // ------------------------------------------------------------------ map
@@ -582,7 +585,28 @@ namespace FPSBase.Core
             return new Rect(v.center.x - ns / 2f, v.center.y - ns / 2f, ns, ns);
         }
 
-        void DrawMap()
+        /// <summary>
+        /// The way you're facing on the map: in a machine, the way it points (Dec 4 2026, "if a player is in a car facing forward but
+        /// their camera is turned to the side its still facing forward on the map": the arrow followed the camera); on foot, where you look.
+        /// </summary>
+        float MyYaw()
+        {
+            if (ActiveVehicle is Component vc && vc != null) return vc.transform.eulerAngles.y;
+            return CamYaw();
+        }
+
+        /// <summary>The map window: as big as the screen allows (so all of it shows, no scrolling).</summary>
+        static Vector2 MapWindow => new Vector2(1560f, 940f);
+
+        Vector2 mapListScroll;
+        GUIStyle mapRowName, mapRowNote, mapLegend, mapPill;
+
+        /// <summary>
+        /// (Dec 4 2026, "make the tow to me etc all visible on one screen not having to scroll down same with when you tow something")
+        /// The map on the left, as tall as the window; beside it travel, your machines (each with its tow and flip buttons) or, when a
+        /// machine's being towed, where to and what it costs. Only the list of machines scrolls, and only once there are more than fit.
+        /// </summary>
+        void DrawMapRect(Rect body)
         {
             var site = FPSBase.Mining.DigSite.Instance;
             var who = ActiveVehicle as Component;
@@ -600,15 +624,22 @@ namespace FPSBase.Core
             else { float size = Mathf.Max(world.width, world.height); world = new Rect(world.center.x - size / 2f, world.center.y - size / 2f, size, size); }
             if (mapView.width <= 0f) mapView = world;
 
-            GUILayout.Label("Scroll to zoom in, drag to move the map. Click Travel to walk there instantly (on foot only). A tow truck brings an empty machine to you, or takes it anywhere (it costs money).", hudSmall);
-            Rect r = GUILayoutUtility.GetRect(500, Mathf.Clamp(Screen.height - 400f, 420f, 720f), GUILayout.ExpandWidth(true));
-            float px = Mathf.Min(r.width, r.height);
-            r = new Rect(r.x + (r.width - px) / 2f, r.y, px, px);
+            mapRowName ??= new GUIStyle(FPSBase.UI.ShopTheme.CardName) { wordWrap = false, fontSize = 15 };
+            mapRowNote ??= new GUIStyle(FPSBase.UI.ShopTheme.Small) { wordWrap = false, fontSize = 13 };
+            mapLegend ??= new GUIStyle(FPSBase.UI.ShopTheme.Small) { wordWrap = false, richText = true, alignment = TextAnchor.MiddleLeft, fontSize = 13 };
+            mapPill ??= new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(6, 6, 2, 2) };
+
+            // the map: a square as tall as the window, on the left
+            float px = Mathf.Min(body.height, body.width * 0.62f);
+            var r = new Rect(body.x, body.y, px, px);
+            var side = new Rect(r.xMax + 20f, body.y, body.xMax - r.xMax - 20f, body.height);
 
             // zoom (scroll, toward the mouse) and drag
             var ev = Event.current;
             Vector3 W(Vector2 q) => new Vector3(mapView.x + (q.x - r.x) / r.width * mapView.width, 0f, mapView.y + (r.yMax - q.y) / r.height * mapView.height);
-            if (r.Contains(ev.mousePosition) && ev.type == EventType.ScrollWheel)
+            var tools = new Rect(r.x + 8f, r.y + 8f, 4 * 92f, 28f); // (the zoom buttons over the map's top left: clicks there aren't the map's)
+            bool onMap = r.Contains(ev.mousePosition) && !tools.Contains(ev.mousePosition);
+            if (onMap && ev.type == EventType.ScrollWheel)
             {
                 Vector3 at = W(ev.mousePosition);
                 float k = ev.delta.y > 0f ? 1.25f : 0.8f;
@@ -617,7 +648,14 @@ namespace FPSBase.Core
                 mapView = new Rect(at.x - fx * ns, at.z - fz * ns, ns, ns);
                 ev.Use();
             }
-            else if (r.Contains(ev.mousePosition) && ev.type == EventType.MouseDown && ev.button == 0) { mapGrab = true; mapDragged = false; mapDown = ev.mousePosition; ev.Use(); }
+            else if (onMap && ev.type == EventType.MouseDown && ev.button == 1)
+            {
+                // (Dec 4 2026, "players can ping on the map") right-click: mark the spot for everyone (on your own: take it away)
+                Vector3 at = W(ev.mousePosition);
+                MapPings.Place(new Vector2(at.x, at.z), 14f * mapView.width / r.width);
+                ev.Use();
+            }
+            else if (onMap && ev.type == EventType.MouseDown && ev.button == 0) { mapGrab = true; mapDragged = false; mapDown = ev.mousePosition; ev.Use(); }
             else if (mapGrab && ev.type == EventType.MouseDrag)
             {
                 if ((ev.mousePosition - mapDown).sqrMagnitude > 16f) mapDragged = true;
@@ -634,7 +672,8 @@ namespace FPSBase.Core
 
             var shown = mapView;
             Vector2 M(Vector3 p) => new Vector2(r.x + (p.x - shown.x) / shown.width * r.width, r.yMax - (p.z - shown.y) / shown.height * r.height);
-            if (mv != null) mv.Draw(r, shown, true, me, CamYaw());
+            FPSBase.UI.ShopTheme.Fill(new Rect(r.x - 2, r.y - 2, r.width + 4, r.height + 4), FPSBase.UI.ShopTheme.GoldDim);
+            if (mv != null) mv.Draw(r, shown, true, me, MyYaw());
             void Dot(Vector3 p, float s, Color c, string label)
             {
                 Vector2 q = M(p);
@@ -644,31 +683,40 @@ namespace FPSBase.Core
                 if (label != null) { GUI.color = Color.white; GUI.Label(new Rect(q.x + s, q.y - 10, 180, 20), label, markerStyle); }
             }
             GUI.color = Color.white;
+            // over the map: zoom buttons at the top, the key along the bottom
+            if (GUI.Button(new Rect(tools.x, tools.y, 86, 28), "Zoom in", mapPill)) mapView = Zoomed(mapView, 0.6f, world);
+            if (GUI.Button(new Rect(tools.x + 92, tools.y, 86, 28), "Zoom out", mapPill)) mapView = Zoomed(mapView, 1.6f, world);
+            if (GUI.Button(new Rect(tools.x + 184, tools.y, 86, 28), "On me", mapPill)) mapView = new Rect(me.x - mapView.width / 2f, me.z - mapView.height / 2f, mapView.width, mapView.height);
+            if (GUI.Button(new Rect(tools.x + 276, tools.y, 86, 28), "Whole map", mapPill)) mapView = world;
+            var key = new Rect(r.x, r.yMax - 44f, r.width, 44f);
+            FPSBase.UI.ShopTheme.Fill(key, new Color(0.06f, 0.045f, 0.03f, 0.8f));
+            GUI.Label(new Rect(key.x + 10, key.y + 2, key.width - 20, 20), "<color=#ff5a40>▲</color> you   <color=#5ab4ff>▲</color> friends   <color=#e84a3a>●</color> land for sale   <color=#4fd95a>●</color> your land   <color=#ffdb33>◆</color> ping   <color=#ffe050>●</color> customer   <color=#ff8020>●</color> job taken   <color=#ffd060>■</color> your claim", mapLegend);
+            GUI.Label(new Rect(key.x + 10, key.y + 21, key.width - 20, 20), "Scroll to zoom, drag to move   ·   point at a dot to see the land   ·   right-click to ping (again to clear it)", mapLegend);
 
-            GUILayout.BeginHorizontal();
-            if (GUILayout.Button("Zoom in", GUILayout.Height(26), GUILayout.Width(90))) mapView = Zoomed(mapView, 0.6f, world);
-            if (GUILayout.Button("Zoom out", GUILayout.Height(26), GUILayout.Width(90))) mapView = Zoomed(mapView, 1.6f, world);
-            if (GUILayout.Button("Centre on me", GUILayout.Height(26), GUILayout.Width(120))) mapView = new Rect(me.x - mapView.width / 2f, me.z - mapView.height / 2f, mapView.width, mapView.height);
-            if (GUILayout.Button("Whole map", GUILayout.Height(26), GUILayout.Width(100))) mapView = world;
-            GUILayout.Label("  <color=#ff5a40>▲</color> you   <color=#5ab4ff>▲</color> friends   <color=#ffe050>●</color> customer waiting   <color=#ff8020>●</color> job taken   <color=#ffd060>■</color> your claim", hudSmall);
-            GUILayout.EndHorizontal();
-
+            if (towing != null && (towing == null || towing.Occupied)) { towing = null; towDest = null; }
             if (towing != null)
             {
-                if (towing == null || towing.Occupied) { towing = null; return; }
                 Dot(towing.transform.position, 12, new Color(1f, 0.6f, 0.1f), towing.displayName);
-                if (towDest.HasValue) { Dot(towDest.Value, 12, new Color(1f, 0.9f, 0.2f), "TOW HERE"); GUI.color = Color.white; }
-                GUILayout.Space(6);
-                GUILayout.Label($"Tow {towing.displayName}", hudBig);
-                if (!towDest.HasValue) GUILayout.Label("Click on the map where the tow truck should drop it off. You ride along.", hudSmall);
+                if (towDest.HasValue) Dot(towDest.Value, 12, new Color(1f, 0.9f, 0.2f), "TOW HERE");
+                GUI.color = Color.white;
+            }
+
+            GUILayout.BeginArea(side);
+            if (towing != null)
+            {
+                GUILayout.Label("Tow", hudBig);
+                GUILayout.Label(towing.displayName, FPSBase.UI.ShopTheme.Heading);
+                GUILayout.Label($"{Vector3.Distance(towing.transform.position, me):0} m from you  ·  fuel {towing.FuelFraction * 100f:0}%", FPSBase.UI.ShopTheme.Body);
+                GUILayout.Space(10);
+                if (!towDest.HasValue) GUILayout.Label("Click on the map where the tow truck should drop it off. You ride along.", FPSBase.UI.ShopTheme.Body);
                 else
                 {
                     float cost = towing.TowCost(towDest.Value);
                     float dist = Vector3.Distance(towing.transform.position, towDest.Value);
-                    GUILayout.Label($"{dist:0} m away  —  tow costs ${cost:N0}" + (Economy.Instance != null && Economy.Instance.Unlimited ? " (free in test mode)" : ""), hudSmall);
-                    GUILayout.BeginHorizontal();
+                    GUILayout.Label($"To the yellow mark: {dist:0} m. The tow costs ${cost:N0}" + (Economy.Instance != null && Economy.Instance.Unlimited ? " (free in test mode)" : "") + ". Click the map again to pick somewhere else.", FPSBase.UI.ShopTheme.Body);
+                    GUILayout.Space(10);
                     GUI.enabled = Economy.Instance == null || Economy.Instance.CanAfford(cost);
-                    if (GUILayout.Button($"Tow it there (${cost:N0})", GUILayout.Height(32), GUILayout.Width(220)))
+                    if (GUILayout.Button($"Tow it there  (${cost:N0})", FPSBase.UI.ShopTheme.BuyButton, GUILayout.Height(44)))
                     {
                         var v = towing; var d = towDest.Value;
                         towing = null; towDest = null;
@@ -676,54 +724,71 @@ namespace FPSBase.Core
                         v.TowTo(d, player);
                     }
                     GUI.enabled = true;
-                    if (GUILayout.Button("Cancel", GUILayout.Height(32), GUILayout.Width(100))) { towing = null; towDest = null; ClosePanel(); }
-                    GUILayout.EndHorizontal();
                 }
+                GUILayout.Space(8);
+                if (GUILayout.Button("Back to the list", GUILayout.Height(32))) { towing = null; towDest = null; }
+                GUILayout.EndArea();
                 return;
             }
 
-            GUILayout.Space(6);
+            // travel: three to a row
             GUILayout.Label("Travel", hudBig);
             bool onFoot = ActiveVehicle == null && player != null && player.isActiveAndEnabled;
             GUI.enabled = onFoot;
+            float bw = (side.width - 16f) / 3f;
             int col = 0;
             GUILayout.BeginHorizontal();
             foreach (var m in MapMarker.All)
             {
                 if (!m.travel) continue;
-                if (GUILayout.Button(m.label, GUILayout.Height(28), GUILayout.Width(160)))
+                if (GUILayout.Button(m.label, mapPill, GUILayout.Height(30), GUILayout.Width(bw)))
                 {
                     Vector3 to = Ground(m.transform.position + m.arriveOffset) + Vector3.up * 0.1f;
                     player.PlaceAt(to, Quaternion.LookRotation(m.transform.position - to).eulerAngles.y);
                     ClosePanel();
                     Toast($"Travelled to {m.label}");
+                    GUI.enabled = true;
+                    GUILayout.EndHorizontal(); GUILayout.EndArea();
+                    return;
                 }
                 if (++col % 3 == 0) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); }
             }
             GUILayout.EndHorizontal();
             GUI.enabled = true;
-            if (!onFoot) GUILayout.Label("(get out of the machine to travel)", hudSmall);
+            if (!onFoot) GUILayout.Label("Get out of the machine to travel or call a tow to you.", FPSBase.UI.ShopTheme.Small);
 
-            GUILayout.Space(8);
-            GUILayout.Label("Your machines", hudBig);
+            // your machines, nearest first: a card each, its tow and flip buttons on it
+            GUILayout.Space(10);
             var list = new System.Collections.Generic.List<FPSBase.Vehicles.VehicleBase>(FPSBase.Vehicles.VehicleBase.All);
+            list.RemoveAll(v => v == null);
             list.Sort((a, b) => Vector3.Distance(a.transform.position, me).CompareTo(Vector3.Distance(b.transform.position, me)));
+            GUILayout.Label($"Your machines  ·  {list.Count}", hudBig);
+            mapListScroll = GUILayout.BeginScrollView(mapListScroll, GUILayout.ExpandHeight(true));
             foreach (var v in list)
             {
-                GUILayout.BeginHorizontal();
+                var card = GUILayoutUtility.GetRect(10f, 64f, GUILayout.ExpandWidth(true));
+                FPSBase.UI.ShopTheme.Fill(card, card.Contains(Event.current.mousePosition) ? FPSBase.UI.ShopTheme.CardHover : FPSBase.UI.ShopTheme.Card);
+                var pic = FPSBase.UI.VehiclePreviews.Top(v, v.displayName);
+                float tx = card.x + 10f;
+                if (pic != null) { GUI.color = Color.white; GUI.DrawTexture(new Rect(card.x + 6f, card.y + 4f, 56f, 56f), pic, ScaleMode.ScaleToFit, true); tx = card.x + 68f; }
                 bool tipped = v.transform.up.y < 0.75f;
-                GUILayout.Label($"{v.displayName}  —  {Vector3.Distance(v.transform.position, me):0} m · fuel {v.FuelFraction * 100f:0}%" + (tipped ? " · TIPPED" : "") + (v.Occupied ? " · (you)" : ""), hudSmall, GUILayout.Width(330));
-                GUI.enabled = onFoot && !v.Occupied && !v.Buried && !v.NetRemoteDriven;
+                float btnW = 270f;
+                GUI.Label(new Rect(tx, card.y + 8f, card.xMax - btnW - tx - 6f, 22f), v.displayName + (v.Occupied ? "  (you)" : ""), mapRowName);
+                GUI.Label(new Rect(tx, card.y + 34f, card.xMax - btnW - tx - 6f, 20f), $"{Vector3.Distance(v.transform.position, me):0} m  ·  fuel {v.FuelFraction * 100f:0}%" + (tipped ? "  ·  TIPPED" : ""), mapRowNote);
                 var box = v.GetComponent<BoxCollider>();
                 float reach = 4f + (box != null ? box.size.z * 0.6f : 3f);
                 Vector3 f = player != null ? Vector3.ProjectOnPlane(player.transform.forward, Vector3.up).normalized : Vector3.forward;
                 Vector3 toMe = me + f * reach;
-                if (GUILayout.Button($"Tow to me ${v.TowCost(toMe):N0}", GUILayout.Width(150))) v.TowTo(toMe, null);
-                if (GUILayout.Button("Tow…", GUILayout.Width(60))) OpenTow(v);
+                float bx = card.xMax - btnW - 4f, by = card.y + 16f;
+                GUI.enabled = onFoot && !v.Occupied && !v.Buried && !v.NetRemoteDriven;
+                if (GUI.Button(new Rect(bx, by, 116f, 32f), $"Tow to me ${v.TowCost(toMe):N0}", mapPill)) v.TowTo(toMe, null);
+                if (GUI.Button(new Rect(bx + 120f, by, 66f, 32f), "Tow…", mapPill)) { towing = v; towDest = null; }
                 GUI.enabled = true;
-                if (GUILayout.Button("Flip upright", GUILayout.Width(100))) v.Recover();
-                GUILayout.EndHorizontal();
+                if (GUI.Button(new Rect(bx + 190f, by, 76f, 32f), "Flip", mapPill)) v.Recover();
+                GUILayout.Space(6f);
             }
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
         }
 
         // ------------------------------------------------------------------ help

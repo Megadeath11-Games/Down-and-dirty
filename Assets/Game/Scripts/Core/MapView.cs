@@ -15,14 +15,16 @@ namespace FPSBase.Core
     {
         public static MapView Instance { get; private set; }
 
-        public const int Res = 1024;
+        // (Dec 4 2026, "update map quality") twice as sharp each way: a big map was about 2 m a pixel, blurred zoomed in
+        public const int Res = 2048;
         public Rect World { get; private set; }
         public bool Ready => tex != null;
         /// <summary>The first full picture is done.</summary>
         public bool Baked { get; private set; }
 
         Texture2D tex;
-        Color32[] px;
+        Unity.Collections.NativeArray<Color32> px; // (the texture's own pixels: written straight in, nothing copied to send it)
+        bool changed;
         float[] hgt;
         int cursor, frames;
         float applyTimer;
@@ -52,14 +54,14 @@ namespace FPSBase.Core
                 {
                     if (coarse)
                     {
-                        // first a quick picture, one check in every 4 x 4 pixels, so the map's there within seconds
-                        const int Q = Res / 4;
+                        // first a quick picture, one check in every 8 x 8 pixels, so the map's there within seconds
+                        const int Q = Res / 8;
                         for (int k = 0; k < 64 && coarse; k++)
                         {
-                            int x = cursor % Q * 4, y = cursor / Q * 4;
+                            int x = cursor % Q * 8, y = cursor / Q * 8;
                             Sample(x, y);
                             int s = y * Res + x;
-                            for (int b = 0; b < 16; b++) { int d = (y + b / 4) * Res + x + b % 4; px[d] = px[s]; hgt[d] = hgt[s]; }
+                            for (int b = 0; b < 64; b++) { int d = (y + b / 8) * Res + x + b % 8; px[d] = px[s]; hgt[d] = hgt[s]; }
                             if (++cursor >= Q * Q) { cursor = 0; coarse = false; }
                         }
                         continue;
@@ -89,11 +91,12 @@ namespace FPSBase.Core
                     if (++cursor >= Res * Res) cursor = 0;
                 }
             }
-            dirty = true;
+            // (sent to the graphics card only when a pixel's changed: once baked that's where the ground's being dug)
+            if (changed || !Baked) { dirty = true; changed = false; }
             if ((applyTimer -= Time.unscaledDeltaTime) <= 0f && dirty)
             {
                 applyTimer = Baked ? 1f : 0.3f;
-                tex.SetPixels32(px); tex.Apply(false);
+                tex.Apply(false);
                 dirty = false;
             }
             LastMs = sw.Elapsed.TotalMilliseconds; LagParts.MapMs += LastMs;
@@ -127,7 +130,7 @@ namespace FPSBase.Core
         }
 
         /// <summary>Draw the map again from scratch (a generated map has reshaped the land).</summary>
-        public void Rebake() { tex = null; Baked = false; cursor = 0; frames = 3; coarse = true; }
+        public void Rebake() { if (tex != null) Destroy(tex); tex = null; Baked = false; cursor = 0; frames = 3; coarse = true; }
 
         /// <summary>Bake the whole picture now (tests and screenshots).</summary>
         public void BakeAll()
@@ -135,7 +138,7 @@ namespace FPSBase.Core
             if (tex == null) Init();
             for (int i = 0; i < Res * Res; i++) Sample(i % Res, i / Res);
             cursor = 0; Baked = true; coarse = false; FindLive();
-            tex.SetPixels32(px); tex.Apply(false);
+            tex.Apply(false);
         }
 
         void Init()
@@ -149,12 +152,12 @@ namespace FPSBase.Core
             if (FPSBase.World.WorldGen.Generated) { var gb = FPSBase.World.WorldGen.Bounds; w = Rect.MinMaxRect(Mathf.Min(w.xMin, gb.xMin), Mathf.Min(w.yMin, gb.yMin), Mathf.Max(w.xMax, gb.xMax), Mathf.Max(w.yMax, gb.yMax)); } // (the whole generated map: its highway, rivers and lots)
             float s = Mathf.Max(w.width, w.height);
             World = new Rect(w.center.x - s / 2f, w.center.y - s / 2f, s, s);
-            tex = new Texture2D(Res, Res, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, name = "Map" };
-            px = new Color32[Res * Res];
+            tex = new Texture2D(Res, Res, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear, anisoLevel = 4, name = "Map" };
+            px = tex.GetPixelData<Color32>(0);
             hgt = new float[Res * Res];
             var bg = (Color32)new Color(0.14f, 0.2f, 0.12f);
             for (int i = 0; i < px.Length; i++) px[i] = bg;
-            tex.SetPixels32(px); tex.Apply(false);
+            tex.Apply(false);
         }
 
         static readonly Vector3 Sun = new Vector3(-0.55f, 1f, 0.45f).normalized;
@@ -170,7 +173,7 @@ namespace FPSBase.Core
                 if (best < 0 || hits[i].distance < hits[best].distance) best = i;
             }
             int idx = y * Res + x;
-            if (best < 0) { px[idx] = new Color32(78, 112, 54, 255); hgt[idx] = 0f; return; }
+            if (best < 0) { Put(idx, new Color32(78, 112, 54, 255)); hgt[idx] = 0f; return; }
             var h = hits[best];
             Color c;
             bool ground = false;
@@ -206,10 +209,20 @@ namespace FPSBase.Core
             if (ground)
             {
                 int band = Mathf.FloorToInt(h.point.y / 3f);
-                if ((x > 0 && Mathf.FloorToInt(hgt[idx - 1] / 3f) != band) || (y > 0 && Mathf.FloorToInt(hgt[idx - Res] / 3f) != band)) c *= 0.86f;
+                // (a contour line only where the ground really climbs through it: on near-flat ground the grass's little bumps cross
+                // a line back and forth, and at this sharpness that drew a maze all over the fields)
+                if ((x > 3 && Mathf.FloorToInt(hgt[idx - 1] / 3f) != band && Mathf.Abs(h.point.y - hgt[idx - 4]) > 0.35f)
+                    || (y > 3 && Mathf.FloorToInt(hgt[idx - Res] / 3f) != band && Mathf.Abs(h.point.y - hgt[idx - 4 * Res]) > 0.35f)) c *= 0.86f;
             }
             c.a = 1f;
-            px[idx] = c;
+            Put(idx, c);
+        }
+
+        void Put(int idx, Color32 c)
+        {
+            var o = px[idx];
+            if (o.r == c.r && o.g == c.g && o.b == c.b) return;
+            px[idx] = c; changed = true;
         }
 
         bool Skip(Collider col)
@@ -242,7 +255,9 @@ namespace FPSBase.Core
         Vector2 M(Vector3 p) => new Vector2(scr.x + (p.x - view.x) * ppm, scr.yMax - (p.z - view.y) * ppm);
         public Vector3 ToWorld(Rect screen, Rect v, Vector2 q) => new Vector3(v.x + (q.x - screen.x) / screen.width * v.width, 0f, v.y + (screen.yMax - q.y) / screen.height * v.height);
 
-        static GUIStyle label, small, street;
+        static GUIStyle label, small, street, tip;
+        /// <summary>(dev, -loadshot) point at the dot nearest the middle of the big map, as if the mouse were on it.</summary>
+        public static bool TestHover;
 
         /// <summary>Draw the map of world area `v` into `screen`. `big`: the full map with names; otherwise the minimap.</summary>
         public void Draw(Rect screen, Rect v, bool big, Vector3 me, float myYaw)
@@ -307,12 +322,23 @@ namespace FPSBase.Core
             }
 
             // places
+            MapMarker hover = null; float hoverD = 11f * 11f;
+            var mouse = Event.current != null ? Event.current.mousePosition : new Vector2(-1e4f, -1e4f);
+            if (big && TestHover)
+            {
+                float best = float.MaxValue;
+                foreach (var m in MapMarker.All)
+                    if (m.dot && m.details != null) { var q = M(m.transform.position); float d = (q - scr.center).sqrMagnitude; if (scr.Contains(q) && d < best) { best = d; mouse = q; } }
+            }
             foreach (var m in MapMarker.All)
             {
                 if (m.label.StartsWith("Job")) continue; // jobs have their own pins
+                var q = M(m.transform.position);
+                if (big && m.details != null && scr.Contains(mouse) && scr.Contains(q) && (q - mouse).sqrMagnitude < hoverD) { hoverD = (q - mouse).sqrMagnitude; hover = m; }
+                // (Dec 4 2026, "just shows property as red dots and show price acreage etc when hovering on it") a dot, no name
+                if (m.dot) { Icon(Dot, m.transform.position, big ? 11f : 7f, 0f, m.color); continue; }
                 Icon(Pin, m.transform.position, big ? 16f : 11f, 0f, m.color);
                 if (!big) continue;
-                var q = M(m.transform.position);
                 var size = label.CalcSize(new GUIContent(m.label));
                 var lr = new Rect(q.x + 10, q.y - 9, size.x, 18);
                 bool Clash(Rect x) { foreach (var p in placed) if (p.Overlaps(x)) return true; return x.xMax > scr.xMax || x.yMax > scr.yMax; }
@@ -324,12 +350,15 @@ namespace FPSBase.Core
 
             // machines and trailers
             foreach (var t in Trailer.All)
-                if (t != null && t.isActiveAndEnabled) Icon(IconFor(t.displayName), t.transform.position, Size(t, big), t.transform.eulerAngles.y, Color.white);
+                if (t != null && t.isActiveAndEnabled) { var tp = FPSBase.UI.VehiclePreviews.Top(t, t.displayName, out float k); Icon(tp ?? IconFor(t.displayName), t.transform.position, Size(t, big) * k, t.transform.eulerAngles.y, Color.white); }
             foreach (var veh in VehicleBase.All)
             {
                 if (veh == null) continue;
                 bool lastOne = ReferenceEquals(veh, VehicleBase.LastDriven);
-                Icon(IconFor(veh), veh.transform.position, Size(veh, big), veh.transform.eulerAngles.y, Color.white);
+                // (Dec 4 2026, "vehicle models to the new models to show colours") the machine itself from above, in its own paint (the
+                // drawn icon until its picture's made)
+                var vp = FPSBase.UI.VehiclePreviews.Top(veh, veh.displayName, out float vk);
+                Icon(vp ?? IconFor(veh), veh.transform.position, Size(veh, big) * vk, veh.transform.eulerAngles.y, Color.white);
                 if (big && (lastOne || ppm > 2.2f) && !veh.Occupied) Text(veh.transform.position, veh.displayName, small, new Color(0.7f, 0.9f, 1f), 0f, Size(veh, big) * 0.5f + 8f, true);
             }
 
@@ -342,6 +371,32 @@ namespace FPSBase.Core
                     Text(pos, name, small, new Color(0.6f, 0.85f, 1f), 0f, big ? 16f : 13f);
                 }
             Icon(Arrow, me, big ? 24f : 20f, myYaw, new Color(1f, 0.3f, 0.22f));
+
+            // (Dec 4 2026, "players can ping on the map") pings, yours and your friends': a ring going out from each at first
+            foreach (var p in MapPings.All)
+            {
+                var at = new Vector3(p.at.x, 0f, p.at.y);
+                var col = p.mine ? MapPings.Mine : MapPings.Theirs;
+                float age = Time.unscaledTime - p.time;
+                if (age < 6f) { float k = age % 1.5f / 1.5f; Icon(Ring, at, (big ? 18f : 12f) + k * (big ? 44f : 26f), 0f, new Color(col.r, col.g, col.b, 1f - k)); }
+                Icon(PingMark, at, big ? 24f : 16f, 0f, col);
+                if (big) Text(at, p.mine ? "Your ping" : p.name, small, col, 0f, -20f);
+            }
+
+            // what the dot you're pointing at is
+            if (hover != null)
+            {
+                Icon(Dot, hover.transform.position, 15f, 0f, Color.Lerp(hover.color, Color.white, 0.35f));
+                tip ??= new GUIStyle(label) { fontSize = 13, fontStyle = FontStyle.Normal, richText = true, padding = new RectOffset(12, 10, 6, 7), alignment = TextAnchor.UpperLeft };
+                var gc = new GUIContent(hover.details());
+                var sz = tip.CalcSize(gc);
+                var tr = new Rect(mouse.x + 16f, mouse.y + 14f, sz.x, sz.y);
+                if (tr.xMax > scr.xMax) tr.x = mouse.x - 16f - sz.x;
+                if (tr.yMax > scr.yMax) tr.y = mouse.y - 14f - sz.y;
+                GUI.color = new Color(0.06f, 0.045f, 0.03f, 0.93f); GUI.DrawTexture(tr, Texture2D.whiteTexture);
+                GUI.color = hover.color; GUI.DrawTexture(new Rect(tr.x, tr.y, 3f, tr.height), Texture2D.whiteTexture);
+                GUI.color = Color.white; GUI.Label(tr, gc, tip);
+            }
             GUI.color = Color.white;
         }
 
@@ -411,10 +466,10 @@ namespace FPSBase.Core
                         if (!any) { b = new Bounds(l, Vector3.zero); any = true; } else b.Encapsulate(l);
                     }
                 }
-                len = any ? Mathf.Clamp(Mathf.Max(b.size.x, b.size.z), 2f, 22f) : 6f;
+                len = any ? Mathf.Clamp(Mathf.Max(b.size.x, b.size.z), 2f, 30f) : 6f;
                 sizes[c] = len;
             }
-            return Mathf.Clamp(len * ppm * 1.15f, big ? 20f : 16f, big ? 90f : 40f);
+            return Mathf.Clamp(len * ppm * FPSBase.UI.VehiclePreviews.TopMargin, big ? 22f : 16f, big ? 140f : 44f);
         }
 
         // ------------------------------------------------------------------ icons (top-down, front at the top)
@@ -423,6 +478,16 @@ namespace FPSBase.Core
         static Texture2D arrow, pin;
         public static Texture2D Arrow => arrow ??= Paint(p => p.Poly(Color.white, new Vector2(32, 61), new Vector2(55, 5), new Vector2(32, 19), new Vector2(9, 5)));
         public static Texture2D Pin => pin ??= Paint(p => { p.Circle(32, 32, 20, Color.white); p.Circle(32, 32, 8, new Color(0.15f, 0.15f, 0.15f)); });
+        static Texture2D dot, pingMark, ring;
+        /// <summary>A plain round dot (a lot of land).</summary>
+        public static Texture2D Dot => dot ??= Paint(p => p.Circle(32, 32, 22, Color.white));
+        /// <summary>A map ping: a diamond.</summary>
+        public static Texture2D PingMark => pingMark ??= Paint(p =>
+        {
+            p.Poly(Color.white, new Vector2(32, 3), new Vector2(57, 32), new Vector2(32, 61), new Vector2(7, 32));
+            p.Poly(new Color(0.15f, 0.15f, 0.15f), new Vector2(32, 22), new Vector2(42, 32), new Vector2(32, 42), new Vector2(22, 32));
+        });
+        static Texture2D Ring => ring ??= Paint(p => { p.Circle(32, 32, 28, Color.white); p.Circle(32, 32, 23, Color.clear); });
 
         public static string KindOf(VehicleBase v)
         {

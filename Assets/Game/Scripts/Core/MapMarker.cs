@@ -17,6 +17,10 @@ namespace FPSBase.Core
         public Vector3 arriveOffset = new Vector3(0f, 0f, -6f);
         [Tooltip("Shown on the compass strip too (else only on the map).")]
         public bool compass = true;
+        [Tooltip("Drawn as a small dot with no name on the map: what it is shows when you point at it (details).")]
+        public bool dot;
+        /// <summary>What the map says about it when you point at it (worked out then, so it's always current).</summary>
+        public System.Func<string> details;
 
         void OnEnable() => all.Add(this);
         void OnDisable() => all.Remove(this);

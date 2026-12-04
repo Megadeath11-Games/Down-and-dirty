@@ -56,7 +56,7 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (!WorldGen.Generated || RiverWater.Instance == null) return;
+            if (!WorldGen.Generated || WorldGen.Busy || RiverWater.Instance == null) return;
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;
             Vector3 eye = cam.transform.position;

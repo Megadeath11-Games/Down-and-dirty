@@ -15,6 +15,14 @@ namespace FPSBase.Core
         {
             new Post { date = "Update 105  ·  Dec 4, 2026", title = "A 360 view for the excavators",
                 body =
+                "• A new loading screen, in the menus' colours: the title, what it's doing, and a bar that fills as it goes, with how far along it is and how long it's taken. The land is now made a piece at a time, so the bar keeps moving while a big map is built instead of the screen standing still." + "\n" +
+                "• The map (M) is redone. The map fills the left of the window, with travel and your machines on the right, all on one screen. Every machine has Tow to me, Tow... and Flip on its own row, and when you tow something the cost and the Tow it there button sit beside the map. No more scrolling." + "\n" +
+                "• Your arrow on the map and the minimap points the way your vehicle faces while you drive, not the way you're looking." + "\n" +
+                "• The map is twice as sharp, and the machines and trailers on it are pictures of the real machines from above, in their own paint." + "\n" +
+                "• Land on the map is now a small dot: red for sale, grey if someone else bought it. Point at one to see its price, the price per acre, its size, the ground, and whether it has highway, creek, road or power." + "\n" +
+                "• Right-click the map to ping a spot. Your friends see it on their map, minimap and compass with your name, and get a line in chat. Right-click it again to clear it, or it goes by itself after 5 minutes." + "\n" +
+                "• Your own land shows on the compass at the top." + "\n" +
+                "• Flat fields on the map no longer have a maze of contour lines over them." + "\n" +
                 "• Excavators have a 360 view on the cab screen, like the new trucks: the machine from straight above with the ground all round it, on the left of the screen beside the rear camera. The picture turns with the cab, so the cab always points up it, and the machine fills most of it. Switch it off on the screen's Mode page (\"360 view\")." },
             new Post { date = "Update 104  ·  Dec 3, 2026", title = "Friends see your chain and your blade",
                 body =
@@ -897,6 +905,13 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Start a new world on a big map: the loading screen shows the title, a bar that keeps moving, the step under it and the time, in the menus' colours, and then the world",
+            "Load a saved world, then leave to the menu: the same loading bar both ways",
+            "Drive a truck and look out to the side: the arrow on the minimap and on the map (M) still points the way the truck faces",
+            "Open the map (M): the machines show as pictures of themselves in their own colours, and Tow to me, Tow... and Flip for every machine fit on the screen without scrolling",
+            "Pick Tow... on a machine and click the map: the cost and Tow it there show beside the map",
+            "Point at a red dot on the map: its price, size and what it has show up. Your own land is named on the map and shows on the compass",
+            "With a friend: right-click the map to ping a spot. They see it on their map, minimap and compass, and right-clicking it again clears it",
             "Sit in an excavator and look at the cab screen: the 360 view shows the machine from above beside the rear camera, turning with the cab as you swing. Switch it off and on from the screen's Mode page",
             "Dig a full bucket with the 5 t excavator, swing and tip it: the frame rate should stay close to what it is standing still, and the machine should not tip or rock differently from before",
             "Fill a truck or trailer and drive off: it should feel as heavy as before, and lighter again once tipped",

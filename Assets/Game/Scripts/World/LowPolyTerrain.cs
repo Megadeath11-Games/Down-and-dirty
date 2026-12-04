@@ -387,7 +387,7 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (grassTerrain == null) return;
+            if (grassTerrain == null || WorldGen.Busy) return;
             if (tuftMesh == null || tuftMaterial == null) { BuildGrass(grassTerrain); if (tuftMesh == null || tuftMaterial == null) return; }
             var cam = TuftRenderer.ActiveCamera();
             if (cam == null) return;

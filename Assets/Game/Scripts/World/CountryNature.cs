@@ -88,7 +88,7 @@ namespace FPSBase.World
         {
             if ((timer -= Time.unscaledDeltaTime) > 0f) return;
             timer = 0.5f;
-            if (!On || !WorldGen.Generated) return;
+            if (!On || !WorldGen.Generated || WorldGen.Busy) return;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             try { MakeNear(); }
             finally { FPSBase.Core.LagParts.NatureMs += sw.Elapsed.TotalMilliseconds; }

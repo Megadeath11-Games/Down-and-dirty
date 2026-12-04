@@ -244,6 +244,21 @@ namespace FPSBase.World
         }
 
         /// <summary>What a lot is worth now: its price, more with a road in, power and a house on it.</summary>
+        /// <summary>What the map says about a lot when you point at it: the price, the size, and what it has.</summary>
+        static string Details(Lot l)
+        {
+            string head = l.owner == 0 ? $"<b>For sale  ${l.price:N0}</b>   (${l.price / Mathf.Max(0.1f, l.Acres):N0} an acre)"
+                : l.owner == Me ? $"<b>Your land</b>   (worth ${Value(l):N0})" : "<b>Sold</b>";
+            var has = new List<string> { l.flat > 1.05f ? "flat" : l.flat > 0.85f ? "rolling" : "rough and steep" };
+            if (l.frontage) has.Add("on the highway");
+            if (l.creek) has.Add("a creek runs through");
+            if (l.Road) has.Add("road built in");
+            else if (!l.frontage) has.Add(l.gate.HasValue ? "a forest road to it" : "no road to it");
+            if (l.power) has.Add("power");
+            if (l.house) has.Add("a house");
+            return $"{head}\n{l.name}   ·   {l.Acres:0.#} acres\n{string.Join(", ", has)}";
+        }
+
         public static float Value(Lot l) => l.price * (1f + (l.Road ? 0.35f : 0f) + (l.power ? 0.3f : 0f)) + (l.house ? l.price * 1.0f + 40000f : 0f);
 
         /// <summary>The lot under a point (null if none).</summary>
@@ -297,9 +312,14 @@ namespace FPSBase.World
             root.AddComponent<LotSign>().lot = l;
             var mk = root.AddComponent<MapMarker>();
             mk.label = l.owner == 0 ? $"For sale ${l.price:N0}, {l.Acres:0.#} ac" : l.owner == Me ? "Your land" : "Sold";
-            mk.color = l.owner == 0 ? new Color(0.9f, 0.3f, 0.25f) : new Color(0.3f, 0.85f, 0.35f);
+            mk.color = l.owner == 0 ? new Color(0.9f, 0.3f, 0.25f) : l.owner == Me ? new Color(0.3f, 0.85f, 0.35f) : new Color(0.62f, 0.6f, 0.56f);
             mk.travel = false;
-            mk.compass = false; // (Nov 29 2026, "remove the property from the compass at the top": on the map, M, and the phone)
+            // (Nov 29 2026, "remove the property from the compass at the top") (Dec 4 2026, "change the map so it just shows property
+            // as red dots and show price acreage etc when hovering on it ... as well as your own land shows on the compass") a dot on
+            // the map, what it is when you point at it; your own land named on the map and on the compass
+            mk.compass = l.owner == Me;
+            mk.dot = l.owner != Me;
+            mk.details = () => Details(l);
             l.sign = root;
             if (l.owner == 0) return;
             // bought: orange stakes at the corners
@@ -386,7 +406,7 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (Lots.Count == 0) return;
+            if (Lots.Count == 0 || WorldGen.Busy) return;
             {
                 var cam = Camera.main;
                 bool inCrown = cam != null && IsCrown(cam.transform.position.x, cam.transform.position.z);

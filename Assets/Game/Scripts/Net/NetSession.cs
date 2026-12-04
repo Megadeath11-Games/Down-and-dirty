@@ -667,6 +667,7 @@ namespace FPSBase.Net
                 case MsgAttach: ReadAttach(r); break;
                 case MsgSites: ReadSites(r); break;
                 case MsgChat: ReadChat(from, r); break;
+                case MsgPing: ReadPing(from, r); break;
                 case MsgRocks: ReadRocks(from, r); break;
                 case MsgRockGone: ReadRockGone(r); break;
                 case MsgRockBook: ReadRockBook(r); break;

@@ -86,7 +86,7 @@ namespace FPSBase.World
 
         void Update()
         {
-            if (DigSite.Instance == null || LowPolyTerrain.Live.Count == 0) return;
+            if (DigSite.Instance == null || LowPolyTerrain.Live.Count == 0 || WorldGen.Busy) return; // (the map being made a step a frame: not on half of it)
             // (a piece being made goes on every frame, a step a frame; between pieces, a look round every 0.08 s)
             bool busy = making != null || landDue.Count > 0 || drawing != null;
             if (busy && Spread && !FPSBase.Core.MoveJobs.Turn(FPSBase.Core.MoveJobs.Country)) return; // (the grass's turn this frame)
@@ -109,7 +109,7 @@ namespace FPSBase.World
         // (Nov 29 2026) the rays down for what can't be dug, sent off in the frame's scripts and gathered at its end: they run alongside
         void LateUpdate()
         {
-            if (making == null || !making.rays) return;
+            if (making == null || !making.rays || WorldGen.Busy) return;
             if (SmallSteps) return; // (gathered as a step of its own in the next frame's turn: here it came on top of that frame's step and the redrawing)
             var sw = System.Diagnostics.Stopwatch.StartNew();
             HardEnd(making);

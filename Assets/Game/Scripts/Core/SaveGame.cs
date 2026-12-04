@@ -594,14 +594,23 @@ namespace FPSBase.Core
             catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
             // (Dec 2026, "it just freezes for like 10 seconds then loads the loading screen") the land, then the ground, then the
             // machines, each said on the loading screen before it's begun, with a frame drawn between: they ran in one go on the click
-            LoadCurtain.Step("Building the land"); yield return null;
+            LoadCurtain.Step("Building the land", 0.03f); yield return null;
+            // (the land first: everything stands on it. Made a step a frame, the loading bar going with it)
+            if (info.version >= 4)
+            {
+                FPSBase.World.MapSettings map;
+                try { map = FPSBase.World.MapSettings.Read(r, info.version >= 5); }
+                catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
+                string mapErr = null;
+                yield return LoadCurtain.Track(FPSBase.World.WorldGen.GenerateSteps(map), 0.03f, 0.62f, () => FPSBase.World.WorldGen.Doing, e => { Debug.LogException(e); mapErr = e.Message; });
+                if (mapErr != null) { done?.Invoke("The save is damaged: " + mapErr); yield break; }
+            }
             try
             {
-                if (info.version >= 4) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r, info.version >= 5)); // (the land first: everything stands on it)
                 havePlayer = r.ReadBoolean(); playerAt = RV3(r); yaw = r.ReadSingle();
             }
             catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
-            LoadCurtain.Step("Putting the ground back as you left it"); yield return null;
+            LoadCurtain.Step("Putting the ground back as you left it", 0.64f); yield return null;
             try
             {
                 FPSBase.Grains.GrainSim.I?.ClearAll(); // (grain dirt in play belongs to the world being left: the saved ground has its own)
@@ -609,7 +618,7 @@ namespace FPSBase.Core
                 FPSBase.Grains.GrainSim.I?.ForceRefresh();
             }
             catch (Exception e) { done?.Invoke("The save is damaged: " + e.Message); yield break; }
-            LoadCurtain.Step("Parking the machines"); yield return null;
+            LoadCurtain.Step("Parking the machines", 0.84f); yield return null;
 
             // clear out what was bought in this scene (and the lowboys that came with semis), and the piles
             foreach (var b in UnityEngine.Object.FindObjectsByType<BoughtFrom>(FindObjectsSortMode.None))

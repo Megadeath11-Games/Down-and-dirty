@@ -186,100 +186,148 @@ namespace FPSBase.World
         static Terrain main, east;
         static GameObject built;
 
-        /// <summary>Make the map for these settings in the running scene (does nothing for the hand-made map).</summary>
+        /// <summary>Make the map for these settings in the running scene (does nothing for the hand-made map), all at once.</summary>
         public static void Generate(MapSettings s)
         {
-            if (!s.generated) return;
+            var e = GenerateSteps(s);
+            while (e.MoveNext()) { }
+        }
+
+        /// <summary>The map being made a step at a time (see <see cref="GenerateSteps"/>): what reads the land as it's played waits.</summary>
+        public static bool Busy { get; private set; }
+        /// <summary>(log, tests) how long each step of the last map took, in seconds.</summary>
+        public static string StepTimes = "";
+        /// <summary>What the map's being made is doing now, for the loading screen.</summary>
+        public static string Doing = "";
+
+        /// <summary>
+        /// (Dec 4 2026, "redo the loading screen a proper loading bar") The map made a step at a time: each `yield` gives how far
+        /// along it is (0 to 1, by how long each step takes on a big map), so the loading screen draws a frame and moves its bar
+        /// between them. A big map took 8 s in one frame, the screen standing still the whole time. Run it through to the end
+        /// in one go with <see cref="Generate"/>.
+        /// </summary>
+        public static IEnumerator<float> GenerateSteps(MapSettings s)
+        {
+            if (!s.generated) yield break;
             if (Current.generated && Current.seed == s.seed && Current.hills == s.hills && Current.cliffs == s.cliffs &&
-                Current.mountains == s.mountains && Current.rivers == s.rivers && Current.size == s.size && built != null) return; // (already this map)
+                Current.mountains == s.mountains && Current.rivers == s.rivers && Current.size == s.size && built != null) yield break; // (already this map)
             var t0 = Time.realtimeSinceStartup;
             FindTerrains();
-            if (main == null || east == null) { Debug.LogWarning("[WorldGen] the landscape terrains weren't found"); return; }
-            if (s.size < 1) s.size = 1;
-            Current = s;
-            if (s.Big) { X0 = -900f; Z0 = -900f; W = 1800f; H = 1800f; farOut = 760f; }
-            else { X0 = -300f; Z0 = -300f; W = 1200f; H = 600f; farOut = 430f; }
-            ResX = Mathf.RoundToInt(W / Span) * (Res - 1) + 1; ResZ = Mathf.RoundToInt(H / Span) * (Res - 1) + 1;
-            var rng = new System.Random(s.seed);
-            float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
-            ox1 = R(0f, 900f); oz1 = R(0f, 900f); ox2 = R(0f, 900f); oz2 = R(0f, 900f);
-            ox3 = R(0f, 900f); oz3 = R(0f, 900f); ox4 = R(0f, 900f); oz4 = R(0f, 900f);
-
-            // the ground as it was (the start area keeps it), and where the nature stood on it
-            var orig = new float[ResZ, ResX];
-            for (int z = 0; z < ResZ; z++)
-                for (int x = 0; x < ResX; x++) orig[z, x] = OldY(X0 + x * Cell, Z0 + z * Cell);
-            var nature = GameObject.Find("Nature");
-            foreach (var g in natureAdded) if (g != null) { g.transform.SetParent(null); Object.Destroy(g); }
-            natureAdded.Clear();
-            var natureOld = new List<(Transform t, float y)>();
-            if (nature != null)
-                foreach (Transform c in nature.transform) natureOld.Add((c, OldY(c.position.x, c.position.z)));
-
-            // the new land, blended into what stays
-            height = new float[ResZ, ResX];
-            var prot = new float[ResZ, ResX];
-            for (int z = 0; z < ResZ; z++)
-                for (int x = 0; x < ResX; x++)
-                {
-                    float wx = X0 + x * Cell, wz = Z0 + z * Cell;
-                    float m = Protected(wx, wz);
-                    prot[z, x] = m;
-                    height[z, x] = m >= 0.999f ? orig[z, x] : Mathf.Lerp(Land(s, wx, wz), orig[z, x], m);
-                }
-
-            BuildHighwayLine(s, rng, orig);
-            CarveHighway();
-            PlanRivers(s, rng, prot);
-            waterLevel = new float[ResZ, ResX]; waterHalf = new float[ResZ, ResX];
-            CarveRivers(prot, Rivers, false);
-            // (Nov 28 2026, "add small creeks coming down the mountains in the valleys or hills") creeks: from high up, down the
-            // valleys the way water would run, into a river or out to a pond where the land hollows
-            var creeks = PlanCreeks(s, rng, prot);
-            CarveRivers(prot, creeks, true);
-            Rivers.AddRange(creeks);
-            FindBridges();
-            // the lots (as they've always been laid out, on the ground as it is now), then the forest roads out to them, cut into it
-            PropertyMarket.PlanLots();
-            // (Dec 2026, "you just fall through this bridge at the end of the map. also there is no sign with a coming soon. is that
-            // because there is no mountian so no tunnel?") the map never ends in a bare edge: tall mountains all round it, the highway
-            // going into a tunnel at each end (closed, "Coming Soon...")
-            PlaceTunnels();
-            RaiseEdgeRing(prot);
-            PlanForestRoads(PropertyMarket.PlannedLots, PropertyMarket.PlannedCrown);
-
-            // into the terrains (on a big map the seven more round them made first, or kept from the last big map)
-            var made = TilesFor(s);
-            foreach (var t in new List<Terrain>(Tiles()))
-                Apply(t, Mathf.RoundToInt((t.transform.position.x - X0) / Span) * (Res - 1), Mathf.RoundToInt((t.transform.position.z - Z0) / Span) * (Res - 1), made.Contains(t));
-            foreach (var t in made) t.gameObject.SetActive(true); // (their low-poly drawing starts now, on the new ground)
-            CountryGround.Clear(); // (the country dig ground was on the old land)
-            foreach (var lp in Object.FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None))
-                if (!made.Contains(lp.GetComponent<Terrain>())) lp.Rebuild();
-            // the nature: on the new ground, none in the rivers, on the road or on a cliff face. Stood on the ground as it's
-            // drawn (Nov 28 2026, "there is floating trees"): the hills are drawn in facets over every second height, and on
-            // a bump the heights in between stand above the facets, so a tree set on them floated
-            if (nature != null)
+            if (main == null || east == null) { Debug.LogWarning("[WorldGen] the landscape terrains weren't found"); yield break; }
+            Busy = true; Doing = "Measuring the old ground";
+            var times = new System.Text.StringBuilder();
+            float tStep = Time.realtimeSinceStartup;
+            void Took(string what) { float n = Time.realtimeSinceStartup; times.Append(what).Append(' ').Append((n - tStep).ToString("0.00")).Append(" s, "); tStep = n; }
+            try
             {
-                foreach (var (t, y0) in natureOld)
-                {
-                    if (t == null) continue;
-                    Vector3 p = t.position;
-                    float ny = Protected(p.x, p.z) > 0.999f ? GroundY(p.x, p.z) : FootY(p.x, p.z);
-                    bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && WaterEdge(p.x, p.z) > 3f && Slope(p.x, p.z) < 0.9f && !OnForestRoad(p.x, p.z, 3f);
-                    if (Protected(p.x, p.z) > 0.999f) keep = true;
-                    if (!keep) { t.gameObject.SetActive(false); continue; }
-                    t.position = new Vector3(p.x, p.y + (ny - y0), p.z);
-                }
-                if (s.Big) ScatterNature(s, nature.transform, natureOld);
-                var nb = nature.GetComponent<NatureBatcher>();
-                if (nb != null) nb.Rebuild();
-            }
+                if (s.size < 1) s.size = 1;
+                Current = s;
+                if (s.Big) { X0 = -900f; Z0 = -900f; W = 1800f; H = 1800f; farOut = 760f; }
+                else { X0 = -300f; Z0 = -300f; W = 1200f; H = 600f; farOut = 430f; }
+                ResX = Mathf.RoundToInt(W / Span) * (Res - 1) + 1; ResZ = Mathf.RoundToInt(H / Span) * (Res - 1) + 1;
+                var rng = new System.Random(s.seed);
+                float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+                ox1 = R(0f, 900f); oz1 = R(0f, 900f); ox2 = R(0f, 900f); oz2 = R(0f, 900f);
+                ox3 = R(0f, 900f); oz3 = R(0f, 900f); ox4 = R(0f, 900f); oz4 = R(0f, 900f);
 
-            BuildRoadAndPower(s);
-            RiverWater.MapMade(); // (the rivers' and creeks' water: drawn, and run near you)
-            FPSBase.Core.MapView.Instance?.Rebake();
-            Debug.Log($"[WorldGen] map {s.seed}, {W:0} x {H:0} m (hills {s.hills:0.00}, cliffs {s.cliffs:0.00}, mountains {s.mountains:0.00}, {Rivers.Count} rivers) in {Time.realtimeSinceStartup - t0:0.0} s");
+                // the ground as it was (the start area keeps it), and where the nature stood on it
+                var orig = new float[ResZ, ResX];
+                for (int z = 0; z < ResZ; z++)
+                    for (int x = 0; x < ResX; x++) orig[z, x] = OldY(X0 + x * Cell, Z0 + z * Cell);
+                Took("old ground"); Doing = "Raising the hills"; yield return 0.01f;
+                var nature = GameObject.Find("Nature");
+                foreach (var g in natureAdded) if (g != null) { g.transform.SetParent(null); Object.Destroy(g); }
+                natureAdded.Clear();
+                var natureOld = new List<(Transform t, float y)>();
+                if (nature != null)
+                    foreach (Transform c in nature.transform) natureOld.Add((c, OldY(c.position.x, c.position.z)));
+
+                // the new land, blended into what stays
+                height = new float[ResZ, ResX];
+                var prot = new float[ResZ, ResX];
+                int rowsAFrame = Mathf.Max(1, ResZ / 16); // (the longest step, most of a big map's wait: a bit a frame, so the bar moves through it)
+                for (int z = 0; z < ResZ; z++)
+                {
+                    for (int x = 0; x < ResX; x++)
+                    {
+                        float wx = X0 + x * Cell, wz = Z0 + z * Cell;
+                        float m = Protected(wx, wz);
+                        prot[z, x] = m;
+                        height[z, x] = m >= 0.999f ? orig[z, x] : Mathf.Lerp(Land(s, wx, wz), orig[z, x], m);
+                    }
+                    if ((z + 1) % rowsAFrame == 0 && z + 1 < ResZ) yield return 0.01f + 0.45f * (z + 1) / ResZ;
+                }
+                Took("land"); Doing = "Cutting the highway through"; yield return 0.46f;
+
+                BuildHighwayLine(s, rng, orig);
+                CarveHighway();
+                Took("highway"); Doing = "Running the rivers and creeks"; yield return 0.48f;
+                PlanRivers(s, rng, prot);
+                waterLevel = new float[ResZ, ResX]; waterHalf = new float[ResZ, ResX];
+                CarveRivers(prot, Rivers, false);
+                // (Nov 28 2026, "add small creeks coming down the mountains in the valleys or hills") creeks: from high up, down the
+                // valleys the way water would run, into a river or out to a pond where the land hollows
+                var creeks = PlanCreeks(s, rng, prot);
+                CarveRivers(prot, creeks, true);
+                Rivers.AddRange(creeks);
+                FindBridges();
+                Took("rivers"); Doing = "Laying out the lots"; yield return 0.54f;
+                // the lots (as they've always been laid out, on the ground as it is now), then the forest roads out to them, cut into it
+                PropertyMarket.PlanLots();
+                Took("lots"); Doing = "Raising the mountains round the edge"; yield return 0.62f;
+                // (Dec 2026, "you just fall through this bridge at the end of the map. also there is no sign with a coming soon. is that
+                // because there is no mountian so no tunnel?") the map never ends in a bare edge: tall mountains all round it, the highway
+                // going into a tunnel at each end (closed, "Coming Soon...")
+                PlaceTunnels();
+                RaiseEdgeRing(prot);
+                Took("edge"); Doing = "Cutting the forest roads"; yield return 0.68f;
+                PlanForestRoads(PropertyMarket.PlannedLots, PropertyMarket.PlannedCrown);
+                Took("forest roads"); Doing = "Shaping the ground"; yield return 0.85f;
+
+                // into the terrains (on a big map the seven more round them made first, or kept from the last big map)
+                var made = TilesFor(s);
+                var tiles = new List<Terrain>(Tiles());
+                for (int ti = 0; ti < tiles.Count; ti++)
+                {
+                    var t = tiles[ti];
+                    Apply(t, Mathf.RoundToInt((t.transform.position.x - X0) / Span) * (Res - 1), Mathf.RoundToInt((t.transform.position.z - Z0) / Span) * (Res - 1), made.Contains(t));
+                    yield return 0.85f + 0.06f * (ti + 1) / tiles.Count;
+                }
+                Took("into the terrains"); Doing = "Drawing the land"; yield return 0.91f;
+                foreach (var t in made) t.gameObject.SetActive(true); // (their low-poly drawing starts now, on the new ground)
+                CountryGround.Clear(); // (the country dig ground was on the old land)
+                foreach (var lp in Object.FindObjectsByType<LowPolyTerrain>(FindObjectsSortMode.None))
+                    if (!made.Contains(lp.GetComponent<Terrain>())) lp.Rebuild();
+                Took("drawn"); Doing = "Planting the trees"; yield return 0.95f;
+                // the nature: on the new ground, none in the rivers, on the road or on a cliff face. Stood on the ground as it's
+                // drawn (Nov 28 2026, "there is floating trees"): the hills are drawn in facets over every second height, and on
+                // a bump the heights in between stand above the facets, so a tree set on them floated
+                if (nature != null)
+                {
+                    foreach (var (t, y0) in natureOld)
+                    {
+                        if (t == null) continue;
+                        Vector3 p = t.position;
+                        float ny = Protected(p.x, p.z) > 0.999f ? GroundY(p.x, p.z) : FootY(p.x, p.z);
+                        bool keep = Mathf.Abs(p.x - HighwayX(p.z)) > CorridorHalf + 6f && WaterEdge(p.x, p.z) > 3f && Slope(p.x, p.z) < 0.9f && !OnForestRoad(p.x, p.z, 3f);
+                        if (Protected(p.x, p.z) > 0.999f) keep = true;
+                        if (!keep) { t.gameObject.SetActive(false); continue; }
+                        t.position = new Vector3(p.x, p.y + (ny - y0), p.z);
+                    }
+                    if (s.Big) ScatterNature(s, nature.transform, natureOld);
+                    var nb = nature.GetComponent<NatureBatcher>();
+                    if (nb != null) nb.Rebuild();
+                }
+
+                Took("nature"); Doing = "Stringing the power lines"; yield return 0.98f;
+                BuildRoadAndPower(s);
+                Took("roads and power"); Doing = "Filling the rivers"; yield return 0.995f;
+                RiverWater.MapMade(); // (the rivers' and creeks' water: drawn, and run near you)
+                FPSBase.Core.MapView.Instance?.Rebake();
+                Took("water and map");
+                Debug.Log($"[WorldGen] map {s.seed}, {W:0} x {H:0} m (hills {s.hills:0.00}, cliffs {s.cliffs:0.00}, mountains {s.mountains:0.00}, {Rivers.Count} rivers) in {Time.realtimeSinceStartup - t0:0.0} s ({times})");
+            }
+            finally { Busy = false; StepTimes = times.ToString(); }
             OnGenerated?.Invoke();
         }
 

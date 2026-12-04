@@ -538,9 +538,13 @@ namespace FPSBase.Grains {
       if (!originSet) Rebase(new Vector3(WindowCenter.x, gh[GN * GN / 2 + GN / 2], WindowCenter.z));
       UploadGround();
     }
+    float[] rowBuf;
     void RefreshRows(int r0, int r1) {
+      // (Dec 4 2026) the rows' ground read in one go (GrainGround.Heights): one by one, a moved window's 200 000 points took 30 ms
+      if (rowBuf == null) rowBuf = new float[GN * GN];
+      GrainGround.Heights(gx0, gz0, GrainGround.FC, GN, r0, r1, rowBuf);
       for (int z = r0; z <= r1; z++) for (int x = 0; x < GN; x++) {
-        float nh = GrainGround.Height(gx0 + x * GrainGround.FC, gz0 + z * GrainGround.FC), oh = gh[z * GN + x];
+        float nh = rowBuf[z * GN + x], oh = gh[z * GN + x];
         if (WindowValid && jumpLogs < 6 && Mathf.Abs(nh - oh) > 3f && oh != 0f) { jumpLogs++; Debug.Log("[GRAIN] ground window jump at (" + (gx0 + x * GrainGround.FC) + ", " + (gz0 + z * GrainGround.FC) + "): " + oh + " -> " + nh); }
         // right after the window was placed, heights may still be settling (earthworks, tiles): never let a node drop under a grain then
         if (graceSteps > 0 && oh != 0f) nh = Mathf.Max(nh, oh);

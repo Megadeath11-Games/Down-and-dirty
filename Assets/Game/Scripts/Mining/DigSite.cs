@@ -568,6 +568,33 @@ namespace FPSBase.Mining
             return Mathf.Lerp(a, b, tz);
         }
 
+        /// <summary>
+        /// (Dec 4 2026, "make sure dumping a large dump trucks is smooth") The surface at every point of a grid at once: the points
+        /// (x0 + x * step, z0 + z * step), x under n, rows r0 to r1, into `into[z * n + x]`, marking `got`, for the ones this ground
+        /// holds that aren't got yet. Only where the grid is this ground's own (the same squares, on its points): then each is read
+        /// straight off, where SurfaceY works out a place between four for each (the loose dirt's patch is 200 000 points, read
+        /// whenever it moves: 30 ms of an 80 ms stutter as a hauled truck's box went up). False if the grid isn't this ground's.
+        /// </summary>
+        public bool SurfaceGrid(float x0, float z0, float step, int n, int r0, int r1, float[] into, bool[] got)
+        {
+            if (native == null || loose == null || data == null || Mathf.Abs(step - cell) > 1e-5f) return false;
+            float fx0 = (x0 - origin.x) / cell, fz0 = (z0 - origin.z) / cell;
+            int ix0 = Mathf.RoundToInt(fx0), iz0 = Mathf.RoundToInt(fz0);
+            if (Mathf.Abs(fx0 - ix0) > 0.01f || Mathf.Abs(fz0 - iz0) > 0.01f) return false;
+            int xa = Mathf.Max(0, -ix0), xb = Mathf.Min(n - 1, res - 1 - ix0), za = Mathf.Max(r0, -iz0), zb = Mathf.Min(r1, res - 1 - iz0);
+            for (int z = za; z <= zb; z++)
+            {
+                int gz = iz0 + z; float wz = z0 + z * step;
+                for (int x = xa; x <= xb; x++)
+                {
+                    int k = z * n + x;
+                    if (got[k] || !Contains(new Vector3(x0 + x * step, 0f, wz))) continue;
+                    into[k] = native[gz, ix0 + x] + loose[gz, ix0 + x]; got[k] = true;
+                }
+            }
+            return true;
+        }
+
         /// <summary>Height of the unbroken ground (under any loose dirt) at a world X/Z.</summary>
         public float NativeY(Vector3 world)
         {

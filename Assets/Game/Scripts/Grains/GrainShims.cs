@@ -84,6 +84,24 @@ namespace FPSBase.Grains
             }
             return s.SurfaceY(p);
         }
+        static bool[] gridGot;
+        /// <summary>(tests) false: every point of the grid read one by one with Height (the way before).</summary>
+        public static bool GridRead = Environment.GetEnvironmentVariable("VR_OLD_DUMP") != "1";
+        /// <summary>The ground at every point of a grid (x0 + x * step, z0 + z * step), x under n, rows r0 to r1, into `into[z * n + x]`:
+        /// the same answers as Height for each, read off each dig ground's own points where the grid is its own.</summary>
+        public static void Heights(float x0, float z0, float step, int n, int r0, int r1, float[] into)
+        {
+            if (gridGot == null || gridGot.Length < n * n) gridGot = new bool[n * n];
+            Array.Clear(gridGot, r0 * n, (r1 - r0 + 1) * n);
+            var s = Site;
+            if (GridRead && s != null)
+            {
+                s.SurfaceGrid(x0, z0, step, n, r0, r1, into, gridGot);
+                var all = DigSite.All;
+                for (int i = 0; i < all.Count; i++) { var o = all[i]; if (o != null && o != s) o.SurfaceGrid(x0, z0, step, n, r0, r1, into, gridGot); }
+            }
+            for (int z = r0; z <= r1; z++) for (int x = 0; x < n; x++) { int k = z * n + x; if (!gridGot[k]) into[k] = Height(x0 + x * step, z0 + z * step); }
+        }
         /// <summary>A ground point changed (world x, z): the grains re-read the ground there.</summary>
         public static event Action<float, float> OnFineCell;
         public static int HookEpoch;

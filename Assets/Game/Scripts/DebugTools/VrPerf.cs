@@ -20,7 +20,7 @@ namespace FPSBase.DebugTools
 
         class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; }
 
-        static IEnumerator Measure(int frames, Result o, System.Action each = null)
+        static IEnumerator Measure(int frames, Result o, System.Action each = null, System.Func<bool> until = null)
         {
             var rb = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Batches Count");
             var rs = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "SetPass Calls Count");
@@ -29,8 +29,10 @@ namespace FPSBase.DebugTools
             double main = 0, render = 0, gpu = 0, scripts = 0, physics = 0, batches = 0, setPass = 0, tris = 0, draws = 0; int ng = 0;
             var each1 = new List<float>(frames);
             var all = System.Diagnostics.Stopwatch.StartNew(); var one = new System.Diagnostics.Stopwatch();
-            for (int i = 0; i < frames; i++)
+            int asked = frames; frames = 0;
+            for (int i = 0; i < asked && (until == null || frames < 30 || !until()); i++)
             {
+                frames++;
                 each?.Invoke();
                 one.Restart();
                 yield return null;
@@ -152,6 +154,15 @@ namespace FPSBase.DebugTools
             System.Action Hold(Vector3 at, Vector3 to) => () => cam.transform.SetPositionAndRotation(at, Quaternion.LookRotation(to - at));
             var gb = World.WorldGen.Bounds;
             int n = 0;
+            if (System.Environment.GetEnvironmentVariable("VRPERF_ONLY") == "dump")
+            {
+                Free(true);
+                yield return Settle(3000, Hold(start + Vector3.up * 1.6f, start + Vector3.up * 1.6f + fwd * 50f));
+                yield return RunDump(log, reportPath, cam, Free);
+                QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+                log.AppendLine("PASS  measured");
+                yield break;
+            }
 
             // standing where you start
             Free(true);
@@ -487,6 +498,142 @@ namespace FPSBase.DebugTools
             Mark("done");
             { float w0 = Time.realtimeSinceStartup; while (Time.realtimeSinceStartup - w0 < 4f) yield return null; }
             Application.Quit();
+        }
+
+        // ------------------------------------------------------------------ tipping a big dump truck (VRPERF_ONLY=dump)
+
+        /// <summary>
+        /// (Dec 4 2026, "make sure dumping a large dump trucks is smooth") A full box of grain dirt tipped out on the mine's ground,
+        /// for the big trucks: what a frame costs with the box full and still, while it tips and the load runs out, and as the
+        /// heap settles after. The last truck is tipped again with Unity's recording on, onto the heaps already there.
+        /// </summary>
+        static IEnumerator RunDump(StringBuilder log, string reportPath, Camera cam, System.Action<bool> free)
+        {
+            var site = Mining.DigSite.Instance;
+            var dealer = Object.FindFirstObjectByType<Mining.VehicleDealer>();
+            var sim = Grains.GrainSim.Ensure();
+            if (site == null || dealer == null || sim == null) { log.AppendLine("FAIL  the mine, the dealer and the grain dirt are there"); yield break; }
+            free(true);
+            string only = System.Environment.GetEnvironmentVariable("VRPERF_TRUCK");
+            string[] names = string.IsNullOrEmpty(only) ? new[] { "Haul Truck 25t", "Articulated Haul Truck 50 t", "Articulated Haul Truck 50 t", "Articulated Haul Truck 50 t", "Haul Truck 25t" } : new[] { only, only, only, only, only };
+            int n = 30;
+            for (int k = 0; k < names.Length; k++)
+            {
+                string nm = names[k]; bool rec = k == 2;
+                // (the last two: loaded and driven off, as you do: tipped 75 m and more from the dig, where the loose dirt's patch isn't. Its
+                // load is a heap till the box goes up; then the patch comes over to the truck and the dirt left at the dig is put back as ground)
+                bool far = k >= 3;
+                GameObject pf = null;
+                foreach (var l in dealer.listings) if (pf == null && !l.hidden && l.prefab != null && l.prefab.GetComponent<DumpPickup>() != null && l.name.Contains(nm)) pf = l.prefab;
+                if (pf == null) { log.AppendLine($"INFO  no {nm} at the dealer"); continue; }
+                Vector3 at = new Vector3(41f + 9f * Mathf.Min(k, 1), 0f, -118f);
+                Mining.DigSite ground = site;
+                if (far)
+                {
+                    bool found = false;
+                    foreach (var d in new[] { new Vector3(-75f, 0f, 0f), new Vector3(75f, 0f, 0f), new Vector3(0f, 0f, 75f), new Vector3(0f, 0f, -75f), new Vector3(-110f, 0f, 0f), new Vector3(0f, 0f, 110f), new Vector3(110f, 0f, 0f) })
+                    {
+                        Vector3 c = at + d * (k == 4 ? 1.45f : 1f); var g = Mining.DigSite.At(c);
+                        if (g == null || !g.Contains(c) || !g.Contains(c + Vector3.forward * 8f) || !g.Contains(c - Vector3.forward * 12f)) continue;
+                        at = c; ground = g; found = true; break;
+                    }
+                    if (!found) { log.AppendLine($"INFO  {nm}: nowhere 75 m off on dig ground to tip it"); continue; }
+                }
+                at.y = ground.SurfaceY(at) + 1.2f;
+                var tk = Object.Instantiate(pf, at, Quaternion.identity).GetComponent<DumpPickup>();
+                tk.fuel = tk.fuelCapacity;
+                var vol = tk.bedVolume;
+                Vector3 look = vol.bounds.center - tk.transform.forward * 5f;
+                Vector3 cp = look + tk.transform.right * 13f - tk.transform.forward * 5f + Vector3.up * 5f; Quaternion cq = Quaternion.LookRotation(look - cp);
+                System.Action watch = () => cam.transform.SetPositionAndRotation(cp, cq);
+                for (int i = 0; i < 150; i++) { watch(); yield return null; }
+                for (int i = 0; i < 30; i++) { watch(); yield return null; }
+                // (a box the loose dirt's patch already reaches is grain steel from the start: the load goes in on top, a tenth at a time)
+                int moved0 = sim.Recentres;
+                if (far) { for (int i = 0; i < 60; i++) { watch(); yield return null; } log.AppendLine($"INFO  {nm}, hauled {Vector3.Distance(at, new Vector3(41f, at.y, -118f)):0} m from the dig (on {(ground == site ? "the mine's ground" : "another piece of ground")}): grain steel before it's raised {tk.GrainBed}"); tk.load = new Mining.MaterialLoad(tk.capacity, 0f); }
+                else if (tk.GrainBed) for (int j = 0; j < 10; j++) { tk.Receive(new Mining.MaterialLoad(tk.capacity * 0.1f, 0f)); for (int i = 0; i < 25; i++) { watch(); yield return null; } }
+                else { tk.load = new Mining.MaterialLoad(tk.capacity, 0f); sim.Center(vol.bounds.center); }
+                // the load turns to grains, packed in from the floor, and comes to rest
+                int same = 0, last = -1;
+                for (int i = 0; i < 1500 && same < 90 && !far; i++) { watch(); yield return null; int now = tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0; if (now == last && now > 0) same++; else { same = 0; last = now; } }
+                for (int i = 0; i < 200; i++) { watch(); yield return null; }
+                float v0 = tk.load.volume;
+                log.AppendLine($"INFO  {nm}: its {tk.capacity:0.0} m3 box holds {v0:0.0} m3 as {(tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0)} grains (grain steel {tk.GrainBed}); {sim.AliveCount} grains in all");
+                if ((!tk.GrainBed && !far) || v0 < tk.capacity * 0.3f) { log.AppendLine($"FAIL  {nm}: a full box of grain dirt to tip"); Object.Destroy(tk.gameObject); continue; }
+                var r0 = new Result();
+                yield return Measure(300, r0, watch);
+                log.AppendLine($"INFO  {nm}, full and still: {Line(r0)}");
+                // tip it as the game does (its own tilt speed), and hold it up till the box is empty and 3 s more
+                tk.gateSetting = 0;
+                float t0 = Time.time, emptyAt = -1f, looseAt = -1f; int sec = -1; var secMs = new System.Diagnostics.Stopwatch(); int secFrames = 0; float secWorst = 0f; var one = new System.Diagnostics.Stopwatch();
+                var perSec = new StringBuilder();
+                System.Action tip = () =>
+                {
+                    watch();
+                    float tt = Time.time - t0;
+                    tk.SetTilt(Mathf.Min(tk.maxTilt, tt * tk.tiltSpeed));
+                    if (looseAt < 0f && tk.load.volume < v0 * 0.95f) looseAt = tt;
+                    if (emptyAt < 0f && tk.load.volume < v0 * 0.05f) emptyAt = tt;
+                    if (secFrames > 0) secWorst = Mathf.Max(secWorst, (float)one.Elapsed.TotalMilliseconds);
+                    one.Restart();
+                    if (Mathf.FloorToInt(tt) != sec)
+                    {
+                        if (secFrames > 0) perSec.Append($" {sec}s:{secMs.Elapsed.TotalMilliseconds / secFrames:0.0}/{secWorst:0}ms({tk.load.volume / Mathf.Max(0.01f, v0) * 100f:0}%)");
+                        sec = Mathf.FloorToInt(tt); secMs.Restart(); secFrames = 0; secWorst = 0f;
+                    }
+                    secFrames++;
+                };
+                System.Func<bool> done = () => Time.time - t0 > 40f || (emptyAt >= 0f && Time.time - t0 > emptyAt + 3f);
+                if (rec && Debug.isDebugBuild)
+                {
+                    UnityEngine.Profiling.Profiler.logFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(reportPath)), $"perf_spot{n}");
+                    UnityEngine.Profiling.Profiler.enableBinaryLog = true;
+                }
+                var r1 = new Result();
+                int recFrames = 0;
+                yield return Measure(100000, r1, () => { tip(); if (rec && Debug.isDebugBuild && looseAt >= 0f && recFrames < 260) { UnityEngine.Profiling.Profiler.enabled = true; recFrames++; } else if (UnityEngine.Profiling.Profiler.enabled && recFrames >= 260) UnityEngine.Profiling.Profiler.enabled = false; }, done);
+                if (rec && Debug.isDebugBuild) { UnityEngine.Profiling.Profiler.enabled = false; UnityEngine.Profiling.Profiler.enableBinaryLog = false; UnityEngine.Profiling.Profiler.logFile = ""; }
+                log.AppendLine($"INFO  {nm}, tipping {v0:0.0} m3{(rec ? " (Unity recording part of it: slower)" : "")}{(far ? $" away from the dig (the loose dirt's patch moved {sim.Recentres - moved0} times)" : "")}: {Line(r1)}");
+                log.AppendLine($"INFO    it let go at {looseAt:0.0} s, empty at {emptyAt:0.0} s, {tk.load.volume:0.00} m3 left; {sim.AliveCount} grains in all, {Mining.DirtGrains.Live} clods; each second, average/worst frame (load left):{perSec}");
+                if (!rec) log.AppendLine($"{(r1.ms <= 20.0 && r1.p99 <= 33.4 && r1.worst <= 50.0 ? "PASS" : "FAIL")}  {nm}{(far ? ", hauled off" : "")}: tipping a full box holds 50 frames a second, no frame in 100 over 33 ms and none over 50 ({1000.0 / r1.ms:0} fps, 1 in 100 over {r1.p99:0.0} ms, worst {r1.worst:0.0})");
+                var r2 = new Result();
+                yield return Measure(400, r2, tip);
+                log.AppendLine($"INFO  {nm}, the heap settling after: {Line(r2)}");
+                for (float t = 0f; t < 3f; t += Time.deltaTime) { watch(); tk.SetTilt(Mathf.Max(0f, tk.Tilt - tk.maxTilt * Time.deltaTime / 3f)); yield return null; }
+                Object.Destroy(tk.gameObject);
+                for (int i = 0; i < 300; i++) { watch(); yield return null; }
+                n++;
+            }
+            // what moving the loose dirt's patch costs, part by part (it moves when a box is raised away from it)
+            {
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                sim.Snapshot(out var gp, out var gs);
+                double snapMs = sw.Elapsed.TotalMilliseconds;
+                int gn = Grains.GrainSim.GN; float fc = Grains.GrainGround.FC; Vector3 wc = sim.WindowCenter; float sum = 0f;
+                sw.Restart();
+                for (int z = 0; z < gn; z++) for (int x = 0; x < gn; x++) sum += Grains.GrainGround.Height(wc.x + (x - gn / 2) * Grains.GrainGround.FC, wc.z + (z - gn / 2) * Grains.GrainGround.FC);
+                double readMs = sw.Elapsed.TotalMilliseconds;
+                sw.Restart();
+                for (int z = 0; z < gn; z++) for (int x = 0; x < gn; x++) sum += Grains.GrainGround.Height(wc.x + (x - gn / 2) * fc, wc.z + (z - gn / 2) * fc);
+                double read2Ms = sw.Elapsed.TotalMilliseconds;
+                {
+                    float x0 = sim.gx0, z0 = sim.gz0; var a = new float[gn * gn]; var b = new float[gn * gn];
+                    sw.Restart(); Grains.GrainGround.Heights(x0, z0, fc, gn, 0, gn - 1, a); double bulkMs = sw.Elapsed.TotalMilliseconds;
+                    Grains.GrainGround.GridRead = false; Grains.GrainGround.Heights(x0, z0, fc, gn, 0, gn - 1, b); Grains.GrainGround.GridRead = true;
+                    float worstD = 0f; int off = 0; for (int i = 0; i < a.Length; i++) { float dd = Mathf.Abs(a[i] - b[i]); if (dd > worstD) worstD = dd; if (dd > 0.002f) off++; }
+                    log.AppendLine($"INFO  the ground under the patch read in one go: {bulkMs:0.0} ms; against one by one, {off} of {a.Length} points differ by more than 2 mm (most {worstD * 1000f:0.0} mm)");
+                    log.AppendLine($"{(off == 0 ? "PASS" : "FAIL")}  the ground read in one go is the same ground ({off} points off, most {worstD * 1000f:0.0} mm)");
+                }
+                int alive = sim.AliveCount;
+                Vector3 back = wc;
+                sw.Restart(); sim.Center(new Vector3(41f, 0f, -118f)); double c1 = sw.Elapsed.TotalMilliseconds; int alive1 = sim.AliveCount;
+                for (int i = 0; i < 30; i++) yield return null;
+                sw.Restart(); sim.Center(back); double c2 = sw.Elapsed.TotalMilliseconds;
+                for (int i = 0; i < 30; i++) yield return null;
+                sw.Restart(); sim.Center(new Vector3(41f, 0f, -118f)); double c3 = sw.Elapsed.TotalMilliseconds;
+                log.AppendLine($"INFO  moving the loose dirt's patch ({gn} x {gn} ground points, {alive} grains out): a copy of every grain read back {snapMs:0.0} ms; the ground under it read {readMs:0.0} ms ({read2Ms:0.0} with the square's size looked up once); the whole move {c1:0.0} ms with {alive} grains to put back as ground, {c2:0.0} ms with {alive1}, {c3:0.0} ms again");
+            }
+            free(false);
         }
     }
 }

@@ -23,7 +23,9 @@ namespace FPSBase.Vehicles
         public static bool BedPullsWindow = true;
         /// <summary>How near the excavator's bucket a box brings the grain window over to it, m.</summary>
         public static float PullReach = 30f;
-        float gPullAt = -9f, gLoadCameAt = -9f;
+        float gPullAt = -9f, gLoadCameAt = -9f, gWindowCameAt = -9f;
+        /// <summary>(tests) false: a box the grain window was just brought to turns its load to grains in the same step (the way before).</summary>
+        public static bool SpreadBedOn = System.Environment.GetEnvironmentVariable("VR_OLD_DUMP") != "1";
         GrainTool gBed; bool gBedOn; float gMixAt = -9f; MaterialLoad gMix; float gRimH; bool gBankShown;
         readonly int[] gCount = new int[4];
         readonly List<GrainTool.Box> gBoxes = new List<GrainTool.Box>();
@@ -68,7 +70,7 @@ namespace FPSBase.Vehicles
             bool onSite = site != null && site.Contains(c);
             // raising the box with a load on a dig site: the grain window comes to the truck (only then: following a truck about
             // the field would re-read the ground under the window every few seconds)
-            if (onSite && !load.IsEmpty && tilt > 0.5f && !gBedOn && (!sim.WindowValid || !sim.Covers(c, 6f))) { GrainGround.Site = site; sim.Center(c); }
+            if (onSite && !load.IsEmpty && tilt > 0.5f && !gBedOn && (!sim.WindowValid || !sim.Covers(c, 6f))) { GrainGround.Site = site; sim.Center(c); gWindowCameAt = Time.fixedTime; }
             // (Nov 28 2026, "the little dump trucks have the old clod model") the window reaching the box is enough: out in the country the
             // ground is in pieces, and a truck parked on the piece next to the one the excavator was digging kept its old heap of dirt
             bool covered = onSite && sim.WindowValid && (GrainGround.Site == site || !BedSameGround) && sim.Covers(c, 2f);
@@ -86,7 +88,7 @@ namespace FPSBase.Vehicles
                     float dx = b.x - c.x, dz = b.z - c.z;
                     if (dx * dx + dz * dz > PullReach * PullReach) continue;
                     gPullAt = Time.time;
-                    sim.Center((b + c) * 0.5f);
+                    sim.Center((b + c) * 0.5f); gWindowCameAt = Time.fixedTime;
                     covered = sim.WindowValid && sim.Covers(c, 2f);
                     break;
                 }
@@ -96,9 +98,12 @@ namespace FPSBase.Vehicles
             if (onSite && !covered && BedPullsWindow && Time.time - gLoadCameAt < 1.5f && Time.time - gPullAt > 2f)
             {
                 gPullAt = Time.time;
-                GrainGround.Site = site; sim.Center(c);
+                GrainGround.Site = site; sim.Center(c); gWindowCameAt = Time.fixedTime;
                 covered = sim.WindowValid && sim.Covers(c, 2f);
             }
+            // (Dec 4 2026, "make sure dumping a large dump trucks is smooth") the window brought over on this step: the load is made
+            // grains two steps on, not in the same one. The two together were one long frame as a hauled truck's box started up
+            if (covered && !gBedOn && SpreadBedOn && Time.fixedTime - gWindowCameAt < Time.fixedDeltaTime * 1.5f && Time.fixedTime >= gWindowCameAt) return;
             if (covered && !gBedOn) BedOn(sim);
             else if (!covered && gBedOn) BedOff(sim);
             if (!gBedOn) return;

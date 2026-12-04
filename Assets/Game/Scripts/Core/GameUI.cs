@@ -1091,6 +1091,9 @@ namespace FPSBase.Core
             if (aa != GameSettings.AntiAliasing) { GameSettings.AntiAliasing = aa; changed = true; }
             bool mb = Toggle("Motion blur", GameSettings.MotionBlur);
             if (mb != GameSettings.MotionBlur) { GameSettings.MotionBlur = mb; changed = true; }
+            bool ar = Toggle("Automatic resolution", GameSettings.AutoResolution);
+            if (ar != GameSettings.AutoResolution) { GameSettings.AutoResolution = ar; changed = true; }
+            Note("Draws the 3D world at fewer pixels by itself when the graphics card can't keep up with your frame rate, and sharper again when there's room. The menus stay sharp.");
             if (changed) GraphicsApply.All();
         }
 

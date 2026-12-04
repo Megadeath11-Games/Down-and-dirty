@@ -345,6 +345,7 @@ namespace FPSBase.World
                 q.transform.localRotation = side < 0f ? Quaternion.identity : Quaternion.Euler(0f, 180f, 0f);
                 q.transform.localScale = new Vector3(1.64f, 0.86f, 1f);
                 q.GetComponent<MeshRenderer>().sharedMaterial = face;
+                q.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; // (the board behind it casts the same shadow: one less thing drawn into every shadow map)
             }
             // (looked at: a trigger round it, so it doesn't stop you)
             var bc = root.AddComponent<BoxCollider>();

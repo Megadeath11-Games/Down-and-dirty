@@ -154,6 +154,36 @@ namespace FPSBase.DebugTools
             System.Action Hold(Vector3 at, Vector3 to) => () => cam.transform.SetPositionAndRotation(at, Quaternion.LookRotation(to - at));
             var gb = World.WorldGen.Bounds;
             int n = 0;
+            if (System.Environment.GetEnvironmentVariable("VRPERF_ONLY") == "gpu")
+            {
+                Free(true);
+                var stand = Hold(start + Vector3.up * 1.6f, start + Vector3.up * 1.6f + fwd * 50f);
+                if (System.Environment.GetEnvironmentVariable("VRPERF_GPU") == "vr")
+                {
+                    yield return Settle(3000, stand);
+                    yield return RunVrLook(log, cam, stand, "where you start");
+                    Vector3 hill = start; float best = -1e9f; var rng = new System.Random(3);
+                    for (int t = 0; t < 600; t++)
+                    {
+                        float x = gb.xMin + 60f + (float)rng.NextDouble() * (gb.width - 120f), z = gb.yMin + 60f + (float)rng.NextDouble() * (gb.height - 120f);
+                        float y = World.WorldGen.GroundY(x, z);
+                        if (y > best && World.WorldGen.Protected(x, z) < 0.01f) { best = y; hill = new Vector3(x, y, z); }
+                    }
+                    var top = Hold(hill + Vector3.up * 2f, new Vector3(gb.center.x, hill.y - 20f, gb.center.y));
+                    yield return Settle(3000, top);
+                    yield return RunVrLook(log, cam, top, "on the highest hill");
+                    Free(false);
+                    QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+                    log.AppendLine("PASS  measured");
+                    yield break;
+                }
+                yield return Settle(3000, stand);
+                yield return RunGpu(log, reportPath, cam, stand);
+                Free(false);
+                QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+                log.AppendLine("PASS  measured");
+                yield break;
+            }
             if (System.Environment.GetEnvironmentVariable("VRPERF_ONLY") == "dump")
             {
                 Free(true);
@@ -321,8 +351,15 @@ namespace FPSBase.DebugTools
                 System.Action drive = () => { if (vcam != null) vcam.TestCabView(true, 4f, 0f); Controls.TestHeld[GameAction.DriveForward] = 0.55f; };
                 for (int i = 0; i < 120; i++) { drive(); yield return null; }
                 Vector3 p0 = truck.transform.position;
-                yield return Spot(log, reportPath, $"driving the {truck.displayName}", n++, 600, drive);
+                int made0 = World.CountryGround.Made; double cH = World.CountryGround.HeightsMs, cHard = World.CountryGround.HardMs, cW = World.CountryGround.WakeMs, cM = World.CountryGround.MakeMs, cL = World.CountryGround.LandMs, cHw = World.CountryGround.HardWaitMs, cHl = World.CountryGround.HardLoopMs;
+                World.CountryGround.ResetSlowStep();
+                yield return Spot(log, reportPath, $"driving the {truck.displayName}", n++, 600, drive, false);
                 log.AppendLine($"INFO    it drove {Vector3.Distance(p0, truck.transform.position):0} m");
+                {
+                    int made = Mathf.Max(1, World.CountryGround.Made - made0);
+                    log.AppendLine($"INFO    new dig ground on the way: {World.CountryGround.Made - made0} pieces; each on average: heights {(World.CountryGround.HeightsMs - cH) / made:0.0} ms, what can't be dug {(World.CountryGround.HardMs - cHard) / made:0.0} ms, the piece itself {(World.CountryGround.WakeMs - cW) / made:0.0} ms, all its making {(World.CountryGround.MakeMs - cM) / made:0.0} ms, the hills redrawn {(World.CountryGround.LandMs - cL) / made:0.0} ms; the slowest step: {World.CountryGround.SlowStep}");
+                }
+                yield return Spot(log, reportPath, $"driving the {truck.displayName} (again, recorded)", n++, 200, drive);
                 Controls.TestHeld.Clear();
                 if (vcam != null) vcam.TestCabView(false);
                 truck.Exit();
@@ -634,6 +671,195 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO  moving the loose dirt's patch ({gn} x {gn} ground points, {alive} grains out): a copy of every grain read back {snapMs:0.0} ms; the ground under it read {readMs:0.0} ms ({read2Ms:0.0} with the square's size looked up once); the whole move {c1:0.0} ms with {alive} grains to put back as ground, {c2:0.0} ms with {alive1}, {c3:0.0} ms again");
             }
             free(false);
+        }
+
+        // ------------------------------------------------------------------ the graphics card at headset size (VRPERF_ONLY=gpu)
+
+        /// <summary>
+        /// (Dec 4 2026, "run vrperf at 3840x2160 and measure each quality tier ... what each effect costs there") The game's picture
+        /// drawn at 3840 x 2160 (about what a Quest 3 wants over Link) off the screen, standing where you start: every quality
+        /// preset, then from Ultra each dear thing switched off on its own, to see what it costs the graphics card. Nothing is
+        /// saved: the presets and switches are set on the camera for the run and put back. VRPERF_RES=WxH for another size.
+        /// </summary>
+        // Ultra with every distance at its furthest, drawn at a headset's size (both eyes' pixels in one picture: the graphics
+        // card's work per pixel, not the two-eyes cost on the processor)
+        static IEnumerator RunVrLook(StringBuilder log, Camera cam, System.Action hold, string where)
+        {
+            int w = 4128, h = 2208;
+            string rs = System.Environment.GetEnvironmentVariable("VRPERF_RES");
+            if (!string.IsNullOrEmpty(rs) && rs.Contains("x")) { int.TryParse(rs.Split('x')[0], out w); int.TryParse(rs.Split('x')[1], out h); }
+            var hd = cam.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>();
+            if (hd == null) { log.AppendLine("FAIL  the camera's HDRP settings"); yield break; }
+            var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "VrPerf picture" };
+            int q0 = QualitySettings.GetQualityLevel();
+            void Apply() { cam.targetTexture = null; GraphicsApply.PostFx(); GraphicsApply.Cameras(); cam.targetTexture = rt; }
+            IEnumerator M(string name, int settle = 60)
+            {
+                for (int i = 0; i < settle; i++) { hold(); yield return null; }
+                var r = new Result();
+                yield return Measure(150, r, hold);
+                log.AppendLine($"INFO  {where}, {w}x{h}, {name}: graphics card {r.gpu:0.0} ms ({r.ms:0.0} ms a frame, 1 in 100 over {r.p99:0.0}, worst {r.worst:0.0}; main thread {r.main:0.0}, render thread {r.render:0.0}; {r.batches:0} batches, {r.tris:0}k triangles; drawn at {AutoRes.Now:0}%)");
+            }
+            QualitySettings.SetQualityLevel(QualitySettings.names.Length - 1, true); Apply();
+            yield return M($"Ultra, distances as set (shadows {GameSettings.ShadowDistance:0} m, grass {GameSettings.GrassDistance:0} m, dig ground {GameSettings.DetailRange:0} m)", 90);
+            // every distance at its furthest (the sliders' ends)
+            void Grass(float m) { foreach (var s in Mining.DigSite.All) if (s != null) s.grassDrawDistance = m; foreach (var t in Object.FindObjectsByType<World.LowPolyTerrain>(FindObjectsSortMode.None)) t.grassDrawDistance = m * 0.92f; }
+            var vgo = new GameObject("VrPerf volume"); var vol = vgo.AddComponent<UnityEngine.Rendering.Volume>(); vol.isGlobal = true; vol.priority = 2000f; vol.sharedProfile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            var sh = vol.sharedProfile.Add<UnityEngine.Rendering.HighDefinition.HDShadowSettings>();
+            sh.maxShadowDistance.overrideState = true; sh.maxShadowDistance.value = 400f;
+            Grass(250f); World.CountryGround.SetRange(160f);
+            yield return Settle(4000, hold);
+            Grass(250f); // (dig ground made since)
+            yield return M("Ultra, everything out to its furthest (shadows 400 m, grass 250 m, dig ground 160 m)", 120);
+            foreach (float p in new[] { 85f, 75f, 65f }) { AutoRes.TestForce = p; yield return M($"the same at {p:0}% of the pixels each way"); }
+            AutoRes.TestForce = 0f;
+            hd.customRenderingSettings = true;
+            var cl = UnityEngine.Rendering.HighDefinition.FrameSettingsField.VolumetricClouds;
+            hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)cl] = true; hd.renderingPathCustomFrameSettings.SetEnabled(cl, false);
+            yield return M("the same at full pixels with flat clouds (no volumetric ones)");
+            hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)cl] = false; hd.renderingPathCustomFrameSettings.SetEnabled(cl, true);
+            Apply();
+            foreach (var (hz, budget) in new[] { (72, 13.9f), (90, 11.1f) })
+            {
+                AutoRes.TestOn = true; AutoRes.TestBudgetMs = budget * 0.9f; AutoRes.Now = 100f;
+                for (int i = 0; i < 500; i++) { hold(); yield return null; }
+                var ra = new Result();
+                yield return Measure(200, ra, hold);
+                log.AppendLine($"INFO  {where}, {w}x{h}, Ultra at its furthest with automatic resolution for a {hz} Hz headset: settled at {AutoRes.Now:0}% of the pixels each way, graphics card {ra.gpu:0.0} ms (1 frame in 100 over {ra.p99:0.0} ms, worst {ra.worst:0.0})");
+                log.AppendLine($"{(ra.gpu <= budget ? "PASS" : "FAIL")}  {where}: Ultra at its furthest fits a {hz} Hz headset's {budget:0.0} ms on this graphics card with automatic resolution ({ra.gpu:0.0} ms at {AutoRes.Now:0}%)");
+            }
+            AutoRes.TestOn = false; AutoRes.TestBudgetMs = 0f; AutoRes.Now = 100f;
+            Object.Destroy(vgo);
+            Grass(GameSettings.GrassDistance); World.CountryGround.SetRange(GameSettings.DetailRange);
+            QualitySettings.SetQualityLevel(q0, true);
+            cam.targetTexture = null; GraphicsApply.PostFx(); GraphicsApply.Cameras();
+            rt.Release(); Object.Destroy(rt);
+        }
+
+        static IEnumerator RunGpu(StringBuilder log, string reportPath, Camera cam, System.Action hold)
+        {
+            int w = 3840, h = 2160;
+            string rs = System.Environment.GetEnvironmentVariable("VRPERF_RES");
+            if (!string.IsNullOrEmpty(rs) && rs.Contains("x")) { int.TryParse(rs.Split('x')[0], out w); int.TryParse(rs.Split('x')[1], out h); }
+            var hd = cam.GetComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>();
+            if (hd == null) { log.AppendLine("FAIL  the camera's HDRP settings"); yield break; }
+            // what's in view, by what it's made of (the draw calls)
+            for (int i = 0; i < 60; i++) { hold(); yield return null; }
+            {
+                var by = new Dictionary<string, int>(); int vis = 0, casters = 0, noInst = 0; var mats = new HashSet<Material>(); var meshes = new HashSet<Mesh>();
+                foreach (var r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+                {
+                    if (!r.isVisible || !r.enabled) continue;
+                    vis++; if (r.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) casters++;
+                    var m = r.sharedMaterial; if (m != null) { mats.Add(m); if (!m.enableInstancing) noInst++; }
+                    var mf = r.GetComponent<MeshFilter>(); Mesh me = mf != null ? mf.sharedMesh : null; if (me != null) meshes.Add(me);
+                    string root = r.transform.root.name; int cut = root.IndexOfAny(new[] { ' ', '(', '_' }); if (cut > 3) root = root.Substring(0, cut);
+                    string k = $"{root} / {(me != null ? me.name : r.GetType().Name)} / {(m != null ? m.name : "-")}{(r.sharedMaterials.Length > 1 ? $" x{r.sharedMaterials.Length}" : "")}";
+                    if (k.Length > 90) k = k.Substring(0, 90);
+                    by.TryGetValue(k, out int c); by[k] = c + r.sharedMaterials.Length;
+                }
+                var list = new List<KeyValuePair<string, int>>(by); list.Sort((a, b) => b.Value.CompareTo(a.Value));
+                log.AppendLine($"INFO  in view (the camera or a shadow): {vis} things drawn, {casters} casting shadows, {mats.Count} materials, {meshes.Count} shapes; {noInst} on a material that can't be drawn many at once");
+                for (int i = 0; i < Mathf.Min(40, list.Count); i++) log.AppendLine($"INFO    {list[i].Value,5}  {list[i].Key}");
+            }
+            var rt = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "VrPerf picture" };
+            int q0 = QualitySettings.GetQualityLevel();
+            var aa0 = hd.antialiasing;
+            void Apply() { cam.targetTexture = null; GraphicsApply.PostFx(); GraphicsApply.Cameras(); cam.targetTexture = rt; }
+            var rows = new List<(string name, double gpu, double ms, double batches)>();
+            IEnumerator M(string name, int settle = 45)
+            {
+                for (int i = 0; i < settle; i++) { hold(); yield return null; }
+                var r = new Result();
+                yield return Measure(100, r, hold);
+                rows.Add((name, r.gpu, r.ms, r.batches));
+                log.AppendLine($"INFO  {w}x{h} {name}: graphics card {r.gpu:0.0} ms ({r.ms:0.0} ms a frame, main thread {r.main:0.0}, render thread {r.render:0.0}; {r.batches:0} batches, {r.tris:0}k triangles; drawn at {AutoRes.Now:0}%)");
+            }
+            var names = QualitySettings.names;
+            for (int q = 0; q < names.Length; q++)
+            {
+                QualitySettings.SetQualityLevel(q, true); Apply();
+                yield return M($"preset {names[q]}", 90);
+            }
+            QualitySettings.SetQualityLevel(names.Length - 1, true); Apply();
+            yield return M("Ultra (again, to compare the rest with)", 90);
+            double baseGpu = rows[rows.Count - 1].gpu;
+            int from = rows.Count;
+            // one thing off at a time
+            var F = new (string name, UnityEngine.Rendering.HighDefinition.FrameSettingsField[] f)[]
+            {
+                ("fog light shafts (volumetric fog) off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.Volumetrics }),
+                ("clouds (volumetric) off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.VolumetricClouds }),
+                ("reflections (SSR) off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSR }),
+                ("corner shading (SSAO) off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSAO }),
+                ("contact shadows off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.ContactShadows }),
+                ("subsurface and light through leaves off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.SubsurfaceScattering, UnityEngine.Rendering.HighDefinition.FrameSettingsField.Transmission }),
+                ("all fog and haze off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.AtmosphericScattering, UnityEngine.Rendering.HighDefinition.FrameSettingsField.Volumetrics }),
+                ("see-through things off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.TransparentObjects }),
+                ("bloom off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.Bloom }),
+                ("all the finishing effects (post) off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.Postprocess }),
+                ("every shadow off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.ShadowMaps }),
+                ("shafts, clouds, SSR, SSAO, contact shadows and subsurface all off", new[] { UnityEngine.Rendering.HighDefinition.FrameSettingsField.Volumetrics, UnityEngine.Rendering.HighDefinition.FrameSettingsField.VolumetricClouds, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSR, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SSAO, UnityEngine.Rendering.HighDefinition.FrameSettingsField.ContactShadows, UnityEngine.Rendering.HighDefinition.FrameSettingsField.SubsurfaceScattering, UnityEngine.Rendering.HighDefinition.FrameSettingsField.Transmission }),
+            };
+            foreach (var (name, fs) in F)
+            {
+                hd.customRenderingSettings = true;
+                foreach (var f in fs) { hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true; hd.renderingPathCustomFrameSettings.SetEnabled(f, false); }
+                yield return M(name);
+                foreach (var f in fs) { hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = false; hd.renderingPathCustomFrameSettings.SetEnabled(f, true); }
+                Apply();
+            }
+            // anti-aliasing
+            foreach (var (name, mode) in new[] { ("anti-aliasing off", UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData.AntialiasingMode.None), ("anti-aliasing FXAA", UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData.AntialiasingMode.FastApproximateAntialiasing), ("anti-aliasing SMAA", UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData.AntialiasingMode.SubpixelMorphologicalAntiAliasing), ("anti-aliasing TAA", UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData.AntialiasingMode.TemporalAntialiasing) })
+            {
+                hd.antialiasing = mode;
+                yield return M($"{name}{(mode == aa0 ? " (as set now)" : "")}");
+            }
+            hd.antialiasing = aa0;
+            // the sun's shadows: how sharp, how far, how many rings
+            var suns = new List<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>();
+            foreach (var l in Object.FindObjectsByType<UnityEngine.Rendering.HighDefinition.HDAdditionalLightData>(FindObjectsSortMode.None)) { var lt = l.GetComponent<Light>(); if (lt != null && lt.type == LightType.Directional) suns.Add(l); }
+            foreach (int res in new[] { 2048, 1024 }) { foreach (var l in suns) l.SetShadowResolution(res); yield return M($"sun shadow map {res} (Ultra's is 4096)"); }
+            Apply();
+            var vgo = new GameObject("VrPerf volume"); var vol = vgo.AddComponent<UnityEngine.Rendering.Volume>(); vol.isGlobal = true; vol.priority = 2000f; vol.sharedProfile = ScriptableObject.CreateInstance<UnityEngine.Rendering.VolumeProfile>();
+            var sh = vol.sharedProfile.Add<UnityEngine.Rendering.HighDefinition.HDShadowSettings>();
+            foreach (float d in new[] { 120f, 80f, 50f })
+            {
+                sh.maxShadowDistance.overrideState = true; sh.maxShadowDistance.value = d;
+                yield return M($"shadows out to {d:0} m (now {GameSettings.ShadowDistance:0} m)");
+            }
+            sh.maxShadowDistance.overrideState = false;
+            sh.cascadeShadowSplitCount.overrideState = true; sh.cascadeShadowSplitCount.value = 2;
+            yield return M("sun shadows in 2 rings, not 4");
+            sh.cascadeShadowSplitCount.overrideState = false;
+            Object.Destroy(vgo);
+            // grass
+            float g0 = GameSettings.GrassDistance;
+            void Grass(float m) { foreach (var s in Mining.DigSite.All) if (s != null) s.grassDrawDistance = m; foreach (var t in Object.FindObjectsByType<World.LowPolyTerrain>(FindObjectsSortMode.None)) t.grassDrawDistance = m * 0.92f; }
+            foreach (float d in new[] { 60f, 0f }) { Grass(d); yield return M($"grass out to {d:0} m (now {g0:0} m)", 90); }
+            Grass(g0);
+            // fewer pixels
+            foreach (float p in new[] { 85f, 70f, 55f }) { AutoRes.TestForce = p; yield return M($"drawn at {p:0}% of the pixels each way"); }
+            AutoRes.TestForce = 0f;
+            log.AppendLine($"INFO  what each saves the graphics card at {w}x{h}, from Ultra's {baseGpu:0.0} ms:");
+            var saved = new List<(string name, double d)>(); for (int i = from; i < rows.Count; i++) saved.Add((rows[i].name, baseGpu - rows[i].gpu));
+            saved.Sort((a, b) => b.d.CompareTo(a.d));
+            foreach (var (name, d) in saved) log.AppendLine($"INFO    {d,5:0.0} ms  {name}");
+            // the automatic resolution, given 12 ms a frame
+            AutoRes.TestOn = true; AutoRes.TestBudgetMs = 12f; AutoRes.Now = 100f;
+            var trace = new StringBuilder();
+            for (int i = 0; i < 500; i++) { hold(); yield return null; if (i % 50 == 49) trace.Append($" {AutoRes.Now:0}%/{AutoRes.CardMs:0.0}ms"); }
+            var ra = new Result();
+            yield return Measure(150, ra, hold);
+            log.AppendLine($"INFO  automatic resolution at Ultra, given 12 ms a frame: settled at {AutoRes.Now:0}% with the graphics card at {ra.gpu:0.0} ms; on the way:{trace}");
+            log.AppendLine($"{(ra.gpu <= 13.5 || AutoRes.Now <= AutoRes.Lowest + 0.5f ? "PASS" : "FAIL")}  automatic resolution brings the graphics card to the frame's time, or as low as it goes ({ra.gpu:0.0} ms at {AutoRes.Now:0}%)");
+            AutoRes.TestBudgetMs = 100f;
+            for (int i = 0; i < 400; i++) { hold(); yield return null; }
+            log.AppendLine($"{(AutoRes.Now >= 99.5f ? "PASS" : "FAIL")}  and with time to spare it goes back up to full ({AutoRes.Now:0}%)");
+            AutoRes.TestOn = false; AutoRes.TestBudgetMs = 0f;
+            QualitySettings.SetQualityLevel(q0, true);
+            cam.targetTexture = null; GraphicsApply.PostFx(); GraphicsApply.Cameras();
+            rt.Release(); Object.Destroy(rt);
         }
     }
 }

@@ -45,6 +45,14 @@ namespace FPSBase.World
         /// <summary>For the tests and the readout: pieces whole now, and asleep (worked, far off).</summary>
         public static int AliveCount, AsleepCount;
         public static double LandMs, LoopMs, MakeMs, HeightsMs, HardMs, WakeMs; public static int Made;
+        /// <summary>(tests) of HardMs: waiting for the rays (running total up to then), and up to the end of going through them.</summary>
+        public static double HardWaitMs, HardLoopMs;
+        // (Dec 4 2026, "no stuttering or jitter" in VR) a piece's making in smaller steps: its heights read a band of rows a frame
+        // (they were one 9-12 ms step, the slowest of them all), its drawing 4 ms of bits a frame and not 8, and the rays for
+        // what can't be dug never waited for (gathered the frame they're back)
+        /// <summary>(tests) false: the heights in one step, 8 ms of drawing a frame, the rays waited for (the way before).</summary>
+        public static bool SmallSteps = System.Environment.GetEnvironmentVariable("VR_OLD_GROUND") != "1";
+        const int HeightRowsAStep = 52;
 
         public static void EnsureRunning()
         {
@@ -100,6 +108,7 @@ namespace FPSBase.World
         void LateUpdate()
         {
             if (making == null || !making.rays) return;
+            if (SmallSteps && !making.job.IsCompleted) return; // (not back yet: the next frame)
             var sw = System.Diagnostics.Stopwatch.StartNew();
             HardEnd(making);
             double ms = sw.Elapsed.TotalMilliseconds;
@@ -115,6 +124,7 @@ namespace FPSBase.World
             public Vector2Int k; public int stage; public double ms;
             public Rect own; public Vector2 o; public List<Rect> holes;
             public float[,] hs; public float baseY, sizeY, cell; public int res, hn;
+            public bool[,] hgot; public int hrow; // (the heights, read so far)
             public bool[,] hard; public TerrainData td;
             public System.Func<float, float, bool> hardAt; public DigSite.CountryPrep prep;
             // the rays down, sent off and not gathered yet
@@ -141,7 +151,7 @@ namespace FPSBase.World
             {
                 stepName = "the piece drawn";
                 // (8 ms of bits a frame: a piece is drawn in two or three frames; less, and the pieces came too slowly to keep up with a fast drive)
-                if (drawing.BuildSomeChunks(eye, 8.0)) { landDue.Add(drawingRect); drawing = null; }
+                if (drawing.BuildSomeChunks(eye, SmallSteps ? 4.0 : 8.0)) { landDue.Add(drawingRect); drawing = null; }
                 return;
             }
             drawing = null; // (gone meanwhile)
@@ -188,6 +198,7 @@ namespace FPSBase.World
         /// <summary>The next step of the piece being made.</summary>
         static void Advance(Making m)
         {
+            if (SmallSteps && m.stage == 1 && m.rays && !m.job.IsCompleted) return; // (the rays aren't back: not waited for)
             var sw = System.Diagnostics.Stopwatch.StartNew();
             stepName = m.stage == 0 ? "heights" : m.stage == 1 ? "what can't be dug" : m.stage == 2 ? "river bed and rock faces" : m.stage == 3 ? "crown land and its own part" : "the piece itself";
             if (m.stage < 4) Prep(m);
@@ -394,10 +405,23 @@ namespace FPSBase.World
             var tw = System.Diagnostics.Stopwatch.StartNew();
             int res = TileRes;
             float cell = Span / (res - 1);
-            var hs = new float[res, res];
             float lo = float.MaxValue, hi = float.MinValue;
-            var got = new bool[res, res];
-            LowPolyTerrain.DrawnHeights(o.x, o.y, cell, res, hs, got);
+            if (m.hgot == null) { m.hs = new float[res, res]; m.hgot = new bool[res, res]; m.hrow = 0; }
+            var hs = m.hs; var got = m.hgot;
+            if (SmallSteps)
+            {
+                // a band of rows a frame, then the rest of it on a frame of its own
+                if (m.hrow < res)
+                {
+                    int r1 = Mathf.Min(res - 1, m.hrow + HeightRowsAStep - 1);
+                    LowPolyTerrain.DrawnHeights(o.x, o.y, cell, res, hs, got, m.hrow, r1);
+                    m.hrow = r1 + 1;
+                    HeightsMs += tw.Elapsed.TotalMilliseconds;
+                    return;
+                }
+            }
+            else if (m.hrow < res) { LowPolyTerrain.DrawnHeights(o.x, o.y, cell, res, hs, got, m.hrow, res - 1); m.hrow = res; }
+            m.hgot = null;
             for (int z = 0; z < res; z++)
                 for (int x = 0; x < res; x++)
                 {
@@ -443,6 +467,7 @@ namespace FPSBase.World
         {
             var tw = System.Diagnostics.Stopwatch.StartNew();
             m.job.Complete();
+            HardWaitMs += tw.Elapsed.TotalMilliseconds;
             var o = m.o; var hs = m.hs; float sizeY = m.sizeY; int res = m.res, hn = m.hn;
             var cmds = m.cmds; var hits = m.hits; var gys = m.gys; m.rays = false; m.gys = null;
             const float hc = 0.5f;
@@ -459,6 +484,7 @@ namespace FPSBase.World
                     hard[z, x] = h;
                 }
             cmds.Dispose(); hits.Dispose();
+            HardLoopMs += tw.Elapsed.TotalMilliseconds;
             var td = new TerrainData { heightmapResolution = res };
             td.size = new Vector3(Span, sizeY, Span);
             td.SetHeightsDelayLOD(0, 0, hs); // (it's never drawn as a terrain: no drawing levels wanted)

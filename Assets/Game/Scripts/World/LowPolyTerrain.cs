@@ -144,7 +144,10 @@ namespace FPSBase.World
         }
 
         /// <summary><see cref="DrawnHeightAt"/> for a whole grid of points at once (n x n from ox, oz, `stepM` apart): false where no tile covers one.</summary>
-        public static void DrawnHeights(float ox, float oz, float stepM, int n, float[,] into, bool[,] got)
+        public static void DrawnHeights(float ox, float oz, float stepM, int n, float[,] into, bool[,] got) => DrawnHeights(ox, oz, stepM, n, into, got, 0, n - 1);
+
+        /// <summary>The same for rows r0..r1 of the grid only (a big grid read a band a frame).</summary>
+        public static void DrawnHeights(float ox, float oz, float stepM, int n, float[,] into, bool[,] got, int r0, int r1)
         {
             foreach (var lp in Live)
             {
@@ -157,7 +160,7 @@ namespace FPSBase.World
                 // (Dec 2 2026: only the part of the grid that's over this piece of land, not all of it for every piece)
                 float span = cells * cs;
                 int xa = Mathf.Max(0, Mathf.FloorToInt((pos.x - ox) / stepM) - 1), xb = Mathf.Min(n - 1, Mathf.CeilToInt((pos.x + span - ox) / stepM) + 1);
-                int za = Mathf.Max(0, Mathf.FloorToInt((pos.z - oz) / stepM) - 1), zb = Mathf.Min(n - 1, Mathf.CeilToInt((pos.z + span - oz) / stepM) + 1);
+                int za = Mathf.Max(r0, Mathf.FloorToInt((pos.z - oz) / stepM) - 1), zb = Mathf.Min(r1, Mathf.CeilToInt((pos.z + span - oz) / stepM) + 1);
                 if (xa > xb || za > zb) continue;
                 var hc = lp.Heights();
                 var r = lp.excludeRect;

@@ -22,6 +22,7 @@ namespace FPSBase.Core
             Application.targetFrameRate = GameSettings.FpsLimit > 0 ? GameSettings.FpsLimit : -1;
             SmoothSync.Applied(); // (it starts again from vsync as set)
             AudioListener.volume = GameSettings.MasterVolume;
+            AutoRes.On = GameSettings.AutoResolution;
             Resolution();
             PostFx();
             Cameras();
@@ -106,7 +107,7 @@ namespace FPSBase.Core
         {
             if (scalerSet) return;
             scalerSet = true;
-            DynamicResolutionHandler.SetDynamicResScaler(() => Tier.renderPercent, DynamicResScalePolicyType.ReturnsPercentage);
+            DynamicResolutionHandler.SetDynamicResScaler(() => AutoRes.Percent(Tier.renderPercent), DynamicResScalePolicyType.ReturnsPercentage);
         }
 
         /// <summary>(tests) false: the depth pre-pass and decals as HDRP has them by default.</summary>

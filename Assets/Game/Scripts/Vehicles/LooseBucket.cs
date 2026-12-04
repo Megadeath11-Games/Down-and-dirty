@@ -28,6 +28,8 @@ namespace FPSBase.Vehicles
             public string model; public int kind;
             public readonly List<(Mesh mesh, Material[] mats, Matrix4x4 m)> parts = new();
             public Mesh hull; public Bounds bounds; public Vector3 ear; public float mass; public Vector3[] pts;
+            /// <summary>(Dec 2026) its steel made solid as drawn (HullFit's pieces on the bucket), in the same frame as its meshes.</summary>
+            public readonly List<(Mesh mesh, Matrix4x4 m, MeshColliderCookingOptions o)> solid = new();
         }
 
         static readonly List<LooseBucket> all = new();
@@ -55,6 +57,14 @@ namespace FPSBase.Vehicles
         float ignoreCheck, madeAt, fallCheck;
 
         void OnEnable() { if (!all.Contains(this)) all.Add(this); }
+        /// <summary>(tests) log what it touches.</summary>
+        public static bool LogHits;
+        void OnCollisionStay(Collision c)
+        {
+            if (!LogHits || Time.frameCount % 15 != 0) return;
+            var ct = c.contactCount > 0 ? c.GetContact(0) : default;
+            Debug.Log($"HITLOG loose {name}: its {(c.contactCount > 0 ? ct.thisCollider.name : "?")} touches {c.collider.name} on {c.collider.transform.root.name} (layer {c.collider.gameObject.layer}), sep {(c.contactCount > 0 ? ct.separation : 0f):0.000} at y {transform.position.y:0.00}");
+        }
         void OnDisable() { all.Remove(this); }
 
         public override string Prompt => $"{Cap(KindName(kind))} for the {model}  ({(Body != null ? Body.mass : 0f):N0} kg)";
@@ -99,6 +109,8 @@ namespace FPSBase.Vehicles
                 key.Append(mf.sharedMesh.GetInstanceID()).Append(':').Append(Mathf.RoundToInt(m.m03 * 1000f)).Append(',').Append(Mathf.RoundToInt(m.m13 * 1000f)).Append(',').Append(Mathf.RoundToInt(m.m23 * 1000f)).Append(';');
             }
             if (s.parts.Count == 0) return null;
+            foreach (var mc in root.GetComponentsInChildren<MeshCollider>(true))
+                if (mc.name == HullFit.ToolName && mc.sharedMesh != null) s.solid.Add((mc.sharedMesh, toPivot * mc.transform.localToWorldMatrix, mc.cookingOptions));
             string k = key.ToString();
             if (!hulls.TryGetValue(k, out var h))
             {
@@ -198,6 +210,22 @@ namespace FPSBase.Vehicles
             Collider col;
             if (s.hull != null) { var mc = go.AddComponent<MeshCollider>(); mc.sharedMesh = s.hull; mc.convex = true; col = mc; }
             else { var bc = go.AddComponent<BoxCollider>(); bc.center = s.bounds.center; bc.size = s.bounds.size; col = bc; }
+            // (Dec 2026) its steel as drawn is what it lies on and what hits it; its one rough hull stays (where it is, what it's
+            // touching, what's looked at) but hits nothing
+            if (s.solid.Count > 0)
+            {
+                go.layer = HullFit.GhostLayer;
+                var sg = new GameObject(HullFit.ToolName);
+                sg.transform.SetParent(go.transform, false);
+                foreach (var (mesh, m, o) in s.solid)
+                {
+                    var c = new GameObject(HullFit.ToolName);
+                    c.transform.SetParent(sg.transform, false);
+                    c.transform.localPosition = m.GetColumn(3); c.transform.localRotation = m.rotation; c.transform.localScale = m.lossyScale;
+                    // (cooked as on the machine: a game built with its meshes cooked ahead uses that, not cooking them all as it falls)
+                    var pc = c.AddComponent<MeshCollider>(); pc.cookingOptions = o; pc.convex = true; pc.sharedMesh = mesh;
+                }
+            }
             var body = go.AddComponent<Rigidbody>();
             body.mass = s.mass;
             body.linearDamping = 0.05f; body.angularDamping = 0.6f;
@@ -217,14 +245,15 @@ namespace FPSBase.Vehicles
         {
             if (ex == null || Col == null) return;
             ignoring = ex.transform; ignoringCols.Clear();
+            var mine = GetComponentsInChildren<Collider>(true);
             foreach (var c in ex.GetComponentsInChildren<Collider>(true))
-                if (c != null && !c.isTrigger && !(c is CharacterController)) { ignoringCols.Add(c); Physics.IgnoreCollision(Col, c, true); }
+                if (c != null && !c.isTrigger && !(c is CharacterController)) { ignoringCols.Add(c); foreach (var o in mine) Physics.IgnoreCollision(o, c, true); }
             ignoreCheck = 0.3f;
         }
 
         void StopIgnoring()
         {
-            if (Col != null) foreach (var c in ignoringCols) if (c != null) Physics.IgnoreCollision(Col, c, false);
+            if (Col != null) { var mine = GetComponentsInChildren<Collider>(true); foreach (var c in ignoringCols) if (c != null) foreach (var o in mine) if (o != null) Physics.IgnoreCollision(o, c, false); }
             ignoringCols.Clear(); ignoring = null;
         }
 

@@ -83,7 +83,7 @@ namespace FPSBase.Mining
         public static Collider[] SolidOf(Transform root)
         {
             var l = new List<Collider>();
-            if (root != null) foreach (var c in root.GetComponentsInChildren<Collider>(true)) if (c.name == "Tool Bucket" || c.name == "Tool Teeth") l.Add(c);
+            if (root != null) foreach (var c in root.GetComponentsInChildren<Collider>(true)) if (c.name == "Tool Bucket" || c.name == "Tool Teeth" || c.name == FPSBase.Vehicles.HullFit.ToolName) l.Add(c);
             return l.ToArray();
         }
 

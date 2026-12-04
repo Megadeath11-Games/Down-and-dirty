@@ -1,0 +1,319 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.Text;
+using FPSBase.Core;
+using FPSBase.Vehicles;
+using UnityEngine;
+
+namespace FPSBase.DebugTools
+{
+    /// <summary>
+    /// (Dec 3 2026, "I want you to optimize the game in prep for vr") What a frame costs once everything round you is made and
+    /// still: standing at the start, by a river, on the highest hill, sat in an excavator's cab, digging with it, and driving a
+    /// truck. A headset wants every frame inside 11-14 ms, so this gives the main thread, the render thread and the graphics
+    /// card for each, the slowest frames, and (a development build) Unity's own recording to read back in the editor.
+    /// Run in the built game: -smoke report.txt with SMOKE_ONLY=vrperf.
+    /// </summary>
+    public static class VrPerf
+    {
+        static readonly FrameTiming[] ft = new FrameTiming[1];
+
+        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; }
+
+        static IEnumerator Measure(int frames, Result o, System.Action each = null)
+        {
+            var rb = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Batches Count");
+            var rs = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "SetPass Calls Count");
+            var rt = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Triangles Count");
+            var rd = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Draw Calls Count");
+            double main = 0, render = 0, gpu = 0, scripts = 0, physics = 0, batches = 0, setPass = 0, tris = 0, draws = 0; int ng = 0;
+            var each1 = new List<float>(frames);
+            var all = System.Diagnostics.Stopwatch.StartNew(); var one = new System.Diagnostics.Stopwatch();
+            for (int i = 0; i < frames; i++)
+            {
+                each?.Invoke();
+                one.Restart();
+                yield return null;
+                each1.Add((float)one.Elapsed.TotalMilliseconds);
+                FrameTimingManager.CaptureFrameTimings();
+                if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { main += ft[0].cpuMainThreadFrameTime; render += ft[0].cpuRenderThreadFrameTime; gpu += ft[0].gpuFrameTime; ng++; }
+                scripts += LagTiming.LastUpdate + LagTiming.LastFixedScripts; physics += LagTiming.LastPhysics;
+                batches += rb.LastValue; setPass += rs.LastValue; tris += rt.LastValue / 1000.0; draws += rd.LastValue;
+            }
+            o.frames = frames; o.ms = all.Elapsed.TotalMilliseconds / frames;
+            o.main = ng > 0 ? main / ng : -1; o.render = ng > 0 ? render / ng : -1; o.gpu = ng > 0 ? gpu / ng : -1;
+            o.scripts = scripts / frames; o.physics = physics / frames; o.batches = batches / frames; o.setPass = setPass / frames; o.tris = tris / frames; o.draws = draws / frames;
+            each1.Sort();
+            o.worst = each1[each1.Count - 1]; o.p99 = each1[Mathf.Clamp(Mathf.CeilToInt(each1.Count * 0.99f) - 1, 0, each1.Count - 1)];
+            o.over14 = 0; foreach (float f in each1) if (f > 14f) o.over14++;
+            rb.Dispose(); rs.Dispose(); rt.Dispose(); rd.Dispose();
+        }
+
+        static string Line(Result r) => $"{r.ms:0.0} ms a frame ({1000.0 / System.Math.Max(0.01, r.ms):0} fps), 1 in 100 over {r.p99:0.0}, worst {r.worst:0.0}, {r.over14} of {r.frames} over 14 ms: main thread {r.main:0.0}, render thread {r.render:0.0}, graphics card {r.gpu:0.0}; scripts {r.scripts:0.0}, physics {r.physics:0.0}; {r.batches:0} batches, {r.setPass:0} set-passes, {r.draws:0} draw calls, {r.tris:0}k triangles";
+
+        /// <summary>Wait till the dig ground round you is all made and the map's picture is done (or `max` frames).</summary>
+        static IEnumerator Settle(int max, System.Action each = null)
+        {
+            int same = 0, made = World.CountryGround.Made;
+            for (int i = 0; i < max && same < 120; i++)
+            {
+                each?.Invoke();
+                yield return null;
+                bool map = MapView.Instance == null || MapView.Instance.Baked;
+                if (World.CountryGround.Made == made && map) same++; else { same = 0; made = World.CountryGround.Made; }
+            }
+        }
+
+        static IEnumerator Spot(StringBuilder log, string reportPath, string name, int n, int frames, System.Action each, bool record = true)
+        {
+            var r = new Result();
+            int steps0 = World.RiverWater.Steps, cuts0 = World.RiverWater.Cuts;
+            yield return Measure(frames, r, each);
+            log.AppendLine($"INFO  {name}: {Line(r)}");
+            var w = World.RiverWater.Instance;
+            log.AppendLine($"INFO    {name}: river water {World.RiverWater.ActiveBlocks} blocks running, its steps {World.RiverWater.StepMs:0.0} ms ({World.RiverWater.Steps - steps0} steps in {frames} frames, cut short {World.RiverWater.Cuts - cuts0} times); {Mining.DirtGrains.Live} clods; {Physics.simulationMode}, {Time.fixedDeltaTime * 1000f:0} ms steps");
+            if (record && Debug.isDebugBuild)
+            {
+                // (Unity's own recording of the same thing, read back in the editor: slower while it records, so not in the numbers above)
+                UnityEngine.Profiling.Profiler.logFile = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(reportPath)), $"perf_spot{n}");
+                UnityEngine.Profiling.Profiler.enableBinaryLog = true; UnityEngine.Profiling.Profiler.enabled = true;
+                for (int i = 0; i < 150; i++) { each?.Invoke(); yield return null; }
+                UnityEngine.Profiling.Profiler.enabled = false; UnityEngine.Profiling.Profiler.enableBinaryLog = false; UnityEngine.Profiling.Profiler.logFile = "";
+            }
+        }
+
+        /// <summary>Which solid shapes moved against their body (or the world, with none) from one frame to the next: each one is
+        /// written to the physics again, every frame.</summary>
+        static IEnumerator MovedShapes(StringBuilder log, string name, System.Action each = null)
+        {
+            var cols = Object.FindObjectsByType<Collider>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+            var pos = new Vector3[cols.Length]; var rot = new Quaternion[cols.Length];
+            var moved = new Dictionary<string, int>(); int total = 0, noBody = 0, scaled = 0, rescaled = 0; const int Frames = 20;
+            var scl = new Vector3[cols.Length];
+            for (int i = 0; i < cols.Length; i++) if (cols[i] != null) { scl[i] = cols[i].transform.lossyScale; if ((scl[i] - Vector3.one).sqrMagnitude > 1e-6f) scaled++; }
+            void Read(int i, out Vector3 p, out Quaternion q)
+            {
+                var c = cols[i]; var rb = c.attachedRigidbody;
+                if (rb != null) { p = rb.transform.InverseTransformPoint(c.transform.position); q = Quaternion.Inverse(rb.transform.rotation) * c.transform.rotation; }
+                else { p = c.transform.position; q = c.transform.rotation; }
+            }
+            for (int i = 0; i < cols.Length; i++) if (cols[i] != null) Read(i, out pos[i], out rot[i]);
+            for (int f = 0; f < Frames; f++)
+            {
+                each?.Invoke();
+                yield return null;
+                for (int i = 0; i < cols.Length; i++)
+                {
+                    if (cols[i] == null || !cols[i].enabled) continue;
+                    Read(i, out var p, out var q);
+                    var ls = cols[i].transform.lossyScale; if (ls != scl[i]) { rescaled++; scl[i] = ls; }
+                    if ((p - pos[i]).sqrMagnitude > 1e-10f || Quaternion.Angle(q, rot[i]) > 0.001f)
+                    {
+                        total++;
+                        bool body = cols[i].attachedRigidbody != null; if (!body) noBody++;
+                        string k = cols[i].transform.root.name + (body ? "" : " (no body)") + " / " + cols[i].GetType().Name;
+                        moved.TryGetValue(k, out int c); moved[k] = c + 1;
+                    }
+                    pos[i] = p; rot[i] = q;
+                }
+            }
+            var list = new List<KeyValuePair<string, int>>(moved); list.Sort((a, b) => b.Value.CompareTo(a.Value));
+            var sb = new StringBuilder();
+            for (int i = 0; i < Mathf.Min(14, list.Count); i++) sb.Append($" {list[i].Key} {list[i].Value / (float)Frames:0.#};");
+            int rbs = 0, awake = 0, kin = 0;
+            foreach (var rb in Object.FindObjectsByType<Rigidbody>(FindObjectsSortMode.None)) { rbs++; if (rb.isKinematic) kin++; else if (!rb.IsSleeping()) awake++; }
+            log.AppendLine($"INFO    {name}: {cols.Length} solid shapes, {total / (float)Frames:0} of them moved a frame against their body ({noBody / (float)Frames:0} with no body), {scaled} not at their own size and {rescaled / (float)Frames:0} a frame changing size; {rbs} bodies, {awake} awake, {kin} moved by hand:{sb}");
+        }
+
+        public static IEnumerator Run(StringBuilder log, string reportPath)
+        {
+            if (!World.WorldGen.Generated)
+            {
+                var ms = World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+                World.WorldGen.Generate(ms);
+            }
+            if (System.Environment.GetEnvironmentVariable("VRPERF_OLD") == "1")
+            {
+                SteadyBalance.Use = false; World.RiverWater.CutShort = false; World.RiverWater.ManyCores = false;
+                log.AppendLine("INFO  the old ways: each machine's balance worked out by Unity every step, the frame waiting for the river water's steps, run on one core");
+            }
+            yield return null;
+            int vs0 = QualitySettings.vSyncCount, fl0 = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
+            var cam = Camera.main != null ? Camera.main : Mining.TuftRenderer.ActiveCamera();
+            if (cam == null) { log.AppendLine("FAIL  a camera to look through"); yield break; }
+            var pi = Object.FindFirstObjectByType<PlayerInteractor>();
+            var player = cam.GetComponentInParent<Player.SourceMovement>();
+            var look = player != null ? player.GetComponent<Player.PlayerLook>() : null;
+            Vector3 start = player != null ? player.transform.position : cam.transform.position;
+            Vector3 fwd = cam.transform.forward; fwd.y = 0f; if (fwd.sqrMagnitude < 0.01f) fwd = Vector3.forward; fwd.Normalize();
+            log.AppendLine($"INFO  {Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}, {SystemInfo.graphicsDeviceName}, {SystemInfo.processorType}; water window {GameSettings.WaterRange}, dig ground {GameSettings.DetailRange:0} m, rocks {GameSettings.RockDistance:0} m, grass {GameSettings.GrassDistance:0} m, shadows {GameSettings.ShadowDistance:0} m");
+            void Free(bool on) { if (player != null) player.enabled = !on; if (look != null) look.enabled = !on; }
+            System.Action Hold(Vector3 at, Vector3 to) => () => cam.transform.SetPositionAndRotation(at, Quaternion.LookRotation(to - at));
+            var gb = World.WorldGen.Bounds;
+            int n = 0;
+
+            // standing where you start
+            Free(true);
+            var here = Hold(start + Vector3.up * 1.6f, start + Vector3.up * 1.6f + fwd * 50f);
+            yield return Settle(3000, here);
+            yield return Spot(log, reportPath, "where you start", n++, 400, here);
+            yield return MovedShapes(log, "where you start");
+
+            // by a river
+            foreach (var rv in World.WorldGen.Rivers)
+            {
+                if (rv.creek || rv.path.Count < 30) continue;
+                var q = rv.path[rv.path.Count / 2];
+                Vector3 d = rv.path[rv.path.Count / 2 + 3] - rv.path[rv.path.Count / 2 - 3]; d.y = 0f; d.Normalize();
+                Vector3 at = q + new Vector3(d.z, 0f, -d.x) * (rv.halfWidth + 6f); at.y = World.WorldGen.GroundY(at.x, at.z) + 1.7f;
+                var river = Hold(at, q + d * 30f);
+                yield return Settle(3000, river);
+                yield return Spot(log, reportPath, "by a river", n++, 400, river);
+                break;
+            }
+            if (n == 1) n++;
+
+            // on the highest hill
+            {
+                Vector3 hill = start; float best = -1e9f; var rng = new System.Random(3);
+                for (int t = 0; t < 600; t++)
+                {
+                    float x = gb.xMin + 60f + (float)rng.NextDouble() * (gb.width - 120f), z = gb.yMin + 60f + (float)rng.NextDouble() * (gb.height - 120f);
+                    float y = World.WorldGen.GroundY(x, z);
+                    if (y > best && World.WorldGen.Protected(x, z) < 0.01f) { best = y; hill = new Vector3(x, y, z); }
+                }
+                var top = Hold(hill + Vector3.up * 2f, new Vector3(gb.center.x, hill.y - 20f, gb.center.y));
+                yield return Settle(3000, top);
+                yield return Spot(log, reportPath, "on the highest hill, looking over the map", n++, 400, top);
+            }
+
+            // sat in an excavator's cab; then digging with it
+            Free(false);
+            MiniExcavator ex = null;
+            foreach (var e in Object.FindObjectsByType<MiniExcavator>(FindObjectsSortMode.None)) if (ex == null || e.displayName.Contains("20 t")) ex = e;
+            var site = Mining.DigSite.Instance;
+            if (ex != null && pi != null && site != null)
+            {
+                var rb = ex.GetComponent<Rigidbody>();
+                Vector3 ep = new Vector3(56f, 0f, -98f); ep.y = site.SurfaceY(ep) + 0.4f;
+                rb.isKinematic = true; ex.transform.SetPositionAndRotation(ep, Quaternion.identity); rb.position = ep; rb.rotation = Quaternion.identity; rb.isKinematic = false;
+                Physics.SyncTransforms();
+                pi.PlaceAt(ep + Vector3.left * 4f, 90f);
+                yield return Settle(3000);
+                ex.Interact(pi);
+                var vcam = ex.vehicleCamera;
+                System.Action cab = () => { if (vcam != null) vcam.TestCabView(true, 18f, 0f); };
+                for (int i = 0; i < 120; i++) { cab(); yield return null; }
+                yield return Spot(log, reportPath, $"in the cab of the {ex.displayName}", n++, 400, cab);
+                yield return MovedShapes(log, "in the cab");
+                // digging: reach out and down, pull in and curl, lift and swing, tip out, swing back
+                float t0 = Time.time;
+                System.Action dig = () =>
+                {
+                    cab();
+                    float t = (Time.time - t0) % 11f;
+                    Controls.TestHeld.Clear();
+                    if (t < 2.5f) { Controls.TestHeld[GameAction.BoomDown] = 0.8f; Controls.TestHeld[GameAction.StickOut] = 0.6f; }
+                    else if (t < 5.5f) { Controls.TestHeld[GameAction.StickIn] = 1f; Controls.TestHeld[GameAction.ExBucketCurl] = 0.7f; Controls.TestHeld[GameAction.BoomDown] = 0.15f; }
+                    else if (t < 7.5f) { Controls.TestHeld[GameAction.BoomUp] = 1f; Controls.TestHeld[GameAction.SwingLeft] = 0.8f; Controls.TestHeld[GameAction.ExBucketCurl] = 0.3f; }
+                    else if (t < 9f) { Controls.TestHeld[GameAction.ExBucketDump] = 1f; Controls.TestHeld[GameAction.StickOut] = 0.5f; }
+                    else { Controls.TestHeld[GameAction.SwingRight] = 0.8f; Controls.TestHeld[GameAction.BoomDown] = 0.3f; }
+                };
+                for (int i = 0; i < 300; i++) { dig(); yield return null; }
+                yield return Spot(log, reportPath, $"digging with the {ex.displayName}", n++, 900, dig);
+                yield return MovedShapes(log, "digging", dig);
+                {
+                    var byType = new Dictionary<string, int>();
+                    foreach (var c in ex.GetComponentsInChildren<Collider>()) { string k = c.GetType().Name + (c.enabled ? "" : " (off)") + (c.isTrigger ? " (trigger)" : ""); byType.TryGetValue(k, out int v); byType[k] = v + 1; }
+                    var sb = new StringBuilder(); foreach (var kv in byType) sb.Append($" {kv.Value} {kv.Key};");
+                    log.AppendLine($"INFO    the {ex.displayName}'s shapes:{sb} body: {rb.interpolation}, its own balance worked out by Unity {rb.automaticInertiaTensor} / {rb.automaticCenterOfMass}, {rb.collisionDetectionMode}");
+                }
+                Controls.TestHeld.Clear();
+                if (vcam != null) vcam.TestCabView(false);
+                ex.Exit();
+                for (int i = 0; i < 10; i++) yield return null;
+            }
+            else { log.AppendLine("INFO  no excavator to sit in"); n += 2; }
+
+            // (Dec 3 2026, "make sure 3-4 excavators can be digging and dumping at the same time with frames holding at 50-60")
+            // four excavators round one pit in the mine, each digging, swinging and tipping out, all in view
+            // (round one pit: the loose dirt is worked out in one 56 m patch that follows the machine at work. Side by side over 42 m
+            // each pulled the patch to itself every step, which threw the others' dirt away: 254 ms a frame)
+            var dealer = Object.FindFirstObjectByType<Mining.VehicleDealer>();
+            if (dealer != null && site != null)
+            {
+                string[] want = { "Compact Excavator 5 t", "Excavator 20 t", "Excavator 20 t High", "Excavator 20 t" };
+                var four = new List<MiniExcavator>();
+                Vector3 mid = Vector3.zero;
+                for (int k = 0; k < want.Length; k++)
+                {
+                    GameObject pf = null;
+                    foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.name.Contains(want[k]) && l.prefab.GetComponent<MiniExcavator>() != null) { pf = l.prefab; break; }
+                    if (pf == null) { log.AppendLine($"INFO  no {want[k]} at the dealer"); continue; }
+                    Vector3 pit = new Vector3(41f, 0f, -125f);
+                    Vector3 at = pit + Quaternion.Euler(0f, 45f + k * 90f, 0f) * Vector3.forward * (k == 0 ? 6.5f : 10.5f); at.y = site.SurfaceY(at) + 0.4f;
+                    var e = Object.Instantiate(pf, at, Quaternion.LookRotation(new Vector3(pit.x - at.x, 0f, pit.z - at.z))).GetComponent<MiniExcavator>();
+                    e.fuel = e.fuelCapacity;
+                    four.Add(e); mid += at;
+                }
+                if (four.Count > 0)
+                {
+                    mid /= four.Count;
+                    Free(true);
+                    var watch = Hold(mid + new Vector3(0f, 9f, -24f), mid + new Vector3(0f, 1f, 0f));
+                    for (int i = 0; i < 120; i++) { watch(); yield return null; }
+                    float t0 = Time.time;
+                    System.Action work = () =>
+                    {
+                        watch();
+                        for (int k = 0; k < four.Count; k++)
+                        {
+                            float t = (Time.time - t0 + k * 2.7f) % 11f;
+                            var inp = new MiniExcavator.Inputs();
+                            if (t < 2.5f) { inp.boom = -0.8f; inp.stick = 0.6f; }
+                            else if (t < 5.5f) { inp.stick = -1f; inp.bucket = -0.7f; inp.boom = -0.15f; }
+                            else if (t < 7.5f) { inp.boom = 1f; inp.swing = -0.8f; inp.bucket = -0.3f; }
+                            else if (t < 9f) { inp.bucket = 1f; inp.stick = 0.5f; }
+                            else { inp.swing = 0.8f; inp.boom = -0.3f; }
+                            four[k].TestControl(inp);
+                        }
+                    };
+                    for (int i = 0; i < 600; i++) { work(); yield return null; }
+                    var r4 = new Result();
+                    int moved0 = Grains.GrainSim.I != null ? Grains.GrainSim.I.Recentres : 0;
+                    yield return Measure(1500, r4, work);
+                    log.AppendLine($"INFO  {four.Count} excavators digging and tipping at once: {Line(r4)}");
+                    log.AppendLine($"INFO    {Mining.DirtGrains.Live} clods, river water {World.RiverWater.ActiveBlocks} blocks; loose dirt: {(Grains.GrainSim.I != null ? Grains.GrainSim.I.AliveCount : 0)} grains, its patch moved {(Grains.GrainSim.I != null ? Grains.GrainSim.I.Recentres - moved0 : 0)} times");
+                    foreach (var e in four) log.AppendLine($"INFO    {e.displayName}: cut {e.StatCut:0.00} m3, tilted {e.MaxTilt:0} deg at most, at {e.transform.position:0.0}");
+                    log.AppendLine($"{(1000.0 / r4.ms >= 50.0 ? "PASS" : "FAIL")}  {four.Count} excavators digging and tipping at once hold 50 frames a second ({1000.0 / r4.ms:0})");
+                    yield return Spot(log, reportPath, $"{four.Count} excavators digging (again, recorded)", n++, 300, work);
+                    foreach (var e in four) { e.TestControl(null); Object.Destroy(e.gameObject); }
+                    for (int i = 0; i < 10; i++) yield return null;
+                    Free(false);
+                }
+            }
+
+            // driving a truck
+            var truck = Object.FindFirstObjectByType<DumpPickup>();
+            if (truck != null && pi != null)
+            {
+                pi.PlaceAt(truck.transform.position + truck.transform.right * -3f, 0f);
+                yield return null;
+                truck.Interact(pi);
+                var vcam = truck.vehicleCamera;
+                System.Action drive = () => { if (vcam != null) vcam.TestCabView(true, 4f, 0f); Controls.TestHeld[GameAction.DriveForward] = 0.55f; };
+                for (int i = 0; i < 120; i++) { drive(); yield return null; }
+                Vector3 p0 = truck.transform.position;
+                yield return Spot(log, reportPath, $"driving the {truck.displayName}", n++, 600, drive);
+                log.AppendLine($"INFO    it drove {Vector3.Distance(p0, truck.transform.position):0} m");
+                Controls.TestHeld.Clear();
+                if (vcam != null) vcam.TestCabView(false);
+                truck.Exit();
+            }
+            Controls.TestHeld.Clear();
+            QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+            log.AppendLine("PASS  measured");
+        }
+    }
+}

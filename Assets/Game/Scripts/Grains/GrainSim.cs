@@ -82,6 +82,8 @@ namespace FPSBase.Grains {
     /// <summary>Grains inside the cavity box (grown upward by heapAbove) at the last readback: the bucket's load.</summary>
     public int Inside;
     public int Updates;
+    /// <summary>Where the tool stood at the start of the step just solved (posPrev is where it stood at its end by then).</summary>
+    internal Vector3 stepFromPos; internal Quaternion stepFromRot = Quaternion.identity;
     public void Set(Vector3 p, Quaternion q) { pos = p; rot = q; if (first) { posPrev = p; rotPrev = q; first = false; } }
     /// <summary>Velocity of the steel at a world point (from the last two poses).</summary>
     public Vector3 PointVel(Vector3 w, float dt) {
@@ -148,6 +150,16 @@ namespace FPSBase.Grains {
     /// the ground under the bucket and moved up through the steel that lay over them; under plates as thin as the drawn bucket's most of
     /// them were left outside it, below its floor and beside its cheeks (742 of 1000, and the bucket came up a quarter full).</summary>
     public static GrainTool EmitInto;
+    /// <summary>(Dec 3 2026, "the clods are still teleporting into the buckets") With EmitInto: the cut dirt comes loose on the lip, at the
+    /// teeth, at rest as the ground was, and the bucket slides on under it so it rides in over the edge. It came loose on the floor a third of
+    /// the way back, and the bucket seemed to fill from nowhere. (tests) false: there, the old way.
+    /// OFF for now: with it, a bucket curled up through the cut leaves most of what it slices behind (the 20 t came up with 0.45 to 0.52 m3
+    /// of 1.37, against 1.66 the old way; rows further back from the teeth, 0.92 of the floor's length, did no better).</summary>
+    public static bool EmitAtLip = false;
+    // (Dec 3 2026, "it needs to flow in like real life, it cant just teleport ... just push the teeth down into the dirt and the dirt
+    // teleports into the back of the bucket") with EmitAtLip the cut dirt comes loose where it lay in the ground: just behind the cutting
+    // edge (the way it has come), across the bucket's width, from the edge's own height up to the uncut ground ahead of it, standing still.
+    // The bucket has to go on over it to have it: teeth pushed straight down leave it loose in the slot they made
     // (Nov 27 2026, "swinging a full bucket I lose way too much") CarrySpeed 3 (was 1.5) and CarryShare 0.65 (was 0.5): the dirt in a swinging
     // bucket that had fallen 1.5 m/s behind the steel was let go and flung out
     public static float CarryShare = 0.65f, CarrySpeed = 3f, AnchorMax = 1.5f, RestThresh = 1.5f;
@@ -631,6 +643,19 @@ namespace FPSBase.Grains {
         intoNx = Mathf.Max(1, Mathf.FloorToInt(wx / sp) + 1); intoNz = Mathf.Clamp(Mathf.RoundToInt(0.3f * lz / sp), 3, 8); perLayer = intoNx * intoNz;
         intoX = 0.5f * (into.capMin.x + into.capMax.x) - 0.5f * (intoNx - 1) * sp - 0.125f * sp; intoZ = into.lid.x + 0.78f * lz;
       }
+      Vector3 lipW = Vector3.zero, lipBack = Vector3.zero, lipAcross = Vector3.zero; int lipLayers = 1;
+      if (into != null && EmitAtLip) {
+        Vector3 tl = new Vector3(0.5f * (into.capMin.x + into.capMax.x), into.lid.z, into.lid.y);   // (the cutting edge's middle, in the tool's frame)
+        lipW = into.pos + into.rot * tl;
+        // (the way the edge is going, level: over the last step; standing still or placed, the way the teeth point)
+        Vector3 tv = (lipW - (into.stepFromPos + into.stepFromRot * tl)) / Mathf.Max(1e-3f, lastStepDt); tv.y = 0f;
+        Vector3 teeth = into.rot * Vector3.forward; teeth.y = 0f;
+        Vector3 trav = tv.sqrMagnitude > 0.0025f && tv.sqrMagnitude < 900f ? tv.normalized : teeth.sqrMagnitude > 1e-4f ? teeth.normalized : Vector3.forward;
+        lipBack = -trav; lipAcross = into.rot * Vector3.right;
+        float uncut = GrainGround.Height(lipW.x + trav.x * 4f * sp, lipW.z + trav.z * 4f * sp);
+        lipLayers = Mathf.Clamp(Mathf.FloorToInt((uncut - lipW.y) / (0.8f * d)), 1, 16);
+        perLayer = intoNx * lipLayers;   // (here: the clods of one row, a curtain as tall as the bite)
+      }
       float bottom = at.y + GrainR, top = Mathf.Max(surf - GrainR, bottom);
       int made = 0;
       for (int i = 0; i < want; i++) {
@@ -641,7 +666,12 @@ namespace FPSBase.Grains {
         float z = at.z + (iz - 0.5f * (n - 1)) * sp + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
         float y = Mathf.Clamp(at.y + GrainR + layer * 0.8f * d, bottom, top);
         y = Mathf.Max(y, GrainGround.Height(x, z) + GrainR + 0.005f + layer * 0.8f * d);   // the ground between cells is blended from its corners: never start a grain under the surface at its own spot (it would be taken as pressed-in dirt and settle at once)
-        if (into != null) {
+        if (into != null && EmitAtLip) {
+          int row = i / perLayer, lay = k / intoNx, ixx = k % intoNx; float stag = (lay & 1) == 1 ? 0.5f * sp : 0f;
+          Vector3 w = lipW + lipAcross * ((ixx - 0.5f * (intoNx - 1)) * sp + 0.5f * stag + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR)
+            + lipBack * ((0.75f + row) * sp + stag + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR) + Vector3.up * (GrainR + lay * 0.8f * d);
+          x = w.x; z = w.z; y = Mathf.Max(w.y, GrainGround.Height(x, z) + GrainR + 0.005f);
+        } else if (into != null) {
           float lz = intoZ - (k / intoNx) * sp + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
           float lx = intoX + (k % intoNx) * sp + 0.5f * off + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
           Vector3 w = into.pos + into.rot * new Vector3(lx, into.LidY(lz) - 2.5f * GrainR - layer * 0.8f * d, lz);
@@ -800,7 +830,8 @@ namespace FPSBase.Grains {
       AsyncGPUReadback.Request(bToolAcc, (req) => OnToolAcc(req, accDt));
       RequestStats();
       if (SettleEnabled && (GRef || stepNo % 2 == 0) && hw > 0 && settleReqPending == 0) RequestSettle(S);
-      foreach (var t in tools) { t.posPrev = t.pos; t.rotPrev = t.rot; }
+      foreach (var t in tools) { t.stepFromPos = t.posPrev; t.stepFromRot = t.rotPrev; t.posPrev = t.pos; t.rotPrev = t.rot; }
+      lastStepDt = stepDt;
       SnapStep(); RequestDraw();
       GrainPerf.Add(GrainPerf.Readback, pT); GrainPerf.Add(GrainPerf.Step, pS);
       sw.Stop(); StepMs = (float)sw.Elapsed.TotalMilliseconds;
@@ -1325,7 +1356,7 @@ namespace FPSBase.Grains {
     /// <summary>A grain's clod against its radius, and how much bigger the big clods are.</summary>
     public static float ClodSize = 1.3f, ClodBig = 1.6f;
     Matrix4x4[] baseM = new Matrix4x4[0]; int baseBuilt;
-    GrainTool[] moveT = new GrainTool[0]; Quaternion[] moveInv = new Quaternion[0], moveRot = new Quaternion[0]; Vector3[] moveFrom = new Vector3[0], moveTo = new Vector3[0];
+    GrainTool[] moveT = new GrainTool[0]; Quaternion[] moveInv = new Quaternion[0], moveRot = new Quaternion[0], movePrevQ = new Quaternion[0]; Vector3[] moveFrom = new Vector3[0], moveTo = new Vector3[0], movePrevP = new Vector3[0]; float[] moveDt = new float[0];
     /// <summary>How far a chip is drawn below its grain's centre (m): the chips are flatter than the grain is round, so drawn at the centre they hovered over the steel and the ground.</summary>
     public static float DrawDrop = -0.15f;
     /// <summary>Draw the grains as the old flat chips (not clods).</summary>
@@ -1375,7 +1406,18 @@ namespace FPSBase.Grains {
     public int TrackSlot = -1; public Vector3 TrackedDrawn; public int TrackedFrame; public float TrackedTime;
     /// <summary>(tests) and that grain's drawn place in this tool's frame as drawn (TrackedLocal).</summary>
     public GrainTool TrackTool; public Vector3 TrackedLocal;
-    struct ToolSnap { public GrainTool t; public Vector3 p; public Quaternion q; }
+    struct ToolSnap { public GrainTool t; public Vector3 p; public Quaternion q; public Vector3 pp; public Quaternion qp; public float dt; }
+    float lastStepDt = 0.02f;
+    /// <summary>(Dec 3 2026, "the dirt clods are still jittering when swinging ... especially when I first start dumping or when coming to a stop
+    /// ... they just try to pop out the side of the bucket and phase through") The load is drawn riding in its bucket from where the clods'
+    /// own bucket was when the copy was read (the steel they were solved against), not from where the bucket was drawn then. The clods see
+    /// the arm a frame late and evenly (ArmSmooth); the drawn bucket is where this frame's angles put it. Between the two, in a swing, is
+    /// a few centimetres sideways, more or less of it from frame to frame and as the swing starts and stops: the whole load was drawn that
+    /// much out of place in the bucket, shaking, and through its side plate. (tests) false: the old way.</summary>
+    public static bool DrawFromSimPose = true;
+    /// <summary>And a bucket's load is drawn riding in it whether it's carrying or tipped to dump (what slides, slides on against the steel as
+    /// drawn): let go as the bucket tipped, the load was drawn trailing the steel from that frame on. (tests) false: only while carrying.</summary>
+    public static bool DrawRideTipped = true;
     ToolSnap[] drawTools = new ToolSnap[0], netTools = new ToolSnap[0];
     readonly List<Matrix4x4[]>[] batches = new List<Matrix4x4[]>[4]; readonly int[] batchN = new int[4];
     /// <summary>(tests) read-backs that arrived for drawing, and grains in the last frame drawn.</summary>
@@ -1388,7 +1430,12 @@ namespace FPSBase.Grains {
       if (spState == null || spState.Length < n) spState = new uint[Mathf.Max(n, n + n / 4)];
       if (SmoothFall && (spVel == null || spVel.Length < n)) spVel = new Vector4[Mathf.Max(n, n + n / 4)];
       var pp = spPos; var ss = spState; var vv = SmoothFall ? spVel : null;
-      var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && t.carry && !t.first) { t.DrawPose(out var dp, out var dq); ts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
+      var ts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && (t.carry || (DrawRideTipped && t.hasOwner && t.follow != null && t.capMax.x > t.capMin.x)) && !t.first) {
+        t.DrawPose(out var dp, out var dq);
+        bool jumped = (t.pos - t.stepFromPos).sqrMagnitude > 0.36f || Quaternion.Angle(t.stepFromRot, t.rot) > 40f;   // (placed, not moved: as the step takes it)
+        if (DrawFromSimPose) ts.Add(new ToolSnap { t = t, p = t.pos, q = t.rot, pp = jumped ? t.pos : t.stepFromPos, qp = jumped ? t.rot : t.stepFromRot, dt = Mathf.Max(1e-3f, lastStepDt) });
+        else ts.Add(new ToolSnap { t = t, p = dp, q = dq, pp = dp, qp = dq, dt = 0.02f });
+      }
       // (multiplayer: every bucket and box a machine owns, carrying or not: an open bucket's load still rides in it on the friends' games,
       // or it hung in the air where the bucket had been. Nov 28 2026, "with the 70 ton the clods are super glitchy")
       var nts = new List<ToolSnap>(); foreach (var t in tools) if (t.active && !t.first && t.hasOwner && t.follow != null && t.capMax.x > t.capMin.x) { t.DrawPose(out var dp, out var dq); nts.Add(new ToolSnap { t = t, p = dp, q = dq }); }
@@ -1489,12 +1536,12 @@ namespace FPSBase.Grains {
       // are looked at, with their turn worked out once a frame, not once a grain
       EnsureBase(drawN);
       int nm = 0;
-      if (moveT.Length < drawTools.Length) { moveT = new GrainTool[drawTools.Length]; moveInv = new Quaternion[drawTools.Length]; moveRot = new Quaternion[drawTools.Length]; moveFrom = new Vector3[drawTools.Length]; moveTo = new Vector3[drawTools.Length]; }
+      if (moveT.Length < drawTools.Length) { moveT = new GrainTool[drawTools.Length]; moveInv = new Quaternion[drawTools.Length]; moveRot = new Quaternion[drawTools.Length]; moveFrom = new Vector3[drawTools.Length]; moveTo = new Vector3[drawTools.Length]; movePrevP = new Vector3[drawTools.Length]; movePrevQ = new Quaternion[drawTools.Length]; moveDt = new float[drawTools.Length]; }
       for (int t = 0; t < drawTools.Length; t++) {
         var ts = drawTools[t]; var tl = ts.t; if (!tl.active) continue;
         tl.DrawPose(out var np, out var nq);
         if ((np - ts.p).sqrMagnitude < 1e-8f && Mathf.Abs(Quaternion.Dot(nq, ts.q)) > 0.9999999f) continue;   // (still where it was read: nothing to move)
-        moveT[nm] = tl; moveInv[nm] = Quaternion.Inverse(ts.q); moveRot[nm] = nq; moveTo[nm] = np; moveFrom[nm] = ts.p; nm++;
+        moveT[nm] = tl; moveInv[nm] = Quaternion.Inverse(ts.q); moveRot[nm] = nq; moveTo[nm] = np; moveFrom[nm] = ts.p; movePrevP[nm] = ts.pp; movePrevQ[nm] = ts.qp; moveDt[nm] = ts.dt; nm++;
       }
       int drawn = 0;
       for (int k = 0; k < 4; k++) { bMin[k] = new Vector3(1e9f, 1e9f, 1e9f); bMax[k] = -bMin[k]; }
@@ -1512,7 +1559,8 @@ namespace FPSBase.Grains {
           // (Dec 2026, "fix the dirt jumping out with the smooth bucket") with nothing holding a load in, the grains slide in the bucket as it
           // tips: carried rigidly they stood still against the steel till the next copy came, then jumped on (and again as they crossed
           // its edge, where they are drawn on along their own speed). So they carry on their slide against the steel, as far on as the rest
-          if (ahead != 0f && drawVel.Length >= drawN) { Vector4 v4 = drawVel[i]; l += moveInv[t] * ((new Vector3(v4.x, v4.y, v4.z) - tl.PointVel(p, fdt)) * ahead); }
+          // (against the steel as it was moving when the copy was read, at the clod's own place in it)
+          if (ahead != 0f && drawVel.Length >= drawN) { Vector4 v4 = drawVel[i]; Vector3 steelV = DrawFromSimPose ? (p - (movePrevP[t] + movePrevQ[t] * l)) / moveDt[t] : tl.PointVel(p, fdt); l += moveInv[t] * ((new Vector3(v4.x, v4.y, v4.z) - steelV) * ahead); }
           p = moveTo[t] + moveRot[t] * l; carried = true; break;
         }
         if (!carried && ahead != 0f) {

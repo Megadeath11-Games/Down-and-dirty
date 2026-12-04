@@ -27,7 +27,7 @@ namespace FPSBase.Vehicles
         /// <summary>The machine the player drove last.</summary>
         public static VehicleBase LastDriven { get; private set; }
 
-        protected virtual void OnEnable() => all.Add(this);
+        protected virtual void OnEnable() { all.Add(this); SteadyBalance.On(gameObject); }
         protected virtual void OnDisable() { all.Remove(this); ParkRelease(); }
 
         EngineAudio engine;

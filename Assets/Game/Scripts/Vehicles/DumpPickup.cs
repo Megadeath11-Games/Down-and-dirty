@@ -158,6 +158,7 @@ namespace FPSBase.Vehicles
 
         protected void Awake()
         {
+            if (HullFit.Off) HullFit.Undo(gameObject);
             rb = GetComponent<Rigidbody>();
             rb.centerOfMass = new Vector3(0f, 0.35f, 0.2f);
             baseMass = rb.mass; baseCom = rb.centerOfMass;

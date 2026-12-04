@@ -55,6 +55,13 @@ namespace FPSBase.Core
         public static float ExStickSens { get => exSens[2] ??= GetF("set.exStick", 1f); set { exSens[2] = Mathf.Clamp(value, 0.25f, 2f); SetF("set.exStick", exSens[2].Value); } }
         public static float ExBucketSens { get => exSens[3] ??= GetF("set.exBucket", 1f); set { exSens[3] = Mathf.Clamp(value, 0.25f, 2f); SetF("set.exBucket", exSens[3].Value); } }
         static readonly float?[] exSens = new float?[4];
+        /// <summary>(Dec 3 2026, "the resistance is too great when digging currently. i think you should add a slider to adjust it while player for
+        /// the curl stick and boom and swing") Excavator: how hard the dirt holds back each function (1 = as built, 0 = not at all, 2 = twice as hard).</summary>
+        public static float ExSwingResist { get => exRes[0] ??= GetF("set.exResSwing", 1f); set { exRes[0] = Mathf.Clamp(value, 0f, 2f); SetF("set.exResSwing", exRes[0].Value); } }
+        public static float ExBoomResist { get => exRes[1] ??= GetF("set.exResBoom", 1f); set { exRes[1] = Mathf.Clamp(value, 0f, 2f); SetF("set.exResBoom", exRes[1].Value); } }
+        public static float ExStickResist { get => exRes[2] ??= GetF("set.exResStick", 1f); set { exRes[2] = Mathf.Clamp(value, 0f, 2f); SetF("set.exResStick", exRes[2].Value); } }
+        public static float ExBucketResist { get => exRes[3] ??= GetF("set.exResBucket", 1f); set { exRes[3] = Mathf.Clamp(value, 0f, 2f); SetF("set.exResBucket", exRes[3].Value); } }
+        static readonly float?[] exRes = new float?[4];
 
         /// <summary>How solid the labels over things are (name tags, the house site's label): 0.15 faint .. 1 solid.</summary>
         public static float LabelOpacity

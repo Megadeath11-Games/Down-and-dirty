@@ -451,7 +451,7 @@ namespace FPSBase.City
                     && (blockedBy.GetComponent<Rigidbody>() is not Rigidbody br || br.linearVelocity.sqrMagnitude < 0.1f))
                 {
                     var bb = new Bounds(blockedBy.transform.position, Vector3.one * 2f);
-                    foreach (var c in blockedBy.GetComponentsInChildren<Collider>()) if (!c.isTrigger) bb.Encapsulate(c.bounds);
+                    foreach (var c in blockedBy.GetComponentsInChildren<Collider>()) if (c.enabled && !c.isTrigger) bb.Encapsulate(c.bounds);
                     RoutePlanner.Block(bb, 2.2f);
                     Note($"round the {blockedBy.displayName} parked at {blockedBy.transform.position:F0}");
                     waitT = 0f; Replans++;

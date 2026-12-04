@@ -993,6 +993,16 @@ namespace FPSBase.Core
             if (Mathf.Abs(sk - GameSettings.ExStickSens) > 0.005f) GameSettings.ExStickSens = Mathf.Round(sk * 20f) / 20f;
             float sc = Slider("Bucket curl / dump", GameSettings.ExBucketSens, 0.25f, 2f, "{0:P0}");
             if (Mathf.Abs(sc - GameSettings.ExBucketSens) > 0.005f) GameSettings.ExBucketSens = Mathf.Round(sc * 20f) / 20f;
+            GUILayout.Space(MT.Px(6));
+            Note("Digging resistance of each function (how hard the dirt holds it back; 100% as built, 0% none):");
+            float rs = Slider("Swing", GameSettings.ExSwingResist, 0f, 2f, "{0:P0}");
+            if (Mathf.Abs(rs - GameSettings.ExSwingResist) > 0.005f) GameSettings.ExSwingResist = Mathf.Round(rs * 20f) / 20f;
+            float rb = Slider("Boom", GameSettings.ExBoomResist, 0f, 2f, "{0:P0}");
+            if (Mathf.Abs(rb - GameSettings.ExBoomResist) > 0.005f) GameSettings.ExBoomResist = Mathf.Round(rb * 20f) / 20f;
+            float rk = Slider("Stick", GameSettings.ExStickResist, 0f, 2f, "{0:P0}");
+            if (Mathf.Abs(rk - GameSettings.ExStickResist) > 0.005f) GameSettings.ExStickResist = Mathf.Round(rk * 20f) / 20f;
+            float rc = Slider("Bucket curl", GameSettings.ExBucketResist, 0f, 2f, "{0:P0}");
+            if (Mathf.Abs(rc - GameSettings.ExBucketResist) > 0.005f) GameSettings.ExBucketResist = Mathf.Round(rc * 20f) / 20f;
 
             MT.SectionTitle("Testing");
             bool unl = Toggle("Unlimited money (everything is free)", GameSettings.UnlimitedMoney);

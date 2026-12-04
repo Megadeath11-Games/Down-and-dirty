@@ -89,12 +89,12 @@ namespace FPSBase.EditorTools
             p.hauler = SkinSave(p, "haul25", () => BuildSkinHauler(HaulFleet[2], fm, vm.dirt), () => BuildModelHauler(HaulFleet[2], fm, tm, vm.dirt));
             p.miningHauler = SkinSave(p, "haul50", () => BuildSkinHauler(HaulFleet[3], fm, vm.dirt), () => BuildModelHauler(HaulFleet[3], fm, tm, vm.dirt));
             p.dumpTruck = p.dump5 = p.dump10;
-            p.mixer = SavePrefab(BuildFleetTruck(new TruckSpec
+            p.mixer = SavePrefab(Fitted(BuildFleetTruck(new TruckSpec
                 {
                     name = "Concrete Mixer Truck", id = "Mixer8", paintHex = 0xf1f1ec, accentHex = 0xd9480f, mixer = true,
                     length = 9.2f, width = 2.5f, wheelR = 0.55f, hood = 1.05f, cab = 1.9f, cabH = 1.6f,
                     capacity = 8f, mass = 12500f, fuel = 300f, workBurn = 34f, topSpeed = 80f, axles = new[] { 3.0f, -1.55f, -2.9f }
-                }, fm, tm, vm.dirt));
+                }, fm, tm, vm.dirt)));
             // (Nov 29 2026) a 2,000 US gal water truck on a single rear axle with duals (a 33,000 lb GVWR class 8 chassis, 200 in wheelbase)
             var waterSpec = new TruckSpec
                 {
@@ -131,7 +131,7 @@ namespace FPSBase.EditorTools
             p.skids = new GameObject[SkidFleet.Length];
             for (int i = 0; i < SkidFleet.Length; i++) { var sc = SkidFleet[i]; string sk = SkidSkinKey(sc); if (sk == null) continue; p.skids[i] = SkinSave(p, sk, () => BuildSkinSkid(sc, fm, sk), () => BuildSkidSteer(sc, fm)); }
             for (int i = 0; i < SkidFleet.Length; i++) if (p.skids[i] == null) p.skids[i] = p.skids[1];
-            p.grader = SavePrefab(BuildGrader(fm));
+            p.grader = SavePrefab(Fitted(BuildGrader(fm)));
             // transport + support: the GMT400 starter pickup (dump box + tidy tank), the fuel bowser, the semis with RGN lowboys
             p.pickup = SkinSave(p, "pickup", () => BuildSkinPickup(fm, vm.dirt), () => BuildGMT400(fm, tm, vm.dirt));
             p.bowser = SavePrefab(BuildBowser(fm, tm));

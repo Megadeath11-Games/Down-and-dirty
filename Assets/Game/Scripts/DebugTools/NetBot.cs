@@ -1870,6 +1870,39 @@ namespace FPSBase.DebugTools
                 Check(worst < 1.2f, $"and where the host has them ({worst:0.00} m at most, moving, read a frame or two and the lag apart)");
             }
             yield return Sync("clods-checked");
+            // ---------------- the lifting chain: the host lets it down and out a bit; the friend sees it hang
+            {
+                var ch = ex != null ? ex.GetComponent<BucketChain>() : null;
+                if (host && ch != null) { ch.Toggle(); ch.ChangeLength(0.7f); Share("chainlen", ch.Length.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture)); }
+                if (!host)
+                {
+                    yield return Get("chainlen");
+                    float want = float.Parse(got ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+                    yield return Expect(() => ch != null && ch.Out && Mathf.Abs(ch.Length - want) < 0.02f && ch.PaidOut > want * 0.9f, 8f, "the host lets their excavator's chain down: it hangs from the bucket on your game, as long as theirs", () => ch == null ? " (no chain)" : $" (down {ch.Out}, {ch.Length:0.00} m vs {want:0.00}, run out {ch.PaidOut:0.00})");
+                }
+                yield return Sync("chain-down");
+                if (host && ch != null) ch.Toggle();
+                if (!host) yield return Expect(() => ch != null && !ch.Out && ch.PaidOut < 0.02f, 8f, "and stowed, it reels up on your game too", () => ch == null ? "" : $" (down {ch.Out}, run out {ch.PaidOut:0.00})");
+                yield return Sync("chain-up");
+                // ---------------- the front blade: the host lowers it; the friend sees it go down (a thumb machine sent only its thumb)
+                if (ex != null && ex.HasBlade)
+                {
+                    if (host) { ex.SetBlade(-4f); Share("blade", ex.BladeAngle.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)); }
+                    else
+                    {
+                        yield return Get("blade");
+                        float bw = float.Parse(got ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+                        yield return Expect(() => Mathf.Abs(ex.BladeAngle - bw) < 0.5f, 6f, "the host lowers their excavator's blade: it goes down on your game too", () => $" ({ex.BladeAngle:0.0}° here, {bw:0.0}° on theirs)");
+                    }
+                    yield return Sync("blade-down");
+                }
+                // ---------------- its engine is heard from where it is, all of it: none of it plays across the map
+                if (!host && ex != null)
+                {
+                    int flat = 0, n = 0; foreach (var s in ex.GetComponentsInChildren<AudioSource>(true)) { n++; if (s.spatialBlend < 0.999f) flat++; }
+                    Check(n > 0 && flat == 0, $"the host's excavator sounds wholly from where it is on your game, so it fades out across the map ({flat} of {n} sounds partly everywhere)");
+                }
+            }
             if (host) { yield return Seconds(1f); net.Leave(); }
             yield return End();
         }

@@ -260,7 +260,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
   }
   bool tm = tickMode != 0 && subIdx > 0u;      // a later substep of a tick-mode step: no wake tests, no sorting (the list built at substep 0 stands)
   if (st & ST_ASLEEP) {
-    bool wake = false, held = false;
+    bool wake = false, held = false; uint heldBy = 0u;
     if (!tm && (st & WAKEP) != 0u) { wake = true; }
     for (uint tw = 0; tw < toolCount; tw++) {
       ToolPose tpw = toolPoses[subIdx * MAXT + tw]; ToolInfo tiw = tools[tw];
@@ -278,7 +278,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       if ((flw & 5u) == 5u && (flw & 512u) == 0u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {   // (RESIST: nothing rides asleep; a sleeper in it is woken below as the steel moves, at the steel's speed)
         float3 lw = qrot(qinv(tpw.q0), p - tpw.p0.xyz);
         if (all(lw >= tiw.capMin.xyz) && all(lw <= tiw.capMax.xyz) && LidOK(tiw, lw, 0.0)) {
-          if (lastSub != 0u) InterlockedAdd(toolAcc[tw * 32 + 7], 1);      // the load count the readback reports (asleep grains are not in the Velocity pass). (bank2) counted in the LAST substep with the Velocity count: at substep 0 a held grain that a neighbour woke later in the step was counted twice
+          heldBy = tw;      // (counted after the loop, see there) the load count the readback reports (asleep grains are not in the Velocity pass). (bank2) counted in the LAST substep with the Velocity count: at substep 0 a held grain that a neighbour woke later in the step was counted twice
           p = tpw.p1.xyz + qrot(tpw.q1, lw); held = true; continue;
         }
       }
@@ -294,7 +294,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
           float3 dvr; float3 kr = FreePush(tpw, tiw, tw, p, lr, dvr);
           float3 ur = dvr - kr; float hr = (frameSleep + CohOf((st >> MAT_SHIFT) & 3u, st)) * dt;
           if (dot(ur, ur) <= hr * hr && dot(dvr, dvr) <= 36.0) {
-            if (lastSub != 0u) InterlockedAdd(toolAcc[tw * 32 + 7], 1);
+            heldBy = tw;
             p = tpw.p1.xyz + qrot(tpw.q1, lr); held = true; continue;
           }
         }
@@ -313,6 +313,10 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       if (gap > 0.05) wake = true;              // the floor went away
       else if (gap < -0.004) p.y -= gap;        // the floor came up (dirt settled below): ride up with it, stay asleep, no speed
     }
+    // (Dec 3 2026, "make sure the bucket full or empty meter is accurate") the sleeper riding in a container counts as its load, here,
+    // after the loop over the tools. Counted inside the loop, just before its "continue", the count never reached the tool (446 sleepers
+    // rode in a stopped 20 t bucket, none counted): a full bucket read a tenth full as soon as its load came to rest, and weighed that
+    if (held && !wake && lastSub != 0u) InterlockedAdd(toolAcc[heldBy * 32 + 7], 1);
     if (!wake) {
       // a sleeper in a container's load (the heap over the rim, or not held) still counts as its load: the count is the awake grains in the
       // cavity (the Velocity pass) and the held ones (above), and a sleeping heap on a still bucket was missing from it

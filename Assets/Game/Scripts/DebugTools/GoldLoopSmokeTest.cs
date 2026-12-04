@@ -27,6 +27,7 @@ namespace FPSBase.DebugTools
 
         IEnumerator Start()
         {
+            MiniExcavator.ResistFromSettings = false;   // (the dig as built, whatever's set in this machine's menu)
             // (the rocks lying about the map would be in the way of the test spots)
             Boulder.ScatterOnLoad = false; Boulder.ClearScattered();
             FPSBase.World.KnockTree.ScatterOnLoad = false; FPSBase.World.KnockTree.ClearAll();
@@ -95,7 +96,18 @@ namespace FPSBase.DebugTools
                         else if (v == "sling0") FPSBase.Grains.GrainSim.OverflowNear = false;
                         else if (v == "lock1") MiniExcavator.ResistHold = false;
                         else if (v == "free0") MiniExcavator.FreeBucket = false;
+                        else if (v.StartsWith("heap")) StuckHeap = float.Parse(v.Substring(4), System.Globalization.CultureInfo.InvariantCulture);
                         else if (v.StartsWith("curlp")) MiniExcavator.CurlPace = float.Parse(v.Substring(5), System.Globalization.CultureInfo.InvariantCulture);
+                        else if (v == "fly0") Trailer.SetDownGently = false;
+                        else if (v.StartsWith("only=")) HitboxOnly = v.Substring(5).Replace("_", " ");
+                        else if (v == "fit0") FPSBase.Vehicles.HullFit.Off = true;
+                        else if (v == "steady0") FPSBase.Vehicles.SteadyBalance.Use = false; // (before: Unity works a machine's balance out again whenever its arm moves)
+                        else if (v == "fitnow") { HitboxFitNow = true; FPSBase.Vehicles.HullFit.Verbose = true; }
+                        else if (v == "hitlog") { LooseBucket.LogHits = true; }
+                        else if (v.StartsWith("fitmin=")) { FPSBase.Vehicles.HullFit.MinPiece = FPSBase.Vehicles.HullFit.MinTool = float.Parse(v.Substring(7), System.Globalization.CultureInfo.InvariantCulture); }
+                        else if (v.StartsWith("fitparts=")) { FPSBase.Vehicles.HullFit.MaxParts = FPSBase.Vehicles.HullFit.ToolParts = int.Parse(v.Substring(9)); }
+                        else if (v.StartsWith("fitbudget=")) { var bs = v.Substring(10).Split('/'); FPSBase.Vehicles.HullFit.BodyBudget = int.Parse(bs[0]); FPSBase.Vehicles.HullFit.ToolBudget = int.Parse(bs[1]); FPSBase.Vehicles.HullFit.BucketBudget = int.Parse(bs[2]); }
+                        else if (v.StartsWith("fittol=")) { FPSBase.Vehicles.HullFit.DentTol = float.Parse(v.Substring(7), System.Globalization.CultureInfo.InvariantCulture); }
                         else if (v == "fall0") { FPSBase.Grains.GrainSim.FallGravity = false; FPSBase.Grains.GrainSim.FallAhead = 0.06f; }
                         else if (v == "ramp0") MiniExcavator.ArmRamp = false;
                         else if (v == "fit0") MiniExcavator.GrainFitPlates = false;
@@ -105,6 +117,11 @@ namespace FPSBase.DebugTools
                         else if (v == "jack0") MiniExcavator.ArmJacks = false;
                         else if (v == "skim0") MiniExcavator.FlatSkim = false;
                         else if (v == "rev0") MiniExcavator.RampReverse = 1f;
+                        else if (v == "res0") MiniExcavator.TestResist = 0f;
+                        else if (v == "res2") MiniExcavator.TestResist = 2f;
+                        else if (v == "ride0") { FPSBase.Grains.GrainSim.DrawFromSimPose = false; FPSBase.Grains.GrainSim.DrawRideTipped = false; }
+                        else if (v == "lip1") FPSBase.Grains.GrainSim.EmitAtLip = true;
+                        else if (v == "lip0") { FPSBase.Grains.GrainSim.EmitAtLip = false; FrontLoader.ClumpsAtEdge = false; }
                         else if (v == "feel0") { MiniExcavator.FillPace = 1f; MiniExcavator.CleanGrades = false; DigSite.LandSpread = false; FPSBase.Grains.GrainSim.Density = 1800f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 4f; }
                         else if (v == "curlcut0") MiniExcavator.CurlCuts = false;
                         else if (v == "gate0") DumpPickup.GateSwingsFree = false;
@@ -277,12 +294,21 @@ namespace FPSBase.DebugTools
                         case "land": yield return LandTests(); break;
                         case "waterfx": yield return WaterFxTests(); break;
                         case "perf": yield return PerfTests(); break;
+                        case "vrperf": yield return VrPerf.Run(log, reportPath); break;
                         case "exhaust": yield return ExhaustTests(); break;
                         case "grainfall": yield return GrainFallTests(); break;
                         case "riverdig": yield return RiverDigTests(); break;
                         case "softhold": yield return SoftHoldTests(); break;
                         case "dirtfeel": yield return DirtFeelTests(false); yield return DirtFeelTests(true); break;
                         case "fling": yield return FlingTests(true); yield return FlingTests(false); break;
+                        case "hitboxes": yield return HitboxTests(); break;
+                        case "pieces": yield return PieceTests(); break;
+                        case "fitperf": yield return FitPerfTests(); break;
+                        case "fitperfg": FitPerfNoGround = true; yield return FitPerfTests(); FitPerfNoGround = false; break;
+                        case "fitperfs": FitPerfStill = true; yield return FitPerfTests(); FitPerfStill = false; break;
+                        case "trackstuck": yield return TrackStuckTests(); break;
+                        case "dozerstuck": yield return DozerStuckTests(); break;
+                        case "trailerfly": yield return TrailerFlyTests(); break;
                         case "freebucket": yield return FreeBucketTests(); break;
                         case "armweight": yield return ArmWeightTests(); break;
                         case "jack": yield return JackTests(); break;
@@ -333,7 +359,7 @@ namespace FPSBase.DebugTools
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
                     FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; FPSBase.Core.MoveJobs.Spread = true;
                     MiniExcavator.ResistHold = true; MiniExcavator.ArmSmooth = true; MiniExcavator.ArmWeight = true; FrontLoader.ArmWeight = true; MiniExcavator.ArmJacks = true;
-                    MiniExcavator.FillPace = 0.11f; MiniExcavator.FlatSkim = true; MiniExcavator.RampReverse = 0.25f; MiniExcavator.CleanGrades = true; DigSite.LandSpread = true; FPSBase.Grains.GrainSim.Density = 1350f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 1.5f;
+                    MiniExcavator.FillPace = 0.11f; MiniExcavator.TestResist = 1f; FPSBase.Grains.GrainSim.EmitAtLip = false; FrontLoader.ClumpsAtEdge = true; FPSBase.Grains.GrainSim.DrawFromSimPose = true; FPSBase.Grains.GrainSim.DrawRideTipped = true; MiniExcavator.FlatSkim = true; MiniExcavator.RampReverse = 0.25f; MiniExcavator.CleanGrades = true; DigSite.LandSpread = true; FPSBase.Grains.GrainSim.Density = 1350f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 1.5f;
                     MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.Grains.GrainSim.OverflowNear = true; MiniExcavator.CurlCuts = true; DumpPickup.GateSwingsFree = true; FPSBase.World.RiverWater.Erosion = true; FPSBase.World.RiverWater.SiltCarried = true; FPSBase.World.RiverWater.CulvertsOn = true; FPSBase.World.KnockTree.Burying = true; FPSBase.World.KnockTree.RootPlate = 0.85f; FPSBase.World.KnockTree.RootPlateKg = 50f; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
@@ -2141,15 +2167,28 @@ namespace FPSBase.DebugTools
                 e.bucketLoad = default;
                 for (int i = 0; i < 5; i++) yield return null;
                 float pinY = e.bucketPivot.position.y;
+                // (where the bucket's steel is as it hangs, before it's let go: the frames the key takes it may already be falling)
+                float pre = float.MaxValue; foreach (var r in e.digBucketMesh.GetComponentsInChildren<MeshRenderer>()) pre = Mathf.Min(pre, r.bounds.min.y);
                 yield return Press();
                 var ld = Newest(M, LooseBucket.Dig);
                 Check(e.HitchEmpty && ld != null && e.bucketCapacity == 0f && !e.digBucketMesh.IsChildOf(e.bucketPivot) && !e.digBucketMesh.gameObject.activeInHierarchy,
                     $"{M}: the hitch key lets the digging bucket go (open {e.HitchEmpty}, '{e.HitchNote}', holds {e.bucketCapacity:0.00} m3)");
                 if (ld == null) { e.Exit(); Destroy(e.gameObject); continue; }
                 float y0 = ld.Col.bounds.min.y;
+                float Low(LooseBucket b) { float lo = float.MaxValue; foreach (var c in b.GetComponentsInChildren<Collider>()) if (c.gameObject.layer != FPSBase.Vehicles.HullFit.GhostLayer) lo = Mathf.Min(lo, c.bounds.min.y); return lo; }
+                float s0 = Low(ld);
+                log.AppendLine($"INFO  {M}: let go with the pin {pinY - site.SurfaceY(e.bucketPivot.position):0.00} m over the dirt, its rough hull's bottom {y0 - site.SurfaceY(ld.Col.bounds.center):+0.00;-0.00} m, its steel's {s0 - site.SurfaceY(ld.Col.bounds.center):+0.00;-0.00} m, {ld.GetComponentsInChildren<Collider>().Length} solid shapes");
                 yield return Settle(ld, 6f);
+                log.AppendLine($"INFO  {M}: landed, its rough hull's bottom {ld.Col.bounds.min.y - site.SurfaceY(ld.Col.bounds.center):+0.00;-0.00} m over the dirt, its steel's {Low(ld) - site.SurfaceY(ld.Col.bounds.center):+0.00;-0.00} m, fell {s0 - Low(ld):0.00} m");
                 gap = Gap(ld);
-                Check(ld.Col.bounds.min.y < y0 - 0.2f && Mathf.Abs(gap) < 0.25f && Still(ld), $"{M}: it falls off and lands on the ground (dropped {y0 - ld.Col.bounds.min.y:0.00} m, {gap:+0.00;-0.00} m over the dirt, {ld.Body.linearVelocity.magnitude:0.00} m/s)");
+                // (how far its lowest steel is into the ground right under it, by a ray down past the bucket itself)
+                float sink = 0f; Collider lowC = null;
+                foreach (var c in ld.GetComponentsInChildren<Collider>()) if (c.gameObject.layer != FPSBase.Vehicles.HullFit.GhostLayer && (lowC == null || c.bounds.min.y < lowC.bounds.min.y)) lowC = c;
+                if (lowC != null)
+                    foreach (var h in Physics.RaycastAll(lowC.bounds.center + Vector3.up * 5f, Vector3.down, 12f, ~0, QueryTriggerInteraction.Ignore))
+                        if (!h.collider.transform.IsChildOf(ld.transform) && h.collider.attachedRigidbody == null) { sink = Mathf.Max(sink, h.point.y - lowC.bounds.min.y); }
+                log.AppendLine($"INFO  {M}: its lowest steel ({(lowC != null ? lowC.name : "?")} {(lowC != null ? lowC.bounds.size.ToString("F2") : "")}) is {sink:0.00} m into the ground under it");
+                Check(Low(ld) < pre - 0.2f && sink < 0.08f && Still(ld), $"{M}: it falls off and lands on the ground (dropped {pre - Low(ld):0.00} m, {sink:0.00} m into the ground under it, {ld.Body.linearVelocity.magnitude:0.00} m/s)");
                 e.Exit();
                 for (int i = 0; i < 3; i++) yield return null;
                 // no bucket: the arm goes down into the dirt and curls, and nothing is dug
@@ -5394,6 +5433,21 @@ namespace FPSBase.DebugTools
             yield return null;
         }
 
+        /// <summary>(tests) what else each of a machine's solid boxes is in (by name, and which of its boxes).</summary>
+        static string Touches(Component a)
+        {
+            var sb = new StringBuilder(); var mine = new System.Collections.Generic.HashSet<Collider>(a.GetComponentsInChildren<Collider>(true));
+            foreach (var ca in mine)
+            {
+                if (!(ca is BoxCollider bx) || !bx.enabled || bx.isTrigger) continue;
+                Vector3 h = Vector3.Scale(bx.size * 0.5f, bx.transform.lossyScale);
+                foreach (var o in Physics.OverlapBox(bx.transform.TransformPoint(bx.center), h, bx.transform.rotation, ~0, QueryTriggerInteraction.Ignore))
+                    if (!mine.Contains(o) && !(o is TerrainCollider) && Physics.ComputePenetration(bx, bx.transform.position, bx.transform.rotation, o, o.transform.position, o.transform.rotation, out _, out float d))
+                        sb.Append($" {bx.name}({bx.transform.InverseTransformPoint(bx.transform.TransformPoint(bx.center)).y:0.00})/{o.name}@{o.transform.root.name} {d:0.00}");
+            }
+            return sb.Length == 0 ? "none" : sb.ToString();
+        }
+
         static string Overlapping(Component a, Component b)
         {
             var sb = new StringBuilder();
@@ -5422,8 +5476,9 @@ namespace FPSBase.DebugTools
             FindOption(low, "Detach the gooseneck")?.run(pi);
             for (int i = 0; i < 50 * 2; i++) yield return new WaitForFixedUpdate();
             var srb = s.GetComponent<Rigidbody>();
+            log.AppendLine($"INFO  {s.displayName} before pulling off: overlaps {Overlapping(s, low)}; inertia {srb.inertiaTensor}, touching {s.Suspension.Touching}/{s.Suspension.Contacts}");
             s.TestDrive(0.4f);
-            for (int i = 0; i < 50 * 7; i++) yield return new WaitForFixedUpdate();
+            for (int i = 0; i < 50 * 7; i++) { yield return new WaitForFixedUpdate(); if (i % 50 == 0) log.AppendLine($"INFO    pull t {i / 50}: {srb.linearVelocity.magnitude:0.00} m/s, touching {s.Suspension.Touching}/{s.Suspension.Contacts}, up {s.transform.up.y:0.000}, fwd {s.transform.forward}, in {Touches(s)}"); }
             s.TestDrive(0f);
             for (int i = 0; i < 50 * 6 && (i < 50 || srb.linearVelocity.magnitude > 0.2f); i++) yield return new WaitForFixedUpdate();
             Check(!low.NeckOn && Vector3.Distance(low.neckSocket.position, low.deckSocket.position) > 8f, $"{low.displayName}: gooseneck off, deck down, the tractor pulled clear ({Vector3.Distance(low.neckSocket.position, low.deckSocket.position):0.0} m)");
@@ -6952,7 +7007,9 @@ namespace FPSBase.DebugTools
                 // the front frame's hull: the colliders on it, and where they are straight
                 Collider frontCol = null;
                 foreach (var c in art.front.GetComponentsInChildren<Collider>())
-                    if (!c.isTrigger && !(c is WheelCollider) && ToolColliders.Find(go.transform) is var tl && System.Array.IndexOf(tl, c) < 0 && (frontCol == null || c.bounds.size.sqrMagnitude > frontCol.bounds.size.sqrMagnitude)) frontCol = c;
+                    // (the one standing furthest ahead of the hitch: Dec 2026, the front frame's boxes are fitted to its model now, many small
+                    // ones, and the biggest may stand right by the hitch where it hardly moves as the frame swings)
+                    if (c.enabled && !c.isTrigger && !(c is WheelCollider) && ToolColliders.Find(go.transform) is var tl && System.Array.IndexOf(tl, c) < 0 && (frontCol == null || go.transform.InverseTransformPoint(c.bounds.center).z > go.transform.InverseTransformPoint(frontCol.bounds.center).z)) frontCol = c;
                 WheelCollider fw = null;
                 if (pk != null) fw = pk.wheels[1];
                 Vector3 local0 = frontCol != null ? go.transform.InverseTransformPoint(frontCol.bounds.center) : Vector3.zero;
@@ -7665,6 +7722,24 @@ namespace FPSBase.DebugTools
                     + $"a top grain as drawn moves {(drawN > 0 ? drawMove / drawN * 1000f : 0f):0.0} mm a frame, unevenly by {drawUneven * 1000f:0.0} mm; "
                     + $"bucket {angSum / Mathf.Max(1, angN):0.00} deg a frame, unevenly by {angRough / Mathf.Max(1, angN - 1):0.00}, {angFlip} reversals; body tilting up to {Mathf.Sqrt(bodyAng) * Mathf.Rad2Deg:0.0} deg/s; the same grain in the sim uneven by {(simTrN > 0 ? simTrRough / simTrN * 1000f : 0f):0.0} mm; carrying {carryN}/{frames} frames, holding {holdN}, packed {packN}; cut {e.StatCut - cut0:0.00} m3 in it; {sim.CatchUps - catch0} grain steps merged; the house swung {swSum / Mathf.Max(1, swN):0.0} deg/s, its speed jumping {swRough / Mathf.Max(1, swN - 1):0.0} deg/s a frame");
                 int inNow = e.GrainToolNow != null ? e.GrainToolNow.Inside : 0, full = Mathf.RoundToInt(cap / FPSBase.Grains.GrainSim.Vg);
+                if (e.GrainToolNow != null)
+                {
+                    var g2 = e.GrainToolNow; sim.Snapshot(out var cp, out var cst); Quaternion ci = Quaternion.Inverse(g2.rot);
+                    int nAw = 0, nAs = 0, nSup = 0, nLid = 0, nWp = 0;
+                    for (int i = 0; i < sim.HighWater; i++)
+                    {
+                        if ((cst[i] & 1u) == 0u) continue;
+                        Vector3 l = ci * ((Vector3)cp[i] - g2.pos);
+                        if (l.x < g2.capMin.x || l.x > g2.capMax.x || l.z < g2.capMin.z || l.z > g2.capMax.z || l.y < g2.capMin.y - g2.heapAbove || l.y > g2.capMax.y) continue;
+                        if ((cst[i] & 2u) != 0u) nAs++; else nAw++;
+                        if ((cst[i] & 128u) != 0u) nSup++; if ((cst[i] & 32u) != 0u) nWp++;
+                        if (l.y <= g2.LidY(l.z)) nLid++;
+                    }
+                    log.AppendLine($"INFO    {tag}, the count: the bucket says {g2.Inside} in it (load {e.bucketLoad.volume:0.00} m3 of {cap:0.00}); in its box {nAw} awake and {nAs} asleep, {nSup} supported, {nWp} to be woken, {nLid} under its floor's line; carry {g2.carry}, hold {g2.hold}, resist {g2.resist} {g2.resistAcc:0.0}, mound {g2.mound}, rim {g2.rimY:0.00}, lid {g2.lid}, cap {g2.capMin} .. {g2.capMax} heap {g2.heapAbove:0.00}");
+                    // (the bucket's own count of its load, which its fill meter and its weight read, against the clods really in it)
+                    if (tag == "stopped") Check(Mathf.Abs(g2.Inside - (nAw + nAs)) <= Mathf.Max(8, (nAw + nAs) / 10) && Mathf.Abs(e.bucketLoad.volume - (nAw + nAs) * FPSBase.Grains.GrainSim.Vg) <= Mathf.Max(0.02f, 0.12f * (nAw + nAs) * FPSBase.Grains.GrainSim.Vg), $"a load come to rest in a stopped bucket is still counted ({g2.Inside} counted, {nAw + nAs} in it; the meter reads {e.bucketLoad.volume:0.00} m3 of {(nAw + nAs) * FPSBase.Grains.GrainSim.Vg:0.00})");
+                }
+                if (e.GrainToolNow != null) log.AppendLine($"INFO    {tag}, where the clods are: mouth up {e.MouthUp:0.00}, teeth up {e.TeethUp:0.00}, bucket {e.BucketAngle:0}, steel freed {e.SteelFreed}; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
                 // curling in out of the cut and swinging at once: the dirt is still flowing in (the bucket slices the bank as it goes), but it
                 // stays in, and doesn't rattle about; once curled, it rides still
                 // (from run to run it keeps 1500 to 2800 grains of the 70 t's 4300 and 11 to 27% turn back; the old way kept 1100 to 1400)
@@ -16158,6 +16233,576 @@ namespace FPSBase.DebugTools
         // it will shoot the dirt out because of momentum") the bucket held flat, pulled in a little way through the top of the ground, then
         // the stick slammed back out (hard) or let go gently: hard, the dirt carries on toward the machine and flies out of the mouth; gently,
         // it stays in
+        // (Dec 2026, "when repositioning my truck and trailer sometimes the trailer just flys away and flips out. also when rehitching
+        // sometimes the trailer glitches into the ground and flys away") on a pad sloping up behind the truck: hitch with the coupler
+        // well above the hitch, and reposition the rig, and the trailer mustn't be thrown about
+        IEnumerator TrailerFlyTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var pi = FindFirstObjectByType<PlayerInteractor>();
+            GameObject Prefab(string nm) { foreach (var l in dealer.listings) if (l.name.Contains(nm)) return l.prefab; return null; }
+            var pkPrefab = Prefab("GMT400");
+            string[] names = { "Tilt-Deck Equipment Trailer", "Fuel Bowser", "Gooseneck Equipment Trailer" };
+            const float slope = 6f;
+            Quaternion tilt = Quaternion.Euler(slope, 0f, 0f); // (facing +z downhill: the ground rises behind the truck)
+            float Up(float z) => -z * Mathf.Tan(slope * Mathf.Deg2Rad);
+            for (int k = 0; k < names.Length; k++)
+            {
+                var tp = Prefab(names[k]);
+                if (pkPrefab == null || tp == null) { Check(false, $"the pickup and the {names[k]} are on sale"); continue; }
+                bool goose = names[k].StartsWith("Gooseneck");
+                Vector3 padAt = new Vector3(-600f + k * 250f, 400f, -420f);
+                var pad = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                pad.name = "Test pad"; pad.transform.SetPositionAndRotation(padAt + tilt * (Vector3.down * 0.5f), tilt); pad.transform.localScale = new Vector3(200f, 1f, 200f); // (wide: the spot a reposition finds is on it)
+                Physics.SyncTransforms();
+                var pk = Instantiate(pkPrefab, padAt + new Vector3(0f, 1.2f + Up(20f), 20f), tilt).GetComponent<DumpPickup>();
+                var prb = pk.GetComponent<Rigidbody>();
+                yield return null;
+                for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                Hitch hitch = null;
+                if (goose) { FindOption(pk, "Fit the gooseneck ball")?.run(pi); foreach (var h in pk.GetComponentsInChildren<Hitch>()) if (h.type == HitchType.Gooseneck) hitch = h; }
+                else foreach (var h in pk.GetComponentsInChildren<Hitch>()) if (h.type == HitchType.Pintle) hitch = h;
+                if (hitch == null) { Check(false, $"the pickup has a hitch for the {names[k]}"); Destroy(pk.gameObject); Destroy(pad); continue; }
+                var trl = Instantiate(tp, pk.transform.position - pk.transform.forward * 8f, tilt).GetComponent<Trailer>();
+                var trb = trl.Body;
+                yield return null;
+                trl.transform.position += hitch.transform.position - trl.couplerPoint.position; trb.position = trl.transform.position;
+                Physics.SyncTransforms();
+                trl.Couple(hitch, true);
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                string nm = trl.displayName;
+
+                // ---- re-hitch with its coupler 0.6 m over the hitch (the jack wound up, the truck backed into a dip)
+                trl.Uncouple();
+                for (int i = 0; i < 75; i++) yield return new WaitForFixedUpdate();
+                if (trl.WheelRest(out var a))
+                {
+                    Vector3 v0 = trl.couplerPoint.position - a, v1 = (hitch.transform.position + Vector3.up * 0.6f) - a;
+                    var q = Quaternion.FromToRotation(v0, v1.normalized * v0.magnitude);
+                    trl.transform.SetPositionAndRotation(a + q * (trl.transform.position - a), q * trl.transform.rotation);
+                    trb.position = trl.transform.position; trb.rotation = trl.transform.rotation; trb.linearVelocity = Vector3.zero; trb.angularVelocity = Vector3.zero;
+                    Physics.SyncTransforms();
+                }
+                float over = trl.couplerPoint.position.y - hitch.transform.position.y;
+                Vector3 pk0 = pk.transform.position;
+                trl.Couple(hitch, true);
+                float into = trl.WheelsIntoGround();
+                float peak = 0f, spin = 0f, pkPeak = 0f;
+                for (int i = 0; i < 150; i++) { yield return new WaitForFixedUpdate(); peak = Mathf.Max(peak, trb.linearVelocity.magnitude); spin = Mathf.Max(spin, trb.angularVelocity.magnitude); pkPeak = Mathf.Max(pkPeak, prb.linearVelocity.magnitude); }
+                float gap = Vector3.Distance(trl.couplerPoint.position, hitch.transform.position);
+                log.AppendLine($"INFO  {nm} re-hitched with its coupler {over:0.00} m over the hitch: wheels {into * 100f:0} cm into the ground just after, fastest {peak:0.0} m/s, spin {spin:0.0} rad/s, the pickup {pkPeak:0.0} m/s and moved {Vector3.Distance(pk0, pk.transform.position):0.00} m; ring {gap:0.00} m off, up {trl.transform.up.y:0.00}");
+                Check(trl.Hitched == hitch && into < 0.1f && peak < 2.5f && spin < 2f && trl.transform.up.y > 0.95f && gap < 0.3f,
+                    $"the {nm} hitched with its coupler {over:0.00} m over the hitch comes down onto it on its wheels, not into the ground ({into * 100f:0} cm in, {peak:0.0} m/s at most, spun {spin:0.0} rad/s)");
+
+                // ---- reposition the rig on the slope (the ground rising behind the truck): the trailer is set on its wheels, not in the ground
+                pk.Reposition();
+                into = trl.WheelsIntoGround();
+                Vector3 t0 = trl.transform.position;
+                peak = 0f; spin = 0f;
+                for (int i = 0; i < 150; i++) { yield return new WaitForFixedUpdate(); peak = Mathf.Max(peak, trb.linearVelocity.magnitude); spin = Mathf.Max(spin, trb.angularVelocity.magnitude); }
+                gap = Vector3.Distance(trl.couplerPoint.position, hitch.transform.position);
+                float roll = Vector3.Angle(trl.transform.up, pk.transform.up);
+                log.AppendLine($"INFO  {nm} after reposition: wheels {into * 100f:0} cm into the ground just after, fastest {peak:0.0} m/s, spin {spin:0.0} rad/s, moved {Vector3.Distance(t0, trl.transform.position):0.00} m; ring {gap:0.00} m off, {roll:0} deg off the truck's upright, truck pitch {Mathf.DeltaAngle(0f, pk.transform.eulerAngles.x):0.0}");
+                Check(trl.Hitched == hitch && into < 0.1f && peak < 3f && spin < 2f && roll < 12f && gap < 0.4f,
+                    $"reposition on a slope: the {nm} is set down on its wheels behind the truck and stays put ({into * 100f:0} cm in, {peak:0.0} m/s at most, spun {spin:0.0} rad/s)");
+                trl.Uncouple();
+                Destroy(trl.gameObject); Destroy(pk.gameObject); Destroy(pad);
+                yield return null;
+            }
+        }
+
+        // (Dec 2026, "when the excavators get a little dirt next to the track they get stuck like this screen shot its stuck rn which
+        // makes no sense") drive on clean dirt, then with a row of spoil heaped along one track, then along both
+        /// <summary>(variant heap<x>) how much spoil is dumped at each spot along a track (m³, times the machine size).</summary>
+        static float StuckHeap = 0.35f;
+        IEnumerator TrackStuckTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (string name in new[] { "Excavator 20 t", "Compact Excavator 5 t" })
+            {
+                GameObject pf = null;
+                foreach (var l in dealer.listings) if (l.prefab != null && l.name.Contains(name)) { pf = l.prefab; break; }
+                if (pf == null) { Check(false, $"{name} is at the dealer"); continue; }
+                Vector3 st = new Vector3(10f + k * 25f, 0f, -150f); k++;
+                if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 20f)) { Check(false, $"the spot {st} is on the dig site"); continue; }
+                st.y = site.SurfaceY(st);
+                var ex = Instantiate(pf, st + Vector3.up * 0.4f, Quaternion.identity).GetComponent<MiniExcavator>();
+                var rb = ex.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                ex.fuel = ex.fuelCapacity;
+                ex.SetPose(40f, -90f, -120f, 0f); // (the arm up and tucked in: nothing but the tracks on the ground)
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                var lb = VehicleSpot.LocalBounds(ex.transform);
+                string State() => $"v {rb.linearVelocity.magnitude:0.00} kin {rb.isKinematic} buried {ex.Buried} ({ex.BuryDepth:0.00}) touching {ex.suspension.Touching}/{ex.suspension.Contacts} grip {ex.suspension.Grip:0.00} anchored {ex.Anchored} overload {ex.Overload:0.00} pull {ex.Pull.pull / 1000f:0} kN cap {ex.Pull.cap / 1000f:0} resist {ex.Pull.resist / 1000f:0} rolling {ex.Pull.rolling:0.00} mu {ex.Pull.mu:0.00} limited {ex.Pull.limited} slip {ex.Pull.slipping} tilt {Vector3.Angle(ex.transform.up, Vector3.up):0}";
+                float[] Drive()
+                {
+                    return null;
+                }
+                var res = new float[3];
+                IEnumerator Run(string what)
+                {
+                    Vector3 p0 = ex.transform.position;
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { ex.TestControl(new MiniExcavator.Inputs { tracks = 1f }); yield return new WaitForFixedUpdate(); if (Mathf.Abs(t - 1.5f) < 0.011f) log.AppendLine($"INFO    {ex.displayName} {what}, forward: {State()}"); }
+                    res[0] = Vector3.Dot(ex.transform.position - p0, ex.transform.forward);
+                    Vector3 p1 = ex.transform.position;
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { ex.TestControl(new MiniExcavator.Inputs { tracks = -1f }); yield return new WaitForFixedUpdate(); if (Mathf.Abs(t - 1.5f) < 0.011f) log.AppendLine($"INFO    {ex.displayName} {what}, back: {State()}"); }
+                    res[1] = -Vector3.Dot(ex.transform.position - p1, ex.transform.forward);
+                    float y0 = ex.transform.eulerAngles.y;
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { ex.TestControl(new MiniExcavator.Inputs { turn = 1f }); yield return new WaitForFixedUpdate(); if (Mathf.Abs(t - 1.5f) < 0.011f) log.AppendLine($"INFO    {ex.displayName} {what}, turning: {State()}"); }
+                    res[2] = Mathf.Abs(Mathf.DeltaAngle(y0, ex.transform.eulerAngles.y));
+                    // (and back where it was pointing, for the next go)
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { ex.TestControl(new MiniExcavator.Inputs { turn = -1f }); yield return new WaitForFixedUpdate(); }
+                    ex.TestControl(new MiniExcavator.Inputs());
+                    for (int i = 0; i < 25; i++) yield return new WaitForFixedUpdate();
+                    log.AppendLine($"INFO  {ex.displayName} {what}: {res[0]:0.00} m forward, {res[1]:0.00} m back, turned {res[2]:0} deg in 3 s each");
+                }
+                yield return Run("on clean dirt");
+                float f0 = res[0], b0 = res[1], y0d = res[2];
+                // a row of spoil heaped against one track (as dumped beside the machine digging a trench)
+                void Heap(float side)
+                {
+                    for (float z = lb.min.z - 0.5f; z <= lb.max.z + 0.5f; z += 0.8f)
+                    {
+                        Vector3 q = ex.transform.TransformPoint(new Vector3(side * (lb.extents.x + 0.35f * ex.sizeScale), 0f, z));
+                        site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(StuckHeap * ex.sizeScale, 0f, 0f, 0f, 0f), 1.1f * ex.sizeScale);
+                    }
+                    site.SettleNow();
+                }
+                float HeapHigh(float side)
+                {
+                    float hi = 0f, bottom = ex.transform.TransformPoint(new Vector3(0f, lb.min.y, 0f)).y;
+                    for (float z = lb.min.z; z <= lb.max.z; z += 0.5f) { Vector3 q = ex.transform.TransformPoint(new Vector3(side * (lb.extents.x + 0.1f), 0f, z)); hi = Mathf.Max(hi, site.SurfaceY(q) - bottom); }
+                    return hi;
+                }
+                Heap(-1f);
+                for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  {ex.displayName}: spoil heaped along its left track, {HeapHigh(-1f):0.00} m over the bottom of the tracks right by it");
+                yield return Run("spoil along one track");
+                Check(res[0] > f0 * 0.5f && res[1] > b0 * 0.5f && res[2] > y0d * 0.5f, $"{ex.displayName} with spoil heaped along one track still drives and turns ({res[0]:0.0} m forward vs {f0:0.0} clean, {res[1]:0.0} back vs {b0:0.0}, turned {res[2]:0} deg vs {y0d:0})");
+                Heap(1f);
+                for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  {ex.displayName}: and along the right track, {HeapHigh(1f):0.00} m over the bottom of the tracks");
+                yield return Run("spoil along both tracks");
+                Check(res[0] > f0 * 0.3f && res[1] > b0 * 0.3f, $"{ex.displayName} with spoil heaped along both tracks drives out ({res[0]:0.0} m forward vs {f0:0.0} clean, {res[1]:0.0} back vs {b0:0.0}, turned {res[2]:0} deg vs {y0d:0})");
+                // ---- set down on a ridge of dirt under its belly, the tracks over lower ground either side (dug out round it, or straddling a heap)
+                {
+                    Vector3 rs = st + new Vector3(0f, 0f, 14f * ex.sizeScale);
+                    if (!site.Contains(rs + Vector3.forward * 8f)) { log.AppendLine("INFO  no room for the ridge"); }
+                    else
+                    {
+                        rs.y = site.SurfaceY(rs);
+                        float hz = lb.extents.z + 1f;
+                        for (int pass = 0; pass < 3; pass++)
+                            for (float z = -hz; z <= hz; z += 0.6f)
+                            { Vector3 q = rs + Vector3.forward * z; site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(StuckHeap * 0.6f * ex.sizeScale, 0f, 0f, 0f, 0f), 0.45f * ex.sizeScale); }
+                        site.SettleNow();
+                        float ridge = site.SurfaceY(rs) - rs.y, side = site.SurfaceY(rs + Vector3.right * lb.extents.x * 0.8f) - rs.y;
+                        ex.transform.SetPositionAndRotation(new Vector3(rs.x, site.SurfaceY(rs) + 0.3f, rs.z), Quaternion.identity);
+                        rb.position = ex.transform.position; rb.rotation = ex.transform.rotation; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                        Physics.SyncTransforms();
+                        for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                        float under = ex.transform.TransformPoint(new Vector3(lb.extents.x * 0.8f, lb.min.y, 0f)).y - site.SurfaceY(ex.transform.TransformPoint(new Vector3(lb.extents.x * 0.8f, lb.min.y, 0f)));
+                        log.AppendLine($"INFO  {ex.displayName} set on a ridge {ridge:0.00} m high (under its tracks {side:0.00} m), its tracks {under:0.00} m over the ground beside it: {State()}");
+                        yield return Run("on a ridge under its belly");
+                        Check(res[0] > f0 * 0.3f || res[1] > b0 * 0.3f, $"{ex.displayName} sat on a ridge of dirt under its belly gets off it, forward or back ({res[0]:0.0} m forward, {res[1]:0.0} m back, turned {res[2]:0} deg)");
+                    }
+                }
+                Destroy(ex.gameObject);
+                yield return null;
+            }
+        }
+
+        // (Dec 2026, "update 103 they are too weak and get stuck to easily when dirt is next to the track or under it") each dozer driven,
+        // backed and turned on clean dirt, then with spoil heaped along one track, both tracks, a heap across one track's way, and set on a ridge
+        IEnumerator DozerStuckTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null) continue;
+                if (l.name.Contains("(Arctic)") || l.name.Contains("(Blackout)")) continue; // (the paint jobs drive the same)
+                Vector3 st = new Vector3(10f + k * 30f, 0f, -170f); k++;
+                if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 25f) || !site.Contains(st + new Vector3(20f, 0f, 25f))) { Check(false, $"the spot {st} is on the dig site"); continue; }
+                st.y = site.SurfaceY(st);
+                var d = Instantiate(l.prefab, st + Vector3.up * 0.4f, Quaternion.identity).GetComponent<Bulldozer>();
+                var rb = d.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                d.fuel = d.fuelCapacity;
+                d.SetBlade(0.3f);
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                var lb = VehicleSpot.LocalBounds(d.transform);
+                float s = Mathf.Max(0.5f, lb.size.x / 3f);
+                string State() { var p = d.Pull; return $"v {rb.linearVelocity.magnitude:0.00} buried {d.Buried} ({d.BuryDepth:0.00}) touching {d.Suspension.Touching}/{d.Suspension.Contacts} grip {d.Suspension.Grip:0.00} pull {p.pull / 1000f:0} kN cap {p.cap / 1000f:0} resist {p.resist / 1000f:0} rolling {p.rolling:0.00} mu {p.mu:0.00} limited {p.limited} slip {p.slipping} push {d.BladePushBack * 100f:0}% tilt {Vector3.Angle(d.transform.up, Vector3.up):0} squashed {BodyDirt.Squashed:0.00} shoved {BodyDirt.Shoved:0.00} m3; {BodyDirt.WatchNote}; {BodyDirt.WatchNote2}"; }
+                BodyDirt.Watch = rb;
+                var res = new float[3];
+                IEnumerator Run(string what)
+                {
+                    Vector3 p0 = d.transform.position;
+                    d.TestDrive(1f);
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { yield return new WaitForFixedUpdate(); if (Mathf.Abs(t - 1.5f) < 0.011f) log.AppendLine($"INFO    {d.displayName} {what}, forward: {State()}"); }
+                    res[0] = Vector3.Dot(d.transform.position - p0, d.transform.forward);
+                    d.TestDrive(0f);
+                    for (float t = 0f; t < 2f; t += Time.fixedDeltaTime) yield return new WaitForFixedUpdate();
+                    Vector3 p1 = d.transform.position;
+                    d.TestDrive(-1f);
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { yield return new WaitForFixedUpdate(); if (Mathf.Abs(t - 1.5f) < 0.011f) log.AppendLine($"INFO    {d.displayName} {what}, back: {State()}"); }
+                    res[1] = -Vector3.Dot(d.transform.position - p1, d.transform.forward);
+                    d.TestDrive(0f);
+                    float y0 = d.transform.eulerAngles.y;
+                    d.TestSteer(1f);
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) { yield return new WaitForFixedUpdate(); if (Mathf.Abs(t - 1.5f) < 0.011f) log.AppendLine($"INFO    {d.displayName} {what}, turning: {State()}"); }
+                    res[2] = Mathf.Abs(Mathf.DeltaAngle(y0, d.transform.eulerAngles.y));
+                    d.TestSteer(-1f);
+                    for (float t = 0f; t < 3f; t += Time.fixedDeltaTime) yield return new WaitForFixedUpdate();
+                    d.TestSteer(0f);
+                    for (int i = 0; i < 25; i++) yield return new WaitForFixedUpdate();
+                    log.AppendLine($"INFO  {d.displayName} {what}: {res[0]:0.00} m forward, {res[1]:0.00} m back, turned {res[2]:0} deg in 3 s each");
+                }
+                yield return Run("on clean dirt");
+                float f0 = res[0], b0 = res[1], y0d = res[2];
+                void Heap(float side)
+                {
+                    for (float z = lb.min.z - 0.5f; z <= lb.max.z + 0.5f; z += 0.8f)
+                    {
+                        Vector3 q = d.transform.TransformPoint(new Vector3(side * (lb.extents.x + 0.35f * s), 0f, z));
+                        site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(StuckHeap * s, 0f, 0f, 0f, 0f), 1.1f * s);
+                    }
+                    site.SettleNow();
+                }
+                Heap(-1f);
+                for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                yield return Run("spoil along one track");
+                Check(res[0] > f0 * 0.5f && res[1] > b0 * 0.5f && res[2] > y0d * 0.5f, $"{d.displayName} with spoil heaped along one track still drives and turns ({res[0]:0.0} m forward vs {f0:0.0} clean, {res[1]:0.0} back vs {b0:0.0}, turned {res[2]:0} deg vs {y0d:0})");
+                Heap(1f);
+                for (int i = 0; i < 50; i++) yield return new WaitForFixedUpdate();
+                yield return Run("spoil along both tracks");
+                Check(res[0] > f0 * 0.4f && res[1] > b0 * 0.4f && res[2] > y0d * 0.3f, $"{d.displayName} with spoil heaped along both tracks drives and turns out ({res[0]:0.0} m forward vs {f0:0.0} clean, {res[1]:0.0} back vs {b0:0.0}, turned {res[2]:0} deg vs {y0d:0})");
+                // ---- a heap across the left track's way: it climbs over it with one track
+                {
+                    Vector3 hs = st + new Vector3(0f, 0f, 20f * s);
+                    if (site.Contains(hs + Vector3.forward * 8f * s))
+                    {
+                        hs.y = site.SurfaceY(hs);
+                        d.transform.SetPositionAndRotation(new Vector3(hs.x, hs.y + 0.3f, hs.z - (lb.extents.z + 1.5f * s)), Quaternion.identity);
+                        rb.position = d.transform.position; rb.rotation = d.transform.rotation; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                        Physics.SyncTransforms();
+                        Vector3 hq = hs + Vector3.right * (-lb.extents.x * 0.7f);
+                        for (int pass = 0; pass < 2; pass++) site.Deposit(new Vector3(hq.x, site.SurfaceY(hq), hq.z), MaterialLoad.Mix(StuckHeap * 2f * s, 0f, 0f, 0f, 0f), 1.0f * s);
+                        site.SettleNow();
+                        float hh = site.SurfaceY(hq) - hs.y;
+                        for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+                        Vector3 p0 = d.transform.position; float maxTilt = 0f;
+                        d.TestDrive(1f);
+                        for (float t = 0f; t < 6f; t += Time.fixedDeltaTime) { yield return new WaitForFixedUpdate(); maxTilt = Mathf.Max(maxTilt, Vector3.Angle(d.transform.up, Vector3.up)); if (Mathf.Abs(t - 2.5f) < 0.011f) log.AppendLine($"INFO    {d.displayName} over a heap under one track: {State()}"); }
+                        d.TestDrive(0f);
+                        float went = Vector3.Dot(d.transform.position - p0, Vector3.forward);
+                        Check(went > lb.size.z + 1.5f * s, $"{d.displayName} drives over a {hh:0.00} m heap under one track ({went:0.0} m in 6 s, clean {f0 * 2f:0.0}, leaning {maxTilt:0} deg at most)");
+                    }
+                    else log.AppendLine("INFO  no room for the heap");
+                }
+                // ---- set down on a ridge of dirt under its belly
+                {
+                    Vector3 rs = st + new Vector3(12f * s, 0f, 6f * s);
+                    if (!site.Contains(rs + Vector3.forward * 8f)) { log.AppendLine("INFO  no room for the ridge"); }
+                    else
+                    {
+                        rs.y = site.SurfaceY(rs);
+                        float hz = lb.extents.z + 1f;
+                        for (int pass = 0; pass < 3; pass++)
+                            for (float z = -hz; z <= hz; z += 0.6f)
+                            { Vector3 q = rs + Vector3.forward * z; site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(StuckHeap * 0.6f * s, 0f, 0f, 0f, 0f), 0.45f * s); }
+                        site.SettleNow();
+                        float ridge = site.SurfaceY(rs) - rs.y;
+                        d.transform.SetPositionAndRotation(new Vector3(rs.x, site.SurfaceY(rs) + 0.3f, rs.z), Quaternion.identity);
+                        rb.position = d.transform.position; rb.rotation = d.transform.rotation; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                        Physics.SyncTransforms();
+                        for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                        log.AppendLine($"INFO  {d.displayName} set on a ridge {ridge:0.00} m high: {State()}");
+                        yield return Run("on a ridge under its belly");
+                        Check(res[0] > f0 * 0.3f || res[1] > b0 * 0.3f, $"{d.displayName} sat on a ridge of dirt under its belly gets off it, forward or back ({res[0]:0.0} m forward, {res[1]:0.0} m back, turned {res[2]:0} deg)");
+                    }
+                }
+                Destroy(d.gameObject);
+                yield return null;
+            }
+        }
+
+        // (Dec 2026, "double check the models and there hit boxes just all the new models because it feels like they are not accurate to
+        // the visable model") every machine at the dealer: how much of what you see has nothing solid under it, how much of what's solid
+        // stands out where nothing's drawn, and pictures with the solid shapes drawn see-through over it (Screenshots/hitbox_*.png)
+        public static string HitboxOnly = null;
+        /// <summary>(tests) fit the boxes to each machine here, before it wakes (as the builder will), to see them without rebuilding.</summary>
+        public static bool HitboxFitNow = false;
+        /// <summary>(Dec 2026) every machine at the dealer: its drawn meshes in their separate pieces, and how many have no dents.</summary>
+        IEnumerator PieceTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var seen = new System.Collections.Generic.HashSet<GameObject>();
+            foreach (var l in dealer.listings)
+            {
+                if (l == null || l.prefab == null || l.hidden || !seen.Add(l.prefab)) continue;
+                if (HitboxOnly != null && !l.name.Contains(HitboxOnly)) continue;
+                var hold = new GameObject("hold"); hold.SetActive(false);
+                var go = Instantiate(l.prefab, new Vector3(0f, 900f, 0f), Quaternion.identity, hold.transform);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                log.AppendLine(FPSBase.Vehicles.HullPieces.Report(go));
+                log.AppendLine($"INFO     ({sw.ElapsedMilliseconds} ms)");
+                Destroy(hold);
+                yield return null;
+            }
+        }
+
+        /// <summary>(Dec 2026) what the machines' solid shapes cost the physics: every excavator, dozer and loader at the dealer on the
+        /// dig site at once, arms swinging and booming, the loaders and dozers driving round, timed (the physics step, the frame).</summary>
+        static bool FitPerfNoGround, FitPerfStill;
+        IEnumerator FitPerfTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var seen = new System.Collections.Generic.HashSet<GameObject>();
+            var exs = new System.Collections.Generic.List<MiniExcavator>(); var ems = new System.Collections.Generic.List<EarthmoverBase>();
+            int k = 0, shapes = 0, meshShapes = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l == null || l.prefab == null || l.hidden || !seen.Add(l.prefab)) continue;
+                if (l.prefab.GetComponent<MiniExcavator>() == null && l.prefab.GetComponent<EarthmoverBase>() == null) continue;
+                Vector3 at = new Vector3(-90f + (k % 6) * 30f, 0f, -150f - (k / 6) * 30f); at.y = site.SurfaceY(at) + 0.4f; k++;
+                GameObject go;
+                if (HitboxFitNow)
+                {
+                    var hold = new GameObject("hold"); hold.SetActive(false);
+                    go = Instantiate(l.prefab, at, Quaternion.identity, hold.transform);
+                    FPSBase.Vehicles.HullFit.Verbose = false;
+                    FPSBase.Vehicles.HullFit.Fit(go);
+                    go.transform.SetParent(null, true); Destroy(hold);
+                }
+                else go = Instantiate(l.prefab, at, Quaternion.identity);
+                foreach (var c in go.GetComponentsInChildren<Collider>()) { if (c.isTrigger || !c.enabled) continue; shapes++; if (c is MeshCollider) meshShapes++; }
+                if (go.GetComponent<MiniExcavator>() is MiniExcavator e) { e.fuel = e.fuelCapacity; exs.Add(e); }
+                else if (go.GetComponent<EarthmoverBase>() is EarthmoverBase m) { m.fuel = m.fuelCapacity; ems.Add(m); }
+            }
+            if (FitPerfNoGround)
+            {
+                var ground = new System.Collections.Generic.List<Collider>();
+                foreach (var tc in FindObjectsByType<TerrainCollider>(FindObjectsSortMode.None)) ground.Add(tc);
+                foreach (var e in exs) foreach (var c in e.GetComponentsInChildren<MeshCollider>()) foreach (var g in ground) Physics.IgnoreCollision(c, g, true);
+                foreach (var m in ems) foreach (var c in m.GetComponentsInChildren<MeshCollider>()) foreach (var g in ground) Physics.IgnoreCollision(c, g, true);
+                log.AppendLine($"INFO  FITPERF (the drawn shapes pass through the {ground.Count} ground pieces)");
+            }
+            for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+            var phys = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Physics, "Physics.Simulate", 2000);
+            var fixedU = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Scripts, "FixedUpdate.PhysicsFixedUpdate", 2000);
+            var ft = new System.Collections.Generic.List<float>();
+            int steps = 0;
+            for (float t = 0f; t < 8f; t += Time.deltaTime)
+            {
+                float s = Mathf.Sin(t * 1.3f), c = Mathf.Cos(t * 0.9f);
+                if (!FitPerfStill)
+                {
+                    foreach (var e in exs) if (e != null) e.TestControl(new MiniExcavator.Inputs { swing = 1f, boom = s, stick = c, bucket = -s });
+                    foreach (var m in ems) if (m != null) { m.TestDrive(c > 0f ? 0.8f : -0.6f); m.TestSteer(s); }
+                }
+                yield return null;
+                ft.Add(Time.unscaledDeltaTime * 1000f);
+            }
+            double ps = 0; for (int i = 0; i < phys.Count; i++) ps += phys.GetSample(i).Value; steps = phys.Count;
+            double fs = 0; for (int i = 0; i < fixedU.Count; i++) fs += fixedU.GetSample(i).Value;
+            phys.Dispose(); fixedU.Dispose();
+            ft.Sort();
+            log.AppendLine($"INFO  FITPERF {exs.Count} excavators + {ems.Count} dozers and loaders working, {shapes} solid shapes ({meshShapes} as drawn): physics {(steps > 0 ? ps / steps / 1e6 : 0):0.00} ms a step over {steps} samples ({(ft.Count > 0 ? ps / 1e6 / ft.Count : 0):0.00} ms a frame), physics fixed update {(ft.Count > 0 ? fs / 1e6 / ft.Count : 0):0.00} ms a frame; frames median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms");
+            foreach (var e in exs) if (e != null) { e.TestControl(null); Destroy(e.gameObject); }
+            foreach (var m in ems) if (m != null) Destroy(m.gameObject);
+            yield return null;
+        }
+
+        IEnumerator HitboxTests()
+        {
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var seen = new System.Collections.Generic.HashSet<GameObject>();
+            Material Glass(Color c)
+            {
+                var m = new Material(Shader.Find("HDRP/Lit"));
+                m.SetColor("_BaseColor", c);
+                m.SetFloat("_SurfaceType", 1f); m.SetFloat("_BlendMode", 0f); m.SetFloat("_ZWrite", 0f); m.SetFloat("_DoubleSidedEnable", 1f);
+                try { UnityEngine.Rendering.HighDefinition.HDMaterial.ValidateMaterial(m); } catch { }
+                return m;
+            }
+            var solidMat = Glass(new Color(1f, 0f, 0.8f, 0.38f)); var wheelMat = Glass(new Color(0f, 0.9f, 1f, 0.38f));
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l == null || l.prefab == null || l.hidden || !seen.Add(l.prefab)) continue;
+                if (HitboxOnly != null && !l.name.Contains(HitboxOnly)) continue;
+                Vector3 at = new Vector3(-900f + (k % 10) * 60f, 700f, -900f + (k / 10) * 60f); k++;
+                GameObject go;
+                if (HitboxFitNow)
+                {
+                    var hold = new GameObject("hold"); hold.SetActive(false);
+                    go = Instantiate(l.prefab, at, Quaternion.identity, hold.transform);
+                    log.AppendLine("INFO  FIT " + FPSBase.Vehicles.HullFit.Fit(go));
+                    go.transform.SetParent(null, true); Destroy(hold);
+                }
+                else go = Instantiate(l.prefab, at, Quaternion.identity);
+                foreach (var b in go.GetComponentsInChildren<Rigidbody>()) b.isKinematic = true;
+                for (int i = 0; i < 3; i++) yield return null;
+                go.transform.SetPositionAndRotation(at, Quaternion.identity);
+                Physics.SyncTransforms();
+                var root = go.transform;
+                // ---- what's drawn: points spread over its surfaces (by area)
+                var vis = new System.Collections.Generic.List<(Vector3 p, string who)>();
+                int unread = 0;
+                foreach (var mr in go.GetComponentsInChildren<MeshRenderer>())
+                {
+                    if (!mr.enabled || !mr.gameObject.activeInHierarchy) continue;
+                    var mf = mr.GetComponent<MeshFilter>(); var mesh = mf != null ? mf.sharedMesh : null;
+                    if (mesh == null) continue;
+                    if (!mesh.isReadable) { unread++; continue; }
+                    var v = mesh.vertices; var tr = mesh.triangles; var m4 = mr.transform.localToWorldMatrix;
+                    for (int t = 0; t + 2 < tr.Length; t += 3)
+                    {
+                        Vector3 a = m4.MultiplyPoint3x4(v[tr[t]]), b = m4.MultiplyPoint3x4(v[tr[t + 1]]), c = m4.MultiplyPoint3x4(v[tr[t + 2]]);
+                        float area = Vector3.Cross(b - a, c - a).magnitude * 0.5f;
+                        int n = Mathf.Clamp(Mathf.CeilToInt(area / 0.01f), 1, 400);
+                        for (int s = 0; s < n; s++)
+                        {
+                            float r1 = Random.value, r2 = Random.value; if (r1 + r2 > 1f) { r1 = 1f - r1; r2 = 1f - r2; }
+                            vis.Add((a + (b - a) * r1 + (c - a) * r2, (mr.transform.parent != null ? mr.transform.parent.name + "/" : "") + mr.name));
+                        }
+                    }
+                }
+                // ---- what's solid
+                var cols = new System.Collections.Generic.List<Collider>(); var wheels = new System.Collections.Generic.List<WheelCollider>();
+                foreach (var c in go.GetComponentsInChildren<Collider>())
+                {
+                    if (!c.enabled || c.isTrigger) continue;
+                    if (c is WheelCollider w) { wheels.Add(w); continue; }
+                    if (c.gameObject.layer == FPSBase.Vehicles.HullFit.GhostLayer) continue; // (a tool's box once its steel is solid: hits nothing)
+                    if (c.gameObject.layer == FPSBase.Mining.RockShell.ShellLayer) continue; // (the plates rocks lie on in a bucket: hit only rocks)
+                    cols.Add(c);
+                }
+                Vector3 WheelMid(WheelCollider w) => w.transform.TransformPoint(w.center) - w.transform.up * (w.suspensionDistance * w.suspensionSpring.targetPosition);
+                float Gap(Vector3 p)
+                {
+                    float best = float.MaxValue;
+                    foreach (var c in cols)
+                    {
+                        Vector3 q = (c is MeshCollider mc && !mc.convex) ? c.ClosestPointOnBounds(p) : Physics.ClosestPoint(p, c, c.transform.position, c.transform.rotation);
+                        best = Mathf.Min(best, (q - p).magnitude);
+                    }
+                    foreach (var w in wheels)
+                    {
+                        Vector3 d = p - WheelMid(w), ax = w.transform.right;
+                        float along = Mathf.Abs(Vector3.Dot(d, ax)), rad = (d - ax * Vector3.Dot(d, ax)).magnitude;
+                        best = Mathf.Min(best, Mathf.Max(0f, rad - w.radius) + Mathf.Max(0f, along - 0.35f * Mathf.Max(0.5f, w.radius)));
+                    }
+                    return best;
+                }
+                // what you see with nothing solid within 12 cm, by part
+                var openBy = new System.Collections.Generic.Dictionary<string, Vector2>();
+                int open = 0;
+                foreach (var (p, who) in vis)
+                {
+                    bool o = Gap(p) > 0.12f;
+                    if (o) open++;
+                    openBy.TryGetValue(who, out var cnt); openBy[who] = cnt + new Vector2(o ? 1f : 0f, 1f);
+                }
+                // solid with nothing drawn within 20 cm: points over the faces of each box
+                const float cell = 0.25f;
+                var hash = new System.Collections.Generic.Dictionary<Vector3Int, System.Collections.Generic.List<Vector3>>();
+                foreach (var (p, _) in vis)
+                {
+                    var key = Vector3Int.FloorToInt(p / cell);
+                    if (!hash.TryGetValue(key, out var li)) hash[key] = li = new System.Collections.Generic.List<Vector3>();
+                    li.Add(p);
+                }
+                float Near(Vector3 p)
+                {
+                    var key = Vector3Int.FloorToInt(p / cell); float best = float.MaxValue;
+                    for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++)
+                        if (hash.TryGetValue(key + new Vector3Int(x, y, z), out var li)) foreach (var q in li) best = Mathf.Min(best, (q - p).sqrMagnitude);
+                    return best == float.MaxValue ? 9f : Mathf.Sqrt(best);
+                }
+                var standBy = new System.Collections.Generic.List<string>();
+                int sTot = 0, sOut = 0;
+                foreach (var c in cols)
+                {
+                    if (!(c is BoxCollider bx)) continue;
+                    Vector3 sz = Vector3.Scale(bx.size, bx.transform.lossyScale), e = bx.size * 0.5f;
+                    int bt = 0, bo = 0;
+                    for (int f = 0; f < 6; f++)
+                    {
+                        int ax = f / 2; float sgn = (f & 1) == 0 ? -1f : 1f;
+                        int a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+                        int n1 = Mathf.Clamp(Mathf.CeilToInt(sz[a1] / 0.2f), 1, 40), n2 = Mathf.Clamp(Mathf.CeilToInt(sz[a2] / 0.2f), 1, 40);
+                        for (int i = 0; i < n1; i++) for (int j = 0; j < n2; j++)
+                        {
+                            Vector3 lp = Vector3.zero; lp[ax] = sgn * e[ax];
+                            lp[a1] = Mathf.Lerp(-e[a1], e[a1], (i + 0.5f) / n1); lp[a2] = Mathf.Lerp(-e[a2], e[a2], (j + 0.5f) / n2);
+                            Vector3 wp = bx.transform.TransformPoint(bx.center + lp);
+                            bt++; if (Near(wp) > 0.2f) bo++;
+                        }
+                    }
+                    sTot += bt; sOut += bo;
+                    if (bo > bt * 0.25f) standBy.Add($"{bx.name} {bo * 100 / Mathf.Max(1, bt)}% ({sz.x:0.00} x {sz.y:0.00} x {sz.z:0.00})");
+                }
+                // overall sizes, in the machine's own frame
+                Bounds vb = new Bounds(), cb = new Bounds(); bool vh = false, ch = false;
+                foreach (var (p, _) in vis) { var lp = root.InverseTransformPoint(p); if (!vh) { vb = new Bounds(lp, Vector3.zero); vh = true; } else vb.Encapsulate(lp); }
+                foreach (var c in cols) { var b = c.bounds; foreach (var cp in new[] { b.min, b.max }) { var lp = root.InverseTransformPoint(cp); if (!ch) { cb = new Bounds(lp, Vector3.zero); ch = true; } else cb.Encapsulate(lp); } }
+                var worst = new System.Collections.Generic.List<(float f, string s)>();
+                foreach (var kv in openBy) if (kv.Value.y >= 30 && kv.Value.x > kv.Value.y * 0.3f) worst.Add((kv.Value.x, $"{kv.Key} {kv.Value.x * 100f / kv.Value.y:0}%"));
+                worst.Sort((a, b) => b.f.CompareTo(a.f));
+                var ws = new System.Collections.Generic.List<string>(); for (int i = 0; i < worst.Count && i < 8; i++) ws.Add(worst[i].s);
+                float openPct = vis.Count > 0 ? open * 100f / vis.Count : 0f, standPct = sTot > 0 ? sOut * 100f / sTot : 0f;
+                int nMesh = 0; foreach (var c in cols) if (c is MeshCollider) nMesh++;
+                log.AppendLine($"INFO  HITBOX {l.name}: {openPct:0}% of what's drawn has nothing solid within 12 cm; {standPct:0}% of the boxes' faces stand off what's drawn by 20 cm; {cols.Count} solid shapes ({nMesh} as drawn), {wheels.Count} wheels, {vis.Count} points{(unread > 0 ? $", {unread} meshes unreadable" : "")}");
+                log.AppendLine($"INFO     drawn  x {vb.min.x:0.00}..{vb.max.x:0.00}  y {vb.min.y:0.00}..{vb.max.y:0.00}  z {vb.min.z:0.00}..{vb.max.z:0.00}");
+                log.AppendLine($"INFO     solid  x {cb.min.x:0.00}..{cb.max.x:0.00}  y {cb.min.y:0.00}..{cb.max.y:0.00}  z {cb.min.z:0.00}..{cb.max.z:0.00}");
+                if (ws.Count > 0) log.AppendLine($"INFO     drawn, nothing solid: {string.Join("; ", ws)}");
+                if (standBy.Count > 0) log.AppendLine($"INFO     solid, nothing drawn: {string.Join("; ", standBy)}");
+                // ---- pictures: the solid shapes see-through over it
+                var marks = new System.Collections.Generic.List<GameObject>();
+                foreach (var c in cols)
+                {
+                    GameObject m = null;
+                    if (c is BoxCollider bx) { m = GameObject.CreatePrimitive(PrimitiveType.Cube); m.transform.SetPositionAndRotation(bx.transform.TransformPoint(bx.center), bx.transform.rotation); m.transform.localScale = Vector3.Scale(bx.size, bx.transform.lossyScale); }
+                    else if (c is MeshCollider mc && mc.sharedMesh != null) { m = new GameObject("mark"); m.AddComponent<MeshFilter>().sharedMesh = mc.sharedMesh; m.AddComponent<MeshRenderer>(); m.transform.SetPositionAndRotation(mc.transform.position, mc.transform.rotation); m.transform.localScale = mc.transform.lossyScale; }
+                    else if (c is SphereCollider sc) { m = GameObject.CreatePrimitive(PrimitiveType.Sphere); m.transform.position = sc.transform.TransformPoint(sc.center); m.transform.localScale = Vector3.one * sc.radius * 2f * sc.transform.lossyScale.x; }
+                    else if (c is CapsuleCollider cc) { m = GameObject.CreatePrimitive(PrimitiveType.Capsule); m.transform.SetPositionAndRotation(cc.transform.TransformPoint(cc.center), cc.transform.rotation * (cc.direction == 0 ? Quaternion.Euler(0, 0, 90) : cc.direction == 2 ? Quaternion.Euler(90, 0, 0) : Quaternion.identity)); m.transform.localScale = new Vector3(cc.radius * 2f, cc.height * 0.5f, cc.radius * 2f) * cc.transform.lossyScale.x; }
+                    if (m == null) continue;
+                    var mcol = m.GetComponent<Collider>(); if (mcol != null) DestroyImmediate(mcol);
+                    m.GetComponent<MeshRenderer>().sharedMaterial = solidMat; marks.Add(m);
+                }
+                foreach (var w in wheels)
+                {
+                    var m = GameObject.CreatePrimitive(PrimitiveType.Cylinder); DestroyImmediate(m.GetComponent<Collider>());
+                    m.transform.SetPositionAndRotation(WheelMid(w), w.transform.rotation * Quaternion.Euler(0f, 0f, 90f));
+                    m.transform.localScale = new Vector3(w.radius * 2f, 0.15f, w.radius * 2f);
+                    m.GetComponent<MeshRenderer>().sharedMaterial = wheelMat; marks.Add(m);
+                }
+                Vector3 mid = root.TransformPoint(vb.center); float size = Mathf.Max(vb.size.x, vb.size.y, vb.size.z);
+                var camGo = new GameObject("Hitbox Camera"); var cam = camGo.AddComponent<Camera>(); camGo.AddComponent<UnityEngine.Rendering.HighDefinition.HDAdditionalCameraData>();
+                cam.fieldOfView = 40f; cam.nearClipPlane = 0.05f; cam.farClipPlane = 500f; cam.depth = 50;
+                var rt = new RenderTexture(1600, 900, 24); cam.targetTexture = rt;
+                string safe = System.Text.RegularExpressions.Regex.Replace(l.name, "[^A-Za-z0-9]+", "_");
+                var views = new[] { ("side", new Vector3(1f, 0.25f, 0.05f)), ("front", new Vector3(0.1f, 0.3f, 1f)), ("rear34", new Vector3(-0.7f, 0.6f, -0.8f)) };
+                foreach (var (vn, dir) in views)
+                {
+                    Vector3 cp = mid + dir.normalized * size * 1.55f;
+                    var rot = Quaternion.LookRotation(mid - cp);
+                    camGo.transform.SetPositionAndRotation(cp, rot);
+                    for (int i = 0; i < 4; i++) yield return null;
+                    yield return RenderLate(cam, rt, $"Screenshots/hitbox_{safe}_{vn}.png", cp, rot);
+                }
+                Destroy(camGo); rt.Release();
+                foreach (var m in marks) Destroy(m);
+                Destroy(go);
+                yield return null;
+            }
+        }
+
         IEnumerator FlingTests(bool hard)
         {
             var site = DigSite.Instance;

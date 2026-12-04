@@ -250,15 +250,34 @@ namespace FPSBase.World
         public static bool Threaded = true;
         System.Threading.Tasks.Task stepping;
 
+        // (Dec 3 2026, getting ready for VR: by a river the frame waited 28 ms for the water's steps, on a hill over a lake 170 ms)
+        // the frame never waits for more than the part-step being done: asked to stop, the steps left are owed to the next frame
+        // (the water runs a little slow rather than the frame)
+        volatile bool stopAsk;
+        int owedSteps, owedSub; float owedDt;
+        /// <summary>(tests) false: the frame waits for all of the water's steps, however long.</summary>
+        public static bool CutShort = true;
+        /// <summary>(tests) how many times the steps were cut short for the frame.</summary>
+        public static int Cuts;
+
         void RunSteps(int due)
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             for (int d = 0; d < due; d++)
             {
-                int n = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(hMax, 0.1f)) / (0.45f * C)), 1, 8);
-                for (int s = 0; s < n; s++) Step(StepDt / n);
+                if (owedSub == 0)
+                {
+                    owedSub = Mathf.Clamp(Mathf.CeilToInt(StepDt * Mathf.Sqrt(2f * G * Mathf.Max(hMax, 0.1f)) / (0.45f * C)), 1, 8);
+                    owedDt = StepDt / owedSub;
+                }
+                while (owedSub > 0)
+                {
+                    if (stopAsk && sw.Elapsed.TotalMilliseconds > 0.5) { owedSteps = due - d; Cuts++; StepMs = sw.Elapsed.TotalMilliseconds; return; }
+                    Step(owedDt); owedSub--;
+                }
                 Steps++;
             }
+            owedSteps = 0;
             StepMs = sw.Elapsed.TotalMilliseconds;
         }
 
@@ -266,8 +285,14 @@ namespace FPSBase.World
         void Join()
         {
             if (stepping == null) return;
-            try { stepping.Wait(); }
+            try
+            {
+                // (a moment's grace: mostly they're done, or nearly)
+                if (CutShort && !stepping.Wait(1)) stopAsk = true;
+                stepping.Wait();
+            }
             catch (System.Exception e) { Debug.LogException(e); }
+            stopAsk = false;
             stepping = null;
         }
 
@@ -310,6 +335,7 @@ namespace FPSBase.World
             acc = Mathf.Min(acc + Time.deltaTime, 0.2f);
             int due = 0;
             while (acc >= StepDt) { acc -= StepDt; due++; }
+            due = Mathf.Min(due + owedSteps, 6); // (what was cut short last frame; never more than 0.2 s behind)
             if (due > 0)
             {
                 if (Threaded) stepping = System.Threading.Tasks.Task.Run(() => RunSteps(due));
@@ -579,6 +605,19 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ the water running
 
+        /// <summary>(tests) false: the water's step on one core.</summary>
+        public static bool ManyCores = true;
+        static readonly System.Threading.Tasks.ParallelOptions stepCores = new() { MaxDegreeOfParallelism = Mathf.Clamp(System.Environment.ProcessorCount / 2 - 1, 1, 6) };
+        float[] rowMax = new float[0]; List<int>[] rowWash = new List<int>[0];
+        bool spreadRows;
+        /// <summary>One pass of the step, a row of blocks at a time: rows on several cores when there's enough water to be worth it
+        /// (each pass only writes its own squares and reads what the pass before left).</summary>
+        void Rows(System.Action<int> row)
+        {
+            if (spreadRows) System.Threading.Tasks.Parallel.For(0, NB, stepCores, row);
+            else for (int bz = 0; bz < NB; bz++) row(bz);
+        }
+
         void Step(float dt)
         {
             int nActive = 0;
@@ -602,12 +641,14 @@ namespace FPSBase.World
                 if (g[a] > OffMap) h[a] = 0f; if (g[b] > OffMap) h[b] = 0f; if (g[c] > OffMap) h[c] = 0f; if (g[d] > OffMap) h[d] = 0f;
             }
             // 1: the flow across each side of each square (pushed by the slope of the water's top, held back by the ground)
-            for (int bz = 0; bz < NB; bz++)
+            for (int b = 0; b < NB * NB; b++) if (active[b]) nActive++;
+            spreadRows = ManyCores && nActive >= 16 && stepCores.MaxDegreeOfParallelism > 1;
+            Rows(bz =>
+            {
                 for (int bx = 0; bx < NB; bx++)
                 {
                     int b = bz * NB + bx;
                     if (!active[b]) continue;
-                    nActive++;
                     for (int z = bz * Blk; z < bz * Blk + Blk; z++)
                     {
                         int row = (z + 1) * S + 1;
@@ -623,9 +664,11 @@ namespace FPSBase.World
                         }
                     }
                 }
+            });
             ActiveBlocks = nActive;
             // 2: no square gives more water than it has
-            for (int bz = 0; bz < NB; bz++)
+            Rows(bz =>
+            {
                 for (int bx = 0; bx < NB; bx++)
                 {
                     if (!active[bz * NB + bx]) continue;
@@ -641,7 +684,9 @@ namespace FPSBase.World
                         }
                     }
                 }
-            for (int bz = 0; bz < NB; bz++)
+            });
+            Rows(bz =>
+            {
                 for (int bx = 0; bx < NB; bx++)
                 {
                     if (!active[bz * NB + bx]) continue;
@@ -658,9 +703,12 @@ namespace FPSBase.World
                         }
                     }
                 }
+            });
             // 3: the water in each square, and which blocks have any
-            float hm = 0f;
-            for (int bz = 0; bz < NB; bz++)
+            if (rowMax.Length != NB) { rowMax = new float[NB]; rowWash = new List<int>[NB]; for (int q = 0; q < NB; q++) rowWash[q] = new List<int>(); }
+            Rows(bz =>
+            {
+                float hm = 0f; var wash = rowWash[bz];
                 for (int bx = 0; bx < NB; bx++)
                 {
                     int b = bz * NB + bx;
@@ -675,7 +723,7 @@ namespace FPSBase.World
                             float d = h[i] + dt * (fx[i - 1] - fx[i] + fz[i - S] - fz[i]) / c2;
                             if (d < 1e-4f) d = 0f;
                             h[i] = d;
-                            if (d > 0.03f && erod[i] > 0f) Wear(i, d, dt);
+                            if (d > 0.03f && erod[i] > 0f) Wear(i, d, dt, wash);
                             if (d > Wet) any = true;
                             if (d > hm) hm = d;
                             if (x == 0) edgeOut[i - 1] += -fx[i - 1] * dt;
@@ -686,7 +734,12 @@ namespace FPSBase.World
                     }
                     wet[b] = any;
                 }
-            hMax = hm;
+                rowMax[bz] = hm;
+            });
+            // (the rows' own lists and deepest water, put together in the rows' order: the same as one core's)
+            float hmAll = 0f;
+            for (int q = 0; q < NB; q++) { if (rowMax[q] > hmAll) hmAll = rowMax[q]; if (rowWash[q].Count > 0) { washList.AddRange(rowWash[q]); rowWash[q].Clear(); } }
+            hMax = hmAll;
             // a block runs while it or one next to it has water; one that dries out and has none round it stops (still)
             for (int bz = 0; bz < NB; bz++)
                 for (int bx = 0; bx < NB; bx++)

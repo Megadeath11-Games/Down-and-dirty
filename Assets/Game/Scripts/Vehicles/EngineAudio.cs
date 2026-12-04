@@ -65,12 +65,29 @@ namespace FPSBase.Vehicles
             return s;
         }
 
+        /// <summary>
+        /// How much of the sound comes from where the machine is (1) rather than straight in your ears (0). In the seat a
+        /// little of it is all round you; any other machine is wholly out there, so it fades to nothing with distance.
+        /// (It was 0.8 for every machine: a fifth of a friend's truck was heard as loud from right across the map.)
+        /// </summary>
+        public float Blend3D { get; private set; } = 1f;
+        VehicleBase veh; AudioSource[] all;
+        void Place3D()
+        {
+            if (veh == null) veh = GetComponent<VehicleBase>();
+            float want = veh != null && veh.Occupied && !veh.NetRemote ? 0.8f : 1f;
+            if (all != null && Mathf.Approximately(want, Blend3D)) return;
+            Blend3D = want;
+            all = GetComponentsInChildren<AudioSource>(true);
+            foreach (var s in all) if (s != null) s.spatialBlend = want;
+        }
+
         static void Setup(AudioSource s, AudioClip c)
         {
             s.clip = c;
             s.loop = true;
             s.playOnAwake = false;
-            s.spatialBlend = 0.8f;
+            s.spatialBlend = 1f;
             s.minDistance = 5f;
             s.maxDistance = 90f;
             s.rolloffMode = AudioRolloffMode.Linear;
@@ -90,6 +107,7 @@ namespace FPSBase.Vehicles
         {
             float dt = Time.deltaTime;
             if (TestRunning) running = true;
+            Place3D();
             // (a hard dig revs it up too: the pump wants the flow)
             float pw = UsingSynth && pIn > 0f ? pIn : 0f;
             float target = running ? Mathf.Clamp01(Mathf.Max(Mathf.Max(work, speed / 10f), pw)) : 0f;

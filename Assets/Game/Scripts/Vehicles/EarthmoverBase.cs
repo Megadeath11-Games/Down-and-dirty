@@ -66,6 +66,7 @@ namespace FPSBase.Vehicles
 
         protected virtual void Awake()
         {
+            if (HullFit.Off) HullFit.Undo(gameObject);
             rb = GetComponent<Rigidbody>();
             rb.centerOfMass = centerOfMass;
             rb.angularDamping = Mathf.Max(rb.angularDamping, 4f);

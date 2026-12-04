@@ -53,6 +53,9 @@ namespace FPSBase.Vehicles
                     () => bucketLoad, () => bucketTip != null ? bucketTip.position : (Vector3?)null, () => bucketTip != null ? bucketTip.position : transform.position,
                     bucketLoadVisual.GetComponentsInChildren<Renderer>(true));
                 cc.takeOut = v => bucketLoad.Take(v);
+                // (Dec 3 2026, "the clods are still teleporting into the buckets on all the vehicles") what it cuts comes in at the cutting
+                // edge and rides in over the lip; with nowhere given it turned up settled at the back of the bucket
+                if (ClumpsAtEdge) cc.enterAt = () => scoopedAt;
                 // the builder knows which way the bucket opens; otherwise find it from the bucket's shape
                 if (bucketMouth.sqrMagnitude > 0.01f) cc.SetMouth(bucketMouth.normalized);
                 else cc.AutoMouth(bucketLoadVisual.GetComponentsInChildren<Renderer>(true));
@@ -302,6 +305,8 @@ namespace FPSBase.Vehicles
         float[] shellLim; bool[] shellScoop;
         bool shellHasPrev;
         Vector3? scoopedAt;
+        /// <summary>(tests) false: the clods for what the bucket cuts turn up at the back of the bucket (the old way).</summary>
+        public static bool ClumpsAtEdge = true;
         float shellHalfW = 0.5f;
         /// <summary>Dirt the bucket took in last frame (m³, for the test).</summary>
         public float LastScooped { get; private set; }
@@ -365,7 +370,7 @@ namespace FPSBase.Vehicles
                 float want = Mathf.Max(v, 0f) * fillRate * dt + Mathf.Max(-tiltIn, 0f) * curlFillRate * dt;
                 want = Mathf.Min(want, bucketCapacity - bucketLoad.volume);
                 var got = want > 0f ? pile.Dig(want) : default;
-                if (!got.IsEmpty) { bucketLoad.Add(got); lastCutAt = Time.time; LastScooped = got.volume; scrapeAmount = 0.6f; }
+                if (!got.IsEmpty) { bucketLoad.Add(got); lastCutAt = Time.time; LastScooped = got.volume; scrapeAmount = 0.6f; scoopedAt = tip; }
             }
             PileResist(site, edge, v, cutE0, cutV0, dt);
             if (LastScooped > 0f)

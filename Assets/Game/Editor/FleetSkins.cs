@@ -82,7 +82,7 @@ namespace FPSBase.EditorTools
         /// bar, the Arctic's band). Kept on `p.paints` by the first, for the dealer.</summary>
         static GameObject SkinSave(VehiclePrefabs p, string key, System.Func<GameObject> skin, System.Func<GameObject> old)
         {
-            var b = SavePrefab(Skinned(key, skin, old));
+            var b = SavePrefab(Skinned(key, () => Fitted(skin()), old));
             if (key == null || !HasSkin(key)) return b;
             int own = SkinDesign(key);
             var all = new GameObject[PaintNames.Length];
@@ -91,11 +91,27 @@ namespace FPSBase.EditorTools
             {
                 if (d == own || !File.Exists(SkinPath(key, d, "json")) || !File.Exists(SkinPath(key, d, "bytes"))) continue;
                 paintOverride = d;
-                try { var go = skin(); go.name += $" ({PaintNames[d]})"; all[d] = SavePrefab(go); }
+                try { var go = Fitted(skin()); go.name += $" ({PaintNames[d]})"; all[d] = SavePrefab(go); }
                 finally { paintOverride = -1; }
             }
             p.paints[b] = all;
             return b;
+        }
+        /// <summary>(Dec 2026) boxes fitted to what's drawn of the body (see HullFit).</summary>
+        static int fittedCount;
+        static GameObject Fitted(GameObject go)
+        {
+            if (go == null || !HullFit.Bake) return go;
+            // (the pieces' solid shapes kept in one asset next to the meshes)
+            EnsureFolder(Gen + "/Meshes");
+            string path = $"{Gen}/Meshes/Hull_{System.Text.RegularExpressions.Regex.Replace(go.name, "[^A-Za-z0-9]+", "_")}_{fittedCount++}.asset";
+            AssetDatabase.DeleteAsset(path);
+            Mesh holder = null;
+            HullFit.Keep = m => { if (holder == null) { AssetDatabase.CreateAsset(m, path); holder = m; } else AssetDatabase.AddObjectToAsset(m, holder); return m; };
+            try { Debug.Log("HULLFIT " + HullFit.Fit(go)); }
+            finally { HullFit.Keep = null; }
+            if (holder != null) AssetDatabase.SaveAssets();
+            return go;
         }
         static string SkinPath(string key, int design, string ext) => $"{SkinDir}/{key}_d{design}.{ext}";
         static bool HasSkin(string key) => File.Exists(SkinPath(key, SkinDesign(key), "json")) && File.Exists(SkinPath(key, SkinDesign(key), "bytes"));

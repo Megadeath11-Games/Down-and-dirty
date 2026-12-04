@@ -89,7 +89,7 @@ namespace FPSBase.World
                 var root = v.transform;
                 foreach (var c in v.GetComponentsInChildren<Collider>())
                 {
-                    if (c == null || c.isTrigger || c.name.StartsWith("Tool") || c.attachedRigidbody != f.rb) continue;
+                    if (c == null || c.isTrigger || !c.enabled || FPSBase.Vehicles.HullFit.IsFit(c) || c.name.StartsWith("Tool") || c.attachedRigidbody != f.rb) continue;
                     var wb = c.bounds;
                     for (int k = 0; k < 8; k++)
                     {

@@ -490,6 +490,17 @@ namespace FPSBase.Vehicles
             if (h.Vehicle != null && !h.Vehicle.NetRemote) NetTake(); // our truck: the trailer runs on our game now
             if (snap && couplerPoint != null)
             {
+                // (Dec 2026, "when rehitching sometimes the trailer glitches into the ground and flys away") a coupler higher than
+                // the hitch was slid straight down onto it, wheels and all: the whole trailer went that far into the ground and the
+                // physics threw it out. It tips on its wheels instead, as a real one does when the jack winds down: the tongue comes
+                // down (or up) onto the hitch and the wheels stay on the ground. What's left over is the last bit along the tongue.
+                if (SetDownGently && WheelRest(out var a))
+                {
+                    Vector3 v0 = couplerPoint.position - a, v1 = h.transform.position - a;
+                    var q = Quaternion.FromToRotation(v0, v1);
+                    if (v0.sqrMagnitude > 0.25f && Quaternion.Angle(q, Quaternion.identity) < 35f)
+                        transform.SetPositionAndRotation(a + q * (transform.position - a), q * transform.rotation);
+                }
                 Vector3 delta = h.transform.position - couplerPoint.position;
                 transform.position += delta;
                 rb.position = transform.position;
@@ -624,10 +635,10 @@ namespace FPSBase.Vehicles
                 bool touching = false;
                 foreach (var x in mine)
                 {
-                    if (x == null || x.isTrigger || x is WheelCollider) continue;
+                    if (x == null || !x.enabled || x.isTrigger || x is WheelCollider) continue;
                     var bx = x.bounds; bx.Expand(0.1f);
                     foreach (var y in theirs)
-                        if (y != null && !y.isTrigger && !(y is WheelCollider) && bx.Intersects(y.bounds)) { touching = true; break; }
+                        if (y != null && y.enabled && !y.isTrigger && !(y is WheelCollider) && bx.Intersects(y.bounds)) { touching = true; break; }
                     if (touching) break;
                 }
                 if (touching) continue;
@@ -929,16 +940,59 @@ namespace FPSBase.Vehicles
             return list;
         }
 
+        /// <summary>(tests) off: trailers are slid onto the hitch and set down level behind a moved truck, the old way.</summary>
+        public static bool SetDownGently = true;
+
+        /// <summary>Where its wheels would meet the ground hanging at rest on their springs (the middle of them, world).</summary>
+        public bool WheelRest(out Vector3 at)
+        {
+            at = Vector3.zero; int n = 0;
+            if (wheels != null)
+                foreach (var w in wheels)
+                {
+                    if (w == null) continue;
+                    Vector3 top = w.transform.TransformPoint(w.center);
+                    at += top - w.transform.up * (w.suspensionDistance * w.suspensionSpring.targetPosition + w.radius); n++;
+                }
+            if (n == 0) return false;
+            at /= n; return true;
+        }
+
+        /// <summary>(tests) how far its wheels at rest are down in the ground (m, + = in it).</summary>
+        public float WheelsIntoGround() => WheelRest(out var b) ? VehicleSpot.Floor(b).y - b.y : 0f;
+
+        /// <summary>
+        /// Tip it about the hitch `pivot` so its wheels just meet the ground under them. A moved truck's trailer was set dead
+        /// level behind it, whatever the ground: with the ground rising behind, or a hitch lower than the coupler sits level, its
+        /// wheels and frame started in the dirt and the physics flung it off, flipping.
+        /// </summary>
+        void SitOnGround(Vector3 pivot)
+        {
+            if (!WheelRest(out var b)) return;
+            float want = VehicleSpot.Floor(b).y + 0.03f;
+            Vector3 v = b - pivot; float L = v.magnitude;
+            Vector3 hz = Vector3.ProjectOnPlane(v, Vector3.up);
+            if (L < 0.5f || hz.sqrMagnitude < 0.04f) return;
+            float s = Mathf.Clamp((want - pivot.y) / L, -0.45f, 0.45f); // (27 degrees at most either way)
+            Vector3 v1 = hz.normalized * (L * Mathf.Sqrt(1f - s * s)) + Vector3.up * (L * s);
+            var q = Quaternion.FromToRotation(v, v1);
+            transform.SetPositionAndRotation(pivot + q * (transform.position - pivot), q * transform.rotation);
+        }
+
         public static void Follow(VehicleBase v, List<(Trailer t, Vector3 p, Quaternion r)> hooked)
         {
             foreach (var (t, p, r) in hooked)
             {
+                // (a friend's game ran it: ours now, or theirs pulls it back to where it was on the end of our moved truck)
+                if (t.NetRemote) t.NetTake();
                 t.transform.SetPositionAndRotation(v.transform.TransformPoint(p), v.transform.rotation * r);
                 if (t.Hitched != null && t.couplerPoint != null)
                 {
                     // upright and straight behind the truck, its coupler on the hitch (whatever state it was in)
                     t.transform.rotation = Quaternion.Euler(0f, v.transform.eulerAngles.y, 0f);
                     t.transform.position += t.Hitched.transform.position - t.couplerPoint.position;
+                    // on its wheels on the ground behind, tipped about the hitch (never down in it)
+                    if (SetDownGently) { t.SitOnGround(t.Hitched.transform.position); t.transform.position += t.Hitched.transform.position - t.couplerPoint.position; }
                 }
                 t.rb.position = t.transform.position; t.rb.rotation = t.transform.rotation;
                 if (!t.rb.isKinematic) { t.rb.linearVelocity = Vector3.zero; t.rb.angularVelocity = Vector3.zero; }

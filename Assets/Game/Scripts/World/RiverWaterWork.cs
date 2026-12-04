@@ -40,14 +40,14 @@ namespace FPSBase.World
         }
 
         /// <summary>(in the water's step, off the main thread) the water over a square that can wash, running fast: it wears.</summary>
-        void Wear(int i, float d, float dt)
+        void Wear(int i, float d, float dt, List<int> washed)
         {
             float qx = 0.5f * (fx[i - 1] + fx[i]), qz = 0.5f * (fz[i - S] + fz[i]);
             float v = Mathf.Sqrt(qx * qx + qz * qz) / (d * C);
             if (v <= ErodeSpeed) return;
             float was = wear[i];
             wear[i] = was + erod[i] * ErodeRate * Mathf.Min(v - ErodeSpeed, 3f) * dt;
-            if (was < WearStep && wear[i] >= WearStep) washList.Add(i);
+            if (was < WearStep && wear[i] >= WearStep) washed.Add(i);
         }
 
         static DigSite SiteAt(Vector3 p)

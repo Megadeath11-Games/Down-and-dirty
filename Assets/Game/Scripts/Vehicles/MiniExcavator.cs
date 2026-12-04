@@ -83,6 +83,7 @@ namespace FPSBase.Vehicles
 
         void Awake()
         {
+            if (HullFit.Off) HullFit.Undo(gameObject);
             rb = GetComponent<Rigidbody>();
             rb.centerOfMass = new Vector3(0f, centerOfMassHeight, 0f);
             rb.angularDamping = Mathf.Max(rb.angularDamping, 3f);
@@ -164,6 +165,18 @@ namespace FPSBase.Vehicles
         /// teeth first along the ground skims: the edge slices a layer off and it rides in over the lip. Only dragged mouth first did a
         /// bucket cut before, so a flat one was taken as stabbed in: the teeth crept and the stick stalled. (tests) false: the old way.</summary>
         public static bool FlatSkim = true;
+        /// <summary>(Dec 3 2026, "the resistance is too great when digging currently ... add a slider to adjust it ... for the curl stick and boom
+        /// and swing") the player's four digging resistance settings (the Game menu and the cab screen): how hard the dirt holds back each
+        /// function, 1 as built. The stick and the curl: the power the cut costs (so the arm slows less, and cuts as fast as it goes); the boom
+        /// and the swing: their share of the pump's slowing and of a heap's drag, and the swing's hold on a buried bucket.
+        /// (tests) false: as built, whatever's set.</summary>
+        public static bool ResistFromSettings = true;
+        /// <summary>(tests) with ResistFromSettings off: all four settings at this.</summary>
+        public static float TestResist = 1f;
+        static float ResSwing => ResistFromSettings ? GameSettings.ExSwingResist : TestResist;
+        static float ResBoom => ResistFromSettings ? GameSettings.ExBoomResist : TestResist;
+        static float ResStick => ResistFromSettings ? GameSettings.ExStickResist : TestResist;
+        static float ResCurl => ResistFromSettings ? GameSettings.ExBucketResist : TestResist;
         /// <summary>(tests) what the last dig step saw: how hard the levers were pushed, how the edge moved against the mouth and the teeth.</summary>
         public string DbgScoop { get; private set; }
         /// <summary>
@@ -382,7 +395,8 @@ namespace FPSBase.Vehicles
             var cols = new System.Collections.Generic.List<Collider>();
             foreach (var bc in upper.GetComponentsInChildren<Collider>())
             {
-                if (bc.isTrigger || (boomPivot != null && bc.transform.IsChildOf(boomPivot))) continue;
+                // (the fitted boxes are left out: the house still feels the dirt where its old rough box stood, which holds them all)
+                if (bc.isTrigger || HullFit.IsFit(bc) || (boomPivot != null && bc.transform.IsChildOf(boomPivot))) continue;
                 // (its box in its own frame: a box's own, a mesh's bounds, a capsule's or sphere's outline)
                 Vector3 c, h;
                 if (bc is BoxCollider bx) { c = bx.center; h = bx.size * 0.5f; }
@@ -605,6 +619,7 @@ namespace FPSBase.Vehicles
             {
                 var go = new GameObject("Tool Teeth");
                 go.transform.SetParent(bucketPivot, false);
+                if (HullFit.ToolsExact(bucketPivot)) go.layer = HullFit.GhostLayer; // (the drawn steel is what hits)
                 go.transform.localPosition = teeth.center;
                 var bc = go.AddComponent<BoxCollider>();
                 Vector3 sz = teeth.size, ls = bucketPivot.lossyScale;
@@ -742,7 +757,7 @@ namespace FPSBase.Vehicles
             // (no more than about twice what the power's for: past that the steel is held up by the ground, not let through it. Without
             // this a hard bite still filled the bucket in two seconds with the arm slowed right down; with it, a good three)
             float curlShare = LastInputs.bucket < -0.05f ? -LastInputs.bucket / (-LastInputs.bucket + Mathf.Abs(LastInputs.stick) + 1e-3f) : 0f;
-            float pace = FillPace < 0.99f ? Mathf.Lerp(FillPace, Mathf.Max(FillPace, CurlPace), curlShare) : FillPace;
+            float pace = FillPace < 0.99f ? Mathf.Lerp(FillPace / Mathf.Max(0.05f, ResStick), Mathf.Max(FillPace, CurlPace) / Mathf.Max(0.05f, ResCurl), curlShare) : FillPace;
             float budget = digRate * Mathf.Min(2.5f, PowerRate * pace * 2.2f) * ease * dt * Mathf.Lerp(1f, 0.3f, steep);
             double bankWas = DigSite.CutBankM3;
             // teeth that moved more than about a square since the last frame (a big bucket, or a slow frame) cut the
@@ -982,15 +997,14 @@ namespace FPSBase.Vehicles
 
             float boom0 = boom, stick0 = stick, bucket0 = bucket, swing0 = swing;
             // a full bucket shoving a heap along: the arm works hard and slows (the stick most, it does the dragging)
-            float heapSlow = 1f - 0.6f * HeapDrag, heapSlowBoom = 1f - 0.35f * HeapDrag;
-            stickIn *= heapSlow; swingIn *= heapSlowBoom; boomIn *= heapSlowBoom;
+            float heapSlow = Mathf.Max(0.05f, 1f - 0.6f * HeapDrag * ResStick);
+            stickIn *= heapSlow; swingIn *= Mathf.Max(0.05f, 1f - 0.35f * HeapDrag * ResSwing); boomIn *= Mathf.Max(0.05f, 1f - 0.35f * HeapDrag * ResBoom);
             // cutting more than the hydraulics have the power for: the rams that drag the bucket through slow to what
             // the power can push (the stick and the curl most; the boom and the swing share the pump)
             if (PowerLimit && DigSlow < 1f)
             {
                 stickIn *= DigSlow; bucketIn *= DigSlow;
-                float shared = Mathf.Lerp(1f, DigSlow, 0.5f);
-                boomIn *= shared; swingIn *= shared;
+                boomIn *= Mathf.Max(0.05f, Mathf.LerpUnclamped(1f, DigSlow, 0.5f * ResBoom)); swingIn *= Mathf.Max(0.05f, Mathf.LerpUnclamped(1f, DigSlow, 0.5f * ResSwing));
             }
             // a bucket down in the dirt swung sideways has to shove all the dirt beside it out of the way, flat side
             // on: the swing motor hasn't the power for a buried bucket (it creeps, the relief valve groans). Lift it
@@ -1001,7 +1015,7 @@ namespace FPSBase.Vehicles
             {
                 float f = SideBuried(swingIn);
                 SwingHeld = Mathf.Clamp01((f - 0.15f) / 0.6f);
-                swingIn *= 1f - 0.95f * SwingHeld;
+                swingIn *= 1f - Mathf.Min(0.97f, 0.95f * SwingHeld * ResSwing);
                 if (SwingHeld > 0.2f) strainAmount = Mathf.Max(strainAmount, 0.5f + 0.4f * SwingHeld);
             }
             // the back of the house swung into a bank: the swing motor stalls against it (the relief valve groans). Give it the full stick and it
@@ -1104,6 +1118,7 @@ namespace FPSBase.Vehicles
                 if (curlFree && pen > stallAt && bucket != bucket0)
                 {
                     float f = Mathf.Clamp(1f - (pen - stallAt) / (CurlBehind * sizeScale), CurlSlowest, 1f);
+                    f = Mathf.Clamp(1f - (1f - f) * ResCurl, 0.03f, 1f);   // (the curl resistance setting)
                     bucket = Mathf.Lerp(bucket0, bucket, f); ApplyPose(); pen = Penetration(out _);
                     CurlSlowed = f;
                 }
@@ -1428,19 +1443,25 @@ namespace FPSBase.Vehicles
         public override void NetWrite(System.IO.BinaryWriter w)
         {
             base.NetWrite(w);
-            w.Write(boom); w.Write(stick); w.Write(bucket); w.Write(swing); w.Write(thumb != null ? thumbAngle : bladeAngle); // (a thumb machine has no blade)
+            // (a machine with a thumb has a blade too: both go, or a friend never saw the blade move)
+            w.Write(boom); w.Write(stick); w.Write(bucket); w.Write(swing); w.Write(thumbAngle); w.Write(bladeAngle);
             NetIO.Write(w, bucketLoad);
             NetWriteHitch(w); // (which bucket's on the quick hitch)
+            // the lifting chain: let down or stowed, and how long (a friend saw it only with a block on it)
+            var ch = GetComponent<BucketChain>();
+            w.Write(ch != null && ch.Out); w.Write(ch != null ? ch.Length : 0f);
         }
         public override void NetRead(System.IO.BinaryReader r)
         {
             base.NetRead(r);
-            netPose ??= new float[5];
-            for (int i = 0; i < 5; i++) netPose[i] = r.ReadSingle();
+            netPose ??= new float[6];
+            for (int i = 0; i < 6; i++) netPose[i] = r.ReadSingle();
             var was = bucketLoad; bucketLoad = NetIO.ReadLoad(r);
             // their bucket is open and emptying: draw it pouring here too
             if (was.volume - bucketLoad.volume > 1e-4f && netPose[2] > dumpAngle) { netSpill += was.volume - bucketLoad.volume; netSpillMix = was; }
             NetReadHitch(r);
+            bool chOut = r.ReadBoolean(); float chLen = r.ReadSingle();
+            GetComponent<BucketChain>()?.NetSet(chOut, chLen);
         }
         float netSpill; MaterialLoad netSpillMix;
         protected override void NetShow(float dt)
@@ -1448,7 +1469,8 @@ namespace FPSBase.Vehicles
             if (netPose == null) return;
             boom = NetIO.Ease(boom, netPose[0], dt); stick = NetIO.Ease(stick, netPose[1], dt); bucket = NetIO.Ease(bucket, netPose[2], dt);
             swing = Mathf.LerpAngle(swing, netPose[3], 1f - Mathf.Exp(-14f * dt));
-            if (thumb != null) thumbAngle = NetIO.Ease(thumbAngle, netPose[4], dt); else bladeAngle = NetIO.Ease(bladeAngle, netPose[4], dt);
+            if (thumb != null) thumbAngle = NetIO.Ease(thumbAngle, netPose[4], dt);
+            if (blade != null) bladeAngle = NetIO.Ease(bladeAngle, netPose[5], dt);
             ApplyPose(); UpdateBucketVisual();
             if (FPSBase.Mining.DirtGrains.NetStreaming) netSpill = 0f; // (they send what really pours out: grains or clods)
             if (netSpill > 1e-5f)
@@ -1463,6 +1485,7 @@ namespace FPSBase.Vehicles
         {
             var p = new System.Collections.Generic.List<float> { boom, stick, bucket, swing, thumb != null ? thumbAngle : bladeAngle };
             HitchSave(p); // (the quick hitch: the bucket on it, and the ones carried: MiniExcavatorBuckets.cs)
+            if (thumb != null && blade != null) p.Add(bladeAngle); // (a thumb machine's blade, last: the thumb has slot 4)
             return p.ToArray();
         }
         public override void LoadPose(float[] p)
@@ -1473,6 +1496,11 @@ namespace FPSBase.Vehicles
             else bladeAngle = Mathf.Clamp(p[4], bladeRange.x, bladeRange.y);
             netPose = null;
             HitchLoad(p); // (the bucket on the quick hitch and the ones carried; a save from before it: the digging bucket on, the clean-up one carried)
+            if (thumb != null && blade != null && p.Length >= 8)
+            {
+                int bi = 8 + Mathf.Clamp(Mathf.RoundToInt(p[7]), 0, p.Length - 8);
+                if (p.Length > bi) bladeAngle = Mathf.Clamp(p[bi], bladeRange.x, bladeRange.y);
+            }
             SetPose(p[0], p[1], p[2], p[3]);
         }
 

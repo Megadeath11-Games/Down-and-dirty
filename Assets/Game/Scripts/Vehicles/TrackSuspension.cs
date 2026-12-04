@@ -23,6 +23,8 @@ namespace FPSBase.Vehicles
         public float gravityScale = 1.7f;
         [Tooltip("Track / brake grip against sliding downhill (friction coefficient: 0.9 holds on slopes up to ~42 degrees).")]
         public float holdFriction = 0.9f;
+        [Tooltip("(set when the machine is built, see HullFit) the top of the body box once its feet are worked out: it stood as high as the cab roof; 0 = as it is")]
+        public float trimTop = 0f;
         /// <summary>0 (light, 1-5 t: twitchy and tippy) .. 1 (50 t and up: soft, heavily damped, smooth over a rough cut). Set from the mass.</summary>
         public float Heft { get; private set; }
         /// <summary>Moves a contact (machine space) where it really is: an articulated loader's front ones swing with its front frame.</summary>
@@ -80,6 +82,25 @@ namespace FPSBase.Vehicles
             box.size = new Vector3(s.x, top - m2, s.z);
             Slice(box, c, s, m1, m2, 0.88f);
             Slice(box, c, s, nb, m1, 0.72f);
+            // (Dec 2026, "not accurate to the visable model") the top block cut down to a thin slab: boxes fitted to the model stand
+            // above it instead (the hood, the cab), not one block as high as the roof over the whole machine
+            if (trimTop > m2 + 0.05f && trimTop < top - 0.05f && TrimOn)
+            {
+                box.center = new Vector3(c.x, (m2 + trimTop) * 0.5f, c.z);
+                box.size = new Vector3(s.x, trimTop - m2, s.z);
+            }
+        }
+
+        /// <summary>(tests) false: the body box keeps its full height.</summary>
+        public static bool TrimOn = true;
+
+        /// <summary>Where the full-length top block of a body box of this size starts (its cut lower corners stand below it).</summary>
+        public float MainBottom(Vector3 c, Vector3 s)
+        {
+            float bottom = c.y - s.y * 0.5f, top = c.y + s.y * 0.5f;
+            float cl = Mathf.Min(maxClearance, s.y * clearanceFraction);
+            float nb = Mathf.Min(bottom + cl, top - 0.2f);
+            return nb + (top - nb) * 0.6f;
         }
 
         static void Slice(BoxCollider box, Vector3 c, Vector3 s, float y0, float y1, float lengthFraction)

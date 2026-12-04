@@ -67,6 +67,12 @@ namespace FPSBase.Vehicles
             if (Mathf.Approximately(was, length)) return;
             if (joint != null) { joint.linearLimit = new SoftJointLimit { limit = length }; if (Held != null) Held.Body.WakeUp(); }
         }
+        /// <summary>A friend's machine: their chain let down or stowed, and its length, as they have it.</summary>
+        public void NetSet(bool o, float len)
+        {
+            Out = o || Held != null;
+            if (len > 0f) ChangeLength(len - length);
+        }
         /// <summary>Where the chain is shackled: under the bucket's pin, on the linkage.</summary>
         public Vector3 Shackle => ex != null && ex.bucketPivot != null ? ex.bucketPivot.position - ex.bucketPivot.up * 0.12f * ex.sizeScale : transform.position;
         /// <summary>The hook end, hanging straight down when nothing's on it.</summary>

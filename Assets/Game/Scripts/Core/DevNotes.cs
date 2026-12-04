@@ -13,6 +13,26 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 104  ·  Dec 3, 2026", title = "Friends see your chain and your blade",
+                body =
+                "• Multiplayer: your friends now see your excavator's lifting chain. Let it down and it hangs and swings from the bucket on their screen, as long as yours; stow it and it reels up. Before, they only saw it with a block hanging on it." + "\n" +
+                "• Multiplayer: your friends see your excavator's front blade go up and down. On the machines with a thumb (the 20 t and bigger), only the thumb was being sent, so the blade never moved on their screen." + "\n" +
+                "• The blade on those machines is saved where you left it too." + "\n" +
+                "• A friend's truck or machine is no longer heard from right across the map. Every engine played a fifth of its sound straight in your ears wherever you stood. Now a machine's sound comes wholly from where it is and fades to nothing about 90 m off, except the one you're sitting in." + "\n" +
+                "• New sliders for how hard the dirt holds back the excavator (pause menu, Game tab, and the cab screen): swing, boom, stick and bucket curl, each from 0% (the dirt doesn't slow it) to 200%. 100% is as before." + "\n" +
+                "• Hitching a trailer whose tongue sits higher than the hitch no longer drives it into the ground and throws it. It tips down onto the hitch on its wheels, as when you wind the jack down. Before, the whole trailer was pushed straight down, wheels and all, as much as 36 cm into the dirt." + "\n" +
+                "• Repositioning (or towing) a truck with a trailer on no longer flings the trailer. It was set down dead level behind the truck whatever the ground did, so with the ground rising behind, its wheels started in the dirt. Now it's set on its wheels on the ground behind, and a friend's game can't pull it back to where it was." + "\n" +
+                "• Multiplayer: your friend no longer sees your bucket's load in the wrong place (a heap floating by the cab), or still in the bucket after you've dumped it. Their game found the bucket by counting the machine's parts, and on their copy the driver sitting in your cab is one more part, so it counted to the wrong one. Now it finds the bucket by name." + "\n" +
+                "• Multiplayer: machines and players no longer fall seconds behind while a big excavator digs. All the dug ground, grains and clods were queued up in Steam ahead of everyone's moves (up to 8 MB of it). Now only about a sixth of a second of it goes into Steam's queue at a time, the rest waits its turn, and the moves go straight past it." + "\n" +
+                "• Dozers and excavators sat up on a ridge of loose dirt with their tracks off the ground squash it down under them and drive off, the heavier the machine the quicker. Before, the dirt gave way 5 cm at a time and they sat there stuck. The 5 t excavator still needs help off a ridge much taller than the gap under it." + "\n" +
+                "• Digging no longer drags the frame rate down: the game stopped re-working a machine's balance every time its boom, stick or bucket moved." + "\n" +
+                "• Standing by a river or on a high hill with a lot of water in view is much smoother: the water is worked out on several processor cores and never holds a frame up." + "\n" +
+                "• Machines are solid where they're drawn. The counterweight, house, cab, boom, stick and buckets were a few rough boxes that stood off the steel in places and left bits out. Now each is made solid from its own drawn shape: a bucket is open inside right down to its plates, and the counterweight hits a bank where you see it hit." + "\n" +
+                "• A bucket set down off the quick hitch lies on its real shape too, not on a box round it." + "\n" +
+                "• Those shapes are joined into a few dozen per machine, so a site full of machines runs as smoothly as before. Fitted piece for piece, they made the physics about 60 times slower with 16 machines working." + "\n" +
+                "• On the loaders and skid steers, the dirt you cut comes into the bucket at the cutting edge instead of turning up at the back of it." + "\n" +
+                "• The bucket counts all the clods lying in it. Clods resting in the bucket weren't counted, so the fill meter and the load's weight read about a tenth of what was really in it." + "\n" +
+                "• The dirt in a swinging bucket is drawn where it really is. It was drawn a few centimetres to one side, more or less each frame, so it shook, poked through the side plate, and jumped as a swing or a dump started and stopped." },
             new Post { date = "Update 103  ·  Dec 3, 2026", title = "Swap buckets by hand, a curl that feels the dirt, smoother clods and trailers that sit down",
                 body =
                 "• Swap buckets for real. The machine's menu has Unload the clean-up bucket (or the digging one): it's set down on the ground in front of the machine. The quick-hitch key (X / pad Y) now lets go of the bucket on the hitch, and it drops to the ground. Line the open hitch up over the other bucket and press the key again to lock it on. Then Store the old bucket from the menu. Loose buckets are saved and seen by friends." + "\n" +
@@ -26,9 +46,7 @@ namespace FPSBase.Core
                 "• Slam the stick the other way and the ram stops at once, as real hydraulics do. Let go or ease off and it still slows down over a moment, so a load rides along as before." + "\n" +
                 "• Trailers sit lower on their springs with a machine chained on, as much as the weight should push them. The 20 t pushes the 10 t gooseneck down about 11 cm, and the 5 t pushes the tilt trailer down about 7 cm. Before, they only sank when you pressed down on them with the bucket." + "\n" +
                 "• The clean-up bucket holds about a third more than the digging bucket (1.86 m³ on the 20 t). It read three times as much before." + "\n" +
-                "• Towing to the fuel pump no longer parks the truck and bowser on top of the pump's roof." + "\n" +
-                "• Multiplayer: your friend no longer sees your bucket's load in the wrong place (a heap floating by the cab), or still in the bucket after you've dumped it. Their game found the bucket by counting the machine's parts, and on their copy the driver sitting in your cab is one more part, so it counted to the wrong one. Now it finds the bucket by name." + "\n" +
-                "• Multiplayer: machines and players no longer fall seconds behind while a big excavator digs. All the dug ground, grains and clods were queued up in Steam ahead of everyone's moves (up to 8 MB of it). Now only about a sixth of a second of it goes into Steam's queue at a time, the rest waits its turn, and the moves go straight past it." },
+                "• Towing to the fuel pump no longer parks the truck and bowser on top of the pump's roof." },
             new Post { date = "Update 102  ·  Dec 3, 2026", title = "Buckets built from their real shape, no holding force, a quick hitch, and mountains at the map's edge",
                 body =
                 "• Excavator buckets are built from their real shape. The steel the dirt lands on used to be a set of blocks around the bucket that stuck out past the drawn bucket by a third to a half of its size, so the back of the bucket always looked empty and clods hung on the outside of it or seemed stuck to its bottom. It is now thin plates laid on the bucket's own faces on every excavator, in every paint. The dirt fills the bucket right to the back wall, and none comes through the sides or the floor." + "\n" +
@@ -876,8 +894,27 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig a full bucket with the 5 t excavator, swing and tip it: the frame rate should stay close to what it is standing still, and the machine should not tip or rock differently from before",
+            "Fill a truck or trailer and drive off: it should feel as heavy as before, and lighter again once tipped",
+            "Stand on the highest hill looking over the rivers, then walk along a river: no long freezes, and the water still flows, fills holes and washes dirt as before",
+            "Drive a dozer up onto a ridge of loose dirt until it sits on its belly with its tracks clear: it sinks down onto its tracks and drives off",
+            "Heap dirt along a dozer's tracks, then under one track: it still drives, backs up and turns",
+            "Swing an excavator's counterweight into a bank: it hits the dirt where you see the steel touch, not before",
+            "Dig and dump with each excavator and loader: the dirt sits right down on the bucket's floor and plates, with no gap",
+            "Drop a bucket off the quick hitch onto the ground: it lies on its steel, not floating or sunk in",
+            "Run several machines on the site at once: the frame rate is as smooth as in Update 103",
+            "Dig slowly with a loader and watch the bucket's mouth: the clods come in over the cutting edge; none appear further back in the bucket",
+            "Fill an excavator bucket, stop and let the load settle: the fill meter reads about what you see in the bucket",
+            "Swing a full bucket, stop hard, then start to dump: the clods ride still in the bucket, none shake or show through its side",
             "Multiplayer: dig with the 100 t while your friend watches: the load sits in your bucket on their screen, and when you dump it the bucket is empty for them too",
             "Multiplayer: dig hard with a big excavator while your friend drives around: you each see the other move with no seconds-long lag",
+            "In the pause menu's Game tab (or the cab screen), turn the excavator's digging resistance down and dig: the arm slows less in the dirt and the bucket fills sooner. Turn it up and it digs harder",
+            "Multiplayer: let your excavator's chain down (H): your friend sees it hang from the bucket and swing. Stow it: it reels up on their screen",
+            "Multiplayer: in the 20 t or bigger, raise and lower the front blade: your friend sees it move",
+            "In the 20 t, lower the blade, save and load: it's still down",
+            "Multiplayer: walk far away from your friend's running truck: its sound fades out and is gone, not heard faintly from across the map",
+            "Unhitch a trailer, wind its jack up high and back the truck under it: hitch it: it tips down onto the hitch, no jump or flip",
+            "Park a truck and trailer on a slope or bumpy ground and Reposition the truck: the trailer is set down behind it on its wheels and stays put",
             "Hold the bucket flat, mouth up, and pull the stick in with the teeth just in the ground: it skims a layer of dirt into the bucket",
             "With a little dirt in the flat bucket, slam the stick the other way: the arm stops at once and the dirt flies out toward the machine. Ease off gently instead and it stays in",
             "Unload the clean-up bucket from the excavator's menu: it's set down on the ground in front of the machine",

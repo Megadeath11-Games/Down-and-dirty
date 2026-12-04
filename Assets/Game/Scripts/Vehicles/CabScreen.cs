@@ -85,6 +85,12 @@ namespace FPSBase.Vehicles
             step = d => set(Mathf.Clamp(Mathf.Round((get() + d * 0.05f) * 20f) / 20f, 0.25f, 2f)),
         };
 
+        static Knob Res(string label, System.Func<float> get, System.Action<float> set) => new Knob
+        {
+            label = label, show = () => $"{get() * 100f:0}%",
+            step = d => set(Mathf.Clamp(Mathf.Round((get() + d * 0.05f) * 20f) / 20f, 0f, 2f)),
+        };
+
         public static List<Knob> Sensitivity(VehicleBase v)
         {
             var l = new List<Knob>();
@@ -95,6 +101,11 @@ namespace FPSBase.Vehicles
                     l.Add(Sens("Boom", () => GameSettings.ExBoomSens, x => GameSettings.ExBoomSens = x));
                     l.Add(Sens("Stick", () => GameSettings.ExStickSens, x => GameSettings.ExStickSens = x));
                     l.Add(Sens("Bucket", () => GameSettings.ExBucketSens, x => GameSettings.ExBucketSens = x));
+                    // (how hard the dirt holds each one back: 0% none .. 200%)
+                    l.Add(Res("Swing resistance", () => GameSettings.ExSwingResist, x => GameSettings.ExSwingResist = x));
+                    l.Add(Res("Boom resistance", () => GameSettings.ExBoomResist, x => GameSettings.ExBoomResist = x));
+                    l.Add(Res("Stick resistance", () => GameSettings.ExStickResist, x => GameSettings.ExStickResist = x));
+                    l.Add(Res("Curl resistance", () => GameSettings.ExBucketResist, x => GameSettings.ExBucketResist = x));
                     break;
                 case MachineKind.Dozer: l.Add(Sens("Blade and ripper", () => DozerBlade, x => DozerBlade = x)); break;
                 case MachineKind.Loader:

@@ -90,6 +90,7 @@ namespace FPSBase.World
             // (a piece being made goes on every frame, a step a frame; between pieces, a look round every 0.08 s)
             bool busy = making != null || landDue.Count > 0 || drawing != null;
             if (busy && Spread && !FPSBase.Core.MoveJobs.Turn(FPSBase.Core.MoveJobs.Country)) return; // (the grass's turn this frame)
+            if (busy && SmallSteps && RiverWater.MovedFrame == Time.frameCount) return; // (the river's window moved this frame, 5 ms: the next one)
             if (!busy && (tick -= Time.unscaledDeltaTime) > 0f) return;
             if (!busy) tick = 0.08f;
             var cam = TuftRenderer.ActiveCamera();
@@ -99,6 +100,7 @@ namespace FPSBase.World
             stepName = "look round";
             Step(eye);
             double ms = sw.Elapsed.TotalMilliseconds;
+            DigSite.MovingWork(ms);
             FPSBase.Core.LagParts.CountryMs += ms;
             if (ms > slowMs) { slowMs = ms; SlowStep = $"{stepName} {ms:0.0} ms"; }
             if (ms > 5.0) FPSBase.Core.LagParts.CountryWhat = stepName;
@@ -108,7 +110,7 @@ namespace FPSBase.World
         void LateUpdate()
         {
             if (making == null || !making.rays) return;
-            if (SmallSteps && !making.job.IsCompleted) return; // (not back yet: the next frame)
+            if (SmallSteps) return; // (gathered as a step of its own in the next frame's turn: here it came on top of that frame's step and the redrawing)
             var sw = System.Diagnostics.Stopwatch.StartNew();
             HardEnd(making);
             double ms = sw.Elapsed.TotalMilliseconds;
@@ -394,7 +396,10 @@ namespace FPSBase.World
             if (m.stage == 0) { Heights(m); return; }
             if (m.stage == 1) { if (!m.rays) HardBegin(m); else HardEnd(m); return; }
             m.prep ??= new DigSite.CountryPrep();
-            DigSite.PrepCountry(m.prep, m.stage - 2, new Vector3(m.o.x, m.baseY, m.o.y), m.res, m.cell, m.hs, m.sizeY, m.baseY, m.own, m.holes, m.hardAt);
+            DigSite.PrepRows = SmallSteps ? 90 : 0;
+            try { DigSite.PrepCountry(m.prep, m.stage - 2, new Vector3(m.o.x, m.baseY, m.o.y), m.res, m.cell, m.hs, m.sizeY, m.baseY, m.own, m.holes, m.hardAt); }
+            finally { DigSite.PrepRows = 0; }
+            if (m.prep.done <= m.stage - 2) return; // (more of this part to do)
             if (++m.stage == 4) m.hs = null;
         }
 
@@ -531,7 +536,7 @@ namespace FPSBase.World
             site.countryTile = true; site.ownRect = own; site.holeRects = holes; site.hardAt = m.hardAt; site.countryPrep = m.prep;
             go.SetActive(true); // (wakes up: Awake)
             WakeMs += tw.Elapsed.TotalMilliseconds;
-            Destroy(td); // (it made its own copy)
+            if (!DigSite.CountryKeepsData) Destroy(td); // (it made its own copy)
             return site;
         }
 

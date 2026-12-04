@@ -409,10 +409,20 @@ namespace FPSBase.World
         }
 
         /// <summary>The window moves: what's still in it kept, what's left behind put away (kept as it is where it was changed).</summary>
+        /// <summary>The frame the window last moved in (a slow step: other work as you move waits a frame).</summary>
+        public static int MovedFrame = -1;
         void Move(Vector2Int o)
         {
-            var oldG = (float[])g.Clone(); var oldH = (float[])h.Clone(); var oldFx = (float[])fx.Clone(); var oldFz = (float[])fz.Clone();
-            var oldE = (float[])erod.Clone();
+            MovedFrame = Time.frameCount; long mv0 = FPSBase.Core.LagParts.T();
+            try { MoveCore(o); } finally { DigSite.MovingWork(FPSBase.Core.LagParts.Since(mv0)); }
+        }
+        float[] mvG, mvH, mvFx, mvFz, mvE;
+        static float[] Kept(ref float[] to, float[] from) { if (to == null || to.Length != from.Length) to = new float[from.Length]; System.Array.Copy(from, to, from.Length); return to; }
+        void MoveCore(Vector2Int o)
+        {
+            // (Dec 4 2026: kept copies, not new ones each move: five big lists of garbage a move, and a memory clean-up in the same frame)
+            var oldG = Kept(ref mvG, g); var oldH = Kept(ref mvH, h); var oldFx = Kept(ref mvFx, fx); var oldFz = Kept(ref mvFz, fz);
+            var oldE = Kept(ref mvE, erod);
             System.Array.Clear(erod, 0, erod.Length); System.Array.Clear(wear, 0, wear.Length); washList.Clear();
             var oldReady = (bool[])ready.Clone();
             var oldO = origin; bool was = placed;

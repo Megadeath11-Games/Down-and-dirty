@@ -18,7 +18,7 @@ namespace FPSBase.DebugTools
     {
         static readonly FrameTiming[] ft = new FrameTiming[1];
 
-        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; }
+        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; public List<(float ms, string what)> slow = new(); }
 
         static IEnumerator Measure(int frames, Result o, System.Action each = null, System.Func<bool> until = null)
         {
@@ -34,9 +34,17 @@ namespace FPSBase.DebugTools
             {
                 frames++;
                 each?.Invoke();
+                var lp0 = new[] { LagParts.CountryMs, LagParts.WaterMs, LagParts.SiteUpdMs, LagParts.SiteLateMs, LagParts.GrassMs, LagParts.NatureMs, LagParts.MapMs, LagParts.GrainStepMs, LagParts.GrainDrawMs };
+                int gc0 = System.GC.CollectionCount(0); World.CountryGround.ResetSlowStep(); LagParts.WaterWhat = "";
                 one.Restart();
                 yield return null;
                 each1.Add((float)one.Elapsed.TotalMilliseconds);
+                // (the slow ones, and what was in them: this frame's own scripts so far, the last one's late work and drawing)
+                if (one.Elapsed.TotalMilliseconds > 19.0)
+                {
+                    o.slow.Add(((float)one.Elapsed.TotalMilliseconds, $"scripts {LagTiming.LastUpdate:0.0}, physics-step scripts {LagTiming.LastFixedScripts:0.0}, physics {LagTiming.LastPhysics:0.0}, the rest {LagTiming.LastRest:0.0}; new ground {LagParts.CountryMs - lp0[0]:0.0} [{World.CountryGround.SlowStep}], river {LagParts.WaterMs - lp0[1]:0.0} [{LagParts.WaterWhat}], dig ground {LagParts.SiteUpdMs - lp0[2]:0.0}+{LagParts.SiteLateMs - lp0[3]:0.0}, grass {LagParts.GrassMs - lp0[4]:0.0}, trees {LagParts.NatureMs - lp0[5]:0.0}, map {LagParts.MapMs - lp0[6]:0.0}, grains {LagParts.GrainStepMs - lp0[7]:0.0}+{LagParts.GrainDrawMs - lp0[8]:0.0}{(System.GC.CollectionCount(0) != gc0 ? ", MEMORY CLEAN-UP" : "")}"));
+                    o.slow.Sort((a, b) => b.ms.CompareTo(a.ms)); if (o.slow.Count > 12) o.slow.RemoveAt(12);
+                }
                 FrameTimingManager.CaptureFrameTimings();
                 if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { main += ft[0].cpuMainThreadFrameTime; render += ft[0].cpuRenderThreadFrameTime; gpu += ft[0].gpuFrameTime; ng++; }
                 scripts += LagTiming.LastUpdate + LagTiming.LastFixedScripts; physics += LagTiming.LastPhysics;
@@ -72,6 +80,7 @@ namespace FPSBase.DebugTools
             int steps0 = World.RiverWater.Steps, cuts0 = World.RiverWater.Cuts;
             yield return Measure(frames, r, each);
             log.AppendLine($"INFO  {name}: {Line(r)}");
+            for (int si = 0; si < Mathf.Min(8, r.slow.Count); si++) log.AppendLine($"INFO    a {r.slow[si].ms:0.0} ms frame: {r.slow[si].what}");
             var w = World.RiverWater.Instance;
             log.AppendLine($"INFO    {name}: river water {World.RiverWater.ActiveBlocks} blocks running, its steps {World.RiverWater.StepMs:0.0} ms ({World.RiverWater.Steps - steps0} steps in {frames} frames, cut short {World.RiverWater.Cuts - cuts0} times); {Mining.DirtGrains.Live} clods; {Physics.simulationMode}, {Time.fixedDeltaTime * 1000f:0} ms steps");
             if (record && Debug.isDebugBuild)
@@ -351,12 +360,14 @@ namespace FPSBase.DebugTools
                 System.Action drive = () => { if (vcam != null) vcam.TestCabView(true, 4f, 0f); Controls.TestHeld[GameAction.DriveForward] = 0.55f; };
                 for (int i = 0; i < 120; i++) { drive(); yield return null; }
                 Vector3 p0 = truck.transform.position;
+                var wp0 = (double[])Mining.DigSite.WakeParts.Clone();
                 int made0 = World.CountryGround.Made; double cH = World.CountryGround.HeightsMs, cHard = World.CountryGround.HardMs, cW = World.CountryGround.WakeMs, cM = World.CountryGround.MakeMs, cL = World.CountryGround.LandMs, cHw = World.CountryGround.HardWaitMs, cHl = World.CountryGround.HardLoopMs;
                 World.CountryGround.ResetSlowStep();
                 yield return Spot(log, reportPath, $"driving the {truck.displayName}", n++, 600, drive, false);
                 log.AppendLine($"INFO    it drove {Vector3.Distance(p0, truck.transform.position):0} m");
                 {
                     int made = Mathf.Max(1, World.CountryGround.Made - made0);
+                    { var wp = Mining.DigSite.WakeParts; int mn = Mathf.Max(1, World.CountryGround.Made - made0); log.AppendLine($"INFO    a piece waking, on average: its ground taken up {(wp[0] - wp0[0]) / mn:0.0} ms, its dirt's lists {(wp[1] - wp0[1]) / mn:0.0}, its masks {(wp[2] - wp0[2]) / mn:0.0}, what's in the ground {(wp[3] - wp0[3]) / mn:0.0}, its drawing set up {(wp[4] - wp0[4]) / mn:0.0}"); }
                     log.AppendLine($"INFO    new dig ground on the way: {World.CountryGround.Made - made0} pieces; each on average: heights {(World.CountryGround.HeightsMs - cH) / made:0.0} ms, what can't be dug {(World.CountryGround.HardMs - cHard) / made:0.0} ms, the piece itself {(World.CountryGround.WakeMs - cW) / made:0.0} ms, all its making {(World.CountryGround.MakeMs - cM) / made:0.0} ms, the hills redrawn {(World.CountryGround.LandMs - cL) / made:0.0} ms; the slowest step: {World.CountryGround.SlowStep}");
                 }
                 yield return Spot(log, reportPath, $"driving the {truck.displayName} (again, recorded)", n++, 200, drive);

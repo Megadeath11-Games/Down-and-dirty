@@ -167,12 +167,17 @@ namespace FPSBase.Mining
         void Awake()
         {
             All.Add(this);
+            long wk0 = Core.LagParts.T();
             if (primary || Instance == null) Instance = this;
             terrain = GetComponent<Terrain>();
-            data = Instantiate(terrain.terrainData); // never modify the saved asset
-            terrain.terrainData = data;
+            // (Dec 4 2026) a country piece's ground was made for it just now (CountryGround): it's used as it is, not copied (and its
+            // solid ground made a second time from the copy)
+            bool own = countryTile && CountryKeepsData;
+            data = own ? terrain.terrainData : Instantiate(terrain.terrainData); // never modify the saved asset
+            if (!own) terrain.terrainData = data;
             var col = GetComponent<TerrainCollider>();
-            if (col != null) { col.terrainData = data; siteColliders.Add(col); FPSBase.Vehicles.ToolColliders.NewGround(col); }
+            if (col != null) { if (!own) col.terrainData = data; siteColliders.Add(col); FPSBase.Vehicles.ToolColliders.NewGround(col); }
+            if (countryTile) WakeParts[0] += Core.LagParts.Since(wk0);
             terrain.drawHeightmap = false;            // we draw the faceted mesh ourselves
             terrain.drawTreesAndFoliage = false;
 
@@ -216,6 +221,7 @@ namespace FPSBase.Mining
             maxStep = cell * Mathf.Tan(reposeAngle * Mathf.Deg2Rad);
 
             if (!countryTile) MatchLandscapeEdge();
+            wk0 = Core.LagParts.T();
             var h = data.GetHeights(0, 0, res, res);
             orig = new float[res, res]; native = new float[res, res];
             loose = new float[res, res]; looseGold = new float[res, res];
@@ -233,11 +239,21 @@ namespace FPSBase.Mining
                 for (int z = az; z <= bz; z++) for (int x = ax; x <= bx; x++) hard[z, x] = true;
             }
             if (primary && !countryTile) RoadHard();
+            if (countryTile) { WakeParts[1] += Core.LagParts.Since(wk0); wk0 = Core.LagParts.T(); }
             if (countryTile) SetUpCountryTile();
+            if (countryTile) { WakeParts[2] += Core.LagParts.Since(wk0); wk0 = Core.LagParts.T(); }
 
             GenerateGeology();
+            if (countryTile) { WakeParts[3] += Core.LagParts.Since(wk0); wk0 = Core.LagParts.T(); }
             BuildChunks();
+            if (countryTile) WakeParts[4] += Core.LagParts.Since(wk0);
         }
+        /// <summary>(tests) a country piece waking, in parts (ms, running totals): its ground taken up, its dirt's lists, its masks, what's in the ground, its drawing set up.</summary>
+        public static readonly double[] WakeParts = new double[5];
+        /// <summary>(tests) false: a country piece copies the ground it's given (the way before).</summary>
+        public static bool CountryKeepsData = System.Environment.GetEnvironmentVariable("VR_OLD_GROUND") != "1";
+        /// <summary>A country piece's river bed worked out this many rows a call (0: all at once).</summary>
+        public static int PrepRows;
 
         /// <summary>(Nov 28 2026, "make the transition between the mine area and town seamless, there's a line; fix the gap between
         /// areas") the field's outer edge was the landscape's height sampled finely, but the landscape is drawn in bigger facets: along
@@ -317,7 +333,7 @@ namespace FPSBase.Mining
         /// <summary>(Nov 29 2026, "i still get hitches running or driving fast") a country piece's river bed, rock faces, crown land,
         /// what can't be dug and the part of it that's its own: worked out in two parts on frames of their own before it wakes
         /// (CountryGround makes it a step a frame), so the frame it wakes in is short. Without one it's all worked out as it wakes.</summary>
-        public class CountryPrep { public bool[,] bed, rocky, noDig, hardAdd, hidden, solid; public int ownX0, ownX1, ownZ0, ownZ1, done; }
+        public class CountryPrep { public bool[,] bed, rocky, noDig, hardAdd, hidden, solid; public int ownX0, ownX1, ownZ0, ownZ1, done; public bool[,] bedSoFar; public int row; public bool anyBed, bedDone; }
         [System.NonSerialized] public CountryPrep countryPrep;
 
         /// <summary>One part of a country piece's prep: 0 the river bed and the rock faces, 1 the rest. `origY` is its ground's height
@@ -326,18 +342,23 @@ namespace FPSBase.Mining
         {
             if (part == 0)
             {
-                if (FPSBase.World.WorldGen.Generated)
+                // (Dec 4 2026: the bed PrepRows rows a call, then the rock faces on a call of their own: the two together were a 5-7 ms step)
+                if (FPSBase.World.WorldGen.Generated && !p.bedDone)
                 {
-                    bool any = false;
-                    var b = new bool[res, res];
-                    for (int z = 0; z < res; z++)
+                    bool any = p.anyBed;
+                    var b = p.bedSoFar ??= new bool[res, res];
+                    int zEnd = PrepRows > 0 ? Mathf.Min(res, p.row + PrepRows) : res;
+                    for (int z = p.row; z < zEnd; z++)
                         for (int x = 0; x < res; x++)
                         {
                             // (the bed, and the banks as far as the river's water comes up them: no grass under the water)
                             float wx = origin.x + x * cell, wz = origin.z + z * cell, we = FPSBase.World.WorldGen.WaterEdge(wx, wz);
                             if (we < 0.9f || we < 2.5f && FPSBase.World.WorldGen.WaterLevel(wx, wz) > origY[z, x] * sy + by - 0.05f) { b[z, x] = true; any = true; }
                         }
-                    p.bed = any ? b : null;
+                    p.anyBed = any; p.row = zEnd;
+                    if (zEnd < res) return;
+                    p.bed = any ? b : null; p.bedSoFar = null; p.bedDone = true;
+                    if (PrepRows > 0) return;
                 }
                 {
                     // (the slope where the hills are drawn, every half metre, all in one go: one point at a time was slow)
@@ -424,7 +445,7 @@ namespace FPSBase.Mining
         {
             var p = countryPrep ?? new CountryPrep();
             countryPrep = null;
-            if (p.done < 1) PrepCountry(p, 0, origin, res, cell, orig, 1f, 0f, ownRect, holeRects, hardAt);
+            while (p.done < 1) PrepCountry(p, 0, origin, res, cell, orig, 1f, 0f, ownRect, holeRects, hardAt);
             if (p.done < 2) PrepCountry(p, 1, origin, res, cell, orig, 1f, 0f, ownRect, holeRects, hardAt);
             bed = p.bed; rocky = p.rocky; noDig = p.noDig;
             if (p.hardAdd != null)
@@ -1233,6 +1254,12 @@ namespace FPSBase.Mining
         static readonly System.Diagnostics.Stopwatch flushWatch = new();
         /// <summary>(tests) false: each dig ground has its own few milliseconds of redrawing a frame (the old way), not one share for all of them.</summary>
         public static bool SharedFlush = true;
+        /// <summary>The time CountryGround spent making new ground in the frame NewGroundFrame (ms).</summary>
+        public static double NewGroundMs; public static int NewGroundFrame = -1;
+        /// <summary>Other work done as you move (new ground, the river's window moved) this frame: counted against the redrawing's time.</summary>
+        public static void MovingWork(double ms) { if (NewGroundFrame == Time.frameCount) NewGroundMs += ms; else { NewGroundFrame = Time.frameCount; NewGroundMs = ms; } }
+        /// <summary>(tests) false: the redrawing has its time whatever the new ground took (the way before).</summary>
+        public static bool ShareWithNewGround = System.Environment.GetEnvironmentVariable("VR_OLD_GROUND") != "1";
         static int frameOf = -1, frameBuilt; static double frameMs;
         bool flushOwed;
         /// <summary>(tests) false: at least two pieces a frame for each ground, and every owed ground its turn (the way before).</summary>
@@ -1382,7 +1409,13 @@ namespace FPSBase.Mining
             // (Nov 29 2026, "my frames dip to like 20 when digging") the time's shared by all the dig grounds: the landscape's are pieces of
             // their own, and where the digging is on the corner of several each redrew its two or three, 5 to 7 pieces a frame at 2.5 ms each.
             // One that got none (the others had used the time) has its turn the next frame
-            if (Time.frameCount != frameOf) { frameOf = Time.frameCount; frameMs = 0; frameBuilt = 0; }
+            if (Time.frameCount != frameOf)
+            {
+                frameOf = Time.frameCount; frameMs = 0; frameBuilt = 0;
+                // (Dec 4 2026, "no stuttering or jitter": driving, a step of new dig ground (3-5 ms) and 5-7 ms of pieces redrawn finer
+                // landed in the same frames, 20-25 ms) a frame that made new ground has that counted against the redrawing's time
+                if (ShareWithNewGround && NewGroundFrame == Time.frameCount && NewGroundMs > 1.5) { frameMs = NewGroundMs; frameBuilt = 1; }
+            }
             Vector3 eye = Eye();
             float now = Time.unscaledTime;
             flushWatch.Restart();
@@ -1441,7 +1474,8 @@ namespace FPSBase.Mining
                     }
                 if (bi < 0) break;
                 bool over = spent || SharedFlush && frameMs + flushWatch.Elapsed.TotalMilliseconds > maxMs && frameBuilt + lodBuilt > 0;
-                if (over && bd > 25f * 25f) break;
+                // (Dec 4 2026: with the frame's time gone only one right by you, under 8 m: two pieces in a frame were 6-7 ms)
+                if (over && bd > (ShareWithNewGround ? 8f * 8f : 25f * 25f)) break;
                 // (and past the time, one close piece a frame between all the grounds)
                 if (over && TightFlush) { if (lodNearFrame == Time.frameCount) break; lodNearFrame = Time.frameCount; }
                 RebuildChunk(bi, bj, eye); lodBuilt++;

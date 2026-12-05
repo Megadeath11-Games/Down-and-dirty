@@ -204,7 +204,7 @@ namespace FPSBase.Vehicles
             Vector3 mn = Vector3.zero, mx = Vector3.zero;
             foreach (var r in GetComponentsInChildren<MeshRenderer>())
             {
-                if (r.GetComponentInParent<CabControls>() != null) continue;
+                if (r.GetComponentInParent<CabControls>() != null || HullSkips(r)) continue;
                 var b = r.bounds;
                 for (int i = 0; i < 8; i++)
                 {
@@ -419,7 +419,8 @@ namespace FPSBase.Vehicles
             list.Add(new InteractOption
             {
                 label = "Call a tow truck   (pick a spot on the map, you ride along)",
-                enabled = !friend && !Occupied && !Buried,
+                // (the tow truck pulls out whatever Reposition can: one sunk part way in dirt that isn't banked up past a good part of it)
+                enabled = !friend && !Occupied && !(Buried && BuryDepth > hullHeight * 0.4f),
                 note = friend ? "a friend is in it" : $"it's buried ({BuryDepth:0.0} m of dirt round it): dig one side clear first",
                 run = p => GameUI.Instance.OpenTow(this),
             });
@@ -427,6 +428,11 @@ namespace FPSBase.Vehicles
 
         /// <summary>Machine-specific look-at choices (a pickup's tidy tank).</summary>
         protected virtual void ExtraOptions(List<InteractOption> list) { }
+
+        /// <summary>(Dec 5 2026, "it says its burried and i cant tow it away") parts left out of the machine's footprint for the buried
+        /// check: an excavator's boom, stick and bucket (or a loader's arm) reach metres out past its tracks, and an excavator that had
+        /// dug itself down had the ground looked at out there, up above its tracks on every side, so it counted as buried.</summary>
+        protected virtual bool HullSkips(Renderer r) => false;
 
         /// <summary>Bounds of the machine in its own space (footprint and height).</summary>
         public Bounds LocalBounds

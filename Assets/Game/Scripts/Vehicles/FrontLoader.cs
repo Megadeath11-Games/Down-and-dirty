@@ -14,6 +14,8 @@ namespace FPSBase.Vehicles
         protected override bool OnTyres => true;
         [Header("Loader arms & bucket")]
         public Transform armPivot;
+        /// <summary>(the buried check measures round the machine, not out to the bucket: VehicleBase.HullSkips)</summary>
+        protected override bool HullSkips(Renderer r) => armPivot != null && r.transform.IsChildOf(armPivot);
         public Transform bucketPivot;
         public Transform bucketTip;          // cutting edge centre
         public Transform bucketLoadVisual;

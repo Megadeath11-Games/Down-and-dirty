@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 108  ·  Dec 5, 2026", title = "Excavators in a hole aren't buried",
+                body =
+                "• An excavator that has dug itself down into a hole no longer says it's buried when it isn't. To tell, the game looked at the ground just outside the machine all round, and it took the machine to reach as far as its boom, stick and bucket do. So it looked metres out past the tracks, up on the dirt piles, and saw dirt above the tracks on every side. Now it looks just round the tracks and house. The loaders' arms are left out the same way." + "\n" +
+                "• The tow truck takes anything Reposition can: a machine sunk part way into dirt can be towed out. Before, the tow wouldn't come for a machine with any dirt banked round it." },
             new Post { date = "Update 107  ·  Dec 5, 2026", title = "The 100 t excavator retired",
                 body =
                 "• The 100 t mining excavator is no longer sold at the dealer, in any paint. One you already own stays in your save and still works." + "\n" +
@@ -923,6 +927,7 @@ namespace FPSBase.Core
         public static readonly string[] TestList =
         {
             "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
+            "Dig an excavator down into a hole with dirt piled round it, park it and look at it: Reposition and Call a tow truck both work, and it doesn't say it's buried",
             "Set the stick and curl resistance to 0%, then to 200%, and dig the same bite: at 0% the stick and curl go through the dirt much quicker, at 200% they crawl",
             "Open the dealer's Excavators tab: the 100 t is gone (5 t, 20 t, 20 t High & Wide and 50 t are there). A save with a 100 t in it still loads it",
             "Press an excavator's boom down into the ground with the dig resistance low: the machine stays steady, no jiggling",

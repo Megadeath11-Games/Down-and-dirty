@@ -62,6 +62,10 @@ namespace FPSBase.Core
         public static float ExStickResist { get => exRes[2] ??= GetF("set.exResStick", 1f); set { exRes[2] = Mathf.Clamp(value, 0f, 2f); SetF("set.exResStick", exRes[2].Value); } }
         public static float ExBucketResist { get => exRes[3] ??= GetF("set.exResBucket", 1f); set { exRes[3] = Mathf.Clamp(value, 0f, 2f); SetF("set.exResBucket", exRes[3].Value); } }
         static readonly float?[] exRes = new float?[4];
+        /// <summary>(Dec 5 2026, "add a slider for a full bucket aswell") Excavator: how hard a full bucket holds the arm back, the drag of a
+        /// heaped load shoved on into the bank and the stall against it (1 = as built, 0 = not at all: it cuts on and the extra spills).</summary>
+        public static float ExFullResist { get => exFull ??= GetF("set.exResFull", 1f); set { exFull = Mathf.Clamp(value, 0f, 2f); SetF("set.exResFull", exFull.Value); } }
+        static float? exFull;
 
         /// <summary>How solid the labels over things are (name tags, the house site's label): 0.15 faint .. 1 solid.</summary>
         public static float LabelOpacity

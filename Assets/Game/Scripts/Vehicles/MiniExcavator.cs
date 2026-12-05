@@ -17,6 +17,8 @@ namespace FPSBase.Vehicles
         [Header("Rig")]
         public Transform upper;        // swings
         public Transform boomPivot;
+        /// <summary>(the buried check measures round the tracks and house, not out to where the arm reaches: VehicleBase.HullSkips)</summary>
+        protected override bool HullSkips(Renderer r) => boomPivot != null && r.transform.IsChildOf(boomPivot);
         public Transform stickPivot;
         public Transform bucketPivot;
         public Transform bucketTip;
@@ -177,6 +179,9 @@ namespace FPSBase.Vehicles
         static float ResBoom => ResistFromSettings ? GameSettings.ExBoomResist : TestResist;
         static float ResStick => ResistFromSettings ? GameSettings.ExStickResist : TestResist;
         static float ResCurl => ResistFromSettings ? GameSettings.ExBucketResist : TestResist;
+        /// <summary>(Dec 5 2026, "add a slider for a full bucket aswell") how hard a full bucket holds the arm back (the setting; tests: TestFull).</summary>
+        public static float TestFull = 1f;
+        internal static float ResFull => ResistFromSettings ? GameSettings.ExFullResist : TestFull;
         /// <summary>(tests) what the last dig step saw: how hard the levers were pushed, how the edge moved against the mouth and the teeth.</summary>
         public string DbgScoop { get; private set; }
         /// <summary>
@@ -805,7 +810,11 @@ namespace FPSBase.Vehicles
                 // (the drag is for a bucket that really is full: what it cut lately and is still falling in caps the cut, but dragged
                 // the curl of a half-full one, and the load fell out as it slowly came round)
                 gRoomIn = gTool != null ? Mathf.Max(0f, bucketCapacity * GrainHeaped - (gTool.Inside + gTool.RestoreInFlight) * FPSBase.Grains.GrainSim.Vg) : gRoom;
-                budget = Mathf.Min(budget, gRoom + bucketCapacity * 0.1f * dt);
+                // (the full bucket setting: under 100% it cuts on past full, the extra heaping up and spilling over, so the bank doesn't hold
+                // the arm: at 0% up to one and a half more buckets a second). Not while curling: curling in is how a full bucket comes out of
+                // the bank, and cutting on there only slowed the curl
+                float pastFull = LastInputs.bucket > -0.1f ? 1.5f * Mathf.Max(0f, 1f - ResFull) : 0f;
+                budget = Mathf.Min(budget, gRoom + bucketCapacity * (0.1f + pastFull) * dt);
             }
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
             if (gRoom < float.MaxValue && edgeIn)
@@ -815,8 +824,8 @@ namespace FPSBase.Vehicles
                 // (Nov 29 2026, "the resistance when the bucket is full is to high") gentler: a full bucket drags a little (0.35, was 0.85),
                 // shoved on into the bank the stick slows to half at most (was a quarter), and the curl is never held back by it: curling
                 // in is how a full bucket comes out of the bank. The cut's still capped, so it makes no more clods
-                if (overIn > 0f) HeapDrag = Mathf.Max(HeapDrag, FullDrag * overIn);
-                if (over > 0f && cut >= budget * 0.9f && LastInputs.bucket > -0.1f) digPowerNow = Mathf.Max(digPowerNow, 1f + FullStall * over);   // (the rams at their relief setting)
+                if (overIn > 0f) HeapDrag = Mathf.Max(HeapDrag, FullDrag * overIn * ResFull);
+                if (over > 0f && cut >= budget * 0.9f && LastInputs.bucket > -0.1f && ResFull > 0.01f) digPowerNow = Mathf.Max(digPowerNow, 1f + FullStall * over * ResFull);   // (the rams at their relief setting)
             }
             // (the power it took: cutting ground costs the hydraulics, harder ground more)
             // (unbroken ground at its full cost, bulked as it comes out; the loose dirt in the cut at a third of that, whatever the soil)

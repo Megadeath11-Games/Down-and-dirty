@@ -119,6 +119,8 @@ namespace FPSBase.DebugTools
                         else if (v == "rev0") MiniExcavator.RampReverse = 1f;
                         else if (v == "res0") MiniExcavator.TestResist = 0f;
                         else if (v == "res2") MiniExcavator.TestResist = 2f;
+                        else if (v == "full0") MiniExcavator.TestFull = 0f;
+                        else if (v == "full2") MiniExcavator.TestFull = 2f;
                         else if (v == "stall0") MiniExcavator.SmoothStall = false;
                         else if (v == "steady0") DirtGrains.SteadyPush = false;
                         else if (v == "draw0") DirtGrains.SmoothDraw = false;
@@ -359,6 +361,8 @@ namespace FPSBase.DebugTools
                         case "graderride": yield return GraderRideTests(); break;
                         case "blockyard": yield return BlockYardTests(); break;
                         case "mixerpit": yield return MixerPitTests(); break;
+                        case "savebury": yield return SaveBuryLook(); break;
+                        case "excpit": yield return ExcavatorPitTests(); break; // (Dec 5 2026, "thers a glitch where it says its burried and i cant tow it away")
                         case "blockbed": yield return BlockBedTests(); break;
                         case "cabtilt": yield return CabTiltTests(); break;
                         case "blocksave": yield return BlockSaveTests(); break;
@@ -400,7 +404,7 @@ namespace FPSBase.DebugTools
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
                     FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; FPSBase.Core.MoveJobs.Spread = true;
                     MiniExcavator.ResistHold = true; MiniExcavator.ArmSmooth = true; MiniExcavator.ArmWeight = true; FrontLoader.ArmWeight = true; MiniExcavator.ArmJacks = true;
-                    MiniExcavator.FillPace = 0.11f; MiniExcavator.TestResist = 1f; MiniExcavator.SmoothStall = true; DirtGrains.SteadyPush = true; DirtGrains.SmoothDraw = true; DirtGrains.QuickStep = true; Bulldozer.LoadAhead = true; DirtGrains.TestNoBump = false; FPSBase.Grains.GrainSim.EmitAtLip = true; FPSBase.Grains.GrainSim.DrawSlideSafe = true; FPSBase.Grains.GrainSim.SteelKeep = 1f; FrontLoader.ClumpsAtEdge = true; FPSBase.Grains.GrainSim.DrawFromSimPose = true; FPSBase.Grains.GrainSim.DrawRideTipped = true; MiniExcavator.FlatSkim = true; MiniExcavator.RampReverse = 0.25f; MiniExcavator.CleanGrades = true; DigSite.LandSpread = true; FPSBase.Grains.GrainSim.Density = 1350f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 1.5f;
+                    MiniExcavator.FillPace = 0.11f; MiniExcavator.TestResist = 1f; MiniExcavator.TestFull = 1f; MiniExcavator.SmoothStall = true; DirtGrains.SteadyPush = true; DirtGrains.SmoothDraw = true; DirtGrains.QuickStep = true; Bulldozer.LoadAhead = true; DirtGrains.TestNoBump = false; FPSBase.Grains.GrainSim.EmitAtLip = true; FPSBase.Grains.GrainSim.DrawSlideSafe = true; FPSBase.Grains.GrainSim.SteelKeep = 1f; FrontLoader.ClumpsAtEdge = true; FPSBase.Grains.GrainSim.DrawFromSimPose = true; FPSBase.Grains.GrainSim.DrawRideTipped = true; MiniExcavator.FlatSkim = true; MiniExcavator.RampReverse = 0.25f; MiniExcavator.CleanGrades = true; DigSite.LandSpread = true; FPSBase.Grains.GrainSim.Density = 1350f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 1.5f;
                     MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.Grains.GrainSim.OverflowNear = true; MiniExcavator.CurlCuts = true; DumpPickup.GateSwingsFree = true; FPSBase.World.RiverWater.Erosion = true; FPSBase.World.RiverWater.SiltCarried = true; FPSBase.World.RiverWater.CulvertsOn = true; FPSBase.World.KnockTree.Burying = true; FPSBase.World.KnockTree.RootPlate = 0.85f; FPSBase.World.KnockTree.RootPlateKg = 50f; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
@@ -9837,6 +9841,84 @@ namespace FPSBase.DebugTools
                 }
                 Destroy(b.gameObject);
                 yield return null;
+            }
+        }
+
+        /// <summary>(Dec 5 2026) The 20 t and the 50 t, each sitting down in a pit it has dug, 1.8 m deep and a couple of metres wider than
+        /// its tracks and house all round (short of where its arm reaches): not buried, it can be repositioned and towed away. Then dirt banked
+        /// up against its tracks all round: buried.</summary>
+        IEnumerator ExcavatorPitTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var name in new[] { "Excavator 20 t", "Heavy Excavator 50 t" })
+            {
+                int li = System.Array.FindIndex(dealer.listings, l => l.name == name && !l.hidden);
+                if (li < 0) { Check(false, $"{name} at the dealer"); continue; }
+                Vector3 at = new Vector3(-20f + 40f * k++, 0f, -120f); at.y = site.SurfaceY(at);
+                Check(site.Contains(at + Vector3.forward * 12f) && site.Contains(at - Vector3.forward * 12f), $"{name}: the test spot is in the dig site ({at})");
+                var go = Instantiate(dealer.listings[li].prefab, at + Vector3.up * 0.4f, Quaternion.identity);
+                var v = go.GetComponent<MiniExcavator>();
+                v.SetPose(30f, -40f, -20f, 0f);   // (the arm stretched out ahead, as it digs)
+                for (int i = 0; i < 50 * 3; i++) yield return new WaitForFixedUpdate();
+                var opts = new System.Collections.Generic.List<InteractOption>();
+                bool Can(string what) { opts.Clear(); v.GetOptions(opts); var o = opts.Find(x => x.label.StartsWith(what)); return o != null && o.enabled; }
+                // the pit: under the tracks and house and 2.5 m past them, 1.8 m down
+                Vector3 tc = v.transform.position; float half = 0f;
+                foreach (var col in v.GetComponentsInChildren<Collider>()) if (!col.isTrigger && !col.transform.IsChildOf(v.boomPivot)) half = Mathf.Max(half, Mathf.Max(col.bounds.extents.x, col.bounds.extents.z));
+                half = Mathf.Min(half, 4f * v.sizeScale) + 2.5f;
+                var rb = v.GetComponent<Rigidbody>();
+                for (int pass = 0; pass < 8; pass++)
+                {
+                    for (float x = -half; x <= half; x += 0.5f)
+                        for (float z = -half; z <= half; z += 0.5f)
+                        {
+                            Vector3 q = new Vector3(tc.x + x, at.y - 1.8f, tc.z + z);
+                            if (site.SurfaceY(q) > q.y + 0.05f) DigSite.DigAnywhere(q + Vector3.up * 0.25f, 0.5f, 5f);
+                        }
+                    site.SettleNow();
+                    if (rb.isKinematic) { rb.isKinematic = false; }
+                    for (int i = 0; i < 25; i++) yield return new WaitForFixedUpdate();
+                }
+                for (int i = 0; i < 50 * 5; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  {name} down in its pit: {v.transform.position.y - at.y:+0.00;-0.00} m, buried {v.Buried} {v.BuryDepth:0.00} m, {v.BuryDebug}");
+                Check(!v.Buried && Can("Reposition") && Can("Call a tow"), $"{name} sitting down in a pit it dug, the banks past its tracks: not buried, Reposition and the tow truck both work ({v.BuryDepth:0.00} m, {v.transform.position.y - at.y:+0.00;-0.00} m down)");
+                Destroy(go);
+                yield return null;
+            }
+        }
+
+        // (Dec 5 2026, "thers a glitch where it says its burried and i cant tow it away") the player's own save loaded, and each machine
+        // that counts as buried: how deep, its footprint, and the ground's height just outside each side of it
+        IEnumerator SaveBuryLook()
+        {
+            string path = System.Environment.GetEnvironmentVariable("SAVE_PATH");
+            string loadErr = null;
+            yield return SaveGame.Load(path, e => loadErr = e);
+            Check(loadErr == null, $"loaded {path} ({loadErr})");
+            for (int i = 0; i < 50 * 6; i++) yield return new WaitForFixedUpdate();
+            foreach (var v in VehicleBase.All)
+            {
+                if (v == null) continue;
+                var site = DigSite.At(v.transform.position);
+                string ring = "";
+                if (site != null)
+                {
+                    var lb = v.LocalBounds;
+                    foreach (var d in new[] { 0.3f, 1f, 2f })
+                    {
+                        ring += $" | {d:0.0} m out:";
+                        foreach (var (nm, lp) in new[] { ("front", new Vector3(0f, 0f, lb.max.z + d)), ("back", new Vector3(0f, 0f, lb.min.z - d)), ("left", new Vector3(lb.min.x - d, 0f, lb.center.z)), ("right", new Vector3(lb.max.x + d, 0f, lb.center.z)) })
+                        {
+                            Vector3 p = v.transform.TransformPoint(lp);
+                            ring += $" {nm} {site.SurfaceY(p) - v.transform.position.y:+0.00;-0.00}";
+                        }
+                    }
+                }
+                var opts = new System.Collections.Generic.List<InteractOption>(); v.GetOptions(opts);
+                var tow = opts.Find(x => x.label.StartsWith("Call a tow"));
+                log.AppendLine($"INFO  {v.displayName} at {v.transform.position}: buried {v.Buried}, {v.BuryDepth:0.00} m, tow {(tow != null && tow.enabled)}, {v.BuryDebug}{ring}");
             }
         }
 

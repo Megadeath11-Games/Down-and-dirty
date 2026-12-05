@@ -108,6 +108,7 @@ namespace FPSBase.Vehicles
                     l.Add(Res("Boom resistance", () => GameSettings.ExBoomResist, x => GameSettings.ExBoomResist = x));
                     l.Add(Res("Stick resistance", () => GameSettings.ExStickResist, x => GameSettings.ExStickResist = x));
                     l.Add(Res("Curl resistance", () => GameSettings.ExBucketResist, x => GameSettings.ExBucketResist = x));
+                    l.Add(Res("Full bucket resistance", () => GameSettings.ExFullResist, x => GameSettings.ExFullResist = x));
                     break;
                 case MachineKind.Dozer: l.Add(Sens("Blade and ripper", () => DozerBlade, x => DozerBlade = x)); break;
                 case MachineKind.Loader:

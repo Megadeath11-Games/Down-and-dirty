@@ -124,7 +124,7 @@ namespace FPSBase.Vehicles
                 Vector3 push = gTool.Force + Vector3.up * (gTool.Inside * GrainSim.GrainMass * g);
                 float breakout = 0.65f * Mathf.Max(1000f, rb.mass) * g;
                 GrainPush = Mathf.Lerp(GrainPush, Mathf.Clamp01(push.magnitude / breakout), Mathf.Clamp01(dt * 8f));
-                if (GrainPush > 0.35f) HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01((GrainPush - 0.35f) / 0.65f) * 0.5f); // (gently: a bucket in fresh-cut clods always has some on it)
+                if (GrainPush > 0.35f) HeapDrag = Mathf.Max(HeapDrag, Mathf.Clamp01((GrainPush - 0.35f) / 0.65f) * 0.5f * ResFull); // (gently: a bucket in fresh-cut clods always has some on it)
             }
         }
 

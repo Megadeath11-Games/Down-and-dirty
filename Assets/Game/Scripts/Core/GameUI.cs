@@ -1071,6 +1071,8 @@ namespace FPSBase.Core
             if (Mathf.Abs(rk - GameSettings.ExStickResist) > 0.005f) GameSettings.ExStickResist = Mathf.Round(rk * 20f) / 20f;
             float rc = Slider("Bucket curl", GameSettings.ExBucketResist, 0f, 2f, "{0:P0}");
             if (Mathf.Abs(rc - GameSettings.ExBucketResist) > 0.005f) GameSettings.ExBucketResist = Mathf.Round(rc * 20f) / 20f;
+            float rf = Slider("Full bucket", GameSettings.ExFullResist, 0f, 2f, "{0:P0}");
+            if (Mathf.Abs(rf - GameSettings.ExFullResist) > 0.005f) GameSettings.ExFullResist = Mathf.Round(rf * 20f) / 20f;
 
             MT.SectionTitle("Testing");
             bool unl = Toggle("Unlimited money (everything is free)", GameSettings.UnlimitedMoney);

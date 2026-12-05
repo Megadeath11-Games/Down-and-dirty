@@ -297,6 +297,19 @@ namespace FPSBase.Core
                 ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "map_hover.png"));
                 for (int i = 0; i < 10; i++) yield return null;
                 MapView.TestHover = false;
+                // the lot pointed at, clicked: its page on the phone
+                var hv = MapView.Hovered;
+                log.AppendLine($"lot clicked on the map: {(hv != null ? hv.label : "nothing pointed at")}{(hv != null && hv.click == null ? " (no click)" : "")}");
+                if (hv != null && hv.click != null)
+                {
+                    hv.click();
+                    for (int i = 0; i < 20; i++) yield return null;
+                    log.AppendLine($"after the click the open window is: {PanelTitle ?? "none"}");
+                    ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "map_click.png"));
+                    for (int i = 0; i < 10; i++) yield return null;
+                    OpenMap();
+                    for (int i = 0; i < 10; i++) yield return null;
+                }
             }
             var yard = FPSBase.Vehicles.VehicleBase.All.Count > 0 ? FPSBase.Vehicles.VehicleBase.All[0].transform.position : Vector3.zero;
             mapView = new Rect(yard.x - 45f, yard.z - 45f, 90f, 90f);

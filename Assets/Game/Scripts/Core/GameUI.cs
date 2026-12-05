@@ -124,7 +124,7 @@ namespace FPSBase.Core
         /// <summary>The open panel's title (null when none is open).</summary>
         public string PanelTitle => panelDraw != null ? panelTitle : null;
         public bool Paused => paused || menuOpen;
-        public void OpenMap() { mapView = default; towing = null; towDest = null; OpenShop("Map", DrawMapRect, MapWindow); }
+        public void OpenMap() { mapView = default; towing = null; towDest = null; MapView.Hovered = null; OpenShop("Map", DrawMapRect, MapWindow); }
 
         void Awake() { Instance = this; MenuAwake(); if (GetComponent<MapView>() == null) gameObject.AddComponent<MapView>(); }
 
@@ -667,6 +667,9 @@ namespace FPSBase.Core
             {
                 mapGrab = false;
                 if (!mapDragged && towing != null && r.Contains(ev.mousePosition)) towDest = Ground(W(ev.mousePosition));
+                // (Dec 4 2026, "make it so i can click on the red property dots and they bring up the property view with a buy option")
+                else if (!mapDragged && towing == null && r.Contains(ev.mousePosition) && MapView.Hovered != null && MapView.Hovered.click != null)
+                { var click = MapView.Hovered.click; MapView.Hovered = null; click(); }
                 ev.Use();
             }
 
@@ -691,7 +694,7 @@ namespace FPSBase.Core
             var key = new Rect(r.x, r.yMax - 44f, r.width, 44f);
             FPSBase.UI.ShopTheme.Fill(key, new Color(0.06f, 0.045f, 0.03f, 0.8f));
             GUI.Label(new Rect(key.x + 10, key.y + 2, key.width - 20, 20), "<color=#ff5a40>▲</color> you   <color=#5ab4ff>▲</color> friends   <color=#e84a3a>●</color> land for sale   <color=#4fd95a>●</color> your land   <color=#ffdb33>◆</color> ping   <color=#ffe050>●</color> customer   <color=#ff8020>●</color> job taken   <color=#ffd060>■</color> your claim", mapLegend);
-            GUI.Label(new Rect(key.x + 10, key.y + 21, key.width - 20, 20), "Scroll to zoom, drag to move   ·   point at a dot to see the land   ·   right-click to ping (again to clear it)", mapLegend);
+            GUI.Label(new Rect(key.x + 10, key.y + 21, key.width - 20, 20), "Scroll to zoom, drag to move   ·   point at a dot to see the land, click it to buy   ·   right-click to ping (again to clear it)", mapLegend);
 
             if (towing != null && (towing == null || towing.Occupied)) { towing = null; towDest = null; }
             if (towing != null)

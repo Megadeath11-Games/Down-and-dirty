@@ -258,6 +258,8 @@ namespace FPSBase.Core
         static GUIStyle label, small, street, tip;
         /// <summary>(dev, -loadshot) point at the dot nearest the middle of the big map, as if the mouse were on it.</summary>
         public static bool TestHover;
+        /// <summary>The marker the mouse was on when the big map was last drawn (null: none), for a click on it.</summary>
+        public static MapMarker Hovered;
 
         /// <summary>Draw the map of world area `v` into `screen`. `big`: the full map with names; otherwise the minimap.</summary>
         public void Draw(Rect screen, Rect v, bool big, Vector3 me, float myYaw)
@@ -384,11 +386,12 @@ namespace FPSBase.Core
             }
 
             // what the dot you're pointing at is
+            if (big) Hovered = hover;
             if (hover != null)
             {
                 Icon(Dot, hover.transform.position, 15f, 0f, Color.Lerp(hover.color, Color.white, 0.35f));
                 tip ??= new GUIStyle(label) { fontSize = 13, fontStyle = FontStyle.Normal, richText = true, padding = new RectOffset(12, 10, 6, 7), alignment = TextAnchor.UpperLeft };
-                var gc = new GUIContent(hover.details());
+                var gc = new GUIContent(hover.details() + (hover.click != null ? "\n<color=#ffd060>Click to open it on the phone</color>" : ""));
                 var sz = tip.CalcSize(gc);
                 var tr = new Rect(mouse.x + 16f, mouse.y + 14f, sz.x, sz.y);
                 if (tr.xMax > scr.xMax) tr.x = mouse.x - 16f - sz.x;

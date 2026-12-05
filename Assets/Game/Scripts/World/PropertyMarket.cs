@@ -320,6 +320,7 @@ namespace FPSBase.World
             mk.compass = l.owner == Me;
             mk.dot = l.owner != Me;
             mk.details = () => Details(l);
+            mk.click = () => Instance?.OpenLot(l);
             l.sign = root;
             if (l.owner == 0) return;
             // bought: orange stakes at the corners
@@ -621,6 +622,7 @@ namespace FPSBase.World
         int sel = -1;
         Vector2 scroll;
         bool showMine;
+        bool scrollToSel;   // (opened from the map: the list scrolled to the lot)
 
         // (Nov 29 2026, "add preview of the lots along with key features and cons when previewing on your phone" / "add a top down view of the
         // lot with a blue property line") a picture of the lot from above, looked down on once when it's picked: the ground shaded by its
@@ -768,6 +770,19 @@ namespace FPSBase.World
             return p;
         }
 
+        /// <summary>
+        /// (Dec 4 2026, "make it so i can click on the red property dots and they bring up the property view with a buy option like
+        /// the property tab") the phone open at Property, on this lot, in the list it's in.
+        /// </summary>
+        public void OpenLot(Lot l)
+        {
+            var jobs = FPSBase.City.Jobs.Instance;
+            if (l == null || jobs == null) return;
+            sel = l.id; showMine = l.owner == Me; scrollToSel = true;
+            jobs.ShowTab(4);
+            jobs.OpenPhone(null);
+        }
+
         public void DrawPage(Rect area)
         {
             var e = Event.current;
@@ -787,6 +802,7 @@ namespace FPSBase.World
             foreach (var l in Lots) if (showMine ? l.owner == Me : l.owner == 0) rows.Add(l);
             rows.Sort((a, b) => a.price.CompareTo(b.price));
             const float rowH = 58f;
+            if (scrollToSel && e.type == EventType.Layout) { int at = rows.FindIndex(x => x.id == sel); scroll = new Vector2(0f, Mathf.Max(0f, at * (rowH + 6f) - 120f)); scrollToSel = false; }
             var view = new Rect(0, 0, listW - 36, Mathf.Max(list.height - 54, rows.Count * (rowH + 6)));
             scroll = GUI.BeginScrollView(new Rect(list.x + 6, list.y + 44, listW - 12, list.height - 50), scroll, view);
             float y = 0f;

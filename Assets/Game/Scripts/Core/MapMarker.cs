@@ -21,6 +21,8 @@ namespace FPSBase.Core
         public bool dot;
         /// <summary>What the map says about it when you point at it (worked out then, so it's always current).</summary>
         public System.Func<string> details;
+        /// <summary>What a click on it on the map (M) does (Dec 4 2026: a lot's dot opens its page on the phone, to buy it).</summary>
+        public System.Action click;
 
         void OnEnable() => all.Add(this);
         void OnDisable() => all.Remove(this);

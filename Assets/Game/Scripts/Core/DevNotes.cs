@@ -20,6 +20,7 @@ namespace FPSBase.Core
                 "• Your arrow on the map and the minimap points the way your vehicle faces while you drive, not the way you're looking." + "\n" +
                 "• The map is twice as sharp, and the machines and trailers on it are pictures of the real machines from above, in their own paint." + "\n" +
                 "• Land on the map is now a small dot: red for sale, grey if someone else bought it. Point at one to see its price, the price per acre, its size, the ground, and whether it has highway, creek, road or power." + "\n" +
+                "• Click a lot's dot on the map to open it on the phone's Property page, with its picture, what's for it and against it, and the Buy button." + "\n" +
                 "• Right-click the map to ping a spot. Your friends see it on their map, minimap and compass with your name, and get a line in chat. Right-click it again to clear it, or it goes by itself after 5 minutes." + "\n" +
                 "• Your own land shows on the compass at the top." + "\n" +
                 "• Flat fields on the map no longer have a maze of contour lines over them." + "\n" +
@@ -907,6 +908,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
             "Dig with the 20 t, 50 t and 100 t, swing hard and stop: no clods show through the bucket's floor or sides, none jump about, and none pop into the bucket from the ground beside it",
             "If you have a Quest 3: turn on Play in a VR headset, start Quest Link, then start the game: it opens in the headset, and you can grab a cab's joystick with a grip",
             "Start a new world on a big map: the loading screen shows the title, a bar that keeps moving, the step under it and the time, in the menus' colours, and then the world",

@@ -213,6 +213,8 @@ namespace FPSBase.Vehicles
         /// <summary>For the tests: the cut's share of the blade load (N).</summary>
         public float CutLoad => cutLoad;
 
+        /// <summary>(tests) false: the load is everything in a circle round a point ahead of the blade, at any height, as before.</summary>
+        public static bool LoadAhead = true;
         /// <summary>(tests) false: the cut's held to the unbroken ground ahead of the blade's middle (or each angled piece's own), as before.</summary>
         public static bool LowestAhead = true;
 
@@ -297,9 +299,24 @@ namespace FPSBase.Vehicles
                 heapTimer = 0.2f;
                 // (only what stands up against the blade, above its cutting edge: a field of loose dirt it's driving
                 // over with the blade up isn't a load)
+                // (Dec 4 2026, "its counting this as a very full load of dirt in front of the blade", "the dozer seems to get stuck after pushing a
+                // big pile. lifting the blade and trying to go forward does nothing") only what is ahead of the blade, across its width, and above
+                // its edge. It was everything in a circle round a point ahead: the dirt under the machine's nose and beside the blade, and every
+                // clod near it at any height (3 m up or down), so the clods lying on a heap it had climbed read as a full blade, and with the
+                // blade lifted right over them they still held the machine back with their whole weight
+                float clodGold;
+                if (LoadAhead)
+                {
+                    float reach = pushAhead + 0.1f + bladeWidth * 0.55f;
+                    heapVolume = site.LooseVolumeAhead(edge, f, bladeWidth * 0.5f, reach, out heapGold, edge.y - 0.03f);
+                    heapVolume += FPSBase.Mining.DirtGrains.VolumeAhead(edge, f, bladeWidth * 0.5f, reach, edge.y - 0.1f, out clodGold);
+                }
+                else
+                {
                 heapVolume = site.LooseVolume(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f, out heapGold, edge.y - 0.03f);
                 // plus the clods rolling in front of the blade (cut dirt the blade is shoving along)
-                heapVolume += FPSBase.Mining.DirtGrains.VolumeNear(edge + f * (pushAhead * 0.5f + 0.3f), bladeWidth * 0.6f, out float clodGold);
+                heapVolume += FPSBase.Mining.DirtGrains.VolumeNear(edge + f * (pushAhead * 0.5f + 0.3f), bladeWidth * 0.6f, out clodGold);
+                }
                 heapGold += clodGold;
                 heapMix = site.LooseLoad(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f);
             }

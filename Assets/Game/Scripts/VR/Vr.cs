@@ -60,11 +60,35 @@ namespace FPSBase.VR
             }
             gs.Manager.StartSubsystems();
             On = true;
+            FitEyes();
             Floor();
             // the window on the monitor shows the left eye, not both side by side
             XRSettings.gameViewRenderMode = GameViewRenderMode.LeftEye;
             Application.quitting += Stop;
             Debug.Log($"[VR] started: {gs.Manager.activeLoader.name}, {XRSettings.loadedDeviceName}, {RefreshRate:0} Hz");
+        }
+
+        /// <summary>How wide each eye's picture is drawn (pixels), before the automatic resolution.</summary>
+        public const int EyeWidth = 1600;
+        static bool eyesFit;
+
+        /// <summary>
+        /// The headset program says how big each eye's picture should be, and SteamVR asks a lot (about 2900 x 3100 an
+        /// eye for a Quest 3: nine times a 1080p monitor's pixels, too many for a laptop's card, at 3 frames a second).
+        /// Each eye is drawn EyeWidth wide instead (the headset scales it up), and the automatic resolution goes from
+        /// there. Called until the size is known.
+        /// </summary>
+        public static void FitEyes()
+        {
+            if (eyesFit || Fake || !On) return;
+            int w = XRSettings.eyeTextureWidth, h = XRSettings.eyeTextureHeight;
+            if (w <= 0 || h <= 0) return;
+            float was = Mathf.Max(0.05f, XRSettings.eyeTextureResolutionScale);
+            float fullW = w / was, fullH = h / was;
+            float s = Mathf.Clamp(EyeWidth / fullW, 0.25f, 1f);
+            if (Mathf.Abs(s - was) > 0.01f) XRSettings.eyeTextureResolutionScale = s;
+            eyesFit = true;
+            Debug.Log($"[VR] the headset asks for {fullW:0}x{fullH:0} an eye; drawn at {fullW * s:0}x{fullH * s:0} ({s * 100f:0}%), then the automatic resolution");
         }
 
         static readonly List<XRInputSubsystem> inputs = new();

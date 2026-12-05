@@ -43,6 +43,10 @@ namespace FPSBase.Mining
             public Vector3 born;  // where it started (for the tests)
             // settling into the ground: seconds so far (0 = not), how long it takes, its size and dirt when it began
             public float sinkT, sinkFor, sinkR, sinkVol;
+            public byte how;      // (tests) last step: 1 on the dirt, 2 on a machine or something solid
+            public uint tid;      // (tests) its own number
+            public Vector3 dp;    // where it's drawn (dpOn: set)
+            public bool dpOn;
         }
 
         /// <summary>Test switch: off = the old way (a clod that comes to rest is gone into the ground at once).</summary>
@@ -307,6 +311,37 @@ namespace FPSBase.Mining
             return v;
         }
 
+        /// <summary>m^3 (and gold) of the real clods in front of a blade: in the strip `length` long and `halfW` to each side ahead of `edge`
+        /// along `fwd`, and no lower than `minY` (the ones it has passed over, or that lie down a slope below it, aren't its load).</summary>
+        public static float VolumeAhead(Vector3 edge, Vector3 fwd, float halfW, float length, float minY, out float gold)
+        {
+            gold = 0f;
+            if (inst == null) return 0f;
+            fwd.y = 0f; if (fwd.sqrMagnitude < 1e-6f) return 0f; fwd.Normalize();
+            float v = 0f;
+            for (int i = 0; i < inst.count; i++)
+            {
+                ref Grain q = ref inst.g[i];
+                if (q.visual || q.p.y < minY) continue;
+                float rx = q.p.x - edge.x, rz = q.p.z - edge.z;
+                float lon = rx * fwd.x + rz * fwd.z, lat = rx * fwd.z - rz * fwd.x;
+                if (lon < -0.3f || lon > length || Mathf.Abs(lat) > halfW) continue;
+                v += q.load.volume; gold += q.load.goldGrams;
+            }
+            return v;
+        }
+
+        /// <summary>(tests) every real clod: where it started (to tell them apart), where it is, how fast, and whether a blade has it.</summary>
+        public static void TestSnapshot(List<(Vector3 born, Vector3 p, Vector3 v, bool pushed, int how)> into)
+        {
+            into.Clear();
+            if (inst != null) for (int i = 0; i < inst.count; i++) if (!inst.g[i].visual && inst.g[i].sinkT <= 0f) into.Add((new Vector3(inst.g[i].tid, 0f, 0f), inst.g[i].dpOn ? inst.g[i].dp : inst.g[i].p, inst.g[i].v, inst.g[i].pushed, inst.g[i].how | (inst.g[i].onClod ? 4 : 0)));
+        }
+        /// <summary>(tests) true: the clods don't bump each other.</summary>
+        public static bool TestNoBump;
+
+        /// <summary>(tests) false: every clod at a blade's face gets a new random kick every step, as before.</summary>
+        public static bool SteadyPush = true;
         /// <summary>Shove every clod that's behind a blade face out in front of it, at the blade's speed.</summary>
         void ApplyPushers(float dt)
         {
@@ -332,11 +367,29 @@ namespace FPSBase.Mining
                     // behind (or in) the face: out in front of it, moving with it (a few cm a step at most: a clod
                     // well behind the face comes round in front over a few steps, not in one jump)
                     float outBy = q.r - lon;
-                    if (SmoothLanding) outBy = Mathf.Min(outBy, Mathf.Max(0f, speed) * dt * 1.5f + 0.06f);
+                    if (SmoothLanding) outBy = Mathf.Min(outBy, Mathf.Max(0f, speed) * dt * 1.5f + (SteadyPush ? 0.02f : 0.06f));
                     if (outBy > MaxPushJump) MaxPushJump = outBy;
                     q.p += b.fwd * outBy;
                     if (q.sinkT > 0f) { q.sinkT = 0f; if (!q.visual) q.r = RadiusOf(q.load.volume) * Mathf.Max(0.6f, q.sinkR / Mathf.Max(1e-4f, RadiusOf(q.sinkVol))); }
                     float vf = Vector3.Dot(q.v, b.fwd);
+                    if (SteadyPush)
+                    {
+                        // (Dec 4 2026, "the dozer clods kinda of viberate in front of the bucket instead of flowing like a wave of water") every
+                        // clod at the face got a new random kick every step: a little faster or not, up or not, left or right, and at the top a
+                        // shove forward on top of the last one, step after step, to 5 m/s. Nothing can roll under that: it shook. Each clod now
+                        // has its own steady pace (a little faster than the blade, up the face, a slow drift to one end), and is brought to it
+                        // smoothly: up the face, over the top a little faster than the blade, down the front, and under again
+                        float spd = Mathf.Max(0f, speed);
+                        float h1 = Mathf.Repeat(q.born.x * 37.13f + q.born.z * 91.71f + q.born.y * 53.37f, 1f), h2 = Mathf.Repeat(h1 * 7.31f + 0.37f, 1f);
+                        float wantF = spd * (1f + 0.12f * h1);
+                        if (vf < wantF) q.v += b.fwd * (wantF - vf);
+                        if (up < b.height * 0.8f) { float wantUp = spd * (0.25f + 0.35f * h2); if (q.v.y < wantUp) q.v.y = Mathf.MoveTowards(q.v.y, wantUp, 16f * dt); }
+                        float vl = Vector3.Dot(q.v, b.right);
+                        q.v += b.right * (((h1 - 0.5f) * 0.3f * spd - vl) * Mathf.Min(1f, 4f * dt));
+                        if (up > b.height * 0.85f) { float over = Mathf.Max(0.6f, spd) * 1.35f, v2 = Vector3.Dot(q.v, b.fwd); if (v2 < over) q.v += b.fwd * Mathf.Min(over - v2, 8f * dt); }
+                    }
+                    else
+                    {
                     float want = Mathf.Max(0f, speed) * Random.Range(1.0f, 1.12f);
                     if (vf < want) q.v += b.fwd * (want - vf);
                     // the heap rolls: low clods ride up the face, some tumble off the ends
@@ -344,6 +397,7 @@ namespace FPSBase.Mining
                     q.v += b.right * (Random.Range(-0.5f, 0.5f) * Mathf.Max(0f, speed));
                     // the heap is taller than the blade: the top rolls forward and down its front
                     if (up > b.height * 0.85f) q.v += b.fwd * Mathf.Max(0.6f, speed) * 0.6f;
+                    }
                     q.rest = 0f; q.shoved = 0f; q.pushed = true; q.age = Mathf.Min(q.age, 1f);
                 }
             }
@@ -760,6 +814,9 @@ namespace FPSBase.Mining
 
         int stepNo;
         bool bumpThisStep = true;
+        DigSite lastSite; static uint testIds;
+        /// <summary>(tests) false: every clod over 0.3 m/s looks for machines every step, and asks every piece of ground whose it is, as before.</summary>
+        public static bool QuickStep = true;
 
         void StepCore(float dt)
         {
@@ -768,7 +825,8 @@ namespace FPSBase.Mining
             for (int i = 0; i < count; i++)
             {
                 ref Grain q = ref g[i];
-                var site = DigSite.At(q.p);
+                // (the ground the last clod was on, nearly always: asking every piece of ground in turn for each of 3000 clods adds up)
+                var site = QuickStep && lastSite != null && lastSite.Contains(q.p) ? lastSite : (lastSite = DigSite.At(q.p));
                 q.age += dt;
                 q.shoved += dt;
                 if (q.sinkT > 0f)
@@ -784,10 +842,14 @@ namespace FPSBase.Mining
                 q.v *= 1f - 0.05f * dt; // air drag
                 Vector3 np = q.p + q.v * dt;
                 bool gone = false, onSomething = false;
+                q.how = 0; if (q.tid == 0) q.tid = ++testIds;
 
                 // ---- machines, buildings, rocks, truck beds, hoppers...
                 // (a slow clod looks for machines every third step: it moves far less than its own size meanwhile)
-                if (!q.visual && (q.v.sqrMagnitude > 0.09f || ((i + stepNo) % 3) == 0))
+                // (Dec 4 2026, "still dropping to 24fps when dozing with the medium dozer") "slow" was under 0.3 m/s: every clod a blade pushes
+                // goes faster than that, so all 3000 of a big heap looked for machines every step. It's by how far it goes against its own
+                // size now: a third of it in a step or more looks every step, the rest every third (it looks its own size further than it goes)
+                if (!q.visual && ((QuickStep ? q.v.sqrMagnitude * dt * dt * 9f > q.r * q.r : q.v.sqrMagnitude > 0.09f) || ((i + stepNo) % 3) == 0))
                 {
                     Vector3 d = np - q.p;
                     float len = d.magnitude;
@@ -796,7 +858,7 @@ namespace FPSBase.Mining
                         if (rec != null && TryGive(rec, ref q)) gone = true;
                         else
                         {
-                            onSomething = true;
+                            onSomething = true; q.how |= 2;
                             Vector3 n = h.normal;
                             float vn = Vector3.Dot(q.v, n);
                             if (vn < 0f)
@@ -867,7 +929,7 @@ namespace FPSBase.Mining
                             }
                             if (!gone) {
                             Friction(ref q, n, dt, held ? 1f : 1.6f); // (a clod the blade isn't shoving digs into the dirt it rolls on)
-                            onSomething = true;
+                            onSomething = true; q.how |= 1;
                             q.groundT += dt;
                             if (q.v.sqrMagnitude < (Thud ? 0.09f : 0.04f)) q.rest += dt; else q.rest = 0f;
                             // (and it doesn't roll about for long: a moment on the dirt and it's part of it)
@@ -910,7 +972,7 @@ namespace FPSBase.Mining
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (pushers.Count > 0 || recent.Count > 0) ApplyPushers(dt);
             long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
-            if (bumpThisStep) { if (BurstBump) CollideClodsBurst(); else CollideClods(); }
+            if (bumpThisStep && !TestNoBump) { if (BurstBump) CollideClodsBurst(); else CollideClods(); }
             for (int i = 0; i < count; i++)
             {
                 // (dirt shoved along by steel goes no faster across the ground than the steel can shove it)
@@ -1141,6 +1203,28 @@ namespace FPSBase.Mining
         readonly List<Matrix4x4>[] lists = { new(), new(), new(), new() };
         static readonly Matrix4x4[] batch = new Matrix4x4[1023];
 
+        /// <summary>(tests) false: each clod is drawn right where the step left it, as before.</summary>
+        public static bool SmoothDraw = true;
+
+        /// <summary>
+        /// (Dec 4 2026, "the dozer clods kinda of viberate in front of the bucket instead of flowing like a wave of water") where a clod is drawn:
+        /// carried on at its own speed, and eased toward where the step put it. In a heap the clods are pushed apart from each other every
+        /// frame, a few centimetres one way and back the next (each one's place, seen against the blade, changed its step by 65 mm a frame and
+        /// turned up and down in 40 frames in a hundred) while they all rolled along smoothly: the heap looked to buzz. Its speed doesn't buzz,
+        /// so it's drawn going with that, and the push-apart only shows as it builds up. Far from where it is (thrown, or put somewhere new): there.
+        /// </summary>
+        static Vector3 DrawnAt(ref Grain q, float dt)
+        {
+            if (!SmoothDraw || dt <= 0f) { q.dp = q.p; q.dpOn = true; return q.p; }
+            if (!q.dpOn || (q.dp - q.p).sqrMagnitude > 0.09f || q.sinkT > 0f) { q.dp = q.p; q.dpOn = true; return q.p; }
+            Vector3 d = q.dp + q.v * dt;
+            d = Vector3.Lerp(d, q.p, 1f - Mathf.Exp(-dt / 0.07f));
+            // (never more than a third of its size off: it stays where it's resting on things)
+            Vector3 off = Vector3.ClampMagnitude(d - q.p, q.r * 0.35f);
+            q.dp = q.p + off;
+            return q.dp;
+        }
+
         void Draw()
         {
             if (count == 0 && nfriends.Count == 0) return;
@@ -1150,7 +1234,7 @@ namespace FPSBase.Mining
             {
                 ref Grain q = ref g[i];
                 Vector3 sc = new Vector3(q.r * 1.1f, q.r * 0.85f, q.r);
-                lists[q.cat].Add(Matrix4x4.TRS(q.p, q.rot, sc));
+                lists[q.cat].Add(Matrix4x4.TRS(DrawnAt(ref q, Time.deltaTime), q.rot, sc));
             }
             var bounds = new Bounds(Vector3.zero, Vector3.one * 4000f);
             for (int c = 0; c < lists.Length; c++) DrawInstanced(c, lists[c], bounds, true);

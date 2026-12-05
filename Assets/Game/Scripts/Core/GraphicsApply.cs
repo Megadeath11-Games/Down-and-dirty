@@ -101,7 +101,19 @@ namespace FPSBase.Core
             new QualityTier { renderPercent = 100, sunShadow = 4096, shadowCap = 150f, ssao = true, volumetrics = true, clouds = true, subsurface = true, contactShadows = true }, // Very High
             new QualityTier { renderPercent = 100, sunShadow = 4096, shadowCap = 1e6f, ssao = true, volumetrics = true, clouds = true, subsurface = true, contactShadows = true }, // Ultra
         };
-        static QualityTier Tier => Tiers[Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, Tiers.Length - 1)];
+        static QualityTier Tier
+        {
+            get
+            {
+                int q = Mathf.Clamp(QualitySettings.GetQualityLevel(), 0, Tiers.Length - 1);
+                if (!FPSBase.VR.Vr.On) return Tiers[q];
+                // (a headset draws two big pictures 72-120 times a second: Medium's effects at most, no fog light shafts
+                // or clouds, and the resolution left to the automatic resolution)
+                var t = Tiers[Mathf.Min(q, 2)];
+                t.renderPercent = 100;
+                return t;
+            }
+        }
 
         static bool scalerSet;
         /// <summary>Lower levels draw the 3D world at fewer pixels and scale it up (the menus stay sharp).</summary>

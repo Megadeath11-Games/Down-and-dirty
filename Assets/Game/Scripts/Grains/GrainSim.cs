@@ -186,7 +186,11 @@ namespace FPSBase.Grains {
     /// the way back, and the bucket seemed to fill from nowhere. (tests) false: there, the old way.
     /// OFF for now: with it, a bucket curled up through the cut leaves most of what it slices behind (the 20 t came up with 0.45 to 0.52 m3
     /// of 1.37, against 1.66 the old way; rows further back from the teeth, 0.92 of the floor's length, did no better).</summary>
-    public static bool EmitAtLip = false;
+    public static bool EmitAtLip = true;
+    // (Dec 4 2026, "the clods still teleport into the bucket just near the tip. they need to first get cut by the bucket and then get scooped
+    // in by the operators motion", "its very noticable with the clean up bucket") ON: a bucket fills as well this way now (a long drag: the
+    // 20 t 1.40 m3 of 1.40, the 50 t 3.40 of 3.06, the 100 t 8.04 of 7.66). Each clod is put where the steel lets it, reached from just inside
+    // the mouth: rows further back than the floor had put some under it, and the push out of the steel took them through the plate
     // (Dec 3 2026, "it needs to flow in like real life, it cant just teleport ... just push the teeth down into the dirt and the dirt
     // teleports into the back of the bucket") with EmitAtLip the cut dirt comes loose where it lay in the ground: just behind the cutting
     // edge (the way it has come), across the bucket's width, from the edge's own height up to the uncut ground ahead of it, standing still.
@@ -639,6 +643,8 @@ namespace FPSBase.Grains {
     public int FreeSlots { get { return free.Count + (Capacity - hw); } }
     /// <summary>(FPS-BaseBuilder) Grains put somewhere else by Relocate so far (tests).</summary>
     public int Relocated;
+    /// <summary>(tests) Clods cut at the lip that were put short of where they'd have gone, the steel in the way.</summary>
+    public static int LipHeld;
     /// <summary>(tests) The step a slot's grain was made on: a slot freed and used again holds another grain.</summary>
     public int SlotBorn(int i) => slotStep != null && i >= 0 && i < slotStep.Length ? slotStep[i] : 0;
     /// <summary>(tests) With a tool set: where each new grain is put, in that tool's frame as it is then.</summary>
@@ -687,7 +693,7 @@ namespace FPSBase.Grains {
         intoNx = Mathf.Max(1, Mathf.FloorToInt(wx / sp) + 1); intoNz = Mathf.Clamp(Mathf.RoundToInt(0.3f * lz / sp), 3, 8); perLayer = intoNx * intoNz;
         intoX = 0.5f * (into.capMin.x + into.capMax.x) - 0.5f * (intoNx - 1) * sp - 0.125f * sp; intoZ = into.lid.x + 0.78f * lz;
       }
-      Vector3 lipW = Vector3.zero, lipBack = Vector3.zero, lipAcross = Vector3.zero; int lipLayers = 1;
+      Vector3 lipW = Vector3.zero, lipBack = Vector3.zero, lipAcross = Vector3.zero; int lipLayers = 1; Vector3 lipIn = Vector3.zero; bool lipInOk = false, lipClear = false;
       if (into != null && EmitAtLip) {
         Vector3 tl = new Vector3(0.5f * (into.capMin.x + into.capMax.x), into.lid.z, into.lid.y);   // (the cutting edge's middle, in the tool's frame)
         lipW = into.pos + into.rot * tl;
@@ -696,9 +702,19 @@ namespace FPSBase.Grains {
         Vector3 teeth = into.rot * Vector3.forward; teeth.y = 0f;
         Vector3 trav = tv.sqrMagnitude > 0.0025f && tv.sqrMagnitude < 900f ? tv.normalized : teeth.sqrMagnitude > 1e-4f ? teeth.normalized : Vector3.forward;
         lipBack = -trav; lipAcross = into.rot * Vector3.right;
+        // (back along the bucket's own length, never across it: swung sideways while cutting, the rows went off across the bucket, and the
+        // outermost clods came loose in the seam where a side meets the floor and fell out through it)
+        lipBack -= Vector3.Dot(lipBack, lipAcross) * lipAcross;
+        if (lipBack.sqrMagnitude < 0.04f) { lipBack = -(into.rot * Vector3.forward); lipBack -= Vector3.Dot(lipBack, lipAcross) * lipAcross; }
+        lipBack = lipBack.sqrMagnitude > 1e-6f ? lipBack.normalized : -(into.rot * Vector3.forward);
         float uncut = GrainGround.Height(lipW.x + trav.x * 4f * sp, lipW.z + trav.z * 4f * sp);
         lipLayers = Mathf.Clamp(Mathf.FloorToInt((uncut - lipW.y) / (0.8f * d)), 1, 16);
+        // (a clod's width and more clear of the sides: the outermost ones touched the side plates, and now and then one went out where a side meets the floor)
+        intoNx = Mathf.Max(1, Mathf.FloorToInt(((into.capMax.x - into.capMin.x) - 8f * GrainR) / sp) + 1);
         perLayer = intoNx * lipLayers;   // (here: the clods of one row, a curtain as tall as the bite)
+        // (a place just inside the mouth, clear of the steel: each clod is reached from there, so none is put inside a plate or beyond it)
+        Vector3 cc = 0.5f * (into.capMin + into.capMax);
+        for (float f = 0.12f; f <= 0.61f && !lipInOk; f += 0.07f) { lipIn = Vector3.Lerp(tl, cc, f); lipInOk = into.DrawFree(lipIn, lipIn, GrainR); }
       }
       float bottom = at.y + GrainR, top = Mathf.Max(surf - GrainR, bottom);
       int made = 0;
@@ -715,13 +731,32 @@ namespace FPSBase.Grains {
           Vector3 w = lipW + lipAcross * ((ixx - 0.5f * (intoNx - 1)) * sp + 0.5f * stag + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR)
             + lipBack * ((0.75f + row) * sp + stag + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR) + Vector3.up * (GrainR + lay * 0.8f * d);
           x = w.x; z = w.z; y = Mathf.Max(w.y, GrainGround.Height(x, z) + GrainR + 0.005f);
+          {
+            // (and across, inside the bucket's width with a clod's width to spare)
+            Vector3 lc = Quaternion.Inverse(into.rot) * (new Vector3(x, y, z) - into.pos);
+            float cx = Mathf.Clamp(lc.x, into.capMin.x + 3f * GrainR, into.capMax.x - 3f * GrainR);
+            if (cx != lc.x) { lc.x = cx; Vector3 wc = into.pos + into.rot * lc; x = wc.x; y = wc.y; z = wc.z; }
+          }
+          // (a clod whose place is clear stays there, in the bucket or out of it, where it was cut: pushed out of the steel near the floor's
+          // outside, it went through the plate. One in a plate goes out of it the nearest way, and if that still leaves it in the steel, to
+          // the last clear place on the way to it from just inside the mouth. Sent there whenever a plate stood between, most of a cut was
+          // put in one place deep inside, a teleport, and the heap of them burst)
+          lipClear = false;
+          if (lipInOk) {
+            Vector3 l = Quaternion.Inverse(into.rot) * (new Vector3(x, y, z) - into.pos);
+            lipClear = into.DrawFree(l, l, 0.6f * GrainR);
+          }
         } else if (into != null) {
           float lz = intoZ - (k / intoNx) * sp + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
           float lx = intoX + (k % intoNx) * sp + 0.5f * off + (UnityEngine.Random.value - 0.5f) * 0.2f * GrainR;
           Vector3 w = into.pos + into.rot * new Vector3(lx, into.LidY(lz) - 2.5f * GrainR - layer * 0.8f * d, lz);
           x = w.x; z = w.z; y = Mathf.Max(w.y, GrainGround.Height(x, z) + GrainR + 0.005f);
         }
-        pPo = GrainPerf.T(); Vector3 p = PushOutOfSteel(new Vector3(x, y, z)); GrainPerf.Add(GrainPerf.PushOut, pPo);
+        pPo = GrainPerf.T(); Vector3 p = lipClear ? new Vector3(x, y, z) : PushOutOfSteel(new Vector3(x, y, z)); GrainPerf.Add(GrainPerf.PushOut, pPo);
+        if (!lipClear && lipInOk) {
+          Vector3 lp = Quaternion.Inverse(into.rot) * (p - into.pos);
+          if (!into.DrawFree(lp, lp, 0f)) { p = into.pos + into.rot * into.DrawUpTo(lipIn, lp, GrainR); LipHeld++; }
+        }
         if (EmitLogTool != null) EmitLog.Add(Quaternion.Inverse(EmitLogTool.rot) * (p - EmitLogTool.pos));
         if (SpawnRaw(p, Vector3.zero, mat, false, goldPerM3 * Vg) < 0) break; made++;   // (a full spawn queue: the rest waits in the remainder, it was lost)
       }

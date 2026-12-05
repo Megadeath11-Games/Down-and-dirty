@@ -140,6 +140,7 @@ namespace FPSBase.VR
 
         void LateUpdate()
         {
+            Vr.FitEyes();
             if (Vr.Fake) { Head.localPosition = FakeHeadPos; Head.localRotation = FakeHeadRot; }
             if (VrPad.Recenter) calibrate = true;
 

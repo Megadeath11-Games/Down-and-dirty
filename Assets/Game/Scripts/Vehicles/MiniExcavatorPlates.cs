@@ -79,7 +79,7 @@ namespace FPSBase.Vehicles
             var toLocal = bucketPivot.worldToLocalMatrix;
             var key = new System.Text.StringBuilder();
             KeyV(key, frame * Vector3.forward, 200f); KeyV(key, frame * Vector3.up, 200f); KeyV(key, scale, 500f);
-            key.Append(Mathf.RoundToInt(sizeScale * 100f)).Append('/').Append(GrainPlateMax).Append('/').Append(Mathf.RoundToInt(GrainSim.GrainR * 1000f));
+            key.Append(Mathf.RoundToInt(sizeScale * 100f)).Append('/').Append(GrainPlateMax).Append('/').Append(Mathf.RoundToInt(GrainSim.GrainR * 1000f)).Append(SeamFill ? 's' : 'n');
             plateParts.Clear();
             foreach (var mf in bucketPivot.GetComponentsInChildren<MeshFilter>(true))
             {
@@ -138,6 +138,12 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>The bucket's steel from its drawn faces. False if it can't be done (no readable mesh): the caller falls back on the grid.</summary>
+        /// <summary>(tests) true: strips of steel closing the seam where a side meets the floor. OFF: on the 50 t they stopped clods
+        /// falling out at the corner in the bucket test (1-2 a dig to none), but in the long drag 16 clods were left inside the steel.</summary>
+        public static bool SeamFill = false;
+        /// <summary>(tests) the strips the last bucket fitted got.</summary>
+        public static int SeamStrips;
+
         bool GrainFitBoxes()
         {
             var fit = PlateFitFor(gFrame, gScale, true);
@@ -253,6 +259,35 @@ namespace FPSBase.Vehicles
                         tab[i] = tab[best];
                     }
                     fit.hasLid = true; fit.lid = new Vector4(z0, z1, lo.y, yRim); fit.lidTab = tab;   // (z, w: the mouth's line, from the back wall's top at z0 up to the teeth at z1)
+                    // (Dec 4 2026, "MAKE SURE 100% that the clods do not phase through ... Or fall through the buckets onto the ground") where a
+                    // side meets the floor, the fitted floor can stop short of the side plate (the 50 t's: its floor plates 1.44 m across, the
+                    // room between its sides 1.66): a strip with no steel under it, and now and then a clod rolled to the corner in a curl and
+                    // fell out there. Wherever the steel a little in from a side is missing or lower than the floor's middle, a strip of plate
+                    // flush with the floor, from well in to the side plate (none of it stands up into the bucket's room)
+                    if (SeamFill)
+                    {
+                        int added = 0; float th = 0.03f, w = Mathf.Max(0.15f, 4f * r); var strips = new List<GrainTool.Box>();
+                        for (int s = -1; s <= 1; s += 2)
+                        {
+                            float xIn = s < 0 ? xL : xR;
+                            for (int i = 0; i < NT - 1; i++)
+                            {
+                                float za = Mathf.Lerp(z0, z1, i / (NT - 1f)), zb = Mathf.Lerp(z0, z1, (i + 1) / (NT - 1f));
+                                float ya = tab[i] - 0.5f * r, yb = tab[i + 1] - 0.5f * r, zm = 0.5f * (za + zb), ym = 0.5f * (ya + yb);
+                                float t = GrainPlateFit.Ray(boxes, binv, new Vector3(xIn - s * 1.5f * r, yTop, zm), Vector3.up, far);
+                                if (t < far && yTop + t <= ym + r) continue;   // (steel there, as high as the floor: no gap)
+                                Vector3 dir = new Vector3(0f, yb - ya, zb - za); if (dir.sqrMagnitude < 1e-8f) continue;
+                                var q = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                                Vector3 n = q * Vector3.up;
+                                var c = new Vector3(xIn + s * (0.04f - 0.5f * (w + 0.04f)), ym, zm) + n * th;
+                                strips.Add(new GrainTool.Box { c = c, h = new Vector3(0.5f * (w + 0.04f), th, 0.5f * dir.magnitude + 0.02f), q = q });
+                                added++;
+                            }
+                        }
+                        boxes.AddRange(strips);
+                        if (added > 0) fit.note += $"; {added} strips closing where a side meets the floor";
+                        SeamStrips = added;
+                    }
                 }
             }
             fit.note += $"; its room {vol:0.00} m3 level with the back wall's top, {struck:0.00} m3 struck off from there to the teeth, {fit.heaped:0.00} heaped; counted in {fit.capMin:0.00} .. {fit.capMax:0.00} and {fit.heapAbove:0.00} m of heap over it{(fit.hasLid ? ", its floor known from the back wall to the teeth" : ", its floor not found")}";

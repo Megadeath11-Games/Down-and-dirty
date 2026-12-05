@@ -1109,6 +1109,11 @@ namespace FPSBase.Vehicles
                         if (p < bestPen - 1e-4f) { bestPen = p; best = j; }
                     }
                     if (best < 0) break;
+                    // (Dec 4 2026, "when i push down with lower resistance the machine starts to jiggle and freak out") the ram that's held
+                    // goes as far as the ground lets it, not nowhere: all or nothing, a boom pressed down stood still till the ground had
+                    // lifted the machine a little, went its whole step at once, and stood again, twice a second, and the machine rocked
+                    // on its bucket with every go (the harder the less the dirt's set to slow the boom)
+                    if (SmoothStall && bestPen < stallAt && pen > bestPen + 1e-5f) was[best] = Mathf.Lerp(was[best], now[best], 0.85f * Mathf.Clamp01((stallAt - bestPen) / (pen - bestPen)));
                     held[best] = true; pen = bestPen;
                 }
                 SetJoints(-1, was, now, held);
@@ -1394,6 +1399,10 @@ namespace FPSBase.Vehicles
         /// <summary>(tests) false: a parked excavator looks at all its points against the ground every step (the way before).</summary>
         public static bool ParkedLooks = true;
 
+        /// <summary>(tests) false: a ram the ground holds doesn't move at all that step, and the ground pushes back at whichever point
+        /// of the bucket is deepest that step (the way before).</summary>
+        public static bool SmoothStall = true;
+        Vector3 pushAtLocal; float pushAtTime = -9f;
         void DigResistance()
         {
             Overload = 0f;
@@ -1420,8 +1429,19 @@ namespace FPSBase.Vehicles
             if (excess <= 0f) { Anchor(tip, 0f, false); return; }
             float m = rb.mass, w = m * -Physics.gravity.y * suspension.gravityScale;
             float k = w / Mathf.Max(0.03f, Mathf.Min(resistanceTravel, 0.08f) * sizeScale);
+            // (and the ground bears on the bucket where it has been bearing, moving over a moment, not at whichever corner tooth is the
+            // deepest this step: from one corner to the other and back, that push rolled the machine from side to side)
+            if (SmoothStall && bucketPivot != null && PenetrationBy == "bucket")
+            {
+                Vector3 pl = bucketPivot.InverseTransformPoint(tip);
+                pushAtLocal = Time.fixedTime - pushAtTime > 0.3f ? pl : Vector3.Lerp(pushAtLocal, pl, 1f - Mathf.Exp(-Time.fixedDeltaTime / 0.25f));
+                pushAtTime = Time.fixedTime;
+                Vector3 sm = bucketPivot.TransformPoint(pushAtLocal); tip = new Vector3(sm.x, tip.y, sm.z);
+            }
             float vUp = rb.GetPointVelocity(tip).y;
-            float f = Mathf.Clamp(k * excess - Mathf.Sqrt(k * m) * vUp, 0f, w * 0.9f);
+            float cUp = Mathf.Sqrt(k * m);
+            if (SmoothStall) cUp = Mathf.Min(cUp, 0.8f * EffMass(tip, Vector3.up) / Time.fixedDeltaTime);   // (the same for the push up: no more brake than stops what it moves in a step)
+            float f = Mathf.Clamp(k * excess - cUp * vUp, 0f, w * 0.9f);
             rb.AddForceAtPosition(Vector3.up * f, tip, ForceMode.Force);
             Overload = Mathf.Max(Overload, f / w);
             Anchor(tip, f, !Pressing && PenetrationBy == "bucket");

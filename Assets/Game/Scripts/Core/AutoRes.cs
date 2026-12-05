@@ -17,12 +17,29 @@ namespace FPSBase.Core
         /// <summary>(tests) draw at this percent, whatever else (0 = not).</summary>
         public static float TestForce;
         /// <summary>The percent drawn at now, and the lowest it goes.</summary>
-        public static float Now = 100f; public const float Lowest = 55f;
+        public static float Now = 100f;
+        /// <summary>The lowest it goes (lower in a headset: there a slow frame is worse than a soft picture).</summary>
+        public static float Lowest => FPSBase.VR.Vr.On ? 45f : 55f;
         /// <summary>The graphics card's time over the last frames (ms), as this goes by.</summary>
         public static float CardMs => cardMs;
 
         static float cardMs, nextAt; static int lastFrame = -1;
         static readonly FrameTiming[] ft = new FrameTiming[1];
+        static int timedFrame = -1; static bool timedOk;
+
+        /// <summary>The latest frame's times from the graphics card, taken once a frame for all who ask (in a headset
+        /// Unity complains, and waits, when they're taken more than once between two frames shown).</summary>
+        public static bool Timing(out FrameTiming t)
+        {
+            if (timedFrame != Time.frameCount)
+            {
+                timedFrame = Time.frameCount;
+                FrameTimingManager.CaptureFrameTimings();
+                timedOk = FrameTimingManager.GetLatestTimings(1, ft) > 0;
+            }
+            t = ft[0];
+            return timedOk;
+        }
 
         /// <summary>The time a frame has, ms.</summary>
         public static float Budget()
@@ -45,10 +62,10 @@ namespace FPSBase.Core
 
         static void Tick(float top)
         {
-            FrameTimingManager.CaptureFrameTimings();
-            if (FrameTimingManager.GetLatestTimings(1, ft) == 0 || ft[0].gpuFrameTime <= 0.0) return;
-            float g = (float)ft[0].gpuFrameTime;
-            if (g > 250f) return; // (a loading stall, not the picture)
+            if (!Timing(out var t) || t.gpuFrameTime <= 0.0) return;
+            float g = (float)t.gpuFrameTime;
+            // (a loading stall, not the picture; in a headset, where the picture can be that slow, still far over)
+            if (g > 250f) { if (!FPSBase.VR.Vr.On) return; g = 250f; }
             cardMs = cardMs <= 0f ? g : Mathf.Lerp(cardMs, g, 0.12f);
             if (Time.unscaledTime < nextAt) return;
             nextAt = Time.unscaledTime + 0.3f;

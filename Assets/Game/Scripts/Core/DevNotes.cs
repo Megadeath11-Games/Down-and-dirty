@@ -13,6 +13,16 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 106  ·  Dec 5, 2026", title = "Steady excavators, dozers that push through and dirt cut at the edge",
+                body =
+                "• Excavators: pushing the boom down into the ground no longer makes the machine jiggle and shake, even with the dig resistance turned low. The bucket's grip on the ground braked harder than the machine could take and threw it back and forth 50 times a second." + "\n" +
+                "• Excavators: the dirt you cut comes loose at the cutting edge, where it was cut, and the bucket scoops it in. Before, it appeared about a metre inside the bucket. The clean-up bucket too. Buckets fill as much as before." + "\n" +
+                "• No clod goes through the floor, sides or back of any excavator bucket in the tests, and none is left stuck in the steel after digging or tipping. A few on the 100 t can still be drawn slipping past the front corners for a frame when the game runs slowly." + "\n" +
+                "• Dozers: \"Dirt in front of the blade\" counts only the dirt ahead of the blade and above its edge. It counted dirt beside and under the machine too, so it read full on top of a mound." + "\n" +
+                "• Dozers: after pushing a big pile, lift the blade and drive forward and it goes straight away. It used to stay stuck until you backed up." + "\n" +
+                "• Dozers: the clods rolling in front of the blade flow instead of vibrating, and pushing a big pile is much easier on the frame rate (the medium dozer's dirt took 12.7 ms a frame, now 2.4 to 4.5)." + "\n" +
+                "• The map: click a lot's dot to open it on your phone's Property page, with its Buy button." + "\n" +
+                "• VR: each eye's picture starts at a size a laptop's graphics card can draw. SteamVR asked for nine times a 1080p screen's pixels for a Quest 3, which ran at about 3 frames a second." },
             new Post { date = "Update 105  ·  Dec 4, 2026", title = "A 360 view for the excavators",
                 body =
                 "• A new loading screen, in the menus' colours: the title, what it's doing, and a bar that fills as it goes, with how far along it is and how long it's taken. The land is now made a piece at a time, so the bar keeps moving while a big map is built instead of the screen standing still." + "\n" +
@@ -909,6 +919,10 @@ namespace FPSBase.Core
         public static readonly string[] TestList =
         {
             "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
+            "Press an excavator's boom down into the ground with the dig resistance low: the machine stays steady, no jiggling",
+            "Dig slowly with an excavator and the clean-up bucket: the dirt comes in over the cutting edge, none appears deep in the bucket",
+            "Push a big pile with a dozer, lift the blade and drive forward: it goes straight away, the clods in front flow without shaking, and the frame rate holds",
+            "Click a lot's dot on the map: your phone opens on that lot with its Buy button",
             "Dig with the 20 t, 50 t and 100 t, swing hard and stop: no clods show through the bucket's floor or sides, none jump about, and none pop into the bucket from the ground beside it",
             "If you have a Quest 3: turn on Play in a VR headset, start Quest Link, then start the game: it opens in the headset, and you can grab a cab's joystick with a grip",
             "Start a new world on a big map: the loading screen shows the title, a bar that keeps moving, the step under it and the time, in the menus' colours, and then the world",

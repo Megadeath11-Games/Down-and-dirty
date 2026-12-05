@@ -95,8 +95,7 @@ namespace FPSBase.Core
         void Gpu(out double gpu, out double render)
         {
             gpu = -1; render = -1;
-            FrameTimingManager.CaptureFrameTimings();
-            if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { gpu = ft[0].gpuFrameTime; render = ft[0].cpuRenderThreadFrameTime; }
+            if (AutoRes.Timing(out var t)) { gpu = t.gpuFrameTime; render = t.cpuRenderThreadFrameTime; }
         }
 
         static string Ms(double v) => v < 0 ? "n/a" : $"{v:0.0} ms";

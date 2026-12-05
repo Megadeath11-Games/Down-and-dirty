@@ -679,6 +679,27 @@ namespace FPSBase.Mining
             return v;
         }
 
+        /// <summary>Loose dirt standing above height `above` in the strip `length` long and `halfW` to each side, ahead of `edge` along `fwd`
+        /// (what a blade there has in front of it: not the dirt beside it, behind it or under the machine).</summary>
+        public float LooseVolumeAhead(Vector3 edge, Vector3 fwd, float halfW, float length, out float gold, float above)
+        {
+            gold = 0f; float v = 0f;
+            fwd.y = 0f; if (fwd.sqrMagnitude < 1e-6f) return 0f; fwd.Normalize();
+            Range(edge + fwd * (length * 0.5f), Mathf.Sqrt(halfW * halfW + length * length * 0.25f), out int x0, out int z0, out int x1, out int z1);
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float l = loose[z, x];
+                    if (l <= 0f) continue;
+                    float rx = origin.x + x * cell - edge.x, rz = origin.z + z * cell - edge.z;
+                    float lon = rx * fwd.x + rz * fwd.z, lat = rx * fwd.z - rz * fwd.x;
+                    if (lon < 0f || lon > length || Mathf.Abs(lat) > halfW) continue;
+                    float part = Mathf.Clamp(Surf(x, z) - above, 0f, l);
+                    v += part * cellArea; gold += looseGold[z, x] * (part / l);
+                }
+            return v;
+        }
+
         /// <summary>Total loose dirt on the whole field (m^3).</summary>
         public float TotalLoose()
         {

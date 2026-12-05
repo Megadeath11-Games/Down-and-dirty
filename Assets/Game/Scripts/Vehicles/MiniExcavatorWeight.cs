@@ -87,6 +87,12 @@ namespace FPSBase.Vehicles
         public int Anchorings { get; private set; }
         public int AnchorSlips { get; private set; }
 
+        /// <summary>The mass a push along `n` at world point `p` has to move: the machine's own, less for the turn the push gives it.</summary>
+        float EffMass(Vector3 p, Vector3 n)
+        {
+            Vector3 a = Quaternion.Inverse(rb.rotation * rb.inertiaTensorRotation) * Vector3.Cross(p - rb.worldCenterOfMass, n); Vector3 I = rb.inertiaTensor;
+            return 1f / (1f / rb.mass + a.x * a.x / Mathf.Max(1e-3f, I.x) + a.y * a.y / Mathf.Max(1e-3f, I.y) + a.z * a.z / Mathf.Max(1e-3f, I.z));
+        }
         /// <summary>(in DigResistance) the ground pushing up on the bucket at `tip` with `press` N, its teeth bitten in or not.</summary>
         void Anchor(Vector3 tip, float press, bool bitten)
         {
@@ -107,6 +113,16 @@ namespace FPSBase.Vehicles
             Vector3 d = anchor - tip; d.y = 0f;
             Vector3 v = rb.GetPointVelocity(tip); v.y = 0f;
             float k = m * 40f, c = 1.4f * Mathf.Sqrt(k * m);
+            // (Dec 4 2026, "when i push down with lower resistance the machine starts to jiggle and freak out") out at the bucket, a push
+            // sideways turns the machine more than it shifts it: it has a thirteenth of the machine's mass to move there (a 20 t at full
+            // reach). The hold's brake was sized for the whole mass, which is more in a step than stops that little: it threw the bucket
+            // back the other way every step, and the machine shook from side to side and round, 4 deg/s each way fifty times a second,
+            // for as long as the boom pressed. Sized now for what it moves, and never more than stops it in a step
+            if (MiniExcavator.SmoothStall)
+            {
+                float me = Mathf.Min(EffMass(tip, transform.right), EffMass(tip, transform.forward));
+                k = Mathf.Min(k, 0.2f * me / (dt * dt)); c = Mathf.Min(1.4f * Mathf.Sqrt(k * me), 0.8f * me / dt);
+            }
             Vector3 f = k * d - c * v;
             float lim = BiteMu * press + (bitten ? TeethBite * w : 0f);
             if (f.magnitude > lim)

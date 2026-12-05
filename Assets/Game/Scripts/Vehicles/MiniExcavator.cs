@@ -758,7 +758,8 @@ namespace FPSBase.Vehicles
             // this a hard bite still filled the bucket in two seconds with the arm slowed right down; with it, a good three)
             float curlShare = LastInputs.bucket < -0.05f ? -LastInputs.bucket / (-LastInputs.bucket + Mathf.Abs(LastInputs.stick) + 1e-3f) : 0f;
             float pace = FillPace < 0.99f ? Mathf.Lerp(FillPace / Mathf.Max(0.05f, ResStick), Mathf.Max(FillPace, CurlPace) / Mathf.Max(0.05f, ResCurl), curlShare) : FillPace;
-            float budget = digRate * Mathf.Min(2.5f, PowerRate * pace * 2.2f) * ease * dt * Mathf.Lerp(1f, 0.3f, steep);
+            // (and turned down, the hydraulics can cut that much more each frame before the steel is held up by the ground: 0% four times as much)
+            float budget = digRate * Mathf.Min(2.5f / Mathf.Max(0.25f, Mathf.Lerp(ResStick, ResCurl, curlShare)), PowerRate * pace * 2.2f) * ease * dt * Mathf.Lerp(1f, 0.3f, steep);
             double bankWas = DigSite.CutBankM3;
             // teeth that moved more than about a square since the last frame (a big bucket, or a slow frame) cut the
             // squares they passed through on the way as well, not just where they are now: else a stump of ground is
@@ -1003,7 +1004,11 @@ namespace FPSBase.Vehicles
             // the power can push (the stick and the curl most; the boom and the swing share the pump)
             if (PowerLimit && DigSlow < 1f)
             {
-                stickIn *= DigSlow; bucketIn *= DigSlow;
+                // (Dec 5 2026, "the resistance sliders arent doing anything") the stick and curl resistance settings say how much of that
+                // slowing the player gets: 0% none (the dirt doesn't slow the ram), 100% as built, 200% the slowing over again. Before, the
+                // settings only scaled the power the cut asked for, and a real bite asked for so much more than the pump has that the arm
+                // was at its slowest at every setting (the stick 10 to 17 degrees in 3 s from 0% to 200%)
+                stickIn *= Mathf.Max(0.04f, Mathf.Pow(DigSlow, ResStick)); bucketIn *= Mathf.Max(0.04f, Mathf.Pow(DigSlow, ResCurl));
                 boomIn *= Mathf.Max(0.05f, Mathf.LerpUnclamped(1f, DigSlow, 0.5f * ResBoom)); swingIn *= Mathf.Max(0.05f, Mathf.LerpUnclamped(1f, DigSlow, 0.5f * ResSwing));
             }
             // a bucket down in the dirt swung sideways has to shove all the dirt beside it out of the way, flat side

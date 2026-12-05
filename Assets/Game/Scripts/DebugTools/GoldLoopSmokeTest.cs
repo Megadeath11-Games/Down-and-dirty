@@ -201,14 +201,14 @@ namespace FPSBase.DebugTools
                             {
                                 // (Nov 28 2026, "the 150 ton bucket only ever fills like 1/4 way full") a long drag through the dirt with each big bucket: how full it comes up, and how much is left lying outside it
                                 var dl = FindFirstObjectByType<VehicleDealer>(); var names = new System.Collections.Generic.List<string>();
-                                foreach (var l in dl.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && !l.hidden && (l.name.Contains("100 t") || l.name.Contains("50 t") || l.name.Contains("20 t"))) names.Add(l.name);
+                                foreach (var l in dl.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && !l.hidden && (l.name.Contains("50 t") || l.name.Contains("20 t"))) names.Add(l.name);
                                 grainDigCut = 3f;
                                 // (spots 6 to 8: a row of fresh ground away from where the grain dig tests dig, spot 0)
                                 for (int k = 0; k < names.Count; k++) yield return GrainDigTests(false, names[k], k + 6);
                                 grainDigCut = 1.1f;
                                 break;
                             }
-                        case "grainperf": grainPerf = true; yield return GrainDigTests(false, "Mining Excavator 100 t", 5); grainPerf = false; log.AppendLine($"INFO  dig dust so far: {FPSBase.World.DigDust.DigMade} puffs where the steel bit, {FPSBase.World.DigDust.LandMade} where dirt landed (bites skipped: {string.Join(",", FPSBase.World.DigDust.Skips)}; far, water, still, full)"); break;
+                        case "grainperf": grainPerf = true; yield return GrainDigTests(false, "Heavy Excavator 50 t", 5); grainPerf = false; log.AppendLine($"INFO  dig dust so far: {FPSBase.World.DigDust.DigMade} puffs where the steel bit, {FPSBase.World.DigDust.LandMade} where dirt landed (bites skipped: {string.Join(",", FPSBase.World.DigDust.Skips)}; far, water, still, full)"); break;
                         case "dirtcompare":
                             yield return DirtCompareShots(false, false); yield return DirtCompareShots(true, false);
                             yield return DirtCompareShots(false, true); yield return DirtCompareShots(true, true);
@@ -230,7 +230,6 @@ namespace FPSBase.DebugTools
                         case "bucket": yield return BucketTests(); break;
                         case "press": yield return PressProbe(); break;
                         case "spike": yield return SpikeTests(); break;
-                        case "bigdig": yield return BigDigSpikeTests(); break;
                         case "rocks": yield return RockTests(); break;
                         case "swingdig": yield return SwingDigTests(); break;
                         case "thumb": yield return ThumbTests(); break;
@@ -238,7 +237,6 @@ namespace FPSBase.DebugTools
                         case "menulive": yield return MenuLiveSpikeTests(); break;
                         case "menuliveold": MiniExcavator.SwingResist = false; yield return MenuLiveSpikeTests(); MiniExcavator.SwingResist = true; break;
                         case "trees": yield return TreeTests(); break;
-                        case "bigdigold": DirtGrains.SinkSpread = false; DirtGrains.OldBucketCap = true; MiniExcavator.PhysicalScoop = false; yield return BigDigSpikeTests(); DirtGrains.SinkSpread = true; DirtGrains.OldBucketCap = false; MiniExcavator.PhysicalScoop = true; break;
                         case "spikesink": DirtGrains.SinkSpread = false; yield return SpikeTests(); DirtGrains.SinkSpread = true; break;
                         case "dumpclods": yield return DumpClodTests(); break;
                         case "dumpold": DirtGrains.SinkSpread = false; MiniExcavator.PhysicalScoop = false; yield return DumpClodTests(); DirtGrains.SinkSpread = true; MiniExcavator.PhysicalScoop = true; break;
@@ -260,6 +258,7 @@ namespace FPSBase.DebugTools
                         case "cleandig": yield return CleanDigTests(); break;
                         case "dozercut": yield return DozerCutTests(); break;
                         case "pileresist": yield return PileResistTests(); break;
+                        case "resistfeel": foreach (var rf in new[] { 0f, 1f, 2f }) yield return ResistFeelTests("Excavator 20 t", rf); break; // (Dec 5 2026, "the resistance sliders arent doing anything")
                         case "trackfx": yield return TrackFxTests(); break;
                         case "roaddirt": yield return RoadDirtTests(); break;
                         case "digdust": yield return DigDustTests(); break;
@@ -383,7 +382,7 @@ namespace FPSBase.DebugTools
                         case "grainstab": yield return GrainStabTests(); break;
                         case "digprof": yield return DigProfTests(); break;
                         case "lights": yield return LightsTests(); break; // (Dec 2026, "make sure the headlights. Reverse lights. Brake lights etc all work and cast shadows") // (Dec 2026, "I need to be able to sustain like 60-100 frames when digging bulldozing")
-                        case "grainstab50": stabMachine = "50 t"; yield return GrainStabTests(); stabMachine = "100 t"; break; // (Nov 29 2026, "digging with the 50 ton its still dropping to like 24 fps")
+                        case "grainstab50": stabMachine = "50 t"; yield return GrainStabTests(); stabMachine = "50 t"; break; // (Nov 29 2026, "digging with the 50 ton its still dropping to like 24 fps")
                         case "beached": yield return BeachedTests(); break;
                         case "bedrocks": yield return BedRockTests(); break;
                         case "countrynature": yield return CountryNatureTests(); break;
@@ -1230,13 +1229,13 @@ namespace FPSBase.DebugTools
                 }
             }
             log.AppendLine($"INFO  dealer: {shown} machines in the shop, {painted} of them in three paints, {L.Length} listings in all;{lines}");
-            Check(painted >= 18 && bad == 0, $"every new machine comes in its three paints ({painted} of {shown}, {bad} missing)");
-            foreach (var gone in new[] { "Mini Excavator 1.5t", "Mass Excavator 70 t", "Mining Shovel 150 t", "Single-Axle Dump Truck", "Dump Truck 5 t (cab-over)", "Wheel Loader 30 t", "Stand-On Mini Track Loader 1 t" })
+            Check(painted >= 17 && bad == 0, $"every new machine comes in its three paints ({painted} of {shown}, {bad} missing)");
+            foreach (var gone in new[] { "Mini Excavator 1.5t", "Mass Excavator 70 t", "Mining Shovel 150 t", "Single-Axle Dump Truck", "Dump Truck 5 t (cab-over)", "Wheel Loader 30 t", "Stand-On Mini Track Loader 1 t", "Mining Excavator 100 t" })
             {
                 var l = System.Array.Find(L, x => x.name == gone);
                 Check(l != null && l.hidden && l.prefab != null, $"{gone}: out of the shop, a save's one still loads (as {(l != null && l.prefab != null ? l.prefab.name : "nothing")})");
             }
-            foreach (var now in new[] { "Compact Excavator 5 t", "Excavator 20 t", "Excavator 20 t High & Wide", "Heavy Excavator 50 t", "Mining Excavator 100 t" })
+            foreach (var now in new[] { "Compact Excavator 5 t", "Excavator 20 t", "Excavator 20 t High & Wide", "Heavy Excavator 50 t" })
             {
                 var l = System.Array.Find(L, x => x.name == now);
                 Check(l != null && !l.hidden && l.prefab != null && l.paints != null && l.paints.Length == 3, $"{now}: in the shop, in three paints");
@@ -1269,6 +1268,57 @@ namespace FPSBase.DebugTools
         /// <summary>(Dec 2026, "test the dozers skid steers and front loaders to make sure they all have resistance when digging into a pile to
         /// load something. Or for the dozer just when pushing dirt") Each loader and skid steer driven into a heap with its bucket flat on the
         /// ground, with the pile's push-back and without; and each dozer into a heap with its blade on the ground: the heap holds it back.</summary>
+        // (Dec 5 2026, "it seems like the resistance sliders arent doing anything. they dont change the resistance") the 20 t's bucket in
+        // the ground at a resistance setting (all four at it): the stick pulled through, the curl, the boom pushed down and a buried bucket
+        // swung, each for a few seconds, and how far each goes, how much it cuts and how much the power held it back
+        static int feelRuns;
+        IEnumerator ResistFeelTests(string machine, float resist)
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>(); GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.name == machine) prefab = l.prefab;
+            if (prefab == null) { Check(false, $"resist feel: {machine} is for sale"); yield break; }
+            MiniExcavator.TestResist = resist; FPSBase.Grains.GrainArgs.GrainDirt = true;
+            string[] names = { "stick pulled in", "curl", "boom pushed down", "swing, bucket buried" };
+            var go = new float[4]; var go1 = new float[4]; var cutV = new float[4]; var slow = new float[4]; var stall = new int[4];
+            for (int ph = 0; ph < 4; ph++)
+            {
+                var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+                var rb = e.GetComponent<Rigidbody>();
+                int run = feelRuns++;
+                Vector3 at = new Vector3(34f - 17f * (run % 5), 0f, -150f + 18f * ((run / 5) % 5));
+                if (!site.Contains(at + Vector3.forward * 10f) || !site.Contains(at - Vector3.forward * 6f)) log.AppendLine($"INFO  resist feel: spot {at} is off the dig site");
+                at.y = site.SurfaceY(at);
+                rb.isKinematic = true; e.transform.SetPositionAndRotation(at, Quaternion.identity);
+                e.SetPose(10f, -70f, -40f, 0f); e.bucketLoad = default; e.fuel = e.fuelCapacity; Physics.SyncTransforms();
+                e.TestControl(new MiniExcavator.Inputs());
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+                rb.isKinematic = false;
+                // the bucket in: the boom down onto the ground with the teeth into it
+                for (float t = 0f; t < 1.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+                var inp = ph == 0 ? new MiniExcavator.Inputs { stick = -1f, boom = -0.3f } : ph == 1 ? new MiniExcavator.Inputs { bucket = -1f, boom = -0.3f }
+                        : ph == 2 ? new MiniExcavator.Inputs { boom = -1f } : new MiniExcavator.Inputs { swing = 1f };
+                float tipDepth = site.SurfaceY(e.bucketTip.position) - e.bucketTip.position.y;
+                float a0 = ph == 0 ? e.StickAngle : ph == 1 ? e.BucketAngle : ph == 2 ? e.BoomAngle : e.SwingAngle;
+                float v0 = e.GrainMode ? e.GrainHeld() : e.bucketLoad.volume; int s0 = e.Stalls; float sl = 0f; int n = 0;
+                float a1s = a0;
+                for (float t = 0f; t < 3f; t += Time.deltaTime) { e.TestControl(inp); yield return null; sl += e.DigSlow; n++; if (t < 1f) a1s = ph == 0 ? e.StickAngle : ph == 1 ? e.BucketAngle : ph == 2 ? e.BoomAngle : e.SwingAngle; }
+                go1[ph] = Mathf.Abs(Mathf.DeltaAngle(a0, a1s));
+                e.TestControl(new MiniExcavator.Inputs());
+                float a1 = ph == 0 ? e.StickAngle : ph == 1 ? e.BucketAngle : ph == 2 ? e.BoomAngle : e.SwingAngle;
+                go[ph] = Mathf.Abs(Mathf.DeltaAngle(a0, a1)); cutV[ph] = (e.GrainMode ? e.GrainHeld() : e.bucketLoad.volume) - v0; slow[ph] = sl / Mathf.Max(1, n); stall[ph] = e.Stalls - s0;
+                log.AppendLine($"INFO  resist feel {machine} at {resist:P0}: {names[ph]}: went {go1[ph]:0.0} deg in the first second, {go[ph]:0.0} in 3 s, cut {cutV[ph]:0.00} m3, power let the arm go at {slow[ph]:P0} on average, held by the ground {stall[ph]} frames (grain dirt {e.GrainMode}, the teeth {tipDepth:0.00} m in at the start)");
+                Destroy(e.gameObject);
+                FPSBase.Grains.GrainSim.I?.ClearAll();
+                for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            }
+            feelGo[Mathf.RoundToInt(resist)] = go1;
+            if (resist >= 2f && feelGo[0] != null && feelGo[1] != null)
+                for (int ph = 0; ph < 2; ph++)   // (the stick and the curl: the boom pressed down is held by the ground it lifts the machine on, and a bucket a few cm in doesn't hold the swing)
+                    Check(feelGo[0][ph] > feelGo[1][ph] * 1.15f + 0.5f && feelGo[1][ph] > feelGo[2][ph] * 1.15f + 0.5f, $"{machine}: {names[ph]} goes further the lower the resistance (0%: {feelGo[0][ph]:0.0} deg, 100%: {feelGo[1][ph]:0.0}, 200%: {feelGo[2][ph]:0.0} in the first second)");
+        }
+        static readonly float[][] feelGo = new float[3][];
+
         IEnumerator PileResistTests()
         {
             var site = DigSite.Instance;
@@ -3030,7 +3080,7 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  ex road: {slopeDeg:0}° under loose fill, the windrow {ridge:0.00} m proud");
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.prefab.GetComponent<MiniExcavator>() == null) continue;
                 Vector3 st = new Vector3(x, 0f, z0 - 3f); st.y = site.SurfaceY(st) + 1.5f;
                 var ex = Instantiate(l.prefab, st, Quaternion.Euler(0f, 180f, 0f)).GetComponent<MiniExcavator>();
                 yield return null;
@@ -3288,7 +3338,7 @@ namespace FPSBase.DebugTools
             int k = 0;
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.prefab.GetComponent<MiniExcavator>() == null) continue;
                 var ex = Instantiate(l.prefab, new Vector3(-300f + 40f * k++, 300f, -300f), Quaternion.identity).GetComponent<MiniExcavator>();
                 ex.GetComponent<Rigidbody>().isKinematic = true;
                 yield return null;
@@ -4137,8 +4187,8 @@ namespace FPSBase.DebugTools
 
             // --- how deep the 90 t can reach, and the ground lets it
             {
-                var pf = Prefab0(dealer, "Mining Excavator 100");
-                Check(pf != null, "found the 90 t mining excavator");
+                var pf = Prefab0(dealer, "Heavy Excavator 50 t");
+                Check(pf != null, "found the 50 t excavator");
                 if (pf != null)
                 {
                     var ex = Instantiate(pf, new Vector3(-300f, 600f, -300f), Quaternion.identity).GetComponent<MiniExcavator>();
@@ -4159,8 +4209,8 @@ namespace FPSBase.DebugTools
                             low = Mathf.Min(low, ex.bucketTip.position.y);
                         }
                     float reach = baseY - low;
-                    log.AppendLine($"INFO  90 t excavator: deepest the bucket teeth reach is {reach:0.0} m below its tracks; ground goes {site.bedrockDepth:0.#} m to bedrock on the claim, {site.offClaimDigDepth:0.#} m off it");
-                    Check(reach > 5f && site.bedrockDepth >= reach, $"the 90 t can dig as deep as its arm reaches ({reach:0.0} m, bedrock at {site.bedrockDepth:0.#} m)");
+                    log.AppendLine($"INFO  50 t excavator: deepest the bucket teeth reach is {reach:0.0} m below its tracks; ground goes {site.bedrockDepth:0.#} m to bedrock on the claim, {site.offClaimDigDepth:0.#} m off it");
+                    Check(reach > 5f && site.bedrockDepth >= reach, $"the 50 t can dig as deep as its arm reaches ({reach:0.0} m, bedrock at {site.bedrockDepth:0.#} m)");
                     Destroy(ex.gameObject);
                 }
                 // dig a deep hole on the claim
@@ -5469,7 +5519,7 @@ namespace FPSBase.DebugTools
                 semi.gameObject.SetActive(false); low.gameObject.SetActive(false);
                 yield return WideLoad(semis[1], "Heavy Excavator 50", pi);
                 semis[1].gameObject.SetActive(false); if (semis[1].Towing != null) semis[1].Towing.gameObject.SetActive(false);
-                yield return WideLoad(semis[2], "Mining Excavator 100", pi);
+                // (Dec 2026: the 100 t is no longer sold, so nothing goes on the 95 t lowboy here)
             }
             foreach (var s in semis) { if (s.Towing != null) Destroy(s.Towing.gameObject); Destroy(s.gameObject); }
             yield return null;
@@ -5958,7 +6008,7 @@ namespace FPSBase.DebugTools
             var dealer = FindFirstObjectByType<VehicleDealer>();
             var types = new System.Collections.Generic.Dictionary<System.Type, VehicleDealer.Listing>();
             foreach (var l in dealer.listings)
-                if (l.prefab != null && l.prefab.GetComponent<VehicleBase>() is VehicleBase vb0 && !types.ContainsKey(vb0.GetType())) types[vb0.GetType()] = l;
+                if (l.prefab != null && !l.name.Contains("Mining Excavator 100 t") && l.prefab.GetComponent<VehicleBase>() is VehicleBase vb0 && !types.ContainsKey(vb0.GetType())) types[vb0.GetType()] = l;
             int k = 0;
             foreach (var kv in types)
             {
@@ -7623,7 +7673,7 @@ namespace FPSBase.DebugTools
             FPSBase.Grains.GrainArgs.GrainDirt = true;
             var dealer = FindFirstObjectByType<VehicleDealer>();
             GameObject prefab = null;
-            foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("100 t")) prefab = l.prefab;
+            foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains("50 t")) prefab = l.prefab;
             Vector3 at = new Vector3(30f - 30f * bedRuns++, 0f, -60f); at.y = site.SurfaceY(at);
             var e = Instantiate(prefab, at, Quaternion.identity).GetComponent<MiniExcavator>();
             var rb = e.GetComponent<Rigidbody>(); rb.isKinematic = true;
@@ -7660,7 +7710,7 @@ namespace FPSBase.DebugTools
             FPSBase.Grains.GrainArgs.GrainDirt = true;
             var dealer = FindFirstObjectByType<VehicleDealer>();
             GameObject prefab = null;
-            string which = System.Environment.GetEnvironmentVariable("SWING_MACHINE") ?? "100 t";
+            string which = System.Environment.GetEnvironmentVariable("SWING_MACHINE") ?? "50 t";
             foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains(which)) prefab = l.prefab;
             var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
             var rb = e.GetComponent<Rigidbody>();
@@ -7982,7 +8032,7 @@ namespace FPSBase.DebugTools
         {
             var site = DigSite.Instance;
             var dealer = FindFirstObjectByType<VehicleDealer>();
-            foreach (var which in new[] { "50 t", "100 t" })
+            foreach (var which in new[] { "50 t" })
             {
                 GameObject prefab = null;
                 foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && l.name.Contains(which)) prefab = l.prefab;
@@ -8178,7 +8228,7 @@ namespace FPSBase.DebugTools
 
         // (Nov 28 2026, "if i stick the excavator arm down in the ground i can go through the ground and just create a laggy hole of clods")
         // the 70 t's arm driven down into the ground with grain dirt on: how deep the steel goes, how many clods it makes, how the frames go
-        static int stabRuns; static string stabMachine = "100 t";
+        static int stabRuns; static string stabMachine = "50 t";
 
         // (Dec 2026) each machine's lamps are found on its model and light up: head and work lights when you're in it (with shadows),
         // reverse lights going back, brake lights stopping
@@ -8719,7 +8769,7 @@ namespace FPSBase.DebugTools
             var seen = new System.Collections.Generic.HashSet<GameObject>();
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || !seen.Add(l.prefab) || l.prefab.GetComponentInChildren<CabControls>(true) == null || l.prefab.GetComponent<VehicleBase>() == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || !seen.Add(l.prefab) || l.prefab.GetComponentInChildren<CabControls>(true) == null || l.prefab.GetComponent<VehicleBase>() == null) continue;
                 var go = Instantiate(l.prefab, new Vector3(-200f + k * 25f, 500f, 400f), Quaternion.identity);
                 foreach (var rb in go.GetComponentsInChildren<Rigidbody>()) rb.isKinematic = true;
                 var v = go.GetComponent<VehicleBase>();
@@ -8949,7 +8999,7 @@ namespace FPSBase.DebugTools
             var seen = new System.Collections.Generic.HashSet<GameObject>();
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.name.Contains("(") || !seen.Add(l.prefab) || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.name.Contains("(") || !seen.Add(l.prefab) || l.prefab.GetComponent<MiniExcavator>() == null) continue;
                 bool skin = false;
                 foreach (var mf in l.prefab.GetComponentsInChildren<MeshFilter>(true)) if (mf.sharedMesh != null && mf.sharedMesh.name.StartsWith("Skin_exc")) { skin = true; break; }
                 if (skin) list.Add((l.name, l.prefab));
@@ -9218,7 +9268,7 @@ namespace FPSBase.DebugTools
             {
                 // (no longer sold: only the old big excavators, Mass Excavator 70 t and Mining Shovel 150 t, still in saves; not the paints)
                 var l0 = dealer.listings[li];
-                if (l0.hidden && (l0.prefab == null || l0.prefab.GetComponent<MiniExcavator>() == null || l0.name.Contains("("))) continue;
+                if (l0.name.Contains("Mining Excavator 100 t") || l0.hidden && (l0.prefab == null || l0.prefab.GetComponent<MiniExcavator>() == null || l0.name.Contains("("))) continue;
                 var l = l0.hidden ? l0 : dealer.listings[dealer.Painted(li)];   // the paint it's delivered in
                 if (l.prefab == null || !seen.Add(l.prefab) || l.prefab.GetComponentInChildren<CabControls>(true) == null || l.prefab.GetComponent<VehicleBase>() == null) continue;
                 var go = Instantiate(l.prefab, new Vector3(-200f + k * 25f, 540f, 460f), Quaternion.identity);
@@ -9367,7 +9417,7 @@ namespace FPSBase.DebugTools
             int k = 0, bad = 0;
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || !seen.Add(l.prefab)) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || !seen.Add(l.prefab)) continue;
                 var vb0 = l.prefab.GetComponent<VehicleBase>(); if (vb0 == null) continue;
                 var fl0 = l.prefab.GetComponent<FrontLoader>();
                 bool tracked = l.prefab.GetComponent<TrackAnimator>() != null || l.prefab.GetComponent<MiniExcavator>() != null || l.prefab.GetComponent<Bulldozer>() != null
@@ -10279,7 +10329,7 @@ namespace FPSBase.DebugTools
             int k = 0;
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.prefab.GetComponent<MiniExcavator>() == null) continue;
                 var ex = Instantiate(l.prefab, padAt + new Vector3(-120f + k * 30f, 6f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
                 k++;
                 ex.GetComponent<Rigidbody>().isKinematic = true;
@@ -11083,7 +11133,7 @@ namespace FPSBase.DebugTools
                 if (e == null) continue;
                 if (l.hidden) { Destroy(e.gameObject); continue; }
                 string n = e.displayName;
-                bool should = n.Contains(" 20 t") || n.Contains(" 50 t") || n.Contains(" 100 t");
+                bool should = n.Contains(" 20 t") || n.Contains(" 50 t");
                 Check(e.HasThumb == should, $"{n}: {(should ? "has a thumb" : "has no thumb")}");
                 if (!e.HasThumb) { Destroy(e.gameObject); yield return null; continue; }
                 var rb = e.GetComponent<Rigidbody>();
@@ -12939,7 +12989,7 @@ namespace FPSBase.DebugTools
             var variants = new (int cells, int max, bool fit)[] { (cells0, max0, false), (cells0, max0, true) }; bool fit0 = MiniExcavator.GrainFitPlates;
             int n = 0;
             var exNames = new System.Collections.Generic.List<string>();
-            foreach (var l in dealer.listings) if (l.prefab != null && l.prefab.GetComponent<MiniExcavator>() != null && !exNames.Contains(l.name)) exNames.Add(l.name);
+            foreach (var l in dealer.listings) if (l.prefab != null && !l.name.Contains("Mining Excavator 100 t") && l.prefab.GetComponent<MiniExcavator>() != null && !exNames.Contains(l.name)) exNames.Add(l.name);
             log.AppendLine("INFO  excavators on sale: " + string.Join("; ", exNames));
             foreach (var name in exNames)
             {
@@ -13283,7 +13333,7 @@ namespace FPSBase.DebugTools
             int total = 0, good = 0; string bad = "";
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.prefab.GetComponent<VehicleBase>() == null || l.prefab.GetComponentInChildren<CabControls>(true) == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.prefab.GetComponent<VehicleBase>() == null || l.prefab.GetComponentInChildren<CabControls>(true) == null) continue;
                 total++;
                 var go = Instantiate(l.prefab, new Vector3(200f + total * 30f, -400f, 0f), Quaternion.identity);
                 var rbx = go.GetComponent<Rigidbody>(); if (rbx != null) rbx.isKinematic = true;
@@ -13560,7 +13610,7 @@ namespace FPSBase.DebugTools
             int with = 0, all = 0; string missing = "";
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.prefab.GetComponent<MiniExcavator>() == null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.prefab.GetComponent<MiniExcavator>() == null) continue;
                 all++;
                 var ex = Instantiate(l.prefab, new Vector3(0f, -60f - all * 8f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
                 ex.GetComponent<Rigidbody>().isKinematic = true;
@@ -17902,7 +17952,7 @@ namespace FPSBase.DebugTools
             int slot = 0;
             foreach (var l in dealer.listings)
             {
-                if (l.prefab == null || l.prefab.GetComponent<VehicleBase>() == null || l.prefab.GetComponent<MiniExcavator>() != null) continue;
+                if (l.prefab == null || l.name.Contains("Mining Excavator 100 t") || l.prefab.GetComponent<VehicleBase>() == null || l.prefab.GetComponent<MiniExcavator>() != null) continue;
                 var vb0 = l.prefab.GetComponent<VehicleBase>();
                 if (!(vb0 is EarthmoverBase) && !(vb0 is DumpPickup)) continue;
                 all++;

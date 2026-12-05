@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 107  ·  Dec 5, 2026", title = "The 100 t excavator retired",
+                body =
+                "• The 100 t mining excavator is no longer sold at the dealer, in any paint. One you already own stays in your save and still works." + "\n" +
+                "• The stick and curl resistance sliders work. They only changed how much power the cut asked for, and a real bite asked for far more than the pump has at any setting, so the arm went the same slow speed whatever you set. Now 0% means the dirt hardly slows that ram and 200% slows it twice as hard. In the test, the curl went 56 degrees in its first second through the dirt at 0%, 15 at 100% and 6 at 200%. The stick went 7.7, 5.2 and 2.7. 100% digs exactly as before." },
             new Post { date = "Update 106  ·  Dec 5, 2026", title = "Steady excavators, dozers that push through and dirt cut at the edge",
                 body =
                 "• Excavators: pushing the boom down into the ground no longer makes the machine jiggle and shake, even with the dig resistance turned low. The bucket's grip on the ground braked harder than the machine could take and threw it back and forth 50 times a second." + "\n" +
@@ -919,6 +923,8 @@ namespace FPSBase.Core
         public static readonly string[] TestList =
         {
             "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
+            "Set the stick and curl resistance to 0%, then to 200%, and dig the same bite: at 0% the stick and curl go through the dirt much quicker, at 200% they crawl",
+            "Open the dealer's Excavators tab: the 100 t is gone (5 t, 20 t, 20 t High & Wide and 50 t are there). A save with a 100 t in it still loads it",
             "Press an excavator's boom down into the ground with the dig resistance low: the machine stays steady, no jiggling",
             "Dig slowly with an excavator and the clean-up bucket: the dirt comes in over the cutting edge, none appears deep in the bucket",
             "Push a big pile with a dozer, lift the blade and drive forward: it goes straight away, the clods in front flow without shaking, and the frame rate holds",

@@ -38,6 +38,22 @@ namespace FPSBase.Mining
         /// <summary>(tests, the dev menu) pick a paint for a machine as if clicked.</summary>
         public void DevPaint(int listing, int paint) => paintPick[listing] = paint;
 
+        /// <summary>(Dec 2026, "Remove the 100 ton excavator") machines taken out of the shop after they were sold, in all their
+        /// paints. Each keeps its place in the list (a save keeps a machine by it, so one already bought still loads); it's only no
+        /// longer for sale.</summary>
+        public static readonly string[] Withdrawn = { "Mining Excavator 100 t" };
+
+        void Awake()
+        {
+            if (listings == null) return;
+            foreach (var l in listings)
+            {
+                if (l == null || l.name == null) continue;
+                foreach (var w in Withdrawn) if (l.name.StartsWith(w)) l.hidden = true;
+                if (l.description != null) l.description = l.description.Replace("Moves the 100 t excavator and the mining dozer.", "Moves the mining dozer.");
+            }
+        }
+
         public Listing[] listings;
         public Transform[] lotSpots;
         public Transform[] heavyLotSpots;

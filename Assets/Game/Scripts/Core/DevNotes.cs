@@ -23,7 +23,9 @@ namespace FPSBase.Core
                 "• Right-click the map to ping a spot. Your friends see it on their map, minimap and compass with your name, and get a line in chat. Right-click it again to clear it, or it goes by itself after 5 minutes." + "\n" +
                 "• Your own land shows on the compass at the top." + "\n" +
                 "• Flat fields on the map no longer have a maze of contour lines over them." + "\n" +
-                "• Excavators have a 360 view on the cab screen, like the new trucks: the machine from straight above with the ground all round it, on the left of the screen beside the rear camera. The picture turns with the cab, so the cab always points up it, and the machine fills most of it. Switch it off on the screen's Mode page (\"360 view\")." },
+                "• Excavators have a 360 view on the cab screen, like the new trucks: the machine from straight above with the ground all round it, on the left of the screen beside the rear camera. The picture turns with the cab, so the cab always points up it, and the machine fills most of it. Switch it off on the screen's Mode page (\"360 view\")." + "\n" +
+                "• The dirt in the 20 t, 50 t and 100 t buckets stays in the bucket as you see it. Clods were drawn running on ahead of the bucket, through its floor and side plates, and clods lying under the ground beside the bucket were popped up through its back into it. Now the steel holds them, a clod sits still in the load while you swing, and clods on the ground the bucket swings over stay where they lie." + "\n" +
+                "• VR (early): there's a new \"Play in a VR headset\" switch on the pause menu's options, for a Quest 3 on Quest Link, Air Link or Steam Link. It starts in the headset from the next time you start the game. In a cab, squeeze a grip on a joystick, lever or the wheel to take hold of it, and the thumbsticks work the machine too. It hasn't been tried in a real headset yet. Off (as it starts), the game is the same as before." },
             new Post { date = "Update 104  ·  Dec 3, 2026", title = "Friends see your chain and your blade",
                 body =
                 "• Multiplayer: your friends now see your excavator's lifting chain. Let it down and it hangs and swings from the bucket on their screen, as long as yours; stow it and it reels up. Before, they only saw it with a block hanging on it." + "\n" +
@@ -905,6 +907,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dig with the 20 t, 50 t and 100 t, swing hard and stop: no clods show through the bucket's floor or sides, none jump about, and none pop into the bucket from the ground beside it",
+            "If you have a Quest 3: turn on Play in a VR headset, start Quest Link, then start the game: it opens in the headset, and you can grab a cab's joystick with a grip",
             "Start a new world on a big map: the loading screen shows the title, a bar that keeps moving, the step under it and the time, in the menus' colours, and then the world",
             "Load a saved world, then leave to the menu: the same loading bar both ways",
             "Drive a truck and look out to the side: the arrow on the minimap and on the map (M) still points the way the truck faces",

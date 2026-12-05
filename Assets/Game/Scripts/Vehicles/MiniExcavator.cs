@@ -217,7 +217,7 @@ namespace FPSBase.Vehicles
         {
             var kb = Keyboard.current;
             var mouse = Mouse.current;
-            bool simplified = GameSettings.ExcavatorControls == ExcavatorControlMode.Simplified;
+            bool simplified = GameSettings.ExcavatorControls == ExcavatorControlMode.Simplified && !FPSBase.VR.Vr.On; // (VR: the mouse isn't to hand)
             armOnMouse = simplified;
             if (vehicleCamera != null) vehicleCamera.AllowMouse = !simplified;
 

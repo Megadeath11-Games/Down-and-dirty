@@ -43,6 +43,15 @@ namespace FPSBase.Player
 
         void Update()
         {
+            // (VR) the headset is the head: no looking about with the mouse or stick, no tilt, zoom or third person
+            // (the VR rig turns the player to face where you look, and draws from the headset)
+            if (FPSBase.VR.Vr.On)
+            {
+                cameraRoot.localRotation = Quaternion.identity;
+                cameraRoot.localPosition = new Vector3(0f, movement.EyeHeight, 0f);
+                if (viewCamera != null && viewCamera.transform.parent == cameraRoot) viewCamera.transform.localPosition = Vector3.zero;
+                return;
+            }
             Vector2 d = input.Look;
             bool blocked = FPSBase.Core.GameUI.Instance != null && FPSBase.Core.GameUI.Instance.BlocksGameplay;
             if (!blocked && FPSBase.Core.Controls.Pressed(FPSBase.Core.GameAction.CabView))

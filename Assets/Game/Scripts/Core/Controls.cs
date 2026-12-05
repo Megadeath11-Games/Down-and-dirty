@@ -289,13 +289,17 @@ namespace FPSBase.Core
         /// <summary>The key for this action was pressed this frame (keyboard only, not the controller).</summary>
         public static bool KeyPressed(GameAction a) => !Typing && !ScreenHeld && (Ctl(a)?.wasPressedThisFrame ?? false);
 
+        /// <summary>(VR) actions held by a hand on a cab control (a joystick, lever or the wheel taken hold of), 0..1 (VrGrab).</summary>
+        public static readonly Dictionary<GameAction, float> VrHeld = new();
+
         static float PadValue(GameAction a)
         {
             if (Typing || ScreenHeld) return 0f;
+            float vr = VrHeld.Count > 0 && VrHeld.TryGetValue(a, out float hv) && !PadOnMenu(a) ? hv : 0f;
             var p = PadOf(a);
             var c = PadCtl(p);
-            if (c == null || RightStickTaken(p) || PadOnMenu(a)) return 0f;
-            return Mathf.Clamp01(c.ReadValue());
+            if (c == null || RightStickTaken(p) || PadOnMenu(a)) return vr;
+            return Mathf.Max(vr, Mathf.Clamp01(c.ReadValue()));
         }
 
         /// <summary>A controller is plugged in.</summary>
@@ -395,7 +399,7 @@ namespace FPSBase.Core
         }
 
         /// <summary>Controller button name for an action ("RT", "Left stick up"...), or null if it has none.</summary>
-        public static string PadName(GameAction a) => PadOf(a) switch
+        public static string PadName(GameAction a) => FPSBase.VR.Vr.On ? FPSBase.VR.VrPad.Name(PadOf(a)) : PadOf(a) switch
         {
             Pad.None => null,
             Pad.LUp => "L-stick up", Pad.LDown => "L-stick down", Pad.LLeft => "L-stick left", Pad.LRight => "L-stick right",

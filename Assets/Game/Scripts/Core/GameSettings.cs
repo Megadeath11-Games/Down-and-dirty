@@ -128,6 +128,10 @@ namespace FPSBase.Core
         /// <summary>How far round you the landscape is detailed dig ground (m).</summary>
         public static float DetailRange { get => GetF("set.detailRange", 70f); set => SetF("set.detailRange", value); }
         public static int AntiAliasing { get => GetI("set.aa", 1); set => SetI("set.aa", value); }                 // 0 off, 1 FXAA, 2 SMAA, 3 TAA
+        /// <summary>Start the game in a VR headset (from the next start; "-vr" on the command line does too).</summary>
+        public static bool VrMode { get => GetI("set.vr", 0) == 1; set => SetI("set.vr", value ? 1 : 0); }
+        /// <summary>VR: a grip squeezed on a cab's joystick, lever or wheel takes hold of it (off: the grips are only the bumpers).</summary>
+        public static bool VrGrab { get => GetI("set.vrGrab", 1) == 1; set => SetI("set.vrGrab", value ? 1 : 0); }
         public static bool MotionBlur { get => GetI("set.motionBlur", 0) == 1; set => SetI("set.motionBlur", value ? 1 : 0); }
         /// <summary>The 3D world drawn at fewer pixels by itself when the graphics card can't keep up (AutoRes).</summary>
         public static bool AutoResolution { get => GetI("set.autoRes", 0) == 1; set => SetI("set.autoRes", value ? 1 : 0); }

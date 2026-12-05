@@ -121,6 +121,10 @@ namespace FPSBase.DebugTools
                         else if (v == "res2") MiniExcavator.TestResist = 2f;
                         else if (v == "ride0") { FPSBase.Grains.GrainSim.DrawFromSimPose = false; FPSBase.Grains.GrainSim.DrawRideTipped = false; }
                         else if (v == "lip1") FPSBase.Grains.GrainSim.EmitAtLip = true;
+                        else if (v == "slide0") FPSBase.Grains.GrainSim.DrawSlideSafe = false;
+                        else if (v == "keep0") FPSBase.Grains.GrainSim.SteelKeep = 0f;
+                        else if (v == "sw1") FPSBase.Grains.GrainSim.SteelWins = 1f;
+                        else if (v == "sw0") FPSBase.Grains.GrainSim.SteelWins = 0f;
                         else if (v == "lip0") { FPSBase.Grains.GrainSim.EmitAtLip = false; FrontLoader.ClumpsAtEdge = false; }
                         else if (v == "feel0") { MiniExcavator.FillPace = 1f; MiniExcavator.CleanGrades = false; DigSite.LandSpread = false; FPSBase.Grains.GrainSim.Density = 1800f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 4f; }
                         else if (v == "curlcut0") MiniExcavator.CurlCuts = false;
@@ -146,6 +150,16 @@ namespace FPSBase.DebugTools
                         case "graindrive": yield return GrainDriveTests(); break;
                         case "cabscreen": yield return CabScreenTests(); break;
                         case "swingcurl": yield return SwingCurlTests(); break;
+                        case "bucketclean":
+                            {
+                                // every excavator's bucket (CLEAN_MACHINE: only the ones with this in their name)
+                                var dl = FindFirstObjectByType<VehicleDealer>(); var names = new System.Collections.Generic.List<string>();
+                                string cleanOnly = System.Environment.GetEnvironmentVariable("CLEAN_MACHINE");
+                                foreach (var l in dl.listings) if (l.prefab != null && l.prefab.GetComponent<ExcavatorLinkage>() != null && !l.hidden && !l.name.Contains("(") && (string.IsNullOrEmpty(cleanOnly) || l.name.Contains(cleanOnly))) names.Add(l.name);
+                                log.AppendLine("INFO  clean bucket, the machines: " + string.Join(", ", names));
+                                foreach (var nm in names) yield return BucketCleanTests(nm);
+                                break;
+                            }
                         case "deepcurl": yield return DeepCurlTests(); break;
                         case "gate": yield return GateTests(); break;
                         case "treehit": yield return TreeHitTests(); break;
@@ -295,6 +309,7 @@ namespace FPSBase.DebugTools
                         case "waterfx": yield return WaterFxTests(); break;
                         case "perf": yield return PerfTests(); break;
                         case "vrperf": yield return VrPerf.Run(log, reportPath); break;
+                        case "vr": yield return VrTests.Run(log, Check); break;
                         case "exhaust": yield return ExhaustTests(); break;
                         case "grainfall": yield return GrainFallTests(); break;
                         case "riverdig": yield return RiverDigTests(); break;
@@ -359,7 +374,7 @@ namespace FPSBase.DebugTools
                     MiniExcavator.GrainShellT = shellT; MiniExcavator.GrainCheekBands = bands; MiniExcavator.GrainTeethEach = each;
                     FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; FPSBase.Core.MoveJobs.Spread = true;
                     MiniExcavator.ResistHold = true; MiniExcavator.ArmSmooth = true; MiniExcavator.ArmWeight = true; FrontLoader.ArmWeight = true; MiniExcavator.ArmJacks = true;
-                    MiniExcavator.FillPace = 0.11f; MiniExcavator.TestResist = 1f; FPSBase.Grains.GrainSim.EmitAtLip = false; FrontLoader.ClumpsAtEdge = true; FPSBase.Grains.GrainSim.DrawFromSimPose = true; FPSBase.Grains.GrainSim.DrawRideTipped = true; MiniExcavator.FlatSkim = true; MiniExcavator.RampReverse = 0.25f; MiniExcavator.CleanGrades = true; DigSite.LandSpread = true; FPSBase.Grains.GrainSim.Density = 1350f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 1.5f;
+                    MiniExcavator.FillPace = 0.11f; MiniExcavator.TestResist = 1f; FPSBase.Grains.GrainSim.EmitAtLip = false; FPSBase.Grains.GrainSim.DrawSlideSafe = true; FPSBase.Grains.GrainSim.SteelKeep = 1f; FrontLoader.ClumpsAtEdge = true; FPSBase.Grains.GrainSim.DrawFromSimPose = true; FPSBase.Grains.GrainSim.DrawRideTipped = true; MiniExcavator.FlatSkim = true; MiniExcavator.RampReverse = 0.25f; MiniExcavator.CleanGrades = true; DigSite.LandSpread = true; FPSBase.Grains.GrainSim.Density = 1350f; FPSBase.Grains.GrainSim.CorrMaxSpeed = 1.5f;
                     MiniExcavator.CurlCarries = true; MiniExcavator.PackOutOfCut = true; MiniExcavator.FullDrag = 0.35f; MiniExcavator.FullStall = 1f; DigSite.SharedFlush = true; BodyDirt.Squash = true; MiniExcavator.HouseResist = true; FPSBase.World.WorldGen.ForestRoadsOn = true; FPSBase.World.RiverWater.RealStones = true; FPSBase.Grains.GrainSim.OverflowNear = true; MiniExcavator.CurlCuts = true; DumpPickup.GateSwingsFree = true; FPSBase.World.RiverWater.Erosion = true; FPSBase.World.RiverWater.SiltCarried = true; FPSBase.World.RiverWater.CulvertsOn = true; FPSBase.World.KnockTree.Burying = true; FPSBase.World.KnockTree.RootPlate = 0.85f; FPSBase.World.KnockTree.RootPlateKg = 50f; FPSBase.World.RiverWater.DrawMin = 0.025f; FPSBase.World.RiverWater.DrawSink = 0.01f; DumpPickup.BedSameGround = false; MiniExcavator.GrainFullStall = true; FPSBase.Grains.GrainPushers.MeshShaped = true;
                 }
                 Finish();
@@ -13328,7 +13343,7 @@ namespace FPSBase.DebugTools
                 // the rear camera: in the cab view, the screen shows what's behind
                 var vc = v.vehicleCamera;
                 if (vc != null) vc.TestCabView(true);
-                int rf0 = s.RearFrames;
+                int rf0 = s.RearFrames, tf0 = s.TopFrames;
                 for (int i = 0; i < 12; i++) yield return null;
                 float lum = 0f;
                 if (s.rearTex != null)
@@ -13342,6 +13357,30 @@ namespace FPSBase.DebugTools
                 }
                 Check(s.RearFrames > rf0 && lum > 0.03f, $"{nm}: driving, the screen shows the rear camera ({s.RearFrames - rf0} frames drawn, brightness {lum:0.00}; camera at {v.transform.InverseTransformPoint(s.rearCam.transform.position):0.0})");
                 yield return ShotAt(s.face.position - s.face.forward * 0.32f, s.face.position, $"Screenshots/cabscreen_{(v is DumpPickup ? "truck" : "excavator")}_rear.png");
+                if (v is MiniExcavator)
+                {
+                    // the 360 view: drawn, not black, the camera straight over the house looking down
+                    float tl = 0f;
+                    if (s.topTex != null)
+                    {
+                        var prev = RenderTexture.active; RenderTexture.active = s.topTex;
+                        var tex = new Texture2D(s.topTex.width, s.topTex.height, TextureFormat.RGB24, false);
+                        tex.ReadPixels(new Rect(0, 0, s.topTex.width, s.topTex.height), 0, 0); tex.Apply();
+                        RenderTexture.active = prev;
+                        foreach (var c in tex.GetPixels(0, 0, tex.width, tex.height)) tl += c.grayscale;
+                        tl /= tex.width * tex.height;
+                        System.IO.File.WriteAllBytes("Screenshots/cabscreen_excavator_360.png", tex.EncodeToPNG());
+                        Destroy(tex);
+                    }
+                    bool down = s.topCam != null && Vector3.Dot(s.topCam.transform.forward, Vector3.down) > 0.95f;
+                    Check(s.TopFrames > tf0 && tl > 0.03f && down, $"{nm}: driving, the screen shows the 360 view beside the rear camera ({s.TopFrames - tf0} frames drawn, brightness {tl:0.00}, looking down {down}, {(s.topCam != null ? s.topCam.orthographicSize * 2f : 0f):0.0} m of ground top to bottom)");
+                    int tline = CabTuning.Modes(v).FindIndex(x => x.label == "360 view");
+                    bool tv0 = CabTuning.TopView;
+                    s.TestPick(2, tline, +1);
+                    Check(tline >= 0 && CabTuning.TopView != tv0, $"{nm}: the 360 view can be switched off and on from the screen ({(CabTuning.TopView ? "on" : "off")})");
+                    s.TestPick(2, tline, +1);
+                    s.TestOpen(false);
+                }
                 Vector3 rc = s.rearCam.transform.position;
                 yield return ShotAt(rc - s.rearCam.transform.forward * 4f + Vector3.up * 2f + v.transform.right * 2f, rc, $"Screenshots/cabscreen_{(v is DumpPickup ? "truck" : "excavator")}_camera.png");
                 if (vc != null) vc.TestCabView(false);
@@ -16238,6 +16277,347 @@ namespace FPSBase.DebugTools
                 cin++;
             }
             return $"in it {cin * Vg:0.00}, heaped out of the mouth past the count {heap * Vg:0.00}, past its sides {side * Vg:0.00} (mid |x|,y,z {(side > 0 ? sideSum / side : Vector3.zero):0.00}, {(side > 0 ? sideUnder / side : 0f):0.00} m over the ground), past its back or lip {ends * Vg:0.00} (mid {(ends > 0 ? endSum / ends : Vector3.zero):0.00}), behind its floor {behind * Vg:0.00}, further off {off * Vg:0.00} (m3); lid table {(gt.lidTab != null ? gt.lidTab.Length : 0)}, emit inside {MiniExcavator.GrainEmitInside && MiniExcavator.FreeBucket}";
+        }
+
+        // (Dec 4 2026, "MAKE SURE 100% that the clods do not phase through. Viberate in the buckets. Teleport into the buckets. Or fall
+        // through the buckets onto the ground. AT ALL its very important") a bucket shoved straight down, then through a dig, a curl, a
+        // lift, swings and stops, a jogged swing, the arm worked and a dump, with every clod near it followed step by step (the sim) and
+        // frame by frame (as drawn) against the bucket's steel:
+        //   through: a clod's middle goes from one side of a plate to past its other side (side plates; the floor and back; teeth and bars)
+        //   in the steel: a clod's middle over 2 cm inside a plate
+        //   fallen through: a clod that was in the bucket is a clod's radius behind its floor
+        //   jumped: a clod moves over 0.3 m in a step; new clods: put down further into the bucket than the bite behind its cutting edge
+        //   shaking: clods in the bucket whose motion against it turns back from one step (or frame) to the next
+        static int cleanRuns;
+        IEnumerator BucketCleanTests(string machine)
+        {
+            var site = DigSite.Instance;
+            FPSBase.Grains.GrainArgs.GrainDirt = true;
+            var dealer = FindFirstObjectByType<VehicleDealer>(); GameObject prefab = null;
+            foreach (var l in dealer.listings) if (l.prefab != null && l.name == machine) prefab = l.prefab;
+            log.AppendLine($"INFO  ---- clean bucket: {machine}");
+            if (prefab == null) { Check(false, $"clean bucket: {machine} is for sale"); yield break; }
+            var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
+            var rb = e.GetComponent<Rigidbody>();
+            int run = cleanRuns++;
+            Vector3 at = new Vector3(30f - 22f * (run % 3), 0f, run < 3 ? -150f : run < 6 ? -100f : -76f);
+            if (!site.Contains(at)) log.AppendLine($"INFO  (digging at {at} is off the dig field)"); at.y = site.SurfaceY(at);
+            rb.isKinematic = true; e.transform.SetPositionAndRotation(at, Quaternion.identity);
+            e.SetPose(10f, -70f, 0f, 0f); e.bucketLoad = default; e.fuel = e.fuelCapacity; Physics.SyncTransforms();
+            e.TestControl(new MiniExcavator.Inputs());
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            rb.isKinematic = false;
+            var sim = FPSBase.Grains.GrainSim.I;
+            Check(sim != null && e.GrainMode && e.GrainToolNow != null, $"clean bucket: grain dirt on and the {machine}'s bucket in it");
+            if (sim == null || !e.GrainMode || e.GrainToolNow == null) { Destroy(e.gameObject); FPSBase.Grains.GrainArgs.GrainDirt = false; yield break; }
+            float R = FPSBase.Grains.GrainSim.GrainR, Vg = FPSBase.Grains.GrainSim.Vg, cap = e.bucketCapacity, sp = 2.5f * R;
+            int N = FPSBase.Grains.GrainSim.Capacity;
+            float endM = Mathf.Max(2f * R, 0.12f * (e.GrainToolNow.lid.y - e.GrainToolNow.lid.x));
+            log.AppendLine($"INFO  the bucket: {e.GrainToolNow.boxes.Count} plates, floor from z {e.GrainToolNow.lid.x:0.00} (back) to {e.GrainToolNow.lid.y:0.00} (cutting edge), space {e.GrainToolNow.capMin:0.00} .. {e.GrainToolNow.capMax:0.00}");
+            // ---- the steel, as the clods have it
+            int prepN = -1; Vector3[] bc = null, bh = null; Quaternion[] bInv = null; int[] bAx = null, bKind = null; Vector3 bLo = Vector3.zero, bHi = Vector3.zero;
+            void Prep(FPSBase.Grains.GrainTool gt)
+            {
+                if (prepN == gt.boxes.Count) return;
+                prepN = gt.boxes.Count; bc = new Vector3[prepN]; bh = new Vector3[prepN]; bInv = new Quaternion[prepN]; bAx = new int[prepN]; bKind = new int[prepN];
+                bLo = Vector3.one * 99f; bHi = -bLo; float wide = gt.capMax.x - gt.capMin.x;
+                for (int k = 0; k < prepN; k++)
+                {
+                    var b = gt.boxes[k]; bc[k] = b.c; bh[k] = b.h; bInv[k] = Quaternion.Inverse(b.q);
+                    int ax = b.h.x <= b.h.y && b.h.x <= b.h.z ? 0 : (b.h.y <= b.h.z ? 1 : 2); bAx[k] = ax;
+                    Vector3 u = Vector3.zero; u[ax] = 1f; Vector3 n = b.q * u;
+                    float ex = Mathf.Abs((b.q * Vector3.right).x) * b.h.x + Mathf.Abs((b.q * Vector3.up).x) * b.h.y + Mathf.Abs((b.q * Vector3.forward).x) * b.h.z;
+                    bKind[k] = Mathf.Abs(n.x) > 0.7f ? 0 : ex > 0.3f * wide ? 1 : 2;
+                    float rr = b.h.magnitude; bLo = Vector3.Min(bLo, b.c - Vector3.one * rr); bHi = Vector3.Max(bHi, b.c + Vector3.one * rr);
+                }
+            }
+            // a clod's middle gone from a (a step or a frame ago) to b, both in the bucket's frame: which kind of plate it went through
+            // (0 a side plate, 1 the floor, back or lip, 2 a tooth or a bar; -1 none), and whether only within a clod's radius of the plate's edge
+            // Through means through a plate's face: in at one face, a clod's radius or more in from the plate's edges, and out at the
+            // other. A clod a plate's edge runs into (the cutting edge slicing through the dirt, a side plate's front edge) has its
+            // middle in the plate's thickness from the start and comes out on either side: that's the steel cutting, not a clod
+            // going through it. `pend`: the plate the clod's middle is in now and the side it went in from (0: none)
+            int Cross(Vector3 a, Vector3 b, ref int pend, out bool graze, out int box)
+            {
+                graze = false; box = -1; int res = -1;
+                for (int k = 0; k < prepN; k++)
+                {
+                    if ((0.5f * (a + b) - bc[k]).sqrMagnitude > (bh[k].magnitude + 0.5f) * (bh[k].magnitude + 0.5f)) continue;
+                    Vector3 qa = bInv[k] * (a - bc[k]), qb = bInv[k] * (b - bc[k]);
+                    int ax = bAx[k], a1 = (ax + 1) % 3, a2 = (ax + 2) % 3; float h = bh[k][ax], s0 = qa[ax], s1 = qb[ax];
+                    bool in0 = Mathf.Abs(s0) < h, in1 = Mathf.Abs(s1) < h;
+                    float mb = Mathf.Min(bh[k][a1] - Mathf.Abs(qb[a1]), bh[k][a2] - Mathf.Abs(qb[a2]));
+                    if (in0 && in1) continue;
+                    if (!in0 && in1)
+                    {
+                        if (mb >= R) pend = k * 2 + (s0 > 0f ? 1 : 0) + 1;
+                        else if (pend != 0 && (pend - 1) / 2 == k) pend = 0;
+                        continue;
+                    }
+                    if (in0)
+                    {
+                        if (pend != 0 && (pend - 1) / 2 == k)
+                        {
+                            bool from = ((pend - 1) & 1) == 1; pend = 0;
+                            if (from != (s1 > 0f) && mb >= 0f) { graze = mb < R; box = k; res = bKind[k]; }
+                        }
+                        continue;
+                    }
+                    if (s0 * s1 >= 0f) continue;
+                    Vector3 c = Vector3.Lerp(qa, qb, s0 / (s0 - s1));
+                    float m = Mathf.Min(bh[k][a1] - Mathf.Abs(c[a1]), bh[k][a2] - Mathf.Abs(c[a2]));
+                    if (m < 0f) continue;
+                    graze = m < R; box = k; res = bKind[k];
+                }
+                return res;
+            }
+            // how far into a plate's thickness a clod's middle is, a clod's radius or more in from the plate's edges (a clod an edge has cut into isn't in the steel)
+            float Depth(Vector3 l)
+            {
+                float dp = -9f;
+                for (int k = 0; k < prepN; k++)
+                {
+                    Vector3 d = l - bc[k]; if (d.sqrMagnitude > bh[k].sqrMagnitude) continue;
+                    Vector3 q = bInv[k] * d; int ax = bAx[k], a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+                    if (bh[k][a1] - Mathf.Abs(q[a1]) < R || bh[k][a2] - Mathf.Abs(q[a2]) < R) continue;
+                    float dk = bh[k][ax] - Mathf.Abs(q[ax]);
+                    if (dk > dp) dp = dk;
+                }
+                return dp;
+            }
+            var sPend = new int[N]; var dPend = new int[N];
+            bool InCav(FPSBase.Grains.GrainTool gt, Vector3 l) => l.x >= gt.capMin.x && l.x <= gt.capMax.x && l.z >= gt.capMin.z && l.z <= gt.capMax.z && l.y <= gt.LidY(l.z) && l.y >= gt.capMin.y - gt.heapAbove;
+            // ---- the counts, by what the machine is doing
+            // 0 steps, 1 clod-steps in the bucket, 2..4 through (side, floor, other), 5 fallen through, 6 jumped, 7 most in the steel at once,
+            // 8 moving pairs, 9 turned back, 10 frames, 11 clod-frames in the bucket, 12..14 drawn through, 15 drawn jumped, 16 most drawn in the
+            // steel, 17 drawn moving pairs, 18 drawn turned back, 19 drawn jerked, 20 grazed, 21 drawn grazed, 22 in-steel clod-steps, 23 drawn
+            // in-steel clod-frames, 24 drawn fallen through, 25 new clods, 26 new clods put well into the bucket
+            string phase = null; float[] cur = null; var order = new System.Collections.Generic.List<string>();
+            var all = new System.Collections.Generic.Dictionary<string, float[]>(); var notes = new System.Collections.Generic.Dictionary<string, System.Collections.Generic.List<string>>();
+            void Note(string s) { if (notes[phase].Count < 14 && !(s.Contains("behind its floor") && notes[phase].Count >= 3)) notes[phase].Add(s); }
+            // (the floor's line under a clod: the furthest back it is within a clod's radius along the bucket; it's a table of straight
+            // pieces, and where the floor steps down to the cutting edge the piece across the step cuts the corner the clods lie in)
+            float Floor(FPSBase.Grains.GrainTool gt, float z) => Mathf.Max(gt.LidY(z), Mathf.Max(gt.LidY(z - 1.5f * R), gt.LidY(z + 1.5f * R)));
+            var sBorn = new int[N]; var sL = new Vector3[N]; var sW = new Vector3[N]; var sStep = new Vector3[N]; var sIn = new byte[N];   // (sIn: 0 not followed, 1 by the bucket, 2 in it, 3 was in it and now in its floor)
+            var dBorn = new int[N]; var dL = new Vector3[N]; var dW = new Vector3[N]; var dV = new Vector3[N]; var dSeen = new int[N]; var dIn = new byte[N]; var dLen = new float[N]; var dHow = new int[N]; var dStep = new int[N]; var dAh = new float[N];
+            void EmitTally()
+            {
+                var gt = e.GrainToolNow; var lg = FPSBase.Grains.GrainSim.EmitLog; if (gt == null || lg.Count == 0) { lg.Clear(); return; }
+                float D = Mathf.Max(2f * sp, 0.3f * (gt.lid.y - gt.lid.x)); int away = 0, inC = 0; var ds = new System.Collections.Generic.List<float>();
+                foreach (var l in lg)
+                {
+                    float d = Mathf.Sqrt((l.y - gt.lid.z) * (l.y - gt.lid.z) + (l.z - gt.lid.y) * (l.z - gt.lid.y)); ds.Add(d);
+                    bool inCav = InCav(gt, l); if (inCav) inC++;
+                    if (inCav && d > D) { away++; if (away % 40 == 1) Note($"new clod put at {l:0.00} in the bucket, {d:0.00} m from its cutting edge"); }
+                }
+                ds.Sort(); cur[25] += lg.Count; cur[26] += away;
+                log.AppendLine($"INFO    {phase}: {lg.Count} new clods, put down {ds[ds.Count / 2]:0.00} m from the cutting edge at the middle one, {ds[ds.Count * 9 / 10]:0.00} at nine in ten, {ds[ds.Count - 1]:0.00} the furthest; {inC} within the bucket's own space, {away} of those over {D:0.00} m in from the edge");
+                lg.Clear();
+            }
+            void Begin(string p)
+            {
+                if (phase != null) EmitTally();
+                phase = p; if (!all.TryGetValue(p, out cur)) { cur = new float[28]; all[p] = cur; order.Add(p); notes[p] = new System.Collections.Generic.List<string>(); }
+            }
+            var sL2 = new Vector3[N]; Quaternion lastRot = Quaternion.identity;
+            void SimScan()
+            {
+                var gt = e != null ? e.GrainToolNow : null; if (gt == null || phase == null) return;
+                Prep(gt); sim.Snapshot(out var gp, out var gs);
+                Quaternion inv = Quaternion.Inverse(gt.rot); var c = cur; c[0]++; int inSteel = 0;
+                Vector3 lo = bLo - Vector3.one * 0.6f, hi = bHi + Vector3.one * 0.6f;
+                for (int i = 0; i < sim.HighWater; i++)
+                {
+                    if ((gs[i] & 1u) == 0u) { sIn[i] = 0; continue; }
+                    int born = sim.SlotBorn(i); bool known = sIn[i] != 0 && sBorn[i] == born;
+                    Vector3 w = gp[i], l = inv * (w - gt.pos);
+                    if (l.x < lo.x || l.y < lo.y || l.z < lo.z || l.x > hi.x || l.y > hi.y || l.z > hi.z)
+                    {
+                        if (known && (w - sW[i]).magnitude > 0.3f) { c[6]++; Note($"sim: a clod jumped {(w - sW[i]).magnitude:0.00} m in a step, from {sL[i]:0.00} in the bucket's frame to {l:0.00}"); }
+                        sIn[i] = 0; continue;
+                    }
+                    bool inX = l.x >= gt.capMin.x && l.x <= gt.capMax.x, inZ = l.z >= gt.capMin.z && l.z <= gt.capMax.z; float ly = Floor(gt, l.z);
+                    bool inCav = inX && inZ && l.y <= ly && l.y >= gt.capMin.y - gt.heapAbove;
+                    byte now = (byte)(inCav ? 2 : 1);
+                    if (!known) sPend[i] = 0;
+                    if (known)
+                    {
+                        Vector3 a = sL[i];
+                        if ((w - sW[i]).magnitude > 0.3f && (l - a).magnitude > 0.3f) { c[6]++; Note($"sim: a clod jumped {(w - sW[i]).magnitude:0.00} m in a step, from {a:0.00} in the bucket's frame to {l:0.00}"); sStep[i] = Vector3.zero; }
+                        else
+                        {
+                            int kd = Cross(a, l, ref sPend[i], out bool gr, out int bx);
+                            if (kd >= 0) { if (gr) c[20]++; else { c[2 + kd]++; Vector3 un = Vector3.zero; un[bAx[bx]] = 1f; Vector3 pn = gt.boxes[bx].q * un; Note($"sim: a clod went through plate {bx} (kind {kd}, at {bc[bx]:0.00} half {bh[bx]:0.00}, facing {pn:0.00}): {a:0.00} to {l:0.00}, {Vector3.Dot(a - bc[bx], pn):0.000} to {Vector3.Dot(l - bc[bx], pn):0.000} off its middle, before that at {sL2[i]:0.00}; was in the bucket's space {InCav(gt, a)}, is {inCav}; floor line there {gt.LidY(a.z):0.00} and {ly:0.00}; state {gs[i]}, the bucket turned {Quaternion.Angle(lastRot, gt.rot):0.0} deg this step"); } }
+                            if ((sIn[i] == 2 || sIn[i] == 3) && inX && l.z > gt.lid.x + endM && l.z < gt.lid.y - endM && l.y > ly)   // (not at the two ends of the floor: over the lip, or over the top of the back, is the way out)
+                            {
+                                if (l.y > ly + R) { c[5]++; Note($"sim: a clod that was in the bucket is behind its floor at {l:0.00} (the floor there {ly:0.00}), state {gs[i]}"); }
+                                else now = 3;
+                            }
+                            Vector3 stp = l - a;
+                            if (inCav && stp.magnitude > 0.0015f && sStep[i].magnitude > 0.0015f) { c[8]++; if (Vector3.Dot(stp, sStep[i]) < 0f) c[9]++; }
+                            sStep[i] = inCav ? stp : Vector3.zero;
+                        }
+                    }
+                    else sStep[i] = Vector3.zero;
+                    if (inCav) c[1]++;
+                    if (Depth(l) > 0.02f) inSteel++;
+                    sL2[i] = known ? sL[i] : l;
+                    sBorn[i] = born; sL[i] = l; sW[i] = w; sIn[i] = now;
+                }
+                lastRot = gt.rot;
+                c[7] = Mathf.Max(c[7], inSteel); c[22] += inSteel;
+            }
+            void DrawScan()
+            {
+                var gt = e != null ? e.GrainToolNow : null; if (gt == null || phase == null) return;
+                Prep(gt); gt.DrawPose(out var tp, out var tq); Quaternion inv = Quaternion.Inverse(tq);
+                int fc = Time.frameCount; float dtF = Mathf.Max(1e-3f, Time.deltaTime); var c = cur; c[10]++; int inSteel = 0;
+                var da = sim.DrawnAll; var ds = sim.DrawnStamp;
+                Vector3 lo = bLo - Vector3.one * 0.6f, hi = bHi + Vector3.one * 0.6f;
+                for (int i = 0; i < sim.HighWater && i < da.Length; i++)
+                {
+                    if (ds[i] != fc) { dSeen[i] = 0; continue; }
+                    int born = sim.SlotBorn(i); bool known = dSeen[i] == fc - 1 && dBorn[i] == born;
+                    Vector3 w = da[i], l = inv * (w - tp);
+                    if (l.x < lo.x || l.y < lo.y || l.z < lo.z || l.x > hi.x || l.y > hi.y || l.z > hi.z)
+                    {
+                        if (known && (w - dW[i]).magnitude > 0.3f && (w - dW[i]).magnitude / dtF > 15f) { c[15]++; Note($"drawn: a clod jumped {(w - dW[i]).magnitude:0.00} m in a frame of {dtF * 1000f:0} ms, from {dL[i]:0.00} in the bucket's frame to {l:0.00}"); }
+                        dSeen[i] = 0; continue;
+                    }
+                    bool inX = l.x >= gt.capMin.x && l.x <= gt.capMax.x, inZ = l.z >= gt.capMin.z && l.z <= gt.capMax.z; float ly = Floor(gt, l.z);
+                    bool inCav = inX && inZ && l.y <= ly && l.y >= gt.capMin.y - gt.heapAbove;
+                    byte now = (byte)(inCav ? 2 : 1); Vector3 v = Vector3.zero; float len = 0f;
+                    if (!known) dPend[i] = 0;
+                    if (known)
+                    {
+                        Vector3 a = dL[i]; len = (l - a).magnitude; v = (l - a) / dtF;
+                        if ((w - dW[i]).magnitude > 0.3f && len > 0.3f && len / dtF > 15f) { c[15]++; Note($"drawn: a clod jumped {len:0.00} m against the bucket in a frame of {dtF * 1000f:0} ms, from {a:0.00} to {l:0.00}; world {dW[i]:0.00} to {w:0.00}; drawn how {dHow[i]:x} then {sim.DrawnHow[i]:x}, copy step {dStep[i]} then {sim.DrawnCopyStep}, ahead {dAh[i] * 1000f:0} then {sim.DrawnAhead * 1000f:0} ms; f{fc} {sim.DrawnDbg[i]}"); len = 0f; v = Vector3.zero; }
+                        else
+                        {
+                            int kd = Cross(a, l, ref dPend[i], out bool gr, out int bx);
+                            if (kd >= 0) { if (gr) c[21]++; else { c[12 + kd]++; Note($"drawn: a clod went through plate {bx} (kind {kd}, at {bc[bx]:0.00} half {bh[bx]:0.00}): {a:0.00} to {l:0.00}; drawn how {dHow[i]:x} then {sim.DrawnHow[i]:x}, frame {dtF * 1000f:0} ms"); } }
+                            // (not a clod the bucket isn't carrying, drawn where it lies: the drawn bucket runs on ahead of the copy by more or less from frame to frame, and such a clod by the lip is in front of it one frame and under it the next; the plates it may not cross are counted above)
+                            if ((dIn[i] == 2 || dIn[i] == 3) && (sim.DrawnHow[i] & 0x10000) == 0 && inX && l.z > gt.lid.x + endM && l.z < gt.lid.y - endM && l.y > ly)
+                            {
+                                if (l.y > ly + R) { c[24]++; Note($"drawn: a clod that was in the bucket is behind its floor at {l:0.00} (the floor there {ly:0.00})"); }
+                                else now = 3;
+                            }
+                            if (inCav && dLen[i] > 0f)
+                            {
+                                if (len > 0.003f && dLen[i] > 0.003f) { c[17]++; if (Vector3.Dot(v, dV[i]) < 0f) c[18]++; }
+                                if ((v - dV[i]).magnitude * dtF > 0.015f) c[19]++;
+                            }
+                        }
+                    }
+                    if (inCav) c[11]++;
+                    if (Depth(l) > 0.02f) inSteel++;
+                    dHow[i] = sim.DrawnHow[i]; dStep[i] = sim.DrawnCopyStep; dAh[i] = sim.DrawnAhead; dBorn[i] = born; dL[i] = l; dW[i] = w; dV[i] = v; dLen[i] = inCav && known ? Mathf.Max(len, 1e-6f) : 0f; dSeen[i] = fc; dIn[i] = now;
+                }
+                c[16] = Mathf.Max(c[16], inSteel); c[23] += inSteel;
+            }
+            if (System.Environment.GetEnvironmentVariable("CLEAN_DUMP") == "1")
+            {
+                var g0 = e.GrainToolNow; Prep(g0);
+                for (int k = 0; k < prepN; k++) { Vector3 un = Vector3.zero; un[bAx[k]] = 1f; log.AppendLine($"INFO    plate {k}: at {bc[k]:0.00} half {bh[k]:0.000} facing {(g0.boxes[k].q * un):0.00} kind {bKind[k]}"); }
+                var sbT = new System.Text.StringBuilder(); for (int k = 0; k < 24; k++) { float z = Mathf.Lerp(g0.lid.x, g0.lid.y, k / 23f); sbT.Append($" {z:0.00}:{g0.LidY(z):0.00}"); }
+                log.AppendLine($"INFO    floor line (z:y):{sbT}; lid {g0.lid}, rim {g0.rimY:0.00}, heap above {g0.heapAbove:0.00}");
+            }
+            bool scanning = true;
+            IEnumerator ScanLoop() { var wf = new WaitForFixedUpdate(); while (scanning) { yield return wf; if (scanning) SimScan(); } }
+            FPSBase.Grains.GrainSim.EmitLog.Clear(); FPSBase.Grains.GrainSim.EmitLogTool = e.GrainToolNow;
+            sim.KeepDrawn = true; sim.OnDrawn = DrawScan;
+            var scanCo = StartCoroutine(ScanLoop());
+            // ---- the moves
+            float P(float err, float band) => Mathf.Clamp(err / band, -1f, 1f);
+            IEnumerator To(float boom, float stick, float bucket, float swing, float secs)
+            {
+                for (float t = 0f; t < secs; t += Time.deltaTime)
+                {
+                    float eb = boom - e.BoomAngle, es = stick - e.StickAngle, ek = bucket - e.BucketAngle, ew = Mathf.DeltaAngle(e.SwingAngle, swing);
+                    if (Mathf.Abs(eb) < 1.5f && Mathf.Abs(es) < 2f && Mathf.Abs(ek) < 3f && Mathf.Abs(ew) < 1.5f) break;
+                    e.TestControl(new MiniExcavator.Inputs { boom = P(eb, 6f), stick = P(es, 8f), bucket = P(ek, 10f), swing = P(ew, 10f) });
+                    yield return null;
+                }
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+            IEnumerator Hold(MiniExcavator.Inputs i, float secs, System.Func<bool> until = null)
+            {
+                for (float t = 0f; t < secs && (until == null || !until()); t += Time.deltaTime) { e.TestControl(i); yield return null; }
+                e.TestControl(new MiniExcavator.Inputs());
+            }
+            int InNow() => e.GrainToolNow != null ? e.GrainToolNow.Inside : 0;
+            int freed0 = e.SteelFreed, reloc0 = sim.Relocated;
+            // shoved straight down, teeth first, not curled: what little it cuts comes loose at the teeth, none of it up in the bucket
+            Begin("shoved straight down");
+            yield return To(10f, -70f, -40f, 0f, 3f);
+            yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 3f);
+            for (int i = 0; i < 15; i++) yield return new WaitForFixedUpdate();
+            int downIn = InNow(); float downCut = e.GrainCut;
+            log.AppendLine($"INFO  shoved straight down: {downCut:0.00} m3 cut, {downIn} clods counted in the bucket; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
+            Begin("lifted out and swung to fresh ground");
+            yield return To(30f, -70f, -40f, 0f, 3f);
+            yield return To(10f, -70f, 0f, 40f, 4f);
+            sim.SettleLoose();
+            for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
+            Begin("digging");
+            float cut0 = e.GrainCut;
+            yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
+            yield return Hold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, 6f, () => e.GrainCut - cut0 >= cap * 1.1f);
+            log.AppendLine($"INFO  dug: {e.GrainCut - cut0:0.00} m3 cut for a {cap:0.00} m3 bucket, {InNow()} clods in it; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
+            Begin("curling in and lifting");
+            yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 0.15f }, 4f, () => e.BucketAngle <= -115f);
+            yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2f, () => e.BucketAngle <= -140f);
+            yield return To(44f, -40f, -125f, e.SwingAngle, 2.5f);
+            int lifted = InNow();
+            log.AppendLine($"INFO  lifted: {lifted * Vg:0.00} m3 in the bucket ({lifted * Vg / cap * 100f:0}% of {cap:0.00}); " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
+            Begin("held still"); yield return Hold(new MiniExcavator.Inputs(), 2f);
+            int rest0 = InNow();
+            Begin("swinging"); yield return Hold(new MiniExcavator.Inputs { swing = 1f }, 2f);
+            Begin("swing stopped"); yield return Hold(new MiniExcavator.Inputs(), 1.5f);
+            Begin("swinging back"); yield return Hold(new MiniExcavator.Inputs { swing = -1f }, 2f);
+            Begin("stopped again"); yield return Hold(new MiniExcavator.Inputs(), 1.5f);
+            int swung = InNow();
+            log.AppendLine($"INFO  swung out and back: {swung} clods in the bucket of the {rest0} it held still; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
+            Begin("swing jogged left and right");
+            for (int k = 0; k < 6; k++) yield return Hold(new MiniExcavator.Inputs { swing = (k & 1) == 0 ? 1f : -1f }, 0.35f);
+            Begin("stopped after the jog"); yield return Hold(new MiniExcavator.Inputs(), 1.2f);
+            Begin("boom and stick worked");
+            yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 0.6f); yield return Hold(new MiniExcavator.Inputs { boom = 1f }, 0.6f);
+            yield return Hold(new MiniExcavator.Inputs { stick = 1f }, 0.6f); yield return Hold(new MiniExcavator.Inputs { stick = -1f }, 0.6f);
+            Begin("stopped after the arm"); yield return Hold(new MiniExcavator.Inputs(), 1.2f);
+            int worked = InNow();
+            Begin("dumping"); yield return Hold(new MiniExcavator.Inputs { bucket = 1f }, 3.5f);
+            Begin("emptied"); yield return Hold(new MiniExcavator.Inputs(), 1.2f);
+            EmitTally();
+            scanning = false; StopCoroutine(scanCo); sim.OnDrawn = null; sim.KeepDrawn = false; FPSBase.Grains.GrainSim.EmitLogTool = null; FPSBase.Grains.GrainSim.EmitLog.Clear();
+            // ---- what was seen
+            float[] tot = new float[28]; float restSteps = 0f, restRev = 0f, restFrames = 0f, restDRev = 0f, restJerk = 0f, rideSteps = 0f, rideRev = 0f, rideFrames = 0f, rideDRev = 0f, rideJerk = 0f;
+            foreach (var p in order)
+            {
+                var c = all[p];
+                for (int k = 0; k < 28; k++) tot[k] = (k == 7 || k == 16) ? Mathf.Max(tot[k], c[k]) : tot[k] + c[k];
+                bool rest = p == "held still" || p.StartsWith("stopped") || p == "swing stopped", ride = p.StartsWith("swinging") || p == "swing jogged left and right" || p == "boom and stick worked";
+                if (rest) { restSteps += c[1]; restRev += c[9]; restFrames += c[11]; restDRev += c[18]; restJerk += c[19]; }
+                if (ride) { rideSteps += c[1]; rideRev += c[9]; rideFrames += c[11]; rideDRev += c[18]; rideJerk += c[19]; }
+                log.AppendLine($"INFO  {p}: {c[0]:0} steps, {c[10]:0} frames, {(c[0] > 0 ? c[1] / c[0] : 0f):0} clods in the bucket | sim: through sides {c[2]:0}, floor or back {c[3]:0}, teeth or bars {c[4]:0}, grazing an edge {c[20]:0}; fallen through {c[5]:0}; jumped {c[6]:0}; in the steel up to {c[7]:0} at once ({(c[0] > 0 ? c[22] / c[0] : 0f):0.0} on average); turning back {(c[1] > 0 ? c[9] / c[1] * 100f : 0f):0.00}% of clod-steps ({c[9]:0} of {c[8]:0} moving) "
+                    + $"| drawn: through sides {c[12]:0}, floor or back {c[13]:0}, teeth or bars {c[14]:0}, grazing {c[21]:0}; fallen through {c[24]:0}; jumped {c[15]:0}; in the steel up to {c[16]:0} at once ({(c[10] > 0 ? c[23] / c[10] : 0f):0.0} on average); turning back {(c[11] > 0 ? c[18] / c[11] * 100f : 0f):0.00}% of clod-frames ({c[18]:0} of {c[17]:0} moving), jerked {(c[11] > 0 ? c[19] / c[11] * 100f : 0f):0.00}%");
+                foreach (var s in notes[p]) log.AppendLine("INFO      " + s);
+            }
+            log.AppendLine($"INFO  {machine}: clods moved out of the steel by hand {e.SteelFreed - freed0}, relocated {sim.Relocated - reloc0}; lifted {lifted}, held still {rest0}, after the swings {swung}, after the jog and the arm {worked}");
+            Check(tot[2] + tot[3] == 0f && tot[12] + tot[13] == 0f, $"{machine}: no clod goes through the bucket's sides, floor or back (sim: sides {tot[2]:0}, floor or back {tot[3]:0}; drawn: sides {tot[12]:0}, floor or back {tot[13]:0}; through teeth or bars {tot[4]:0} and {tot[14]:0}; grazing an edge {tot[20]:0} and {tot[21]:0})");
+            Check(tot[5] == 0f && tot[24] == 0f, $"{machine}: no clod falls through the bucket's floor (sim {tot[5]:0}, drawn {tot[24]:0})");
+            Check(tot[7] <= 0f && tot[16] <= 0f, $"{machine}: no clod sits inside the bucket's steel (up to {tot[7]:0} at once in the sim, {tot[16]:0} as drawn)");
+            Check(tot[6] == 0f && tot[15] == 0f && e.SteelFreed - freed0 == 0 && sim.Relocated - reloc0 == 0, $"{machine}: no clod jumps from one place to another (sim {tot[6]:0}, drawn {tot[15]:0}, moved by hand {e.SteelFreed - freed0 + sim.Relocated - reloc0})");
+            Check(tot[26] == 0f, $"{machine}: new clods come loose at the cutting edge, none put up in the bucket ({tot[26]:0} of {tot[25]:0} put well in)");
+            Check(downIn <= 3, $"{machine}: shoved straight down without curling, no dirt turns up in the bucket ({downIn} clods in it, {downCut:0.00} m3 cut)");
+            float rs = restSteps > 0f ? restRev / restSteps : 0f, rd = restFrames > 0f ? restDRev / restFrames : 0f, rj = restFrames > 0f ? restJerk / restFrames : 0f;
+            Check(rs < 0.005f && rd < 0.005f && rj < 0.005f, $"{machine}: held still or stopped, the load doesn't shake ({rs * 100f:0.00}% of clod-steps turn back in the sim, {rd * 100f:0.00}% of clod-frames as drawn, {rj * 100f:0.00}% jerk over 15 mm)");
+            float vs = rideSteps > 0f ? rideRev / rideSteps : 0f, vd = rideFrames > 0f ? rideDRev / rideFrames : 0f, vj = rideFrames > 0f ? rideJerk / rideFrames : 0f;
+            Check(vs < 0.02f && vd < 0.02f && vj < 0.02f, $"{machine}: swung, jogged and worked, the load doesn't shake ({vs * 100f:0.00}% of clod-steps turn back in the sim, {vd * 100f:0.00}% of clod-frames as drawn, {vj * 100f:0.00}% jerk over 15 mm)");
+            e.TestControl(null); Destroy(e.gameObject);
+            for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+            for (float w = 0f; w < 5f && (sim.AliveCount > 0 || sim.PendingVolume > 0f); w += Time.deltaTime) { sim.FlushAll(); yield return null; }
+            FPSBase.Grains.GrainArgs.GrainDirt = false;
         }
 
         static int flingRuns; static float flingHardLost = -1f; static Vector3 flingPose; static bool flingPoseSet;

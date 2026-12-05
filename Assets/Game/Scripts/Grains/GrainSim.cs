@@ -91,7 +91,38 @@ namespace FPSBase.Grains {
       Vector3 prev = posPrev + rotPrev * l;
       return (w - prev) / Mathf.Max(1e-3f, dt);
     }
-    public void SetBoxes(IList<Box> b) { boxes.Clear(); boxes.AddRange(b); }
+    public void SetBoxes(IList<Box> b) { boxes.Clear(); boxes.AddRange(b); dN = -1; }
+    // (for drawing: each box's turn undone, its reach, its thin side)
+    Quaternion[] dInv; float[] dRad; int[] dAx; int dN = -1;
+    /// <summary>(Dec 4 2026, "MAKE SURE 100% that the clods do not phase through") A clod the step left at `a` (the tool's frame, clear of
+    /// its steel: the solver sees to that) may be drawn at `b`: false if that puts its middle within `r` of a plate's inside, or on the far
+    /// side of a plate. Drawn on from the copy along its own speed, a clod sliding in a curling bucket was drawn through its floor and its
+    /// side plates and back, a frame or two at a time.</summary>
+    /// <summary>The furthest place from `a` toward `b` a clod may be drawn (DrawFree): `b` itself if the way is clear, else as far as the
+    /// steel lets it, as if the plate in the way had pushed it along.</summary>
+    internal Vector3 DrawUpTo(Vector3 a, Vector3 b, float r) {
+      if (DrawFree(a, b, r)) return b;
+      float lo = 0f, hi = 1f;
+      for (int k = 0; k < 5; k++) { float m = 0.5f * (lo + hi); if (DrawFree(a, a + (b - a) * m, r)) lo = m; else hi = m; }
+      return a + (b - a) * lo;
+    }
+    internal bool DrawFree(Vector3 a, Vector3 b, float r) {
+      int n = boxes.Count;
+      if (dN != n) {
+        dN = n; dInv = new Quaternion[n]; dRad = new float[n]; dAx = new int[n];
+        for (int k = 0; k < n; k++) { var bx = boxes[k]; dInv[k] = Quaternion.Inverse(bx.q); float m = bx.h.magnitude + 0.3f; dRad[k] = m * m; dAx[k] = bx.h.x <= bx.h.y && bx.h.x <= bx.h.z ? 0 : (bx.h.y <= bx.h.z ? 1 : 2); }
+      }
+      for (int k = 0; k < n; k++) {
+        var bx = boxes[k]; Vector3 d = b - bx.c; if (d.sqrMagnitude > dRad[k]) continue;
+        Vector3 qb = dInv[k] * d; Vector3 h = bx.h;
+        if (Mathf.Abs(qb.x) < h.x + r && Mathf.Abs(qb.y) < h.y + r && Mathf.Abs(qb.z) < h.z + r) return false;
+        Vector3 qa = dInv[k] * (a - bx.c); int ax = dAx[k]; float s0 = qa[ax], s1 = qb[ax];
+        if (s0 * s1 >= 0f) continue;
+        Vector3 c = Vector3.Lerp(qa, qb, s0 / (s0 - s1)); int a1 = (ax + 1) % 3, a2 = (ax + 2) % 3;
+        if (Mathf.Abs(c[a1]) <= h[a1] + r && Mathf.Abs(c[a2]) <= h[a2] + r) return false;
+      }
+      return true;
+    }
     /// <summary>World point inside (or within margin of) one of the boxes.</summary>
     public bool Near(Vector3 w, float margin) {
       Vector3 l = Quaternion.Inverse(rot) * (w - pos);
@@ -180,6 +211,8 @@ namespace FPSBase.Grains {
     // (Dec 2 2026, "the clods also spike up when pushing or pulling a large amount of dirt towards me") 1.5 m/s (was 4): clods squeezed
     // together where the dirt's cut, or between the bucket and a heap, were pushed apart at up to 4 m/s, and the only way out is up: they
     // shot out of the top of the heap, some a metre high. They ease out now no faster than the dirt round them is being shoved
+    /// <summary>(tests: 0, the way before) A clod the steel moved this substep keeps the place the steel gave it: the limit on how far contacts may move a clod in a substep no longer takes it back.</summary>
+    public static float SteelKeep = 1f;
     public static float CorrMaxSpeed = 1.5f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
     /// <summary>(tests) 0: a grain inside a box of steel is pushed out through that box's nearest face even into the box beside it (the old way: it stayed in the steel).</summary>
     public static float DeepExit = 1f;
@@ -606,6 +639,13 @@ namespace FPSBase.Grains {
     public int FreeSlots { get { return free.Count + (Capacity - hw); } }
     /// <summary>(FPS-BaseBuilder) Grains put somewhere else by Relocate so far (tests).</summary>
     public int Relocated;
+    /// <summary>(tests) The step a slot's grain was made on: a slot freed and used again holds another grain.</summary>
+    public int SlotBorn(int i) => slotStep != null && i >= 0 && i < slotStep.Length ? slotStep[i] : 0;
+    /// <summary>(tests) With a tool set: where each new grain is put, in that tool's frame as it is then.</summary>
+    public static GrainTool EmitLogTool; public static readonly List<Vector3> EmitLog = new List<Vector3>();
+    /// <summary>(tests) Every grain's place as drawn this frame (DrawnStamp: the frame it was drawn in), and a call when they're all in.</summary>
+    public bool KeepDrawn; public Vector3[] DrawnAll = new Vector3[0]; public int[] DrawnStamp = new int[0]; public System.Action OnDrawn;
+    public int[] DrawnHow = new int[0]; public int DrawnCopyStep => drawStep; public float DrawnAhead; public string[] DrawnDbg = new string[0];
     /// <summary>(FPS-BaseBuilder) The grain in `slot` (at `from`) is put at `p` moving at `v` instead: the same dirt, its soil and its gold, as a
     /// fresh grain (nothing dug, nothing settled: the books don't change). False if it can't be done this step.</summary>
     public bool Relocate(int slot, Vector3 from, Vector3 p, Vector3 v) {
@@ -682,6 +722,7 @@ namespace FPSBase.Grains {
           x = w.x; z = w.z; y = Mathf.Max(w.y, GrainGround.Height(x, z) + GrainR + 0.005f);
         }
         pPo = GrainPerf.T(); Vector3 p = PushOutOfSteel(new Vector3(x, y, z)); GrainPerf.Add(GrainPerf.PushOut, pPo);
+        if (EmitLogTool != null) EmitLog.Add(Quaternion.Inverse(EmitLogTool.rot) * (p - EmitLogTool.pos));
         if (SpawnRaw(p, Vector3.zero, mat, false, goldPerM3 * Vg) < 0) break; made++;   // (a full spawn queue: the rest waits in the remainder, it was lost)
       }
       v -= made * Vg; remainder[mat] += Mathf.Max(0f, v);
@@ -917,7 +958,7 @@ namespace FPSBase.Grains {
       cs.SetFloat("maxCorr", MaxCorr); cs.SetFloat("wallCorr", WallCorr); cs.SetFloat("maxSpeed", MaxSpeed);
       cs.SetFloat("sleepMove", SleepMove); cs.SetFloat("sleepWake", SleepWake); cs.SetFloat("holdSleepV", HoldSleepV); cs.SetFloat("frameDamp", FrameDamp); cs.SetFloat("frameCarry", FrameCarry); cs.SetFloat("frameSleep", FrameSleep); cs.SetFloat("frameStop", FrameStop); cs.SetVector("cohWet", CohWet);
       cs.SetInt("sleepSteps", Mathf.Max(2, Mathf.RoundToInt(SleepSecs / dt))); cs.SetInt("sleepContacts", SleepContacts);
-      cs.SetFloat("capCum", CapCum); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("deepExit", DeepExit); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0); cs.SetInt("OverflowNear", OverflowNear ? 1 : 0);
+      cs.SetFloat("capCum", CapCum); cs.SetFloat("steelKeep", SteelKeep); cs.SetFloat("toolRelMax", ToolRelMax); cs.SetFloat("plateRule", PlateRule); cs.SetFloat("steelWins", SteelWins); cs.SetFloat("deepExit", DeepExit); cs.SetFloat("groundWins", GroundWins); cs.SetFloat("restStop", RestStop); cs.SetFloat("restDamp", RestDamp); cs.SetFloat("corrMaxSpeed", CorrMaxSpeed); cs.SetFloat("speedGain", SpeedGain); cs.SetFloat("contactDamp", ContactDamp); cs.SetFloat("carryShare", CarryShare); cs.SetFloat("carrySpeed", CarrySpeed); cs.SetInt("SupGate", SupportGate ? 1 : 0); cs.SetInt("OverflowNear", OverflowNear ? 1 : 0);
       cs.SetFloat("anchorMax", AnchorMax); cs.SetFloat("grainMass", GrainMass); cs.SetFloat("restThresh", RestThresh); cs.SetFloat("rollV", RollV); cs.SetFloat("sleepW", SleepW);
       cs.SetFloat("gridX0", gx0 - origin.x); cs.SetFloat("gridZ0", gz0 - origin.z); cs.SetFloat("gridCell", GrainGround.FC);
       cs.SetInt("gref", GRef ? 1 : 0); cs.SetFloat("slipDiv", 1f + SlipK); cs.SetFloat("rollK", RollK); cs.SetFloat("settleReach", SettleReach);
@@ -1422,6 +1463,10 @@ namespace FPSBase.Grains {
     /// <summary>And a bucket's load is drawn riding in it whether it's carrying or tipped to dump (what slides, slides on against the steel as
     /// drawn): let go as the bucket tipped, the load was drawn trailing the steel from that frame on. (tests) false: only while carrying.</summary>
     public static bool DrawRideTipped = true;
+    /// <summary>(Dec 4 2026) A clod riding in a bucket is drawn sliding on from the copy only if it really is sliding (over SlideMin m/s
+    /// against the steel, eased in up to twice that; under it, the speed is the solver's own tremor and the clod is drawn where the step
+    /// left it), and never into or through the steel (GrainTool.DrawFree). (tests) false: the way before.</summary>
+    public static bool DrawSlideSafe = true; public static float SlideMin = 0.25f;
     ToolSnap[] drawTools = new ToolSnap[0], netTools = new ToolSnap[0];
     readonly List<Matrix4x4[]>[] batches = new List<Matrix4x4[]>[4]; readonly int[] batchN = new int[4];
     /// <summary>(tests) read-backs that arrived for drawing, and grains in the last frame drawn.</summary>
@@ -1532,6 +1577,7 @@ namespace FPSBase.Grains {
       }
     }
     /// <summary>Submit the grains for drawing.</summary>
+    float[] drawW = new float[0]; int[] drawWF = new int[0]; int drawWStep;
     public void DrawNow() {
       if (!inited || mesh == null || drawN == 0 || AliveCount == 0 || GrainPerf.SkipDraw) { DrawnLast = 0; return; }
       for (int k = 0; k < 4; k++) batchN[k] = 0;
@@ -1539,6 +1585,7 @@ namespace FPSBase.Grains {
       // grain every frame were 4 ms a frame with the 150 t's 18 000 grains out); and only the containers that moved since the copy was read
       // are looked at, with their turn worked out once a frame, not once a grain
       EnsureBase(drawN);
+      if (KeepDrawn && DrawnAll.Length < drawN) { DrawnAll = new Vector3[Capacity]; DrawnStamp = new int[Capacity]; DrawnHow = new int[Capacity]; DrawnDbg = new string[Capacity]; }
       int nm = 0;
       if (moveT.Length < drawTools.Length) { moveT = new GrainTool[drawTools.Length]; moveInv = new Quaternion[drawTools.Length]; moveRot = new Quaternion[drawTools.Length]; moveFrom = new Vector3[drawTools.Length]; moveTo = new Vector3[drawTools.Length]; movePrevP = new Vector3[drawTools.Length]; movePrevQ = new Quaternion[drawTools.Length]; moveDt = new float[drawTools.Length]; }
       for (int t = 0; t < drawTools.Length; t++) {
@@ -1553,18 +1600,62 @@ namespace FPSBase.Grains {
       float fdt = Time.fixedDeltaTime;
       float ahead = drawVel.Length >= drawN ? Mathf.Clamp(Time.time - fdt - drawT, -fdt, FallAhead) : 0f, gHalf = FallGravity ? 0.5f * Physics.gravity.y * ahead * ahead : 0f;
       for (int i = 0; i < drawN; i++) {
-        uint st = drawState[i]; if ((st & 1u) == 0u || !alive[i]) continue;
-        Vector3 p = drawPos[i]; bool carried = false;
+        // (a slot freed and used again since the copy was read holds another clod: drawn from the copy, the new clod showed for a frame or
+        // two where the old one had lain, then jumped to its own place)
+        uint st = drawState[i]; if ((st & 1u) == 0u || !alive[i] || slotStep[i] > drawStep) continue;
+        Vector3 p = drawPos[i]; bool carried = false, worldDrawn = false;
         // in a bucket or a truck box that has moved on since the copy was read: moved with it (else the load trails the steel by a frame or two)
         for (int t = 0; t < nm; t++) {
           var tl = moveT[t];
           Vector3 l = moveInv[t] * (p - moveFrom[t]);
-          if (l.x < tl.capMin.x - 0.1f || l.x > tl.capMax.x + 0.1f || l.z < tl.capMin.z - 0.1f || l.z > tl.capMax.z + 0.1f || l.y < tl.capMin.y - tl.heapAbove - 0.1f || l.y > tl.capMax.y + 0.1f) continue;
-          // (Dec 2026, "fix the dirt jumping out with the smooth bucket") with nothing holding a load in, the grains slide in the bucket as it
-          // tips: carried rigidly they stood still against the steel till the next copy came, then jumped on (and again as they crossed
-          // its edge, where they are drawn on along their own speed). So they carry on their slide against the steel, as far on as the rest
-          // (against the steel as it was moving when the copy was read, at the clod's own place in it)
-          if (ahead != 0f && drawVel.Length >= drawN) { Vector4 v4 = drawVel[i]; Vector3 steelV = DrawFromSimPose ? (p - (movePrevP[t] + movePrevQ[t] * l)) / moveDt[t] : tl.PointVel(p, fdt); l += moveInv[t] * ((new Vector3(v4.x, v4.y, v4.z) - steelV) * ahead); }
+          float om = DrawSlideSafe ? 0.5f : 0.1f;
+          if (l.x < tl.capMin.x - om || l.x > tl.capMax.x + om || l.z < tl.capMin.z - om || l.z > tl.capMax.z + om || l.y < tl.capMin.y - tl.heapAbove - om || l.y > tl.capMax.y + om) continue;
+          // (Dec 4 2026, "MAKE SURE 100% that the clods do not phase through") a clod the bucket isn't carrying - beside it, or the step
+          // has it outside the bucket's hollow and its heap: on the ground under the mouth of a bucket swung over it - is drawn where
+          // it is, not carried: the drawn bucket can be 0.5 m on from the copy in a fast swing at 20 frames a second, and those clods
+          // were drawn dragged 0.3 to 0.8 m after the bucket for a frame, then back. But never into or through the steel as drawn:
+          // one the drawn steel has reached is pushed along by it (clods beside a bucket were drawn where the copy had them, inside
+          // the side plate the drawn bucket had since swung onto them)
+          // How much the clod goes with the steel says how it's drawn. All the way (the load riding in it): where the step had it in the
+          // bucket, put in the bucket as it's drawn now, plus its slide. Not at all (on the ground under the mouth of a bucket swung
+          // over it, or beside it): where it lies. In between, in between: there's no moment a clod is taken for the one and then the
+          // other, and drawn first here, then a bucket's lead further on (0.3 to 0.8 m: clods jumping after the bucket and back).
+          // And never into or through the steel as drawn: one the drawn steel has reached is pushed along by it
+          worldDrawn = false;
+          bool outside = l.x < tl.capMin.x - 0.1f || l.x > tl.capMax.x + 0.1f || l.z < tl.capMin.z - 0.1f || l.z > tl.capMax.z + 0.1f || l.y < tl.capMin.y - tl.heapAbove - 0.1f || l.y > tl.capMax.y + 0.1f;
+          if (!DrawSlideSafe) {
+            if (ahead != 0f && drawVel.Length >= drawN) { Vector4 v4 = drawVel[i]; Vector3 steelV = DrawFromSimPose ? (p - (movePrevP[t] + movePrevQ[t] * l)) / moveDt[t] : tl.PointVel(p, fdt); l += moveInv[t] * ((new Vector3(v4.x, v4.y, v4.z) - steelV) * ahead); }
+          } else {
+            bool haveV = ahead != 0f && drawVel.Length >= drawN, asleep = (st & 2u) != 0u;
+            Vector3 cv = Vector3.zero; if (haveV) { Vector4 v4 = drawVel[i]; cv = new Vector3(v4.x, v4.y, v4.z); }
+            float w = outside ? 1f : 0f; Vector3 lIn = l;
+            if (!outside && haveV) {
+              if (asleep) w = (st & 192u) == 64u ? 1f : 0f;   // (asleep, its speed reads zero: riding as one piece with the bucket, unless the step has it outside the hollow and touching nothing of it)
+              else {
+                Vector3 steelV = DrawFromSimPose ? (p - (movePrevP[t] + movePrevQ[t] * l)) / moveDt[t] : tl.PointVel(p, fdt);
+                Vector3 rel = cv - steelV; float rs = rel.magnitude, sv = steelV.magnitude;
+                // (the slide: a clod asleep has none; under SlideMin it's the solver's own tremor)
+                if (rs > SlideMin) lIn = l + moveInv[t] * (rel * (ahead * Mathf.Clamp01((rs - SlideMin) / SlideMin)));
+                if (sv > 1f) w = Mathf.Clamp01((rs / sv - 0.3f) * 2f) * Mathf.Clamp01((sv - 1f) / 1.5f);
+                // (with the steel slow there's no telling by speed: then the step's own word for it, outside the hollow and its heap
+                // and touching nothing of the bucket's)
+                if ((st & 192u) == 64u) w = 1f;
+              }
+            }
+            // (and a clod goes from the one to the other over a few frames, not in one: a load the bucket is jerked out from under was
+            // drawn with it one frame and where it was the next, the bucket's lead apart)
+            if (drawW.Length < drawN) { drawW = new float[Capacity]; drawWF = new int[Capacity]; }
+            if (drawWF[i] == Time.frameCount - 1 && slotStep[i] <= drawWStep) w = Mathf.MoveTowards(drawW[i], w, 0.2f);
+            drawW[i] = w; drawWF[i] = Time.frameCount;
+            Vector3 to = lIn;
+            if (w > 0f) {
+              Vector3 pw = p + cv * ahead;
+              if (gHalf != 0f && !asleep) { float sp2 = cv.sqrMagnitude; if (sp2 > 0.09f) pw.y += gHalf * Mathf.Clamp01((sp2 - 0.09f) / 0.6f); }
+              to = Vector3.Lerp(lIn, Quaternion.Inverse(moveRot[t]) * (pw - moveTo[t]), w); worldDrawn = w > 0.5f;
+            }
+            if (to != l) l = tl.DrawUpTo(l, to, 0.6f * GrainR);
+          }
+          if (KeepDrawn) { Vector3 q0 = moveTo[t] + moveRot[t] * l; if ((q0 - p).sqrMagnitude > 0.04f) DrawnDbg[i] = $"tool {t} of {nm} from {moveFrom[t]:0.00} to {moveTo[t]:0.00}, sim now {tl.pos:0.00}, clod {p:0.00} to {q0:0.00}, l {l:0.00}, f{Time.frameCount}"; }
           p = moveTo[t] + moveRot[t] * l; carried = true; break;
         }
         if (!carried && ahead != 0f) {
@@ -1574,6 +1665,7 @@ namespace FPSBase.Grains {
           // grains get the fall too (eased in from rest, so a clod lying still doesn't sink)
           if (gHalf != 0f && (st & 2u) == 0u) { float sp2 = v.x * v.x + v.y * v.y + v.z * v.z; if (sp2 > 0.09f) p.y += gHalf * Mathf.Clamp01((sp2 - 0.09f) / 0.6f); }
         }
+        if (KeepDrawn) { DrawnAll[i] = p; DrawnStamp[i] = Time.frameCount; DrawnHow[i] = (carried ? 1 : 0) | (int)((st & 0xffu) << 1) | (worldDrawn ? 0x10000 : 0); DrawnAhead = ahead; }
         if (i == TrackSlot) { TrackedDrawn = p; TrackedFrame = Time.frameCount; TrackedTime = Time.time; if (TrackTool != null) { TrackTool.DrawPose(out var tp, out var tq); TrackedLocal = Quaternion.Inverse(tq) * (p - tp); } }
         int k = (int)((st >> 3) & 3u);
         int bi = batchN[k] / 1023, bj = batchN[k] % 1023;
@@ -1590,7 +1682,8 @@ namespace FPSBase.Grains {
         if (DrawBounds) { var bb = new Bounds(); bb.SetMinMax(bMin[k] - Vector3.one * 0.5f, bMax[k] + Vector3.one * 0.5f); rp.worldBounds = bb; }
         for (int b = 0; b * 1023 < batchN[k]; b++) Graphics.RenderMeshInstanced(rp, mesh, 0, batches[k][b], Mathf.Min(1023, batchN[k] - b * 1023));
       }
-      DrawnLast = drawn;
+      DrawnLast = drawn; drawWStep = drawStep;
+      if (OnDrawn != null) OnDrawn();
     }
   }
 }

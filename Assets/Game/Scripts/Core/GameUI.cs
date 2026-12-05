@@ -1159,6 +1159,16 @@ namespace FPSBase.Core
             bool ar = Toggle("Automatic resolution", GameSettings.AutoResolution);
             if (ar != GameSettings.AutoResolution) { GameSettings.AutoResolution = ar; changed = true; }
             Note("Draws the 3D world at fewer pixels by itself when the graphics card can't keep up with your frame rate, and sharper again when there's room. The menus stay sharp.");
+            MT.SectionTitle("VR headset");
+            bool vr = Toggle("Play in a VR headset", GameSettings.VrMode);
+            if (vr != GameSettings.VrMode) GameSettings.VrMode = vr;
+            Note(FPSBase.VR.Vr.On
+                ? "You're in the headset now. Turn this off and start the game again to play on the screen."
+                : "From the next time you start the game. Quest 3: start Quest Link or Air Link first (or Steam Link with SteamVR), then the game. Starting the game with -vr does the same.");
+            if (FPSBase.VR.Vr.Failed != null) Note(FPSBase.VR.Vr.Failed);
+            bool grab = Toggle("Grab the cab's joysticks and levers", GameSettings.VrGrab);
+            if (grab != GameSettings.VrGrab) GameSettings.VrGrab = grab;
+            Note("In VR, squeeze a grip with your hand on a joystick, lever or the steering wheel in a cab to take hold of it and work it. The thumbsticks work the machine all the while too. Off: the grips are only buttons.");
             if (changed) GraphicsApply.All();
         }
 

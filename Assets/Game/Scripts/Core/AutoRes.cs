@@ -28,6 +28,7 @@ namespace FPSBase.Core
         public static float Budget()
         {
             if (TestBudgetMs > 0f) return TestBudgetMs;
+            if (FPSBase.VR.Vr.On) return 1000f / Mathf.Clamp(FPSBase.VR.Vr.RefreshRate, 60f, 144f); // (the headset's own rate)
             float fps = Application.targetFrameRate > 0 ? Application.targetFrameRate : QualitySettings.vSyncCount > 0 ? Mathf.Max(30f, (float)Screen.currentResolution.refreshRateRatio.value) : 60f;
             return 1000f / Mathf.Clamp(fps, 30f, 240f);
         }

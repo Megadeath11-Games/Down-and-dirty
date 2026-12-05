@@ -23,6 +23,7 @@ Shader "DownAndDirty/ExhaustSmoke"
             #pragma target 4.5
             #pragma vertex Vert
             #pragma fragment Frag
+            #pragma multi_compile_instancing
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
             #include "Packages/com.unity.render-pipelines.high-definition/Runtime/ShaderLibrary/ShaderVariables.hlsl"
 
@@ -30,12 +31,15 @@ Shader "DownAndDirty/ExhaustSmoke"
             SAMPLER(sampler_MainTex);
             float _Light;
 
-            struct Attributes { float3 positionOS : POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; };
-            struct Varyings { float4 positionCS : SV_POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; };
+            // (VR: both eyes are drawn in one go; these say which eye each copy is for)
+            struct Attributes { float3 positionOS : POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct Varyings { float4 positionCS : SV_POSITION; float4 color : COLOR; float2 uv : TEXCOORD0; UNITY_VERTEX_OUTPUT_STEREO };
 
             Varyings Vert(Attributes i)
             {
                 Varyings o;
+                UNITY_SETUP_INSTANCE_ID(i);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(o);
                 float3 pw = TransformObjectToWorld(i.positionOS);
                 o.positionCS = TransformWorldToHClip(pw);
                 o.color = i.color;
@@ -45,6 +49,7 @@ Shader "DownAndDirty/ExhaustSmoke"
 
             float4 Frag(Varyings i) : SV_Target
             {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(i);
                 float a = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, i.uv).a;
                 return float4(i.color.rgb * _Light, saturate(a * i.color.a));
             }

@@ -53,6 +53,7 @@ float4 lidTab[72];
 float toolRelMax, plateRule, steelWins, groundWins, restStop, restDamp, capCum, corrMaxSpeed, contactDamp, carryShare, carrySpeed, anchorMax, grainMass, restThresh, gridX0, gridZ0, gridCell; float speedGain; float deepExit;
 // fluid worker: rollV > 0 fades the rolling-resistance part of friction out with tangential speed (a torque-like resistance: holds a grain on a slope, does not brake a stream); sleepW = weight of a sleeping neighbour in a contact (0 = immovable)
 float rollV, sleepW;
+float steelKeep;   // (Dec 4 2026) 1 = a clod the steel moved this substep keeps the place the steel gave it (see Velocity)
 float RollFade(float vl) { return rollV > 0.0 ? saturate(1.0 - vl / rollV) : 1.0; }
 // reference friction set (GREF): gref = 1 turns it on; slipDiv = 1 + 2.5 (a slipping grain's sliding friction is divided by this, friction spins it up); rollK scales the rolling cap
 int gref; float slipDiv, rollK, settleReach;
@@ -703,10 +704,17 @@ void Solve(uint3 id : SV_DispatchThreadID) {
           float3 dxl = qrot(qinv(tp.q1), x - tp.p1.xyz);
           float3 dbl = qrot(qinv(bA.q), dxl - bA.c.xyz);
           float dBest = 1e9; float3 dN = float3(0, 0, 0);
+          // (Dec 4 2026, "MAKE SURE 100% that the clods do not phase through") a plate (thin one way) never lets a clod out through its
+          // far face: where the near face led into the plate next door, the far one was taken, and a clod squeezed into the cutting
+          // edge or the floor from outside was passed on through into the bucket (or out of it)
+          int dpx = (bA.h.x <= bA.h.y && bA.h.x <= bA.h.z) ? 0 : (bA.h.y <= bA.h.z ? 1 : 2);
+          float dpm = dpx == 0 ? bA.h.x : (dpx == 1 ? bA.h.y : bA.h.z), dpo = dpx == 0 ? max(bA.h.y, bA.h.z) : (dpx == 1 ? max(bA.h.x, bA.h.z) : max(bA.h.x, bA.h.y));
+          bool dPlate = steelKeep > 0.5 && dpm < 0.5 * dpo;
           for (int df = 0; df < 6; df++) {
             int dax = df >> 1; float dsg = (df & 1) != 0 ? 1.0 : -1.0;
             float dha = dax == 0 ? bA.h.x : (dax == 1 ? bA.h.y : bA.h.z);
             float dca = dax == 0 ? dbl.x : (dax == 1 ? dbl.y : dbl.z);
+            if (dPlate && dax == dpx && dsg * dca < 0.0) continue;
             float dd = dha - dsg * dca;
             if (dd >= dBest) continue;
             float3 de = dbl;
@@ -763,11 +771,17 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
   float3 vpre = velInR[i].xyz + float3(0, -grav, 0) * dt;
   {
     // what the contacts did this substep may not fire a grain faster than corrMaxSpeed (a deep overlap creeps out instead of being shot out)
+    // (Dec 4 2026, "MAKE SURE 100% that the clods do not phase through") but not a clod the steel moved this substep: that limit is
+    // 4 mm a substep, and it took back most of what the steel had just done. A clod put back on its own side of a plate (several cm)
+    // was left past the plate's middle, counted from then on as having come from the far side, and was let out there: through the
+    // floor of a bucket curling up through the dirt. And steel going faster than the limit against a clod walked into it. Where the
+    // steel puts a clod is where it is; its speed is still held down below (speedGain, toolRelMax), so it isn't thrown
+    bool steelMoved = steelKeep > 0.5 && tlamR[i] > 0.0;
     float3 dc = x - predR[i].xyz; float lim = corrMaxSpeed * dt; float dl = length(dc);
-    if (dl > lim) x = predR[i].xyz + dc * (lim / dl);
+    if (dl > lim && !steelMoved) x = predR[i].xyz + dc * (lim / dl);
   }
   float3 v = (x - p0) * invDt;
-  if (dot(v, v) > maxSpeed * maxSpeed) { v = normalize(v) * maxSpeed; x = p0 + v * dt; }
+  if (dot(v, v) > maxSpeed * maxSpeed) { v = normalize(v) * maxSpeed; if (!(steelKeep > 0.5 && tlamR[i] > 0.0)) x = p0 + v * dt; }
   {
     // pushing overlapping grains apart moves them but must not fire them: the position stays corrected, but the speed this substep may grow by
     // at most speedGain over what gravity and the carry gave it (a grain born inside a pile, or squeezed out, creeps out instead of popping off
@@ -942,7 +956,22 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
     if (touchStill && mat1[mat].z > 0.0) { float3 vrel2 = v - vref; v = vref + vrel2 * saturate(1.0 - mat1[mat].z * dt); }
     if (inFrame && frameDamp > 0.0 && (touching || nci > 0.5)) { float3 vrf = v - vHold; float spf = length(vrf); if (spf < frameStop) v = vHold + vrf * saturate(1.0 - frameDamp * dt * (1.0 - spf / frameStop)); }
     // pressed under the surface (squeezed by steel, or the ground rose too fast): counted, then put back on top at rest
-    if (x.y < h - 0.5 * rad) { stats[8] = asuint(x.y); stats[9] = asuint(h); stats[10] = asuint(x.x); stats[11] = asuint(x.z); stats[12] = asuint(p0.y); stats[13] = st; stats[14] = asuint(length(velInR[i].xyz)); stats[15] = asuint(nci); InterlockedAdd(stats[0], 1u); x.y = h + rad; v = float3(0, 0, 0); }   // below the ground: a counter that must stay at zero (no teleport)
+    if (x.y < h - 0.5 * rad) { stats[8] = asuint(x.y); stats[9] = asuint(h); stats[10] = asuint(x.x); stats[11] = asuint(x.z); stats[12] = asuint(p0.y); stats[13] = st; stats[14] = asuint(length(velInR[i].xyz)); stats[15] = asuint(nci); InterlockedAdd(stats[0], 1u); 
+      bool liftOk = steelKeep < 0.5 || (x.y > h - 1.5 * rad && tlamR[i] <= 0.0);
+      if (liftOk && steelKeep > 0.5) {
+        // (nor one that would come up into a bucket, or into its steel: the ground rose over it under the bucket's back)
+        float3 xq = float3(x.x, h + rad, x.z);
+        for (uint tq = 0; tq < toolCount; tq++) {
+          ToolPose tpq = toolPoses[subIdx * MAXT + tq]; ToolInfo tiq = tools[tq];
+          if (tiq.misc.y < 0.5) continue;
+          if (NearSteel(xq, tpq, tiq, true, rad) || InCavity(xq, tpq, tiq, 0.0)) { liftOk = false; break; }
+        }
+      }
+      if (liftOk) x.y = h + rad; v = float3(0, 0, 0); }
+    // (Dec 4 2026, "MAKE SURE 100% that the clods do not phase through") not a clod the steel is pressing down, nor one deeper than that:
+    // it's left where it is and becomes ground there (SettleScan). Put back on top, a clod the back of the bucket had pressed into the
+    // ground came up 12 to 17 cm in one step, into the plate pressing on it, and out of that plate's other side: into the bucket through
+    // its floor. And one pressed into the wall of a cut by the bucket's side was put on top of the bank, up to 0.4 m up   // below the ground: a counter that must stay at zero (no teleport)
     // sleep / capture
     float3 ema = float3(velInR[i].w, posInR[i].w, loc[i].w);
     ema = lerp(ema, v - vHold, 0.05); emaOut = ema;
@@ -1045,7 +1074,7 @@ void SettleScan(uint3 id : SV_DispatchThreadID) {
   // dirt pressed into the ground (its centre under the surface, e.g. squeezed down by the bucket) simply is ground: it settles at once,
   // awake or not, tool nearby or not, instead of being pushed back up and fired out
   bool buried = p.y < Height(p.xz) - 0.5 * rad;
-  if (buried) for (uint tb = 0; tb < toolCount; tb++) {     // under the bucket: it is put back on top (Velocity) and dug again, not turned into ground under the steel
+  if (buried && steelKeep < 0.5) for (uint tb = 0; tb < toolCount; tb++) {     // under the bucket: it is put back on top (Velocity) and dug again, not turned into ground under the steel
     ToolPose tpb = toolPoses[tb]; ToolInfo tib = tools[tb];
     if (tib.misc.y < 0.5) continue;
     float3 db = p - tpb.p1.xyz; float rb = tib.misc.z + 0.8;

@@ -36,6 +36,13 @@ namespace FPSBase.Vehicles
         void LateUpdate()
         {
             if (target == null) return;
+            // (VR) the headset is your head in the seat (the VR rig draws it): this camera stays in the seat, off
+            if (FPSBase.VR.Vr.On)
+            {
+                cabView = seat != null;
+                if (seat != null) transform.SetPositionAndRotation(seat.position, target.rotation);
+                return;
+            }
             var mouse = Mouse.current;
             var kb = Keyboard.current;
             bool blocked = GameUI.Instance != null && GameUI.Instance.BlocksGameplay;

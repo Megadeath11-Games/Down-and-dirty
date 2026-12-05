@@ -9,6 +9,8 @@ namespace FPSBase.Core
     {
         public Camera viewCamera;
         public float reach = 3.5f;
+        /// <summary>(VR) the ray things are picked with: the right hand pointing, not the middle of the screen.</summary>
+        public static System.Func<Ray> AimOverride;
 
         public Interactable Current { get; private set; }
         /// <summary>The look-at menu for `Current` (empty = a plain prompt).</summary>
@@ -33,7 +35,7 @@ namespace FPSBase.Core
             Vector3 fwd = viewCamera.transform.forward, from = viewCamera.transform.position;
             var head = viewCamera.transform.parent;
             if (head != null && head != transform) from += fwd * Mathf.Max(0f, Vector3.Dot(head.position - from, fwd));
-            var ray = new Ray(from, fwd);
+            var ray = AimOverride != null ? AimOverride() : new Ray(from, fwd);
             if (Physics.Raycast(ray, out RaycastHit hit, reach, ~0, QueryTriggerInteraction.Collide))
                 Current = hit.collider.GetComponentInParent<Interactable>();
 

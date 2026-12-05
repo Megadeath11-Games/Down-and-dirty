@@ -44,6 +44,14 @@ namespace FPSBase.Vehicles
 
         void Awake() => Init();
 
+        /// <summary>(VR) a control's rotation at rest (pushed nowhere), in the world: what a hand on it pushes against (VrGrab).</summary>
+        public Quaternion RestWorld(Transform t)
+        {
+            Init();
+            var q = t == leftStick ? rL : t == rightStick ? rR : t == leftLever ? rLL : t == rightLever ? rRL : t == auxLever ? rAux : t == wheel ? rW : t.localRotation;
+            return t.parent != null ? t.parent.rotation * q : q;
+        }
+
         /// <summary>The machine's controls this frame. Called by the machine (or the network) every frame.</summary>
         public void Set(CabInput input) => target = input;
 

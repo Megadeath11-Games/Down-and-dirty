@@ -20,9 +20,11 @@ namespace FPSBase.Core
             Window();
             QualitySettings.vSyncCount = GameSettings.VSync ? 1 : 0;
             Application.targetFrameRate = GameSettings.FpsLimit > 0 ? GameSettings.FpsLimit : -1;
+            // (VR: the headset sets the pace, not the monitor's V-Sync or a frame cap)
+            if (FPSBase.VR.Vr.On) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; }
             SmoothSync.Applied(); // (it starts again from vsync as set)
             AudioListener.volume = GameSettings.MasterVolume;
-            AutoRes.On = GameSettings.AutoResolution;
+            AutoRes.On = GameSettings.AutoResolution || FPSBase.VR.Vr.On; // (in VR always: a late frame in a headset is a jump of the whole world)
             Resolution();
             PostFx();
             Cameras();
@@ -64,7 +66,7 @@ namespace FPSBase.Core
             var p = settingsVolume.sharedProfile;
             if (!p.TryGet(out MotionBlur mb)) mb = p.Add<MotionBlur>(true);
             mb.intensity.overrideState = true;
-            mb.intensity.value = GameSettings.MotionBlur ? 0.4f : 0f;
+            mb.intensity.value = GameSettings.MotionBlur && !FPSBase.VR.Vr.On ? 0.4f : 0f; // (never in VR: it makes people feel sick)
             if (!p.TryGet(out HDShadowSettings sh)) sh = p.Add<HDShadowSettings>();
             sh.maxShadowDistance.overrideState = true;
             sh.maxShadowDistance.value = Mathf.Min(GameSettings.ShadowDistance, Tier.shadowCap);

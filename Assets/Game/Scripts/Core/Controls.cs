@@ -298,6 +298,8 @@ namespace FPSBase.Core
             float vr = VrHeld.Count > 0 && VrHeld.TryGetValue(a, out float hv) && !PadOnMenu(a) ? hv : 0f;
             var p = PadOf(a);
             var c = PadCtl(p);
+            // (Dec 6 2026) flight sticks: FlightSticks.cs
+            if (!PadOnMenu(a) && FlightSticks.Count > 0) vr = Mathf.Max(vr, FlightSticks.Value(a));
             if (c == null || RightStickTaken(p) || PadOnMenu(a)) return vr;
             return Mathf.Max(vr, Mathf.Clamp01(c.ReadValue()));
         }
@@ -344,6 +346,7 @@ namespace FPSBase.Core
             Load();
             foreach (var d in Defaults) { map[d.action] = d.key; PlayerPrefs.DeleteKey("key." + d.action); PlayerPrefs.DeleteKey("pad." + d.action); }
             padOver = new Dictionary<GameAction, Pad>();
+            FlightSticks.ResetAll();
             PlayerPrefs.Save();
         }
 
@@ -382,6 +385,7 @@ namespace FPSBase.Core
             if (TestPressed.Count > 0 && TestPressed.Contains(a)) return true;
             if (Typing || ScreenHeld) return false;
             if (Ctl(a)?.wasPressedThisFrame ?? false) return true;
+            if (!PadOnMenu(a) && FlightSticks.Count > 0 && FlightSticks.PressedNow(a)) return true;
             var p = PadOf(a);
             var c = PadCtl(p);
             return c != null && !RightStickTaken(p) && !PadOnMenu(a) && c.wasPressedThisFrame;
@@ -411,7 +415,10 @@ namespace FPSBase.Core
 
         /// <summary>Short display name of the key bound to an action, e.g. "F", "Space", "L-Shift": the controller's button for it
         /// ("RT", "L-stick up") while the controller is what's being used.</summary>
-        public static string N(GameAction a) => UsingPad && PadName(a) is string p ? p : KeyName(Get(a));
+        public static string N(GameAction a) => UsingStick && FlightSticks.Name(a) is string s ? s : UsingPad && PadName(a) is string p ? p : KeyName(Get(a));
+        static bool usingStick;
+        /// <summary>A flight stick was the last thing used: the hints name its inputs ("S1 fwd", "S2 hat up").</summary>
+        public static bool UsingStick { get { PollDevice(); return usingStick; } }
 
         // (Dec 2026, "when going from keyboard and mouse to controller make all the controler hot keys etc switch to controller in
         // the bottom left so i know what does what") whichever was touched last, the controller or the keyboard and mouse: the
@@ -424,19 +431,29 @@ namespace FPSBase.Core
         {
             if (!now && polledFrame == Time.frameCount) return;
             polledFrame = Time.frameCount;
+            if (FlightSticks.Count > 0 && FlightSticks.Active()) { usingStick = true; usingPad = false; return; }
             var gp = Gamepad.current;
-            if (gp == null) { usingPad = false; return; }
+            if (gp == null)
+            {
+                usingPad = false;
+                if (usingStick)
+                {
+                    var kb0 = Keyboard.current; var ms0 = Mouse.current;
+                    if ((kb0 != null && kb0.anyKey.isPressed) || (ms0 != null && (ms0.leftButton.isPressed || ms0.rightButton.isPressed || ms0.delta.ReadValue().sqrMagnitude > 9f))) usingStick = false;
+                }
+                return;
+            }
             bool pad = gp.leftStick.ReadValue().sqrMagnitude > 0.16f || gp.rightStick.ReadValue().sqrMagnitude > 0.16f || gp.dpad.ReadValue().sqrMagnitude > 0.16f
                 || gp.leftTrigger.ReadValue() > 0.3f || gp.rightTrigger.ReadValue() > 0.3f
                 || gp.buttonSouth.isPressed || gp.buttonEast.isPressed || gp.buttonWest.isPressed || gp.buttonNorth.isPressed
                 || gp.leftShoulder.isPressed || gp.rightShoulder.isPressed || gp.leftStickButton.isPressed || gp.rightStickButton.isPressed
                 || gp.startButton.isPressed || gp.selectButton.isPressed;
-            if (pad) { usingPad = true; padAt = Time.unscaledTime; return; }
+            if (pad) { usingPad = true; usingStick = false; padAt = Time.unscaledTime; return; }
             var kb = Keyboard.current; var ms = Mouse.current;
             bool keys = (kb != null && kb.anyKey.isPressed) || (ms != null && (ms.leftButton.isPressed || ms.rightButton.isPressed || ms.middleButton.isPressed || ms.scroll.ReadValue().sqrMagnitude > 0.01f));
             // (the controller moves the pointer on the menus: the mouse "moving" right after the stick was let go isn't the mouse)
             if (!keys && ms != null && Time.unscaledTime - padAt > 0.5f && ms.delta.ReadValue().sqrMagnitude > 9f) keys = true;
-            if (keys) usingPad = false;
+            if (keys) { usingPad = false; usingStick = false; }
         }
 
         public static string KeyName(Key k) => k switch

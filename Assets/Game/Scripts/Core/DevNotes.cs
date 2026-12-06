@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 109  ·  Dec 6, 2026", title = "Flight sticks",
+                body =
+                "• Flight sticks. One or two joysticks (Thrustmaster, Logitech and the like) now work as they are, next to the keyboard and an Xbox or PlayStation controller. In an excavator the left stick swings and runs the stick, and the right stick works the boom and bucket, like a real excavator's joysticks. The left hat drives the tracks and the right hat the front blade. In trucks, dozers and loaders the left stick drives and the right stick works the blade or arms." + "\n" +
+                "• Settings > Controls > Change key bindings has a new Sticks column. Click it, then move an axis, press a button or push the hat to bind it. It says which stick is Stick 1 and Stick 2, with a button to swap them if they came up the wrong way round. While you're using a stick, the hints in the bottom left name its inputs (S1 fwd, S2 hat up...)." },
             new Post { date = "Update 108  ·  Dec 5, 2026", title = "Excavators in a hole aren't buried",
                 body =
                 "• An excavator that has dug itself down into a hole no longer says it's buried when it isn't. To tell, the game looked at the ground just outside the machine all round, and it took the machine to reach as far as its boom, stick and bucket do. So it looked metres out past the tracks, up on the dirt piles, and saw dirt above the tracks on every side. Now it looks just round the tracks and house. The loaders' arms are left out the same way." + "\n" +
@@ -927,6 +931,8 @@ namespace FPSBase.Core
         public static readonly string[] TestList =
         {
             "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
+            "Plug in two flight sticks and sit in an excavator: the left stick swings and runs the stick, the right one the boom and bucket, the left hat drives",
+            "Settings > Controls > Change key bindings: bind something in the Sticks column, and try Swap stick 1 and stick 2",
             "Dig an excavator down into a hole with dirt piled round it, park it and look at it: Reposition and Call a tow truck both work, and it doesn't say it's buried",
             "Set the stick and curl resistance to 0%, then to 200%, and dig the same bite: at 0% the stick and curl go through the dirt much quicker, at 200% they crawl",
             "Open the dealer's Excavators tab: the 100 t is gone (5 t, 20 t, 20 t High & Wide and 50 t are there). A save with a 100 t in it still loads it",

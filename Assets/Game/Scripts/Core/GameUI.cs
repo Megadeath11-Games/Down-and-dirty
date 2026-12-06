@@ -31,6 +31,7 @@ namespace FPSBase.Core
         bool controlsOpen;
         GameAction? capturing;
         GameAction? capturingPad; // (waiting for a controller button for this action)
+        GameAction? capturingStick; // (waiting for a flight stick input for this action)
         Vector2 controlsScroll;
         string panelTitle;
         Action panelDraw;
@@ -205,6 +206,7 @@ namespace FPSBase.Core
                 MenuUpdate();
                 if (capturing.HasValue) CaptureKey(kb);
                 else if (capturingPad.HasValue) CapturePad(kb);
+                else if (capturingStick.HasValue) CaptureStick(kb);
                 else if (menuOpen && Controls.MenuBack(true))
                 {
                     if (controlsOpen) controlsOpen = false;
@@ -219,6 +221,7 @@ namespace FPSBase.Core
             AutoSaveTick();
             if (capturing.HasValue) CaptureKey(kb);
             else if (capturingPad.HasValue) CapturePad(kb);
+            else if (capturingStick.HasValue) CaptureStick(kb);
             else if (chatOpen)
             {
                 // (typing: Esc closes the box, not opens the menu; it closes by itself if the session ends)
@@ -811,6 +814,8 @@ namespace FPSBase.Core
             P("Driving: RT gas, LT brake / reverse, left stick steers, A handbrake, X get out, R3 cab view, D-pad down: flip / unstick. Trucks: right stick looks around; RB / LB dump box up / down, Y tailgate, D-pad up 4x4, D-pad right diff lock.");
             P("Machines: right stick works the blade / arms (pull back to raise, sideways to tilt or curl / dump); hold L3 to look around with it instead. Dozer: LB / RB swivel the blade, Y / B ripper. Excavator: left stick swings and runs the stick, right stick boom and bucket. RT / LT drive the tracks, and while you hold one the left stick steers them; D-pad left / right spins on the spot. RB / LB front blade. Dozers and loaders steer with the left stick like a truck.");
             P("Menus and shops: left stick moves the pointer, A clicks, right stick scrolls, B goes back, Menu (Start) pauses. View opens the map.");
+            H("Flight sticks");
+            P("One or two joysticks (Thrustmaster, Logitech...) work as they are. Excavator: left stick swings (sideways) and runs the stick (forward = out, back = in), right stick works the boom (forward = down, back = up) and the bucket (left = curl, right = open), like a real excavator's joysticks. The left hat drives the tracks, the right hat the front blade. Trucks, dozers and loaders: the left stick drives (forward = gas, back = brake / reverse, sideways steers, trigger = handbrake), the right stick works the blade or arms (pull back to raise). Change any of it in Settings > Controls > Change key bindings, in the sticks column, and swap the two sticks there if they came up the wrong way round.");
             H("Ground layers");
             P("Topsoil — top ~1.2 m. Easy digging, almost no gold.");
             P("Clay — sticky band under the topsoil (thicker in places). Digs SLOW, little gold, and clay in the wash plant rolls gold away in clay balls. Upgrade the Clay scrubber, or sell clay at the sand & gravel yard.");
@@ -892,6 +897,18 @@ namespace FPSBase.Core
             capturingPad = null;
         }
 
+        /// <summary>Waiting for a flight stick input for an action (Esc cancels, Delete / Backspace clears it).</summary>
+        void CaptureStick(Keyboard kb)
+        {
+            if (!capturingStick.HasValue) return;
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) { capturingStick = null; return; }
+            if (kb != null && (kb.deleteKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame)) { FlightSticks.Set(capturingStick.Value, default); capturingStick = null; return; }
+            var b = FlightSticks.Moved();
+            if (b.None) return;
+            FlightSticks.Set(capturingStick.Value, b);
+            capturingStick = null;
+        }
+
         void DrawControlsMenu()
         {
             GUI.skin = MT.Skin;
@@ -899,13 +916,24 @@ namespace FPSBase.Core
             MT.Dim(menuOpen ? (MenuBackdropShowing ? 0.42f : 0.94f) : 0.35f);
             var c = MenuWindow(940, 900);
             MT.Panel(c, true);
-            void Back() { controlsOpen = false; capturing = null; capturingPad = null; }
-            if (MT.Header(c, "KEY BINDINGS", "KEYBOARD  •  CONTROLLER", null)) { Back(); return; }
+            void Back() { controlsOpen = false; capturing = null; capturingPad = null; capturingStick = null; }
+            if (MT.Header(c, "KEY BINDINGS", "KEYBOARD  •  CONTROLLER  •  FLIGHT STICKS", null)) { Back(); return; }
             float pad = P(30), footH = P(64);
             var body = new Rect(c.x + pad - P(10), c.y + MT.HeaderH + P(12), c.width - 2f * pad + P(20), c.height - MT.HeaderH - P(12) - footH);
             GUILayout.BeginArea(body);
             MT.HintLabel("Click a key, then press the new key (Esc cancels). Keys in different groups can share a key — e.g. W drives and walks. Red = clash with another action used at the same time.");
             MT.HintLabel("Controller: click the controller column, then press a button, trigger, D-pad direction or push a stick (Esc or Menu cancels, Delete clears it).");
+            // (Dec 6 2026, "i plugged in two thrust master sticks i need them to work with the game")
+            int nSticks = FlightSticks.Count;
+            MT.HintLabel(nSticks == 0 ? "Flight sticks: none plugged in (Thrustmaster, Logitech and other joysticks work: plug them in and they show up here)."
+                : nSticks == 1 ? $"Flight sticks: 1 found, Stick 1 = {FlightSticks.StickName(0)}. Click the sticks column, then move an axis, turn the twist, press a button or push the hat (Delete clears it)."
+                : $"Flight sticks: Stick 1 (left hand) = {FlightSticks.StickName(0)}, Stick 2 (right hand) = {FlightSticks.StickName(1)}{(nSticks > 2 ? $" (and {nSticks - 2} more)" : "")}. Click the sticks column, then move an axis, press a button or push the hat (Delete clears it).");
+            if (nSticks >= 2)
+            {
+                var sr = GUILayoutUtility.GetRect(10f, P(34), GUILayout.ExpandWidth(true));
+                if (MT.Neutral(new Rect(sr.x + P(10), sr.y + P(2), P(300), P(30)), "SWAP STICK 1 AND STICK 2")) FlightSticks.Swapped = !FlightSticks.Swapped;
+                MT.Text(new Rect(sr.x + P(320), sr.y, sr.width - P(330), sr.height), "Wiggle your left stick: if the bindings below don't say S1, swap them.", MT.Note, MT.Sand);
+            }
             GUILayout.Space(P(4));
             controlsScroll = GUILayout.BeginScrollView(controlsScroll);
             string lastCat = null;
@@ -918,14 +946,16 @@ namespace FPSBase.Core
                 }
                 var r = GUILayoutUtility.GetRect(10f, P(36), GUILayout.ExpandWidth(true));
                 if (MT.IsHover(r)) MT.Fill(r, new Color(0.2f, 0.149f, 0.11f, 0.72f));
-                float lw = Mathf.Round(r.width * 0.44f), kw = P(124), pw = P(144), kh = P(28), ky = Mathf.Round(r.center.y - kh / 2f);
+                float lw = Mathf.Round(r.width * 0.38f), kw = P(116), pw = P(132), sw = P(132), kh = P(28), ky = Mathf.Round(r.center.y - kh / 2f);
                 GUI.Label(new Rect(r.x + P(10), r.y, lw - P(10), r.height), b.label, MT.Label);
                 bool waiting = capturing == b.action;
-                if (MT.Keycap(new Rect(r.x + lw + P(8), ky, kw, kh), waiting ? "Press a key…" : Controls.N(b.action), waiting)) { capturing = b.action; capturingPad = null; }
+                if (MT.Keycap(new Rect(r.x + lw + P(8), ky, kw, kh), waiting ? "Press a key…" : Controls.KeyName(Controls.Get(b.action)), waiting)) { capturing = b.action; capturingPad = null; capturingStick = null; }
                 bool padWait = capturingPad == b.action;
-                if (MT.Keycap(new Rect(r.x + lw + P(16) + kw, ky, pw, kh), padWait ? "Press a button…" : Controls.PadName(b.action) ?? "—", padWait)) { capturingPad = b.action; capturing = null; }
+                if (MT.Keycap(new Rect(r.x + lw + P(16) + kw, ky, pw, kh), padWait ? "Press a button…" : Controls.PadName(b.action) ?? "—", padWait)) { capturingPad = b.action; capturing = null; capturingStick = null; }
+                bool stickWait = capturingStick == b.action;
+                if (MT.Keycap(new Rect(r.x + lw + P(24) + kw + pw, ky, sw, kh), stickWait ? "Move a stick…" : FlightSticks.Name(b.action) ?? "—", stickWait)) { capturingStick = b.action; capturing = null; capturingPad = null; FlightSticks.BeginCapture(); }
                 string clash = Controls.Conflicts(b.action);
-                float nx = r.x + lw + P(30) + kw + pw;
+                float nx = r.x + lw + P(38) + kw + pw + sw;
                 MT.Text(new Rect(nx, r.y, r.xMax - P(10) - nx, r.height), clash ?? (Controls.Get(b.action) != b.key ? $"(default {Controls.KeyName(b.key)})" : ""), MT.Note, clash != null ? MT.DangerText : MT.Sand);
             }
             GUILayout.Space(P(8));
@@ -934,7 +964,7 @@ namespace FPSBase.Core
             // footer: reset, and back
             var foot = new Rect(c.x + pad, c.yMax - footH, c.width - 2f * pad, footH);
             MT.HairLine(c.x + 1f, foot.y, c.width - 2f);
-            if (MT.Neutral(new Rect(foot.x, foot.center.y - P(17), P(220), P(34)), "RESET ALL TO DEFAULTS")) { Controls.ResetAll(); capturing = null; capturingPad = null; }
+            if (MT.Neutral(new Rect(foot.x, foot.center.y - P(17), P(220), P(34)), "RESET ALL TO DEFAULTS")) { Controls.ResetAll(); capturing = null; capturingPad = null; capturingStick = null; }
             var ks = MT.KeyHintSize("ESC", "Back");
             if (MT.KeyHint(new Rect(foot.xMax - ks.x, foot.center.y - ks.y / 2f, ks.x, ks.y), "ESC", "Back", true)) Back();
         }

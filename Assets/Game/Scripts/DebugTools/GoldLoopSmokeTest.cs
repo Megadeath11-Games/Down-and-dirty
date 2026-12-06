@@ -362,6 +362,7 @@ namespace FPSBase.DebugTools
                         case "blockyard": yield return BlockYardTests(); break;
                         case "mixerpit": yield return MixerPitTests(); break;
                         case "savebury": yield return SaveBuryLook(); break;
+                        case "flightsticks": yield return FlightStickTests(); break; // (Dec 6 2026, "i plugged in two thrust master sticks i need them to work with the game")
                         case "excpit": yield return ExcavatorPitTests(); break; // (Dec 5 2026, "thers a glitch where it says its burried and i cant tow it away")
                         case "blockbed": yield return BlockBedTests(); break;
                         case "cabtilt": yield return CabTiltTests(); break;
@@ -9847,6 +9848,81 @@ namespace FPSBase.DebugTools
         /// <summary>(Dec 5 2026) The 20 t and the 50 t, each sitting down in a pit it has dug, 1.8 m deep and a couple of metres wider than
         /// its tracks and house all round (short of where its arm reaches): not buried, it can be repositioned and towed away. Then dirt banked
         /// up against its tracks all round: buried.</summary>
+        /// <summary>(Dec 6 2026) Two flight sticks (virtual joysticks): out of the box the left one swings and runs the excavator's stick,
+        /// the right one the boom and bucket, in proportion; the left one drives a truck; binding takes whichever axis or button is moved;
+        /// swapping the sticks swaps them; the hints name the stick's inputs while one's being used.</summary>
+        IEnumerator FlightStickTests()
+        {
+            var ins = UnityEngine.InputSystem.InputSystem.settings;
+            var bg0 = ins.backgroundBehavior; var ed0 = ins.editorInputBehaviorInPlayMode;
+            ins.backgroundBehavior = UnityEngine.InputSystem.InputSettings.BackgroundBehavior.IgnoreFocus;
+            ins.editorInputBehaviorInPlayMode = UnityEngine.InputSystem.InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            FlightSticks.ResetAll(); FlightSticks.Swapped = false;
+            var left = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Joystick>("Left stick");
+            var right = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Joystick>("Right stick");
+            yield return null;
+            void St(UnityEngine.InputSystem.Joystick j, Vector2 v) { UnityEngine.InputSystem.LowLevel.InputState.Change(j.stick, v); }
+            log.AppendLine($"INFO  sticks found: {FlightSticks.Count} ({FlightSticks.StickName(0)}, {FlightSticks.StickName(1)}); left has {left.allControls.Count} controls");
+            Check(FlightSticks.Count == 2, $"two joysticks plugged in: both found ({FlightSticks.Count})");
+
+            St(left, new Vector2(-0.5f, 1f)); St(right, new Vector2(0f, -1f));
+            float stick = Controls.Axis(GameAction.StickOut, GameAction.StickIn), swing = Controls.Axis(GameAction.SwingRight, GameAction.SwingLeft);
+            float boom = Controls.Axis(GameAction.BoomUp, GameAction.BoomDown), bucket = Controls.Axis(GameAction.ExBucketDump, GameAction.ExBucketCurl);
+            Check(stick > 0.95f && swing < -0.3f && swing > -0.7f && boom > 0.95f && Mathf.Abs(bucket) < 0.01f,
+                $"excavator, ISO: left stick forward runs the stick out ({stick:0.00}), half left swings left by half ({swing:0.00}); right stick back raises the boom ({boom:0.00}), bucket still ({bucket:0.00})");
+            St(right, new Vector2(-1f, 0f));
+            bucket = Controls.Axis(GameAction.ExBucketDump, GameAction.ExBucketCurl);
+            Check(bucket < -0.95f, $"right stick left curls the bucket ({bucket:0.00})");
+            float thr = Controls.Axis(GameAction.DriveForward, GameAction.DriveBack), steer = Controls.Axis(GameAction.SteerRight, GameAction.SteerLeft);
+            Check(thr > 0.95f && steer < -0.3f, $"driving: the left stick forward is the gas ({thr:0.00}), sideways steers ({steer:0.00})");
+            St(left, new Vector2(0.03f, -0.04f)); St(right, Vector2.zero);
+            Check(Mathf.Abs(Controls.Axis(GameAction.StickOut, GameAction.StickIn)) < 0.001f && Mathf.Abs(Controls.Axis(GameAction.SwingRight, GameAction.SwingLeft)) < 0.001f,
+                "a stick resting a hair off the middle works nothing (dead zone)");
+
+            // the hints name the stick's inputs while a stick is being used
+            St(left, new Vector2(0f, 0.9f));
+            Controls.PollDevice(true);
+            string hBoom = Controls.N(GameAction.BoomUp), hSwing = Controls.N(GameAction.SwingLeft);
+            Check(Controls.UsingStick && hBoom == "S2 back" && hSwing == "S1 left", $"stick in use: the hints name its inputs (boom up {hBoom}, swing left {hSwing})");
+            St(left, Vector2.zero);
+
+            // swapped: the right stick is Stick 1
+            FlightSticks.Swapped = true;
+            yield return null;
+            St(right, new Vector2(0f, 1f));
+            stick = Controls.Axis(GameAction.StickOut, GameAction.StickIn);
+            Check(stick > 0.95f && FlightSticks.Sticks[0] == right, $"swap sticks: the other stick now runs the excavator's stick ({stick:0.00})");
+            St(right, Vector2.zero);
+            FlightSticks.Swapped = false;
+            yield return null;
+
+            // binding: the boom to the left stick's x, by moving it
+            FlightSticks.BeginCapture();
+            var none = FlightSticks.Moved();
+            St(left, new Vector2(0.9f, 0f));
+            var got = FlightSticks.Moved();
+            Check(none.None && got.stick == 0 && got.path == "stick/x" && got.sign == 1, $"binding: nothing moved, nothing taken; left stick pushed right is taken ({FlightSticks.Name(got)}, {got.path})");
+            FlightSticks.Set(GameAction.BoomUp, got);
+            boom = Controls.Axis(GameAction.BoomUp, GameAction.BoomDown);
+            Check(boom > 0.9f, $"bound: the left stick to the right now raises the boom ({boom:0.00})");
+            St(left, Vector2.zero);
+            FlightSticks.BeginCapture();
+            void Trig(float v) { using (UnityEngine.InputSystem.LowLevel.StateEvent.From(right, out var ev)) { UnityEngine.InputSystem.InputControlExtensions.WriteValueIntoEvent<float>(right.trigger, v, ev); UnityEngine.InputSystem.InputSystem.QueueEvent(ev); } UnityEngine.InputSystem.InputSystem.Update(); }
+            Trig(1f);
+            got = FlightSticks.Moved();
+            Check(got.stick == 1 && got.path == "trigger", $"binding: the right stick's trigger pulled is taken ({FlightSticks.Name(got)})");
+            Trig(0f);
+            FlightSticks.Set(GameAction.BoomUp, default);
+            Check(FlightSticks.Name(GameAction.BoomUp) == null && Controls.Axis(GameAction.BoomUp, GameAction.BoomDown) >= -0.001f, "cleared: the boom up has no stick input");
+            FlightSticks.ResetAll();
+            Check(FlightSticks.Name(GameAction.BoomUp) == "S2 back", $"reset: back to the default ({FlightSticks.Name(GameAction.BoomUp)})");
+
+            UnityEngine.InputSystem.InputSystem.RemoveDevice(left); UnityEngine.InputSystem.InputSystem.RemoveDevice(right);
+            yield return null;
+            Check(FlightSticks.Count == 0 && Mathf.Abs(Controls.Axis(GameAction.StickOut, GameAction.StickIn)) < 0.001f, "sticks unplugged: nothing pushed, nothing found");
+            ins.backgroundBehavior = bg0; ins.editorInputBehaviorInPlayMode = ed0;
+        }
+
         IEnumerator ExcavatorPitTests()
         {
             var site = DigSite.Instance;

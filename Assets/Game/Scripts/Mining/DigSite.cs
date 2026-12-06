@@ -1096,7 +1096,10 @@ namespace FPSBase.Mining
         void Queue(int x, int z)
         {
             if (x < 1 || z < 1 || x > res - 2 || z > res - 2) return;
-            if (countryTile && !Owns(x, z)) return; // (the strip round it is its neighbour's to settle)
+            // (the strip round it is its neighbour's to settle; Dec 6 2026, "when my friend is bulldozing we both see these huge spikes
+            // of dirt": not where there's no neighbour there to do it, at the edge of the map by the mountains or where the next piece is
+            // asleep: dirt pushed into that strip stood up in spikes that never slid down)
+            if (countryTile && !Owns(x, z) && (!EdgeSettle || NeighbourSettles(x, z))) return;
             int i = z * res + x;
             if (queued.Add(i)) next.Add(i);
         }
@@ -1125,6 +1128,7 @@ namespace FPSBase.Mining
         public void Relax(int budget, float maxMs)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (heldWait.Count > 0) HeldWaitTick();
             relaxStop = maxMs >= float.MaxValue ? long.MaxValue : t0 + (long)(maxMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
             softMark = true;
             try { RelaxCore(budget); }
@@ -1150,7 +1154,7 @@ namespace FPSBase.Mining
                     if ((budget & 127) == 0 && relaxStop != long.MaxValue && System.Diagnostics.Stopwatch.GetTimestamp() > relaxStop) { budget = 0; break; } // (out of time: the rest waits)
                     int i = active[processed];
                     int x = i % res, z = i / res;
-                    if (netHeld.Count > 0 && NetHeld(i)) continue; // (a friend's game is settling it)
+                    if (netHeld.Count > 0 && NetHeld(i)) { HeldWait(i); continue; } // (a friend's game is settling it: looked at again once it's ours)
                     RelaxLooks++;
                     CheckWall(x, z);
                     float l = loose[z, x];
@@ -1166,7 +1170,7 @@ namespace FPSBase.Mining
                     for (int k = 0; k < 8; k++)
                     {
                         int ax = x + nx8[k], az = z + nz8[k];
-                        if (netHeld.Count > 0 && NetHeld(az * res + ax)) { excess[k] = 0f; continue; }
+                        if (netHeld.Count > 0 && NetHeld(az * res + ax)) { excess[k] = 0f; HeldWait(az * res + ax); continue; }
                         float d = s - Held(ax, az) - (k < 4 ? step : step * Diag);
                         excess[k] = d > 0f ? (k < 4 ? d : d * 0.5f) : 0f; // (a diagonal is further: it takes less)
                         total += excess[k];
@@ -1250,6 +1254,8 @@ namespace FPSBase.Mining
         void Update()
         {
             long t0 = Core.LagParts.T();
+            TestUpdates++;
+            if (heldWait.Count > 0) HeldWaitTick();
             // (Dec 2026, "I need more frames") the settling shares one bit of the frame between all the dig grounds: the mine, the town
             // and each piece of the landscape took 4 ms each (12-16 ms a frame after a load, with dirt settling on all of them)
             if (Time.frameCount != slumpFrame) { slumpFrame = Time.frameCount; slumpSitesLast = slumpSites; slumpSites = 0; }

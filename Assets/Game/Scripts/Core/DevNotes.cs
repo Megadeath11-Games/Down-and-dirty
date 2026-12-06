@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 110  ·  Dec 6, 2026", title = "No dirt spikes, machines don't beach",
+                body =
+                "• No more spikes of dirt by the mountains. The countryside is dug in 28 m squares, and each square leaves its thin edge for the next square to settle. At the edge of the map there's no next square, so dirt you pushed up against the mountains stood up in tall spikes that never slid down. Now a square settles its own edge when nothing is next to it." + "\n" +
+                "• Bulldozers, loaders and graders don't get stuck on their bellies. Their bodies gripped the dirt like rubber, so a belly or frame resting on a ridge held the machine back as hard as the tracks pushed: it stopped, lurched forward, stopped again. They're steel now and slide over dirt. The tracks and tyres grip as before." },
             new Post { date = "Update 109  ·  Dec 6, 2026", title = "Flight sticks",
                 body =
                 "• Flight sticks. One or two joysticks (Thrustmaster, Logitech and the like) now work as they are, next to the keyboard and an Xbox or PlayStation controller. In an excavator the left stick swings and runs the stick, and the right stick works the boom and bucket, like a real excavator's joysticks. The left hat drives the tracks and the right hat the front blade. In trucks, dozers and loaders the left stick drives and the right stick works the blade or arms." + "\n" +
@@ -931,6 +935,9 @@ namespace FPSBase.Core
         public static readonly string[] TestList =
         {
             "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
+            "Push dirt with a dozer right up against the mountains at the edge of the map: no tall spikes stand up, it slumps",
+            "Multiplayer: have a friend bulldoze a heap while you watch: no spikes on either screen",
+            "Get a dozer or the grader sat on a ridge or the edge of a trench: hold forward and it slides off, no rocking back and forth",
             "Plug in two flight sticks and sit in an excavator: the left stick swings and runs the stick, the right one the boom and bucket, the left hat drives",
             "Settings > Controls > Change key bindings: bind something in the Sticks column, and try Swap stick 1 and stick 2",
             "Dig an excavator down into a hole with dirt piled round it, park it and look at it: Reposition and Call a tow truck both work, and it doesn't say it's buried",

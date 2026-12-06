@@ -76,6 +76,25 @@ namespace FPSBase.Vehicles
             if (art != null) { art.Split(); suspension.map = art.MapPoint; }
             myColliders = GetComponentsInChildren<Collider>();
             tools = ToolColliders.Find(transform);
+            BellySlide();
+        }
+
+        // (Dec 6 2026, "the bulldozer gets stuck very easily and like if u hold w when ur stuck it slowly rocks frowardsa nd back till it
+        // finally gets going even when not pushing any dirt", "the grader also gets stuck to easlily") the body is steel and slides over
+        // dirt: it had the default grip (0.6, a tyre's on a road), so a belly or frame resting on a ridge held the machine as hard as the
+        // tracks pushed it: it stopped, lurched, stopped. The tracks' and wheels' own grip is the suspension's, not the body's.
+        /// <summary>(tests) false: the body grips like a tyre (the way before).</summary>
+        public static bool SlideBody = true;
+        static PhysicsMaterial slide;
+        void BellySlide()
+        {
+            if (!SlideBody || myColliders == null) return;
+            slide ??= new PhysicsMaterial("Body Slide") { dynamicFriction = 0.2f, staticFriction = 0.25f, bounciness = 0f, frictionCombine = PhysicsMaterialCombine.Minimum, bounceCombine = PhysicsMaterialCombine.Minimum };
+            foreach (var c in myColliders)
+            {
+                if (c == null || c.isTrigger || (tools != null && System.Array.IndexOf(tools, c) >= 0)) continue;
+                c.sharedMaterial = slide;
+            }
         }
 
         protected virtual void Start() => ToolColliders.IgnoreGround(tools);

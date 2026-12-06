@@ -27,6 +27,57 @@ namespace FPSBase.Mining
         /// <summary>(tests) cells this game left alone because a friend's game had them.</summary>
         public static long NetHeldSkips;
 
+        // (Dec 6 2026, "when my friend is bulldozing we both see these huge spikes of dirt") a square the slumping came to while a
+        // friend's game had it was dropped and never looked at again: with both games holding a heap someone kept pushing dirt
+        // into, neither settled it and it stood up in a spike. Now it's looked at again once the hold's over.
+        readonly HashSet<int> heldWait = new();
+        /// <summary>(tests) false: the strip round a country piece is always left to the next piece (the way before).</summary>
+        public static bool EdgeSettle = true;
+        /// <summary>(tests) squares waiting for a friend's hold to end; squares held.</summary>
+        public string TestHoldNote => $"{heldWait.Count} waiting, {netHeld.Count} held, {next.Count} queued; updated {TestUpdates} times, on {isActiveAndEnabled}, time {UnityEngine.Time.time:0.00}";
+        [System.NonSerialized] public int TestUpdates;
+        float heldWaitAt;
+        /// <summary>Off for now: looking again at a friend's squares once the hold's over put the two games out of step (a square
+        /// dug on one stayed undug on the other, the multiplayer test's ground check). The map's edge was the spikes' cause.</summary>
+        public static bool HeldRetry = false;
+        void HeldWait(int i) { if (HeldRetry) heldWait.Add(i); }
+        void HeldWaitTick()
+        {
+            if (UnityEngine.Time.time < heldWaitAt) return;
+            heldWaitAt = UnityEngine.Time.time + 0.25f;
+            List<int> free = null;
+            foreach (int i in heldWait) if (!NetHeld(i)) (free ??= new List<int>()).Add(i);
+            if (free == null) return;
+            foreach (int i in free) { heldWait.Remove(i); Queue(i % res, i / res); }
+        }
+
+        /// <summary>A country piece's strip round it: a neighbouring piece is whole there to settle it (else this one does).</summary>
+        bool NeighbourSettles(int x, int z)
+        {
+            var o = FPSBase.World.CountryGround.SiteAt(origin.x + x * cell, origin.z + z * cell);
+            return o != null && o != this;
+        }
+
+        /// <summary>(tests) a column of loose dirt `h` high put straight on the square at p, to be settled.</summary>
+        public void TestPile(UnityEngine.Vector3 p, float h)
+        {
+            int x = Mathf.Clamp(Mathf.RoundToInt((p.x - origin.x) / cell), 1, res - 2), z = Mathf.Clamp(Mathf.RoundToInt((p.z - origin.z) / cell), 1, res - 2);
+            loose[z, x] += h;
+            Queue(x, z); MarkHeights(x, z);
+        }
+        /// <summary>(tests) the square at p as if a friend's game had just sent it.</summary>
+        public void TestHold(UnityEngine.Vector3 p)
+        {
+            int x = Mathf.Clamp(Mathf.RoundToInt((p.x - origin.x) / cell), 1, res - 2), z = Mathf.Clamp(Mathf.RoundToInt((p.z - origin.z) / cell), 1, res - 2);
+            HoldForNet(z * res + x);
+        }
+        /// <summary>(tests) the strip round a country piece: whether this piece settles the square at p.</summary>
+        public bool TestSettlesAt(UnityEngine.Vector3 p)
+        {
+            int x = Mathf.RoundToInt((p.x - origin.x) / cell), z = Mathf.RoundToInt((p.z - origin.z) / cell);
+            return Owns(x, z) || !NeighbourSettles(x, z);
+        }
+
         bool NetHeld(int i)
         {
             if (netHeld.Count == 0 || !netHeld.TryGetValue(i, out float until)) return false;

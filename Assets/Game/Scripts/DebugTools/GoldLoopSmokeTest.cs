@@ -351,6 +351,9 @@ namespace FPSBase.DebugTools
                         case "trackstuck": yield return TrackStuckTests(); break;
                         case "dozerpile": yield return DozerPileTests(); break;
                         case "dozerstuck": yield return DozerStuckTests(); break;
+                        case "dozerrock": yield return DozerRockTests(); break;
+                        case "ridgetrace": yield return RidgeTrace(); break;
+                        case "bellyslide": yield return BellySlideTests(); break; // (Dec 6 2026, "the bulldozer gets stuck very easily", "the grader also gets stuck to easlily") // (Dec 6 2026, "the bulldozer gets stuck very easily and like if u hold w when ur stuck it slowly rocks frowardsa nd back")
                         case "trailerfly": yield return TrailerFlyTests(); break;
                         case "freebucket": yield return FreeBucketTests(); break;
                         case "armweight": yield return ArmWeightTests(); break;
@@ -362,6 +365,7 @@ namespace FPSBase.DebugTools
                         case "blockyard": yield return BlockYardTests(); break;
                         case "mixerpit": yield return MixerPitTests(); break;
                         case "savebury": yield return SaveBuryLook(); break;
+                        case "edgeslump": yield return EdgeSlumpTests(); break; // (Dec 6 2026, "when my friend is bulldozing we both see these huge spikes of dirt")
                         case "flightsticks": yield return FlightStickTests(); break; // (Dec 6 2026, "i plugged in two thrust master sticks i need them to work with the game")
                         case "excpit": yield return ExcavatorPitTests(); break; // (Dec 5 2026, "thers a glitch where it says its burried and i cant tow it away")
                         case "blockbed": yield return BlockBedTests(); break;
@@ -9851,6 +9855,95 @@ namespace FPSBase.DebugTools
         /// <summary>(Dec 6 2026) Two flight sticks (virtual joysticks): out of the box the left one swings and runs the excavator's stick,
         /// the right one the boom and bucket, in proportion; the left one drives a truck; binding takes whichever axis or button is moved;
         /// swapping the sticks swaps them; the hints name the stick's inputs while one's being used.</summary>
+        /// <summary>(Dec 6 2026) Dirt piled into the strip round a country piece where no piece is whole next to it (the map's edge, or
+        /// asleep) slides down; dirt on a square a friend's game just sent settles once the hold's over.</summary>
+        IEnumerator EdgeSlumpTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            float own = FPSBase.World.CountryGround.Own;
+            // the country pieces round a spot out in the country made; one on the edge of them, with nothing made east of it
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            DigSite site = null; Vector2Int k = default;
+            // (spots by the rivers out in the country, as CountryDigTests finds its bank)
+            var tries = new System.Collections.Generic.List<Vector3>();
+            foreach (var rv in FPSBase.World.WorldGen.Rivers)
+            {
+                if (rv.creek) continue;
+                for (int j = 20; j < rv.path.Count - 20 && tries.Count < 12; j += 9)
+                {
+                    var rq = rv.path[j];
+                    if (FPSBase.World.WorldGen.Protected(rq.x, rq.z) > 0.01f || Mathf.Abs(rq.x - FPSBase.World.WorldGen.HighwayX(rq.z)) < 90f) continue;
+                    if (rq.x < gb.xMin + 100f || rq.x > gb.xMax - 100f || rq.z < gb.yMin + 100f || rq.z > gb.yMax - 100f) continue;
+                    tries.Add(rq + Vector3.right * (rv.halfWidth + 6f));
+                }
+            }
+            log.AppendLine($"INFO  {tries.Count} spots out in the country to try");
+            foreach (var c in tries)
+            {
+                if (site != null) break;
+                var kc = FPSBase.World.CountryGround.KeyAt(c.x, c.z);
+                for (int i = 0; i < 40; i++) { if (cam != null) cam.transform.position = c + Vector3.up * 8f; yield return null; }
+                bool drawn = FPSBase.World.LowPolyTerrain.DrawnHeightAt(c.x, c.z, out _);
+                for (int i = -1; i <= 1; i++) for (int j = -1; j <= 1; j++) FPSBase.World.CountryGround.Ensure(new Vector2Int(kc.x + i, kc.y + j));
+                log.AppendLine($"INFO  try {c}: landscape drawn there {drawn}, {FPSBase.World.CountryGround.AliveCount} pieces whole, {FPSBase.World.CountryGround.State}");
+                { var at = DigSite.At(c); var sa = FPSBase.World.CountryGround.SiteAt(c.x, c.z); log.AppendLine($"INFO    ground at it: {(at != null ? at.name + " country " + at.countryTile + " own " + at.ownRect : "none")}; the piece by its key {kc}: {(sa != null ? sa.name : "none")}"); }
+                for (int kx = kc.x - 9; kx <= kc.x + 9 && site == null; kx++) for (int kz = kc.y - 9; kz <= kc.y + 9 && site == null; kz++)
+                {
+                    var s = FPSBase.World.CountryGround.SiteAt((kx + 0.5f) * own, (kz + 0.5f) * own);
+                    if (s == null) continue;
+                    var ks = new Vector2Int(kx, kz);
+                    var pe = new Vector3((ks.x + 1) * own + 0.9f, 0f, ks.y * own + own * 0.5f);
+                    if (FPSBase.World.CountryGround.SiteAt(pe.x, pe.z) == null) { site = s; k = ks; }
+                }
+                {
+                    int nc = 0; string first = "";
+                    foreach (var s in DigSite.All) if (s != null && s.countryTile) { if (nc++ == 0) { var ks = FPSBase.World.CountryGround.KeyAt(s.ownRect.center.x, s.ownRect.center.y); var pe = new Vector3((ks.x + 1) * own + 0.9f, 0f, ks.y * own + own * 0.5f); first = $"{ks} own {s.ownRect} origin {s.Origin} span {(s.Res - 1) * s.Cell:0.0}, east point {pe}: next piece there {FPSBase.World.CountryGround.SiteAt(pe.x, pe.z) != null}, in this one {s.Contains(pe)}"; } }
+                    log.AppendLine($"INFO    {nc} country pieces in the list; first {first}");
+                }
+            }
+            Check(site != null, $"a country piece made with nothing made east of it ({k}, {FPSBase.World.CountryGround.AliveCount} whole)");
+            if (site == null) yield break;
+            bool eastWhole = FPSBase.World.CountryGround.SiteAt((k.x + 1) * own + 1f, k.y * own + own * 0.5f) != null;
+            Vector3 p = new Vector3((k.x + 1) * own + 0.9f, 0f, k.y * own + own * 0.5f);
+            Check(!eastWhole && !site.Contains(p), $"no piece east of it; the point is in its strip, past its own ground ({!eastWhole}, {!site.Contains(p)})");
+            Check(site.TestSettlesAt(p), "with nothing east of it, the piece settles its own strip there");
+            var ys = new float[2]; var yp = new float[2];
+            for (int mode = 0; mode < 2; mode++)
+            {
+                DigSite.EdgeSettle = mode == 1;
+                Vector3 pm = p + Vector3.forward * (mode * 3f);
+                float y0 = site.SurfaceY(pm);
+                site.TestPile(pm, 4f);
+                yp[mode] = site.SurfaceY(pm) - y0;
+                for (int i = 0; i < 40; i++) { site.Relax(200000); yield return null; }
+                ys[mode] = site.SurfaceY(pm) - y0;
+            }
+            DigSite.EdgeSettle = true;
+            Check(yp[1] > 2.5f && ys[1] < 0.5f && ys[0] > 2.5f,
+                $"a spike pushed into the strip at the map's edge slides down (was {yp[1]:0.00} m up, now {ys[1]:0.00}; left to the next piece as before it still stood {ys[0]:0.00} m)");
+
+            // a friend's game sent the square: left alone for the hold, then settled here (on the mine's ground, which stays whole)
+            site = DigSite.Instance;
+            DigSite.HeldRetry = true;
+            Vector3 q = new Vector3(30f, 0f, -150f);
+            float q0 = site.SurfaceY(q);
+            site.TestHold(q);
+            site.TestPile(q, 3f);
+            for (int i = 0; i < 5; i++) { site.Relax(200000); yield return null; }
+            float qHeld = site.SurfaceY(q);
+            log.AppendLine($"INFO  held: {site.TestHoldNote}");
+            float tEnd = Time.time + 2.5f;
+            while (Time.time < tEnd) { yield return null; }
+            log.AppendLine($"INFO  after the hold: {site.TestHoldNote}");
+            for (int i = 0; i < 40; i++) { site.Relax(200000); yield return null; }
+            float q1 = site.SurfaceY(q);
+            DigSite.HeldRetry = false;
+            Check(qHeld - q0 > 2.5f && q1 - q0 < 1.0f, $"(switched off in the game for now) a pile on a square a friend's game just sent waits for the hold ({qHeld - q0:0.00} m up), then slides down here ({q1 - q0:0.00} m)");
+        }
+
         IEnumerator FlightStickTests()
         {
             var ins = UnityEngine.InputSystem.InputSystem.settings;
@@ -17282,6 +17375,169 @@ namespace FPSBase.DebugTools
                 Destroy(d.gameObject);
                 DirtGrains.ClearAll();
                 yield return null;
+            }
+        }
+
+        /// <summary>(Dec 6 2026) Every dozer, blade carried, set off from a standstill with the throttle held: on flat dirt, then pointed up
+        /// a heap's slope. It gets going and keeps going forward: it doesn't rock forward and back.</summary>
+        /// <summary>(Dec 6 2026, diagnosis) the 22 t dozer set on a ridge of dirt under its belly, driven forward: what holds it, a step at a time.</summary>
+        /// <summary>(Dec 6 2026) Each dozer and the grader set down on a ridge of dirt under its belly and driven forward: it slides off it
+        /// and goes on (the body slides on dirt like steel), where with the old grip it stuck and lurched.</summary>
+        IEnumerator BellySlideTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            log.AppendLine($"INFO  grain dirt {FPSBase.Grains.GrainArgs.GrainDirt}");
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<EarthmoverBase>() == null) continue;
+                if (l.prefab.GetComponent<Bulldozer>() == null && l.prefab.GetComponent<MotorGrader>() == null) continue;
+                if (l.name.Contains("(Arctic)") || l.name.Contains("(Blackout)")) continue;
+                var went = new float[2]; var lurch = new int[2];
+                for (int mode = 0; mode < 2; mode++)
+                {
+                    EarthmoverBase.SlideBody = mode == 1;
+                    Vector3 rs = new Vector3(8f + k * 16f, 0f, -150f + mode * 26f);
+                    if (!site.Contains(rs + Vector3.forward * 18f)) { log.AppendLine($"INFO  no room at {rs}"); continue; }
+                    rs.y = site.SurfaceY(rs);
+                    var d = Instantiate(l.prefab, rs + Vector3.up * 0.4f, Quaternion.identity).GetComponent<EarthmoverBase>();
+                    var rb = d.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                    d.fuel = d.fuelCapacity;
+                    if (d is Bulldozer bd) bd.SetBlade(0.3f);
+                    var lb = VehicleSpot.LocalBounds(d.transform);
+                    float s = Mathf.Max(0.5f, lb.size.x / 3f);
+                    float hz = lb.extents.z + 1f;
+                    for (int pass = 0; pass < 3; pass++)
+                        for (float z = -hz; z <= hz; z += 0.6f)
+                        { Vector3 q = rs + Vector3.forward * z; site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(StuckHeap * 0.6f * s, 0f, 0f, 0f, 0f), 0.45f * s); }
+                    site.SettleNow();
+                    float ridge = site.SurfaceY(rs) - rs.y;
+                    d.transform.SetPositionAndRotation(new Vector3(rs.x, site.SurfaceY(rs) + 0.3f, rs.z), Quaternion.identity);
+                    rb.position = d.transform.position; rb.rotation = d.transform.rotation; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                    Physics.SyncTransforms();
+                    for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                    Vector3 p0 = d.transform.position;
+                    d.TestDrive(1f);
+                    bool moving = false; int stops = 0;
+                    for (float t = 0f; t < 4f; t += Time.fixedDeltaTime)
+                    {
+                        yield return new WaitForFixedUpdate();
+                        float v = d.ForwardSpeed;
+                        if (t > 0.5f) { if (moving && v < 0.1f) { stops++; moving = false; } else if (v > 0.4f) moving = true; }
+                    }
+                    d.TestDrive(0f);
+                    went[mode] = Vector3.Dot(d.transform.position - p0, Vector3.forward); lurch[mode] = stops;
+                    log.AppendLine($"INFO  {d.displayName} on a {ridge:0.00} m ridge under it, body {(mode == 1 ? "sliding (steel)" : "gripping (as before)")}: {went[mode]:0.0} m in 4 s, stopped {stops} times on the way");
+                    Destroy(d.gameObject);
+                    yield return null;
+                }
+                k++;
+                Check(went[1] > 3f && lurch[1] <= 1, $"{l.name} sat on a ridge of dirt drives off it without lurching ({went[1]:0.0} m in 4 s, stopped {lurch[1]} times; gripping as before {went[0]:0.0} m, {lurch[0]} stops)");
+            }
+            EarthmoverBase.SlideBody = true;
+        }
+
+        IEnumerator RidgeTrace()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null || !l.name.StartsWith("Medium Dozer 22 t")) continue;
+                if (l.name.Contains("(Arctic)") || l.name.Contains("(Blackout)")) continue;
+                Vector3 rs = new Vector3(40f, 0f, -164f);
+                rs.y = site.SurfaceY(rs);
+                var d = Instantiate(l.prefab, rs + Vector3.up * 0.4f, Quaternion.identity).GetComponent<Bulldozer>();
+                var rb = d.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                d.fuel = d.fuelCapacity; d.SetBlade(0.3f);
+                var lb = VehicleSpot.LocalBounds(d.transform);
+                float s = Mathf.Max(0.5f, lb.size.x / 3f);
+                float hz = lb.extents.z + 1f;
+                for (int pass = 0; pass < 3; pass++)
+                    for (float z = -hz; z <= hz; z += 0.6f)
+                    { Vector3 q = rs + Vector3.forward * z; site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(StuckHeap * 0.6f * s, 0f, 0f, 0f, 0f), 0.45f * s); }
+                site.SettleNow();
+                float ridge = site.SurfaceY(rs) - rs.y;
+                d.transform.SetPositionAndRotation(new Vector3(rs.x, site.SurfaceY(rs) + 0.3f, rs.z), Quaternion.identity);
+                rb.position = d.transform.position; rb.rotation = d.transform.rotation; rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
+                Physics.SyncTransforms();
+                BodyDirt.Watch = rb;
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  {d.displayName} on a ridge {ridge:0.00} m high, grain dirt {FPSBase.Grains.GrainArgs.GrainDirt}; colliders: " + string.Join(", ", System.Array.ConvertAll(d.GetComponentsInChildren<Collider>(), c => c.name + (c.isTrigger ? "(t)" : ""))));
+                Vector3 p0 = d.transform.position;
+                d.TestDrive(1f);
+                for (float t = 0f; t < 4f; t += Time.fixedDeltaTime)
+                {
+                    yield return new WaitForFixedUpdate();
+                    if ((int)(t / 0.25f) != (int)((t - Time.fixedDeltaTime) / 0.25f))
+                    {
+                        var p = d.Pull;
+                        log.AppendLine($"INFO    t {t:0.00} v {d.ForwardSpeed:0.00} y {d.transform.position.y - p0.y:+0.00;-0.00} pitch {Mathf.DeltaAngle(0f, d.transform.eulerAngles.x):0} touching {d.Suspension.Touching}/{d.Suspension.Contacts} pull {p.pull / 1000f:0} cap {p.cap / 1000f:0} resist {p.resist / 1000f:0} lim {p.limited} slip {p.slipping} push {d.BladePushBack * 100f:0}% heap {d.HudBar * d.heapCapacity:0.0} | {BodyDirt.WatchNote} | {BodyDirt.WatchNote2}");
+                    }
+                }
+                d.TestDrive(0f);
+                log.AppendLine($"INFO  went {Vector3.Dot(d.transform.position - p0, Vector3.forward):0.00} m forward in 4 s");
+                BodyDirt.Watch = null;
+                Destroy(d.gameObject);
+                yield break;
+            }
+        }
+
+        IEnumerator DozerRockTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            log.AppendLine($"INFO  grain dirt {FPSBase.Grains.GrainArgs.GrainDirt}");
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null) continue;
+                if (l.name.Contains("(Arctic)") || l.name.Contains("(Blackout)")) continue;
+                foreach (float slopeH in new[] { 0f, 1.2f, 2.2f })
+                {
+                    Vector3 st = new Vector3(10f + k * 22f, 0f, -175f); k++;
+                    if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 22f)) { log.AppendLine($"INFO  no room at {st}"); continue; }
+                    st.y = site.SurfaceY(st);
+                    var d = Instantiate(l.prefab, st + Vector3.up * 0.4f, Quaternion.identity).GetComponent<Bulldozer>();
+                    var rb = d.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                    d.fuel = d.fuelCapacity;
+                    d.SetBlade(0.4f);
+                    var lb = VehicleSpot.LocalBounds(d.transform);
+                    if (slopeH > 0f)
+                    {
+                        // a long heap ahead of it, the slope it has to climb rising from just ahead of the blade
+                        Vector3 hc = st + Vector3.forward * (lb.extents.z + 6f);
+                        for (int pass = 0; pass < 6; pass++)
+                            for (float x = -3f; x <= 3f; x += 1f)
+                            { Vector3 q = hc + Vector3.right * x; site.Deposit(new Vector3(q.x, site.SurfaceY(q), q.z), MaterialLoad.Mix(slopeH * 2.2f, 0f, 0f, 0f, 0f), 2.5f); }
+                        site.SettleNow();
+                    }
+                    float top = site.SurfaceY(st + Vector3.forward * (lb.extents.z + 6f)) - st.y;
+                    for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                    Vector3 p0 = d.transform.position;
+                    d.TestDrive(1f);
+                    int flips = 0, backs = 0; float lastSign = 0f, tGo = -1f, minV = 9f, maxV = -9f;
+                    var trace = new System.Text.StringBuilder();
+                    for (float t = 0f; t < 6f; t += Time.fixedDeltaTime)
+                    {
+                        yield return new WaitForFixedUpdate();
+                        float v = d.ForwardSpeed;
+                        if (t > 0.3f) { minV = Mathf.Min(minV, v); maxV = Mathf.Max(maxV, v); }
+                        if (Mathf.Abs(v) > 0.08f) { float sg = Mathf.Sign(v); if (lastSign != 0f && sg != lastSign) flips++; lastSign = sg; if (sg < 0f && t > 0.3f) backs++; }
+                        if (tGo < 0f && v > 0.8f) tGo = t;
+                        if ((int)(t / 0.25f) != (int)((t - Time.fixedDeltaTime) / 0.25f)) { var p = d.Pull; trace.Append($" {v:0.00}{(p.limited ? (p.slipping ? "s" : "L") : "")}"); }
+                    }
+                    d.TestDrive(0f);
+                    float went = Vector3.Dot(d.transform.position - p0, Vector3.forward);
+                    log.AppendLine($"INFO  {d.displayName}, heap {top:0.0} m ahead: speed every 0.25 s:{trace}");
+                    log.AppendLine($"INFO    pull {d.Pull.pull / 1000f:0} kN cap {d.Pull.cap / 1000f:0} resist {d.Pull.resist / 1000f:0} mu {d.Pull.mu:0.00} touching {d.Suspension.Touching}/{d.Suspension.Contacts} grip {d.Suspension.Grip:0.00} push {d.BladePushBack * 100f:0}% heap {d.HudBar * d.heapCapacity:0.0} m3");
+                    Check(flips == 0 && backs < 5 && tGo >= 0f && tGo < 2.5f && went > 3f,
+                        $"{d.displayName}, blade carried, {(slopeH > 0f ? $"up a {top:0.0} m heap" : "on flat dirt")}: gets going without rocking ({went:0.0} m in 6 s, 0.8 m/s after {tGo:0.0} s, {flips} forward/back swaps, speed {minV:0.00} to {maxV:0.00})");
+                    Destroy(d.gameObject);
+                    DirtGrains.ClearAll();
+                    yield return null;
+                }
             }
         }
 

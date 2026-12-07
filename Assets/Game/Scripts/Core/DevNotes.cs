@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 114  ·  Dec 7, 2026", title = "The main menu's machines work properly",
+                body =
+                "• The main menu: the excavator behind it no longer stands itself up on its tracks or gets shoved about. It eases its bucket in, the dozer pushes its pile up in front of it instead of into it, and every load lands in the truck, which fills up and tips." + "\n" +
+                "• Excavators at low dig resistance: the back of the bucket no longer shaves so much ground aside, so more of what you cut goes in the bucket." + "\n" +
+                "• Multiplayer: on a busy link, a friend's bucket emptying shows on everyone's game straight away; it could look full for seconds after the dump." },
             new Post { date = "Update 113  ·  Dec 7, 2026", title = "Excavators stay down, no dirt spikes for friends, a cleaner screen",
                 body =
                 "• A cleaner screen: the DIGGING TOO HARD bar at the bottom is gone, and so is the list of keys at the top left (they're in Help, F1, and the key bindings). The FPS counter, if you have it on, is now at the top left." + "\n" +
@@ -953,6 +958,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Main menu: watch for a couple of minutes: the excavator stays level, its loads go in the truck, the truck fills and tips",
+            "Multiplayer: a friend dumps a full bucket: you see it empty right away, not still full",
             "Excavator at 0% resistance: dig in hard with the boom down and curl: the machine stays on its tracks (it can tip a little)",
             "Excavator at 100% resistance: dig in hard: the ground still holds the bucket and can lift the machine, as before",
             "Multiplayer, 3 players: a friend dozes for a while: neither friend sees dirt spikes standing up that the host doesn't",

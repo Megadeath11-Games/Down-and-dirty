@@ -74,7 +74,7 @@ namespace FPSBase.DebugTools
 
         string NetCounters() =>
             $"ground: {NetSession.GroundSumsSent} fingerprints sent, {NetSession.GroundFixSent} blocks sent right, {NetSession.GroundFixBlocksTaken} taken; " +
-            $"walls left to a friend {DigSite.FriendWallSkips}, taken over {DigSite.FriendWallsTakenOver}, caved here {DigSite.Instance.CollapsedVolume:0.00} m3; ground held back {NetSession.TerrainHeldBack}, grains {NetSession.GrainsHeldBack}; " +
+            $"walls left to a friend {DigSite.FriendWallSkips}, taken over {DigSite.FriendWallsTakenOver}, caved here {DigSite.Instance.CollapsedVolume:0.00} m3; ground held back {NetSession.TerrainHeldBack}, grains {NetSession.GrainsHeldBack} (went ahead {NetSession.GrainsWentAhead}); " +
             $"resend asks {NetSession.ResendAsks}/asked {NetSession.ResendAsked}, out of step grains {FPSBase.Grains.GrainNet.OutOfStep} clods {DirtGrains.NetOutOfStep}; " +
             $"sent a newcomer ours {NetSession.OwnSends} times; {NetSession.BytesOut / 1024} KB out, {NetSession.BytesIn / 1024} KB in, waiting {NetSession.Backlog}; " +
             $"link: worst queue {NetSession.WorstQueueMs:0} ms, worst pipe wait {FPSBase.Net.LanLink.RateWorstWait:0} ms, unreliable dropped {FPSBase.Net.LanLink.RateDropped}";
@@ -85,6 +85,7 @@ namespace FPSBase.DebugTools
             var dealer = FindFirstObjectByType<VehicleDealer>();
             var site = DigSite.Instance;
             if (Environment.GetEnvironmentVariable("NETBOT_OLD") == "1") { NetSession.Dec6Sync = false; Info($"{role}: the way before (no Dec 6 sync fixes)"); }
+            if (Environment.GetEnvironmentVariable("NETBOT_GRAINOLD") == "1") { NetSession.Dec7Grains = false; Info($"{role}: bucket grains wait for a full link (no Dec 7 grain fix)"); }
             if (Environment.GetEnvironmentVariable("NETBOT_SPIKEOLD") == "1") { NetSession.Dec7Spikes = false; Info($"{role}: Update 112's ground repair (no Dec 7 spike fixes)"); }
             Vector3 trench = new Vector3(46f, 0f, -162f); // (east-west, 14 m long)
             Vector3 dzAt = new Vector3(46f, 0f, -153.5f), exAt = new Vector3(30f, 0f, -172f);
@@ -235,9 +236,11 @@ namespace FPSBase.DebugTools
             // ---------------- the dump
             if (role == "join")
             {
-                for (float t = 0f; t < 3f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = t < 2.5f ? 0.5f : 0f }); yield return null; }
+                for (float t = 0f; t < 3.5f; t += Time.deltaTime) { ex.TestControl(new MiniExcavator.Inputs { bucket = t < 3f ? 1f : 0f }); yield return null; } // (tipped right out: half-way, some runs never emptied it)
                 ex.TestControl(new MiniExcavator.Inputs());
             }
+            // (all three count 4 s after the dump's over: the others counted 4 s after it began, while the bucket was still emptying)
+            yield return WaitAll("dump-over", 30f);
             yield return Seconds(4f);
             // (counted the same way on all three: grains sent as riding in the bucket. The pile just poured under it is in the bucket's
             // box too, so "Inside" on theirs, which is only the grains in the bucket's own shape, read less than it shows)
@@ -248,7 +251,11 @@ namespace FPSBase.DebugTools
             if (role != "join")
             {
                 int owner = int.Parse(Read("join", "dumped") ?? "-1");
-                Check(inBucket <= owner + 5 + owner / 20, $"{role}: after the dump their bucket's as empty here as on theirs ({inBucket} grains here, {owner} on theirs)");
+                int lifted = int.Parse(Read("join", "bucket") ?? "0");
+                // (allowed: 10 grains and a twentieth of the load lifted: the pile poured just under the bucket is in its box, and which of
+                // those grains count as riding differs a little game to game)
+                Check(inBucket <= owner + 10 + lifted / 20, $"{role}: after the dump their bucket's as empty here as on theirs ({inBucket} grains here, {owner} on theirs, {lifted} lifted)");
+                Check(owner < lifted / 2, $"{role}: the dump really emptied their bucket ({owner} of {lifted} left on theirs)");
                 float heap = ex.bucketLoad.volume;
                 Check(FPSBase.Grains.GrainNet.Streamed(exId) || heap < ex.bucketCapacity * 0.1f, $"{role}: and no full heap drawn in it ({heap:0.000} m3)");
             }

@@ -687,6 +687,8 @@ namespace FPSBase.Vehicles
         /// <summary>(tests) false: the resistance setting only changes how fast the mouth cuts, not the rest of the bucket (as before).</summary>
         public static bool DigSoftens = true;
         float digSoftNow;
+        /// <summary>(tests) true: with the setting down the back and teeth also cut quicker and a steep stab still scoops.</summary>
+        public static bool DigCutSoft = true;
         /// <summary>(tests) off: a bucket scoops when it's dragged mouth first, whether its cutting edge is in the ground or not.</summary>
         public static bool EdgeMustCut = true;
         /// <summary>(tests) how steeply the teeth went down last step (0 dragged through .. 1 stabbed straight in).</summary>
@@ -727,7 +729,11 @@ namespace FPSBase.Vehicles
             bool digWorking = Mathf.Abs(LastInputs.stick) > 0.05f || LastInputs.bucket < -0.05f;
             float soft = DigSoftens && digWorking ? 1f - Mathf.Clamp01(Mathf.Lerp(ResStick, ResCurl, digCs)) : 0f;
             digSoftNow = soft;
-            float scrape = 0.04f * sizeScale * dt * (1f + 6f * soft);
+            if (!DigCutSoft) soft = 0f;   // (the steel cuts as at 100%; only the ground's push and the teeth's hold soften)
+            // (the back and sides only twice as fast at 0%: seven times, they shaved 16 m3 of ground aside in a 20 t's dig, against 1 m3 at
+            // 100%, and that was dirt the mouth never got: the bucket came up four-fifths full. What holds the machine down now is the
+            // ground's softer push, in DigResistance)
+            float scrape = 0.04f * sizeScale * dt * (1f + 1f * soft);
             Vector3 teethW = (bucketTip.position - m.MultiplyPoint3x4(shellMid)).normalized;
             Vector3 vTip = Vector3.zero; int nt = 0;
             for (int i = 0; i < n; i++) if (shellTooth[i]) { vTip += shellVel[i]; nt++; }

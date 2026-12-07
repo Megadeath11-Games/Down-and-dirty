@@ -19,12 +19,36 @@ namespace FPSBase.Net
             grainTimer = 1f / 15f;
             // (the link backed up: the ground goes first, the clods catch up once it's through. What hasn't gone is
             // still to go: only what's sent is remembered as sent)
-            if (LinkBusy()) { GrainsHeldBack++; return; }
+            // (Dec 7 2026, "peoples buckets are full") but not the grains in the buckets for more than a moment: held back the whole time the
+            // link was full (walls caving, a dozer working), a friend's bucket that had been emptied was drawn full on the others' games
+            // for seconds. Now they wait at most GrainsMaxHold and go ahead of the queued ground, every one of them that way (they're
+            // only the changes since the last: one overtaking another would undo it)
+            bool busy = LinkBusy();
+            if (Dec7Grains)
+            {
+                if (busy && Time.unscaledTime - grainsSentAt < GrainsMaxHold) GrainsHeldBack++;
+                else
+                {
+                    var wg = Begin(MsgGrains);
+                    if (FPSBase.Grains.GrainNet.Write(wg)) { GrainBytesOut += wg.BaseStream.Length; SendFirst(wg, null); if (busy) GrainsWentAhead++; }
+                    grainsSentAt = Time.unscaledTime;
+                }
+                if (busy) return;
+            }
+            else if (busy) { GrainsHeldBack++; return; }
             var w = Begin(MsgGrains);
-            if (FPSBase.Grains.GrainNet.Write(w)) { GrainBytesOut += w.BaseStream.Length; Send(w, true, null); }
+            if (!Dec7Grains && FPSBase.Grains.GrainNet.Write(w)) { GrainBytesOut += w.BaseStream.Length; Send(w, true, null); }
             var wc = Begin(MsgClods);
             if (FPSBase.Mining.DirtGrains.NetWrite(wc)) { GrainBytesOut += wc.BaseStream.Length; Send(wc, true, null); }
         }
+
+        /// <summary>false: the bucket grains wait for a full link like the clods (the way before Dec 7 2026, tests).</summary>
+        public static bool Dec7Grains = true;
+        /// <summary>The longest the bucket grains wait for a full link (seconds).</summary>
+        public static float GrainsMaxHold = 0.4f;
+        float grainsSentAt = -9f;
+        /// <summary>(tests) times the bucket grains went ahead of a full link.</summary>
+        public static long GrainsWentAhead;
 
         /// <summary>(tests) times the clods waited for a full link.</summary>
         public static long GrainsHeldBack;

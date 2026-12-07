@@ -364,6 +364,7 @@ namespace FPSBase.DebugTools
                         case "dozerfull": yield return DozerFullBladeTests(); break;
                         case "exfill":
                             {
+                                if (System.Environment.GetEnvironmentVariable("EX_CUTHARD") == "1") MiniExcavator.DigCutSoft = false;
                                 // (Dec 2026, "even at 0% resistance it still can just lift the machine up trying to dig. and its still hard to get a full
                                 // bucket on the 5 ton 20 ton and 50 ton") each excavator's dig at 0% and 100%: how full, and how far the dig lifts the machine
                                 string[] exN = { "Compact Excavator 5 t", "Excavator 20 t", "Heavy Excavator 50 t" };
@@ -12999,6 +13000,7 @@ namespace FPSBase.DebugTools
             yield return Watch(Hold(grainDigSloppy ? new MiniExcavator.Inputs { stick = -1f } : new MiniExcavator.Inputs { stick = -1f, bucket = grainDigCurl, boom = grainDigBoom }, grainDigCut > 1.5f ? 9f : 5f, () => e.GrainCut >= cap * grainDigCut), "dig");
             float cutNow = e.GrainCut;
             log.AppendLine($"INFO  LIFT {machine} digging: the ground held up to {liftOver * 100f:0}% of its weight, it rose {liftRise:0.00} m and tipped {liftPitch:0.0} deg; cut {cutNow:0.00} m³");
+            if (e.GrainToolNow != null) log.AppendLine($"INFO  WHERE at the end of the dig: " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
             y0 = e.transform.position.y; r0 = e.transform.rotation;
             Check(cutNow > cap * 0.3f && sim.AliveCount > 100, $"what the bucket cuts becomes grains ({cutNow:0.00} m³ cut, {sim.AliveCount} grains)");
             // curl it in first, then lift, as a driver does: lifted with the mouth still facing down, the load drops out
@@ -13009,6 +13011,7 @@ namespace FPSBase.DebugTools
             Vector3 bc = e.bucketPivot.position;
             yield return ShotAt(bc + e.transform.right * 3.5f + Vector3.up * 1.5f + e.transform.forward * 1f, bc, machine != null ? $"Screenshots/grains_bucket_{machine.Replace(' ', '_')}.png" : "Screenshots/grains_bucket.png");
             log.AppendLine($"INFO  curled and lifted: {inBucket:0.00} m³ of grains in the bucket ({e.GrainToolNow.Inside} grains), {sim.AliveCount} grains out, {sim.AwakeCount} awake; bucket load shows {e.bucketLoad.volume:0.00} m³");
+            log.AppendLine($"INFO  WHERE curled and lifted: " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
             grainFillWas = inBucket / cap;
             if (grainDigHeap > 0f) log.AppendLine($"INFO  dragged through a loose heap, the {machine}'s bucket comes up ({inBucket / cap * 100f:0}% of {cap:0.00} m³; {e.GrainSpiltNow:0.00} m³ cut and not got in)");
             log.AppendLine($"INFO  FILL {machine}: {inBucket / cap * 100f:0}% of a {cap:0.00} m³ bucket; cut {e.GrainCut:0.00} m³ ({e.GrainCut / cap * 100f:0}% of the bucket), {(sim.AliveCount - e.GrainToolNow.Inside) * FPSBase.Grains.GrainSim.Vg:0.00} m³ left lying outside it; the mouth cut {e.GrainScooped:0.00}, the back and sides scraped {e.GrainPushed:0.00}; heaped cavity {(e.GrainToolNow.capMax - e.GrainToolNow.capMin):0.00} (+{e.GrainToolNow.heapAbove:0.00} above)");

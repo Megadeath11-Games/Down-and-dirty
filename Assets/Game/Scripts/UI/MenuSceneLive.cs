@@ -152,6 +152,16 @@ namespace FPSBase.UI
                 Debug.Log($"[MenuScene] live: truck moved {move.magnitude:0.00} m to put its bed under the bucket");
                 for (int i = 0; i < 20; i++) yield return new WaitForFixedUpdate();
             }
+            // (Dec 7 2026) settled, the excavator and the truck are held where they are: nobody's at the controls to hold them. The first
+            // load landing in the bed rolled the truck a couple of metres off, and each swing round turned the excavator on its tracks, up
+            // to 20 degrees, so after the first one most of every load poured beside the truck. The bucket still cuts and carries the real
+            // dirt, the bed still holds it and tips it; only the dozer drives
+            foreach (var hold in new Component[] { lEx, lTr })
+            {
+                if (hold == null) continue;
+                var hrb = hold.GetComponent<Rigidbody>();
+                if (hrb != null) { hrb.linearVelocity = Vector3.zero; hrb.angularVelocity = Vector3.zero; hrb.isKinematic = true; }
+            }
             StartCoroutine(LiveDigger());
             if (lDz != null) StartCoroutine(LiveDozer());
         }
@@ -181,6 +191,14 @@ namespace FPSBase.UI
         void LiveUpdate()
         {
             foreach (var v in root.GetComponentsInChildren<VehicleBase>()) if (v.fuel < v.fuelCapacity * 0.5f) v.fuel = v.fuelCapacity;
+            leanMax = Mathf.Max(leanMax, ExLean - lean0);
+            if (ExLean - lean0 > 6f && Time.unscaledTime >= nextLean)
+            {
+                nextLean = Time.unscaledTime + 0.5f;
+                Vector3 tipL = root.InverseTransformPoint(lEx.bucketTip.position), exL = root.InverseTransformPoint(lEx.transform.position);
+                Debug.Log($"[MenuScene] lean {ExLean - lean0:0.0} deg in {exPhase}: ground holds {lEx.Overload * 100f:0}% (pen {lEx.LastPenetration * 100f:0} cm by {lEx.PenetrationBy}), boom {lEx.BoomAngle:0} stick {lEx.StickAngle:0} bucket {lEx.BucketAngle:0} swing {lEx.SwingAngle:0}, " +
+                          $"excavator at {exL:0.0} up {lEx.transform.up:0.00}, teeth at {tipL:0.0}, dozer at {(lDz != null ? root.InverseTransformPoint(lDz.transform.position) : Vector3.zero):0.0}, truck at {(lTr != null ? root.InverseTransformPoint(lTr.transform.position) : Vector3.zero):0.0}");
+            }
             if (Time.unscaledTime >= nextLog && lEx != null)
             {
                 nextLog = Time.unscaledTime + 8f;
@@ -245,6 +263,43 @@ namespace FPSBase.UI
             if (lEx != null) lEx.TestControl(new MiniExcavator.Inputs());
         }
 
+        /// <summary>(Dec 7 2026, "update the main menu back ground as its glitch") work the levers toward a pose with the bucket kept
+        /// at the same angle to the ground all the way (the boom and stick moving tip it; the bucket's ram takes that back), so a load
+        /// curled up in it stays in it on the way to the truck. Before, the stick going out tipped the mouth over and most of every
+        /// bucketful fell out on the way round.</summary>
+        IEnumerator ExToLevel(float boom, float stick, float swing, float secs)
+        {
+            if (lEx == null) yield break;
+            float level = lEx.BoomAngle + lEx.StickAngle + lEx.BucketAngle;
+            for (float t = 0f; t < secs && lEx != null; t += Time.deltaTime)
+            {
+                float bucket = level - lEx.BoomAngle - lEx.StickAngle;
+                float eb = boom - lEx.BoomAngle, es = stick - lEx.StickAngle, ek = bucket - lEx.BucketAngle, ew = Mathf.DeltaAngle(lEx.SwingAngle, swing);
+                if (Mathf.Abs(eb) < 1.5f && Mathf.Abs(es) < 2f && Mathf.Abs(ew) < 1.5f) break;
+                lEx.TestControl(new MiniExcavator.Inputs { boom = P(eb, 6f) * 0.7f, stick = P(es, 8f) * 0.6f, bucket = P(ek, 4f), swing = P(ew, 10f) * 0.8f });
+                yield return null;
+            }
+            if (lEx != null) lEx.TestControl(new MiniExcavator.Inputs());
+        }
+
+        /// <summary>How far the machine leans off level (deg).</summary>
+        float ExLean => lEx != null ? Vector3.Angle(lEx.transform.up, Vector3.up) : 0f;
+        float lean0, leanMax, nextLean; string exPhase = "";
+
+        /// <summary>Dig like a careful operator: crowd the stick and curl, the boom only easing down, and up again as soon as the ground
+        /// starts to take the machine's weight (it was held down hard, and on the dozer's heap the excavator stood up on its tracks).</summary>
+        IEnumerator ExDig(float secs, System.Func<bool> until)
+        {
+            for (float t = 0f; t < secs && lEx != null && !until(); t += Time.deltaTime)
+            {
+                float lean = ExLean - lean0;
+                float boom = lEx.Overload > 0.2f || lean > 3f ? 0.6f : lEx.Overload > 0.06f ? 0f : -0.2f;
+                lEx.TestControl(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = boom });
+                yield return null;
+            }
+            if (lEx != null) lEx.TestControl(new MiniExcavator.Inputs());
+        }
+
         IEnumerator ExHold(MiniExcavator.Inputs i, float secs, System.Func<bool> until = null)
         {
             for (float t = 0f; t < secs && lEx != null && (until == null || !until()); t += Time.deltaTime)
@@ -263,21 +318,39 @@ namespace FPSBase.UI
             {
                 // out over the dirt in front, then down until the teeth are in
                 yield return ExTo(10f, -70f, 0f, 0f, 3f);
-                yield return ExHold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(lEx.bucketTip.position + Vector3.down * 0.25f * lEx.sizeScale));
+                // (eased down, not slammed: it stops as the teeth go in, or as soon as the ground takes any of the machine's weight)
+                lean0 = ExLean; exPhase = "boom down";
+                yield return ExHold(new MiniExcavator.Inputs { boom = -0.6f }, 4f, () => site.IsUnderground(lEx.bucketTip.position + Vector3.down * 0.25f * lEx.sizeScale) || lEx.Overload > 0.1f);
                 // crowd: the stick in and the bucket curling through the dirt
-                yield return ExHold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, 5f, () => lEx.bucketLoad.volume >= cap * 0.95f);
+                exPhase = "dig";
+                yield return ExDig(6f, () => lEx.bucketLoad.volume >= cap * 0.95f || lEx.StickAngle <= -140f);
                 // curl right up and lift out
-                yield return ExHold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2.2f);
+                exPhase = "curl up";
+                yield return ExHold(new MiniExcavator.Inputs { bucket = -1f, boom = 0.6f }, 1.6f);
+                exPhase = "to the truck";
+                float lifted = lEx.bucketLoad.volume;
                 // the truck tipping its last load: wait with the bucket full
                 while (truckDumping) { lEx.TestControl(new MiniExcavator.Inputs()); yield return null; }
-                // up high enough to clear the bed, then round over it
-                yield return ExTo(lOverBoom, lOverStick, -130f, lEx.SwingAngle, 2.5f);
-                yield return ExTo(lOverBoom, lOverStick, -130f, 90f, 4f);
+                // up high enough to clear the bed, round over it and the stick out, the bucket kept curled to the ground the whole way
+                yield return ExToLevel(lOverBoom, lEx.StickAngle, lEx.SwingAngle, 2.5f);
+                yield return ExToLevel(lOverBoom, lEx.StickAngle, 90f, 4f);
+                yield return ExToLevel(lOverBoom, lOverStick, 90f, 3f);
+                float carried = lEx.bucketLoad.volume, truck0 = lTr != null ? lTr.load.volume : 0f;
                 // open up: the load pours into the bed
+                exPhase = "dump";
                 yield return ExTo(lOverBoom, lOverStick, 18f, 90f, 2f);
                 yield return ExHold(new MiniExcavator.Inputs(), 2.5f, () => lEx.bucketLoad.volume < cap * 0.03f);
+                if (lTr != null && lTr.bedVolume != null)
+                {
+                    Vector3 bedW = lTr.bedVolume.transform.TransformPoint(lTr.bedVolume.center), pourW = FPSBase.Grains.GrainDig.Wanted ? lEx.GrainPourPoint(true) : lEx.DumpPoint(18f);
+                    var bt = lTr.GrainBedTool;
+                    Debug.Log($"[MenuScene] live: the pour {new Vector2(pourW.x - bedW.x, pourW.z - bedW.z).magnitude:0.00} m off the middle of the bed ({root.InverseTransformPoint(pourW):0.0} against {root.InverseTransformPoint(bedW):0.0}), truck at {root.InverseTransformPoint(lTr.transform.position):0.0}, the bed's grains {(bt != null ? $"{bt.Inside} in, active {bt.active}, banked {bt.BankedTotal}" : "none")}, excavator at {root.InverseTransformPoint(lEx.transform.position):0.0} facing {Vector3.SignedAngle(root.forward, lEx.transform.forward, Vector3.up):0}");
+                }
+                Debug.Log($"[MenuScene] live: dug {lifted:0.00} m³ ({lifted / cap * 100f:0}% of the bucket), {carried:0.00} over the truck, the truck got {(lTr != null ? lTr.load.volume : 0f) - truck0:0.00}; leaned at most {leanMax:0.0} deg");
+                leanMax = 0f;
                 if (lTr != null && lTr.load.volume >= lTr.capacity * 0.5f) StartCoroutine(TruckDump());
                 // and back round to the dirt
+                exPhase = "back round";
                 yield return ExTo(lOverBoom, lOverStick, -40f, 90f, 1.5f);
                 yield return ExTo(lOverBoom, -70f, -40f, 0f, 4f);
             }
@@ -298,7 +371,11 @@ namespace FPSBase.UI
         {
             var site = liveSite;
             float bladeOff = lDz.bladeEdge != null ? Vector3.Dot(lDz.bladeEdge.position - lDz.transform.position, lDz.transform.forward) : 3.5f;
-            float back = lDigZ + 22f, stop = lDigZ + 3f + bladeOff;
+            // (Dec 7 2026) the blade stops out of the bucket's reach: it pushes a berm up in front of the excavator, not into it. Stopped 3 m
+            // past where the bucket digs, the heap slumped on over the dig and against the tracks, and the excavator climbed it and stood
+            // up 20 to 40 degrees; 4.5 m past it, the bucket coming back round struck the heap, and it shoved the excavator sideways into
+            // the truck. Either way it was shoved a few metres along, and its loads then missed the truck
+            float back = lDigZ + 24f, stop = lDigZ + 7f + bladeOff;
             float grade = root.position.y - 0.35f; // (cuts down to here and no deeper: it ends up pushing what's loose)
             float Z() => root.InverseTransformPoint(lDz.transform.position).z;
             while (lDz != null)

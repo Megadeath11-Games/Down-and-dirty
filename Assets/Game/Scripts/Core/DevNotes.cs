@@ -13,11 +13,13 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
-            new Post { date = "Update 113  ·  Dec 6, 2026", title = "A cleaner screen",
+            new Post { date = "Update 113  ·  Dec 7, 2026", title = "Excavators stay down, no dirt spikes for friends, a cleaner screen",
                 body =
                 "• A cleaner screen: the DIGGING TOO HARD bar at the bottom is gone, and so is the list of keys at the top left (they're in Help, F1, and the key bindings). The FPS counter, if you have it on, is now at the top left." + "\n" +
                 "• The machine panel at the bottom left is more see-through, with a slider for it in Options, Game, under Labels: Machine panel opacity." + "\n" +
-                "• The job labels over the houses are more see-through and get smaller the further away they are." },
+                "• The job labels over the houses are more see-through and get smaller the further away they are." + "\n" +
+                "• Excavators: with the dig resistance turned down, digging hard no longer lifts the machine off its tracks (at 0% the 5, 20 and 50 tonne rose 0.2 to 0.6 m, now 0.1 m at most). The ground gives under the bucket and its teeth instead. A full bucket also keeps cutting while you curl. Pressing down on the bucket's bottom with just the boom still lifts the machine, like a real one." + "\n" +
+                "• Multiplayer: friends who aren't hosting no longer see dirt spikes when someone dozes. A caved-in wall was left standing when two players had last touched the ground under it, and a friend's game could take older ground in among newer." },
             new Post { date = "Update 112  ·  Dec 6, 2026", title = "Clods roll, a full blade keeps going",
                 body =
                 "• The clods in front of a dozer blade roll instead of shaking. In a heap the blade squeezes, every clod pushed its neighbours fully apart every frame, into the next ones, which pushed it back: they jumped 3 to 5 cm a frame. Now they ease apart over a few frames. In the test the shake went from 30-55 mm a frame to 5-12." + "\n" +
@@ -951,6 +953,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Excavator at 0% resistance: dig in hard with the boom down and curl: the machine stays on its tracks (it can tip a little)",
+            "Excavator at 100% resistance: dig in hard: the ground still holds the bucket and can lift the machine, as before",
+            "Multiplayer, 3 players: a friend dozes for a while: neither friend sees dirt spikes standing up that the host doesn't",
             "Get in a machine: the panel at the bottom left is more see-through, and Options, Game, Machine panel opacity changes it (0% no box at all)",
             "Dig hard into the ground with an excavator: no DIGGING TOO HARD bar comes up at the bottom. No keys listed at the top left, and the FPS counter (Options) shows there",
             "Accept a few jobs: the labels over the houses are see-through and smaller the further away they are",

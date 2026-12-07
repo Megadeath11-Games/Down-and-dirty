@@ -125,6 +125,9 @@ namespace FPSBase.Vehicles
             }
             Vector3 f = k * d - c * v;
             float lim = BiteMu * press + (bitten ? TeethBite * w : 0f);
+            // (Dec 7 2026) digging with the setting turned down the ground gives round the teeth too: the bucket's hold on it is that much
+            // weaker (at 0% a third). Deep in, its pull levered the 50 t's tracks up off the ground
+            if (bitten) lim *= 1f - 0.65f * digSoftNow;
             if (f.magnitude > lim)
             {
                 // (slipping: the bucket drags through the ground, and holds again where it's got to)

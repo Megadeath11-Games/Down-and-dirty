@@ -176,6 +176,7 @@ namespace FPSBase.Mining
         /// <summary>Cave in the walls whose time has come (or all of them, right now).</summary>
         void ProcessCrumbles(bool all)
         {
+            FriendWallsLaterTick();
             if (crumbles.Count == 0) return;
             float now = Time.time;
             int done = 0;

@@ -74,7 +74,7 @@ namespace FPSBase.DebugTools
 
         string NetCounters() =>
             $"ground: {NetSession.GroundSumsSent} fingerprints sent, {NetSession.GroundFixSent} blocks sent right, {NetSession.GroundFixBlocksTaken} taken; " +
-            $"walls left to a friend {DigSite.FriendWallSkips}, caved here {DigSite.Instance.CollapsedVolume:0.00} m3; ground held back {NetSession.TerrainHeldBack}, grains {NetSession.GrainsHeldBack}; " +
+            $"walls left to a friend {DigSite.FriendWallSkips}, taken over {DigSite.FriendWallsTakenOver}, caved here {DigSite.Instance.CollapsedVolume:0.00} m3; ground held back {NetSession.TerrainHeldBack}, grains {NetSession.GrainsHeldBack}; " +
             $"resend asks {NetSession.ResendAsks}/asked {NetSession.ResendAsked}, out of step grains {FPSBase.Grains.GrainNet.OutOfStep} clods {DirtGrains.NetOutOfStep}; " +
             $"sent a newcomer ours {NetSession.OwnSends} times; {NetSession.BytesOut / 1024} KB out, {NetSession.BytesIn / 1024} KB in, waiting {NetSession.Backlog}; " +
             $"link: worst queue {NetSession.WorstQueueMs:0} ms, worst pipe wait {FPSBase.Net.LanLink.RateWorstWait:0} ms, unreliable dropped {FPSBase.Net.LanLink.RateDropped}";
@@ -85,6 +85,7 @@ namespace FPSBase.DebugTools
             var dealer = FindFirstObjectByType<VehicleDealer>();
             var site = DigSite.Instance;
             if (Environment.GetEnvironmentVariable("NETBOT_OLD") == "1") { NetSession.Dec6Sync = false; Info($"{role}: the way before (no Dec 6 sync fixes)"); }
+            if (Environment.GetEnvironmentVariable("NETBOT_SPIKEOLD") == "1") { NetSession.Dec7Spikes = false; Info($"{role}: Update 112's ground repair (no Dec 7 spike fixes)"); }
             Vector3 trench = new Vector3(46f, 0f, -162f); // (east-west, 14 m long)
             Vector3 dzAt = new Vector3(46f, 0f, -153.5f), exAt = new Vector3(30f, 0f, -172f);
             // ---------------- in: the host and the first friend; the second only once the first has taken the machines
@@ -250,6 +251,46 @@ namespace FPSBase.DebugTools
                 Check(inBucket <= owner + 5 + owner / 20, $"{role}: after the dump their bucket's as empty here as on theirs ({inBucket} grains here, {owner} on theirs)");
                 float heap = ex.bucketLoad.volume;
                 Check(FPSBase.Grains.GrainNet.Streamed(exId) || heap < ex.bucketCapacity * 0.1f, $"{role}: and no full heap drawn in it ({heap:0.000} m3)");
+            }
+            // ---------------- (Dec 7 2026, "theres still spiking in multiplayer especially on my freinds that arent hosting when dozing")
+            // the first friend dozes heaps back and forth; every game counts the tall thin columns in its own ground as it goes
+            var spikes = new List<int>(); int mostSpikes = 0; float worstSpike = 0f;
+            void CountSpikes()
+            {
+                int s = site.NetSpikes(trench + new Vector3(0f, 0f, 6f), 16f, 0.5f, spikes, out float w);
+                if (s > mostSpikes) mostSpikes = s; if (w > worstSpike) worstSpike = w;
+            }
+            yield return WaitAll("doze-ready");
+            for (int pass = 0; pass < 3; pass++)
+            {
+                if (role == "join")
+                {
+                    dz.SetBlade(0.4f); Controls.TestHeld.Clear(); Controls.TestHeld[GameAction.DriveBack] = 0.7f;
+                    for (float t = 0f; t < 3.5f; t += Time.deltaTime) yield return null;
+                    Controls.TestHeld.Clear(); dz.SetBlade(-0.2f); Controls.TestHeld[GameAction.DriveForward] = 0.7f;
+                    for (float t = 0f; t < 4.5f; t += Time.deltaTime) { if ((Time.frameCount & 15) == 0) CountSpikes(); yield return null; }
+                    Controls.TestHeld.Clear(); dz.SetBlade(0.4f);
+                }
+                else for (float t = 0f; t < 8f; t += Time.deltaTime) { if ((Time.frameCount & 15) == 0) CountSpikes(); yield return null; }
+            }
+            Controls.TestHeld.Clear();
+            for (float t = 0f; t < 4f; t += Time.deltaTime) { if ((Time.frameCount & 15) == 0) CountSpikes(); yield return null; }
+            CountSpikes();
+            // (each shares its columns over a quarter metre too: a joiner's column over half a metre only counts as theirs alone where the
+            // host hasn't even a quarter metre one, and only once the square has stood still for 5 s, not dirt still on its way)
+            var near = new List<int>();
+            site.NetSpikes(trench + new Vector3(0f, 0f, 6f), 16f, 0.25f, near, out _);
+            Share("spikes", string.Join(",", near));
+            yield return WaitAll("spikes");
+            {
+                var hostSp = new HashSet<string>((Read("host", "spikes") ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
+                int own = 0, moving = 0;
+                foreach (int c in spikes) if (!hostSp.Contains(c.ToString())) { if (site.CellQuiet(c, 5f)) own++; else moving++; }
+                Info($"{role}: of the columns the host hasn't, {moving} were still changing (on their way)");
+                for (int k = 0; k < Mathf.Min(4, spikes.Count); k++) Info($"{role}: spike {site.NetSpikeInfo(spikes[k])}{(hostSp.Contains(spikes[k].ToString()) ? "" : ", NOT on the host's")}");
+                Info($"{role}: spikes while dozing: at most {mostSpikes} at once (worst {worstSpike:0.00} m above the squares round it); after: {spikes.Count}, {own} the host hasn't; {NetCounters()}");
+                if (role != "host") Check(own == 0, $"{role}: no spikes in the ground after dozing that the host hasn't ({own}; {spikes.Count} here, {hostSp.Count} on the host's)");
+                Share("spike-most", mostSpikes.ToString());
             }
             // ---------------- the ground on all three, once the walls have done caving in
             int bad = -1, badCells = -1, stuck = -1;

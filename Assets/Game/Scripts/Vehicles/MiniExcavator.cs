@@ -684,6 +684,9 @@ namespace FPSBase.Vehicles
 
         /// <summary>(tests) off: a bucket driven straight down scoops like one dragged through.</summary>
         public static bool StabResist = true;
+        /// <summary>(tests) false: the resistance setting only changes how fast the mouth cuts, not the rest of the bucket (as before).</summary>
+        public static bool DigSoftens = true;
+        float digSoftNow;
         /// <summary>(tests) off: a bucket scoops when it's dragged mouth first, whether its cutting edge is in the ground or not.</summary>
         public static bool EdgeMustCut = true;
         /// <summary>(tests) how steeply the teeth went down last step (0 dragged through .. 1 stabbed straight in).</summary>
@@ -715,7 +718,16 @@ namespace FPSBase.Vehicles
             // the teeth only creep in a little and the rest of the steel just presses on the ground (which pushes the
             // machine up): you can't fill a bucket by stamping it in. The back or side first, it shoves loose dirt
             // along and barely scrapes the unbroken ground.
-            float scrape = 0.04f * sizeScale * dt;
+            // (Dec 6 2026, "even at 0% resistance it still can just lift the machine up trying to dig") digging (the stick or the curl working),
+            // the resistance setting is how soft the ground is to the whole bucket, not only to its mouth: at 100% as before, the back only
+            // scrapes and a bucket driven steeply down is stabbed in; turned down, the rest of the steel cuts what it's pushed into too (at 0%
+            // seven times as fast) and a steep bite still scoops. It was a few cm a second whatever the setting, so with the stick and curl let
+            // go quicker the bucket was driven into the ground faster than that and the ground lifted the machine: 0.7 m on the 20 t
+            float digCs = LastInputs.bucket < -0.05f ? -LastInputs.bucket / (-LastInputs.bucket + Mathf.Abs(LastInputs.stick) + 1e-3f) : 0f;
+            bool digWorking = Mathf.Abs(LastInputs.stick) > 0.05f || LastInputs.bucket < -0.05f;
+            float soft = DigSoftens && digWorking ? 1f - Mathf.Clamp01(Mathf.Lerp(ResStick, ResCurl, digCs)) : 0f;
+            digSoftNow = soft;
+            float scrape = 0.04f * sizeScale * dt * (1f + 6f * soft);
             Vector3 teethW = (bucketTip.position - m.MultiplyPoint3x4(shellMid)).normalized;
             Vector3 vTip = Vector3.zero; int nt = 0;
             for (int i = 0; i < n; i++) if (shellTooth[i]) { vTip += shellVel[i]; nt++; }
@@ -725,7 +737,7 @@ namespace FPSBase.Vehicles
             // (Nov 27 2026, "not enough resistance: boom and stick down and push, and it makes a bunch of clods") a bucket driven steeply down
             // into the ground is stabbed in, not dragged through it: it doesn't scoop, the teeth only creep and the rest presses (so the
             // ground pushes the machine up); a bit less steep, it cuts slower. Sweep it through at a shallower angle to fill it.
-            float steep = tsp > 0.01f && StabResist ? Mathf.Clamp01((-vTip.y / tsp - 0.55f) / 0.3f) : 0f;
+            float steep = tsp > 0.01f && StabResist ? Mathf.Clamp01((-vTip.y / tsp - 0.55f) / 0.3f) * (1f - soft) : 0f;
             // (Nov 27 2026, "dragged across the ground curled right in it fills, the dirt clips through the bottom and sides") only the cutting
             // edge scoops: with the bucket curled in, its mouth faces back and up and the teeth are in the air, and what its back scraped was
             // put in it through the steel. The edge has to be in the ground.
@@ -736,7 +748,7 @@ namespace FPSBase.Vehicles
             if (!scooping && FlatSkim && digInput > 0.05f && tsp > 0.01f && steep < 1f && edgeIn && Vector3.Dot(mouthW, Vector3.up) > 0.45f && Vector3.Dot(vTip, teethW) > 0.6f * tsp && Vector3.Dot(vTip, mouthW) > -0.3f * tsp)
                 scooping = true;
             bool teethIn = !scooping && tsp > 0.01f && Vector3.Dot(vTip, teethW) > 0.5f * tsp;
-            float creep = 0.05f * sizeScale * dt;
+            float creep = 0.05f * sizeScale * dt * (1f + 6f * soft);
             // Pressed straight down on its flat bottom (taking the weight off the tracks to turn): the steel doesn't
             // cut or shove anything, it packs the dirt under it and the ground pushes the machine up (see Penetration).
             // (the boom held down with nothing else working is that.) Any steel going mostly straight down packs the
@@ -813,7 +825,9 @@ namespace FPSBase.Vehicles
                 // (the full bucket setting: under 100% it cuts on past full, the extra heaping up and spilling over, so the bank doesn't hold
                 // the arm: at 0% up to one and a half more buckets a second). Not while curling: curling in is how a full bucket comes out of
                 // the bank, and cutting on there only slowed the curl
-                float pastFull = LastInputs.bucket > -0.1f ? 1.5f * Mathf.Max(0f, 1f - ResFull) : 0f;
+                // (Dec 6 2026) curling too, when the setting's turned down: a full bucket curled on with the boom pressed couldn't cut, and the
+                // steel stuck in the bank lifted the machine (the 50 t 0.6 m at 0%)
+                float pastFull = LastInputs.bucket > -0.1f || DigSoftens ? 1.5f * Mathf.Max(0f, 1f - ResFull) : 0f;
                 budget = Mathf.Min(budget, gRoom + bucketCapacity * (0.1f + pastFull) * dt);
             }
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);
@@ -1443,6 +1457,9 @@ namespace FPSBase.Vehicles
             if (excess <= 0f) { Anchor(tip, 0f, false); return; }
             float m = rb.mass, w = m * -Physics.gravity.y * suspension.gravityScale;
             float k = w / Mathf.Max(0.03f, Mathf.Min(resistanceTravel, 0.08f) * sizeScale);
+            // (digging with the resistance turned down, the ground gives under the steel: it pushes back softer, at 0% a third as hard; pressed
+            // down on its bottom with the boom alone it still lifts the machine as before)
+            if (!Pressing) k *= 1f - 0.65f * digSoftNow;
             // (and the ground bears on the bucket where it has been bearing, moving over a moment, not at whichever corner tooth is the
             // deepest this step: from one corner to the other and back, that push rolled the machine from side to side)
             if (SmoothStall && bucketPivot != null && PenetrationBy == "bucket")
@@ -1455,7 +1472,25 @@ namespace FPSBase.Vehicles
             float vUp = rb.GetPointVelocity(tip).y;
             float cUp = Mathf.Sqrt(k * m);
             if (SmoothStall) cUp = Mathf.Min(cUp, 0.8f * EffMass(tip, Vector3.up) / Time.fixedDeltaTime);   // (the same for the push up: no more brake than stops what it moves in a step)
-            float f = Mathf.Clamp(k * excess - cUp * vUp, 0f, w * 0.9f);
+            // (and when digging with the setting turned down it can't take more than a share of the machine's weight: at 0% a quarter, so
+            // the tracks stay down and the bucket cuts on; pressed down on its bottom with the boom alone it still lifts as before)
+            float fMax = w * (Pressing ? 0.9f : Mathf.Lerp(0.9f, 0.25f, digSoftNow));
+            // (Dec 6 2026) and no more than tips it back on its tracks: out on a long arm even a quarter of its weight levered the big ones up
+            // over the far edge of the tracks (the 50 t 0.5 m at 0%)
+            if (!Pressing && digSoftNow > 0f && suspension.FootHalf.x > 0f)
+            {
+                Vector3 lc = transform.InverseTransformPoint(rb.worldCenterOfMass), lt = transform.InverseTransformPoint(tip);
+                Vector2 dir = new Vector2(lt.x - lc.x, lt.z - lc.z); float d = dir.magnitude;
+                if (d > 1e-3f)
+                {
+                    dir /= d;
+                    Vector2 fc = new Vector2(suspension.FootCenter.x - lc.x, suspension.FootCenter.z - lc.z);
+                    float ex = Mathf.Abs(dir.x) > 1e-3f ? suspension.FootHalf.x / Mathf.Abs(dir.x) : 1e6f, ez = Mathf.Abs(dir.y) > 1e-3f ? suspension.FootHalf.y / Mathf.Abs(dir.y) : 1e6f;
+                    float e = Mathf.Max(0.1f, Mathf.Min(ex, ez) + Vector2.Dot(fc, dir));
+                    if (d > e + 0.05f) fMax = Mathf.Min(fMax, Mathf.Lerp(fMax, 0.6f * w * e / (d - e), digSoftNow));
+                }
+            }
+            float f = Mathf.Clamp(k * excess - cUp * vUp, 0f, fMax);
             rb.AddForceAtPosition(Vector3.up * f, tip, ForceMode.Force);
             Overload = Mathf.Max(Overload, f / w);
             Anchor(tip, f, !Pressing && PenetrationBy == "bucket");

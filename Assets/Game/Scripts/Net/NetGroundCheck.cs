@@ -34,6 +34,11 @@ namespace FPSBase.Net
         /// <summary>A friend's game takes the host's squares except those it changed itself this recently (on their way to the host).
         /// (Square by square: waiting for a whole block to go quiet never came while a tall wall went on caving in.)</summary>
         public static float GroundQuiet = 1.5f;
+        /// <summary>(Dec 7 2026, spikes on friends' games while dozing) the host only sends, and a friend only takes, squares nobody has
+        /// changed for this long on that game: one that changed more lately may still be on its way, and its older copy put among
+        /// the newer ones round it is a column of dirt. false: the way before (tests).</summary>
+        public static bool Dec7Spikes = true;
+        public static float FixCellQuiet = 4f;
         /// <summary>The same block isn't sent to the same friend again sooner than this.</summary>
         public static float FixAgainAfter = 3f;
         readonly Dictionary<(ulong, int, int), float> fixedAt = new();
@@ -141,7 +146,9 @@ namespace FPSBase.Net
 
         void SendGroundFix(int k, DigSite site, List<int> cells, CSteamID to)
         {
-            if (site == null || cells.Count == 0) return;
+            if (site == null) return;
+            if (Dec7Spikes) { cells.RemoveAll(i => !site.CellQuiet(i, FixCellQuiet)); }
+            if (cells.Count == 0) return;
             var raw = new MemoryStream(cells.Count * DigSite.NetCellBytes);
             var rw = new BinaryWriter(raw);
             foreach (int i in cells) site.WriteCell(rw, i);
@@ -163,7 +170,7 @@ namespace FPSBase.Net
             raw.Position = 0;
             var site = FPSBase.World.CountryGround.ByNet(k);
             if (site == null || !site.NetAlive) return;
-            GroundFixBlocksTaken += site.ReadHostFix(new BinaryReader(raw), n, GroundQuiet);
+            GroundFixBlocksTaken += site.ReadHostFix(new BinaryReader(raw), n, Dec7Spikes ? FixCellQuiet : GroundQuiet);
         }
 
         // ------------------------------------------------------------------ a friend's grains or clods out of step

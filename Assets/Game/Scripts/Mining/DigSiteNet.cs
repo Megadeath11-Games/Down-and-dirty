@@ -141,6 +141,10 @@ namespace FPSBase.Mining
         /// <summary>When this game last changed each square itself (the last few seconds): those are on their way to the host.</summary>
         readonly Dictionary<int, float> ownCellAt = new();
         bool OwnCellQuiet(int i, float s) => !ownCellAt.TryGetValue(i, out float t) || UnityEngine.Time.time - t > s;
+        /// <summary>When each square last changed here, by this game or a friend's (the last few seconds).</summary>
+        readonly Dictionary<int, float> anyCellAt = new();
+        /// <summary>Square `i` hasn't changed here, by anyone, for `s` seconds.</summary>
+        public bool CellQuiet(int i, float s) => !anyCellAt.TryGetValue(i, out float t) || UnityEngine.Time.time - t > s;
         float blockPurgeAt;
         int BlocksX => (res + NetBlock - 1) / NetBlock;
         int BlockOfCell(int i) => ((i / res) / NetBlock) * BlocksX + (i % res) / NetBlock;
@@ -148,8 +152,8 @@ namespace FPSBase.Mining
         void TouchBlock(int i, bool own)
         {
             int b = BlockOfCell(i); float t = UnityEngine.Time.time;
-            blockAny[b] = t; if (own) { blockOwn[b] = t; ownCellAt[i] = t; }
-            if (t > blockPurgeAt && (blockAny.Count > 4096 || ownCellAt.Count > 20000))
+            blockAny[b] = t; anyCellAt[i] = t; if (own) { blockOwn[b] = t; ownCellAt[i] = t; }
+            if (t > blockPurgeAt && (blockAny.Count > 4096 || ownCellAt.Count > 20000 || anyCellAt.Count > 40000))
             {
                 blockPurgeAt = t + 10f;
                 var old = new List<int>();
@@ -158,6 +162,9 @@ namespace FPSBase.Mining
                 old.Clear();
                 foreach (var kv in ownCellAt) if (t - kv.Value > 10f) old.Add(kv.Key);
                 foreach (int k in old) ownCellAt.Remove(k);
+                old.Clear();
+                foreach (var kv in anyCellAt) if (t - kv.Value > 10f) old.Add(kv.Key);
+                foreach (int k in old) anyCellAt.Remove(k);
             }
         }
 
@@ -168,11 +175,51 @@ namespace FPSBase.Mining
         // driving the dozer). Now a wall is caved only by the game whose own machines last changed it, or the hole at its foot:
         // the others get it as ground.
         readonly HashSet<int> friendLast = new();
+        /// <summary>A friend's square still for this long (seconds) is the host's to cave in: only a backstop (a wall both games took for
+        /// the other's), long enough that one the friend's game is caving isn't caved on the host's as well. (5 s, on a slow link the
+        /// friend's squares came late and the host caved thousands of their walls a second time: columns on the friend's game)</summary>
+        public static float FriendWallTakeOver = 20f;
+        readonly List<(int i, float at)> friendWallsLater = new();
+        readonly HashSet<int> friendWallLaterSet = new();
+        /// <summary>(tests) walls the host took over from a friend's game after they'd stood still a while.</summary>
+        public static long FriendWallsTakenOver;
+
+        /// <summary>The host: friends' walls left standing a while, looked at again (they're the host's to cave in now).</summary>
+        void FriendWallsLaterTick()
+        {
+            if (friendWallsLater.Count == 0) return;
+            float now = UnityEngine.Time.time;
+            for (int k = friendWallsLater.Count - 1; k >= 0; k--)
+            {
+                var (i, at) = friendWallsLater[k];
+                if (now < at) continue;
+                friendWallsLater[k] = friendWallsLater[friendWallsLater.Count - 1]; friendWallsLater.RemoveAt(friendWallsLater.Count - 1);
+                friendWallLaterSet.Remove(i);
+                if (orig == null) continue;
+                FriendWallsTakenOver++;
+                CheckWall(i % res, i / res);
+            }
+        }
+
         /// <summary>(tests) walls left to a friend's game to cave in.</summary>
         public static long FriendWallSkips;
         bool FriendsWall(int x, int z)
         {
             if (friendLast.Count == 0 || !FPSBase.Net.NetSession.Dec6Sync) return false;
+            if (FPSBase.Net.NetSession.Dec7Spikes)
+            {
+                // (Dec 7 2026, spikes while dozing) only the square's own last changer caves it: going by the square it falls into as
+                // well, a wall the host dug over a trench a friend's dozer filled was the friend's on the host's game and the host's on
+                // the friend's, and nobody caved it: a column of ground stood on every game. And a friend's square that's been still a
+                // while is the host's to cave (the host looks at it again once that while is up)
+                int i = z * res + x;
+                if (!friendLast.Contains(i)) return false;
+                bool host = FPSBase.Net.NetSession.Instance != null && FPSBase.Net.NetSession.Instance.IsHost;
+                if (host && CellQuiet(i, FriendWallTakeOver)) return false;
+                FriendWallSkips++;
+                if (host && friendWallsLater.Count < 8192 && friendWallLaterSet.Add(i)) friendWallsLater.Add((i, UnityEngine.Time.time + FriendWallTakeOver + 0.1f));
+                return true;
+            }
             if (friendLast.Contains(z * res + x)) { FriendWallSkips++; return true; }
             LowestNeighbour(x, z, out int lk);
             int ax = x + nx[lk], az = z + nz[lk];
@@ -238,6 +285,45 @@ namespace FPSBase.Mining
             holdingForNet = true;
             try { ReadCells(r, count); } finally { holdingForNet = false; fixOwnQuiet = -1f; }
             return fixTaken.Count;
+        }
+
+        /// <summary>
+        /// (tests) tall thin columns within `radius` of `centre`: squares more than `over` above the mean of their eight neighbours and
+        /// higher than every one of them (the spikes friends see while a dozer works). Their square numbers go in `cells`; returns
+        /// how many, and the worst height above the neighbours' mean.
+        /// </summary>
+        public int NetSpikes(UnityEngine.Vector3 centre, float radius, float over, List<int> cells, out float worst)
+        {
+            cells?.Clear(); worst = 0f;
+            if (orig == null) return 0;
+            int cx = UnityEngine.Mathf.RoundToInt((centre.x - origin.x) / cell), cz = UnityEngine.Mathf.RoundToInt((centre.z - origin.z) / cell);
+            int rr = UnityEngine.Mathf.CeilToInt(radius / cell), n = 0;
+            for (int z = UnityEngine.Mathf.Max(1, cz - rr); z <= UnityEngine.Mathf.Min(res - 2, cz + rr); z++)
+                for (int x = UnityEngine.Mathf.Max(1, cx - rr); x <= UnityEngine.Mathf.Min(res - 2, cx + rr); x++)
+                {
+                    float h = Surf(x, z), sum = 0f, top = float.MinValue;
+                    for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++)
+                        {
+                            if (dx == 0 && dz == 0) continue;
+                            float o = Surf(x + dx, z + dz); sum += o; if (o > top) top = o;
+                        }
+                    float above = h - sum / 8f;
+                    if (above <= over || h <= top + 0.05f) continue;
+                    n++; cells?.Add(z * res + x); if (above > worst) worst = above;
+                }
+            return n;
+        }
+
+        /// <summary>(tests) what a square is: where, its native ground and loose dirt, its neighbours, whose it was last.</summary>
+        public string NetSpikeInfo(int i)
+        {
+            int x = i % res, z = i / res;
+            if (orig == null || x < 1 || z < 1 || x >= res - 1 || z >= res - 1) return "?";
+            float sum = 0f, lo = float.MaxValue;
+            for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) { if (dx == 0 && dz == 0) continue; float o = Surf(x + dx, z + dz); sum += o; lo = UnityEngine.Mathf.Min(lo, o); }
+            var p = CellPos(x, z);
+            return $"({p.x:0.0}, {p.z:0.0}) native {native[z, x]:0.00} loose {loose[z, x]:0.00}, round it {sum / 8f:0.00} (lowest {lo:0.00}), " +
+                   $"{(friendLast.Contains(i) ? "a friend's" : "ours")}, still {(anyCellAt.TryGetValue(i, out float t) ? $"{UnityEngine.Time.time - t:0.0} s" : "10 s+")}, {(crumbleSet.Contains(i) ? "to cave" : "standing")}";
         }
 
         /// <summary>(tests) how many worked blocks this ground has, and a fingerprint of them all.</summary>
@@ -450,7 +536,10 @@ namespace FPSBase.Mining
                         // (the host's squares putting a block right: not a square this game changed itself a moment ago (that's on its
                         // way to the host), and only those that differ. Square by square, not the block: a wall caving in for a minute
                         // kept its blocks busy and nothing round it was put right)
-                        if (!OwnCellQuiet(i, fixOwnQuiet)) continue;
+                        // (Dec 7 2026, "theres still spiking in multiplayer especially on my freinds that arent hosting when dozing") nor
+                        // one that's changed here at all a moment ago: a friend's dozer's squares reach each game by its own way, the host's
+                        // copy can be the older one, and taking it here among the newer squares round it stood up a column of dirt
+                        if (FPSBase.Net.NetSession.Dec7Spikes ? !CellQuiet(i, fixOwnQuiet) : !OwnCellQuiet(i, fixOwnQuiet)) continue;
                         if (native[z, x] == nat && loose[z, x] == lo && looseGold[z, x] == go && looseSand[z, x] == sa && looseGravel[z, x] == gr &&
                             looseClay[z, x] == cl && trampled[z, x] == tr && Mathf.RoundToInt(Mathf.Clamp01(packed[z, x]) * 127f) == (tb >> 1)) continue;
                         fixTaken.Add(BlockOfCell(i));

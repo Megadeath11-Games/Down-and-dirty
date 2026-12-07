@@ -38,6 +38,9 @@ namespace FPSBase.Vehicles
         public float Clearance { get; private set; }
 
         Vector3[] pts;
+        /// <summary>Where the tracks bear, in the body's frame: the middle, and how far out to the side (x) and along (y) they go.</summary>
+        public Vector3 FootCenter { get; private set; }
+        public Vector2 FootHalf { get; private set; }
         float[] lift, reachOf, smoothDist;
         Rigidbody rb;
         Transform t;
@@ -66,6 +69,7 @@ namespace FPSBase.Vehicles
                     l.Add(Mathf.Abs(z) > 1f ? Clearance * 0.45f : 0f);
                 }
             pts = p.ToArray(); lift = l.ToArray();
+            FootCenter = new Vector3(c.x, bottom, c.z); FootHalf = new Vector2(hx, hz * 0.8f);
             smoothDist = new float[pts.Length];
             for (int i = 0; i < smoothDist.Length; i++) smoothDist[i] = -1f;
             // idlers look much higher, so a steep pile or bank face ahead is climbed instead of rammed

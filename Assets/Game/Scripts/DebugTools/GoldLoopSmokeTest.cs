@@ -49,6 +49,7 @@ namespace FPSBase.DebugTools
                         case "park": VehicleBase.ParkHold = false; break;
                         case "burst": DirtGrains.BurstBump = false; break;
                         case "bumpold": DirtGrains.BumpSoft = 1f; break;
+                        case "digsoft": MiniExcavator.DigSoftens = false; break;
                     }
                 log.AppendLine($"INFO  switched off for this run: {off}");
             }
@@ -361,6 +362,28 @@ namespace FPSBase.DebugTools
                             DirtGrains.BumpSoft = 0.35f;
                             Bulldozer.TestAsDriven = false; break;
                         case "dozerfull": yield return DozerFullBladeTests(); break;
+                        case "exfill":
+                            {
+                                // (Dec 2026, "even at 0% resistance it still can just lift the machine up trying to dig. and its still hard to get a full
+                                // bucket on the 5 ton 20 ton and 50 ton") each excavator's dig at 0% and 100%: how full, and how far the dig lifts the machine
+                                string[] exN = { "Compact Excavator 5 t", "Excavator 20 t", "Heavy Excavator 50 t" };
+                                string exOnly = System.Environment.GetEnvironmentVariable("EX_ONLY");
+                                grainDigCut = 2.5f; int sp = 6; grainDigLive = true;
+                                if (float.TryParse(System.Environment.GetEnvironmentVariable("EX_BOOM"), out float exB)) grainDigBoom = exB;
+                                if (float.TryParse(System.Environment.GetEnvironmentVariable("EX_CURL"), out float exC)) grainDigCurl = exC;
+                                log.AppendLine($"INFO  dig with the boom at {grainDigBoom:0.00}, the curl at {grainDigCurl:0.00}, the stick in");
+                                foreach (float rs in new[] { 0f, 1f })
+                                    foreach (var nm in exN)
+                                    {
+                                        if (!string.IsNullOrEmpty(exOnly) && !nm.Contains(exOnly)) { sp++; continue; }
+                                        MiniExcavator.TestResist = rs; MiniExcavator.TestFull = rs;
+                                        log.AppendLine($"INFO  ==== {nm} at {rs * 100f:0}% resistance");
+                                        yield return GrainDigTests(false, nm, sp++);
+                                        FPSBase.Grains.GrainSim.I?.ClearAll();
+                                    }
+                                MiniExcavator.TestResist = 1f; MiniExcavator.TestFull = 1f; grainDigCut = 1.1f; grainDigBoom = -0.15f; grainDigCurl = -0.6f; grainDigLive = false;
+                                break;
+                            }
                         case "dozerfullold": Bulldozer.HeapDrag = 0.9f; FullBladeMin = 0f; yield return DozerFullBladeTests(); Bulldozer.HeapDrag = 0.6f; FullBladeMin = 0.6f; break;
                         case "dozerstuck": yield return DozerStuckTests(); break;
                         case "dozerrock": yield return DozerRockTests(); break;
@@ -11596,6 +11619,27 @@ namespace FPSBase.DebugTools
             return $"{sim.AliveCount} grains ({sim.AwakeCount} awake, {sim.HighWater} slots): the solver {solve:0.00} ms a physics step (x50 a second = {solve * 50f / 10f:0.0}% of the card's time), drawing {draw:0.00} ms a frame (CPU)";
         }
         float grainDigCut = 1.1f, grainDigHeap = 0f, grainHeapAdded = 0f, grainFillWas = 0f; bool grainDigSloppy;
+        float grainDigBoom = -0.15f, grainDigCurl = -0.6f; bool grainDigLive;
+        /// <summary>(tests) what the machine's colliders touch: the push up from it, and the hardest pair.</summary>
+        class ContactProbe : MonoBehaviour
+        {
+            float up, t0 = -1f, best; string who = "";
+            void OnCollisionStay(Collision c)
+            {
+                if (c.contactCount == 0) return;
+                var cp = c.GetContact(0);
+                float u = c.impulse.magnitude * Mathf.Abs(cp.normal.y);
+                up += u;
+                if (u > best) { best = u; who = (c.collider != null ? c.collider.name : "?") + " on " + (cp.thisCollider != null ? cp.thisCollider.name : "?"); }
+            }
+            public string Take(float w)
+            {
+                float dt = t0 < 0f ? 1f : Mathf.Max(Time.fixedDeltaTime, Time.fixedTime - t0);
+                string s = $"touch up {up / dt / Mathf.Max(1f, w) * 100f:0}% ({who})";
+                up = 0f; best = 0f; who = ""; t0 = Time.fixedTime; return s;
+            }
+        }
+        ContactProbe probe;
         // (Nov 29 2026, "the bucket curl is too weak. i can stick my bucket down in the dirt but am unable to curl inwards before i lift so i
         // loose most of my bucket full of dirt") the bucket pushed straight down into the dirt with the boom, then curled in on its own:
         // it comes round about as quick as in the air, and comes up full
@@ -12920,12 +12964,14 @@ namespace FPSBase.DebugTools
             }
             // (how smooth it runs: frame times while the grains are busy, and the grain step's own share)
             float frameSum = 0f, frameWorst = 0f, stepSum = 0f; int frameN = 0, slowN = 0;
+            float liftOver = 0f, liftRise = 0f, liftPitch = 0f; float y0 = e.transform.position.y; Quaternion r0 = e.transform.rotation;
             IEnumerator Watch(IEnumerator move, string what)
             {
                 int f = 0;
                 while (move.MoveNext())
                 {
-                    if (f++ % 60 == 0) log.AppendLine($"INFO    {what} {f}: {Probe()}; clods push {e.GrainPush:0.00}, heap drag {e.HeapDrag:0.00}, dig slow {e.DigSlow:0.00}");
+                    liftOver = Mathf.Max(liftOver, e.Overload); liftRise = Mathf.Max(liftRise, e.transform.position.y - y0); liftPitch = Mathf.Max(liftPitch, Quaternion.Angle(r0, e.transform.rotation));
+                    if (f++ % (grainDigLive ? 20 : 60) == 0) log.AppendLine($"INFO    {what} {f}: {(grainDigLive ? $"[pen {e.LastPenetration * 100f:0} cm by {e.PenetrationBy}, ground holds {e.Overload * 100f:0}%, rose {e.transform.position.y - y0:0.00} m, boom {e.BoomAngle:0} stick {e.StickAngle:0} bucket {e.BucketAngle:0}, stalls {e.Stalls}, {(probe != null ? probe.Take(rb.mass * 9.81f) : "")}, tracks {e.suspension.Touching}/{e.suspension.Contacts}, nose {Vector3.SignedAngle(Vector3.ProjectOnPlane(r0 * Vector3.forward, Vector3.up), e.transform.forward, e.transform.right):0.0}, roll {Vector3.SignedAngle(r0 * Vector3.up, Vector3.ProjectOnPlane(e.transform.up, e.transform.forward), e.transform.forward):0.0}] " : "")}{Probe()}; clods push {e.GrainPush:0.00}, heap drag {e.HeapDrag:0.00}, dig slow {e.DigSlow:0.00}");
                     float ms = Time.unscaledDeltaTime * 1000f; frameSum += ms; frameWorst = Mathf.Max(frameWorst, ms); stepSum += sim.StepMs; frameN++; if (ms > 40f) slowN++;
                     yield return move.Current;
                 }
@@ -12941,9 +12987,19 @@ namespace FPSBase.DebugTools
                 for (int i = 0; i < 25; i++) yield return new WaitForFixedUpdate();
                 log.AppendLine($"INFO  a loose heap put down in the bucket's way: {site.SurfaceY(hp) - hp.y:0.00} m high at its middle, {site.LooseVolume(hp, 4f, out _):0.0} m³ loose within 4 m");
             }
-            yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
-            yield return Watch(Hold(grainDigSloppy ? new MiniExcavator.Inputs { stick = -1f } : new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, grainDigCut > 1.5f ? 9f : 5f, () => e.GrainCut >= cap * grainDigCut), "dig");
+            if (grainDigLive)
+            {
+                // (the machine free on its tracks, as when driven: the ground can lift it)
+                rb.isKinematic = false;
+                probe = e.gameObject.GetComponent<ContactProbe>(); if (probe == null) probe = e.gameObject.AddComponent<ContactProbe>();
+                for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                y0 = e.transform.position.y; r0 = e.transform.rotation;
+            }
+            yield return Watch(Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale)), "boom down");
+            yield return Watch(Hold(grainDigSloppy ? new MiniExcavator.Inputs { stick = -1f } : new MiniExcavator.Inputs { stick = -1f, bucket = grainDigCurl, boom = grainDigBoom }, grainDigCut > 1.5f ? 9f : 5f, () => e.GrainCut >= cap * grainDigCut), "dig");
             float cutNow = e.GrainCut;
+            log.AppendLine($"INFO  LIFT {machine} digging: the ground held up to {liftOver * 100f:0}% of its weight, it rose {liftRise:0.00} m and tipped {liftPitch:0.0} deg; cut {cutNow:0.00} m³");
+            y0 = e.transform.position.y; r0 = e.transform.rotation;
             Check(cutNow > cap * 0.3f && sim.AliveCount > 100, $"what the bucket cuts becomes grains ({cutNow:0.00} m³ cut, {sim.AliveCount} grains)");
             // curl it in first, then lift, as a driver does: lifted with the mouth still facing down, the load drops out
             yield return Watch(Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 0.15f }, 4f, () => e.BucketAngle <= -115f), "curl");

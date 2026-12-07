@@ -115,7 +115,9 @@ namespace FPSBase.Mining
             if (cap <= 0) cap = BladeClodCap;
             gv *= Mathf.Lerp(1f, 4f, Mathf.InverseLerp(cap * 0.5f, cap, me.count));
             int n = Mathf.Clamp(Mathf.CeilToInt(load.volume / gv), 1, 24);
-            if (me.count + n > cap) { if (me.JoinNearby(at, cellSize, load)) return true; CutRefused++; return false; }
+            // (a cut only for show (a friend's blade, their dirt comes as ground) never goes into one of our own clods: that was dirt
+            // from nowhere on this game alone, Dec 7 2026)
+            if (me.count + n > cap) { if (visual && FPSBase.Net.NetSession.Dec7Spikes) return true; if (me.JoinNearby(at, cellSize, load)) return true; CutRefused++; return false; }
             var each = load.Scaled(1f / n);
             float r = RadiusOf(each.volume);
             // (moving off with the blade that cut it, not standing still until the face catches it up)

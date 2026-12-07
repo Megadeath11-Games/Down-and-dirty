@@ -38,7 +38,7 @@ namespace FPSBase.Net
         bool LinkBusy()
         {
             foreach (var q in backlog.Values) if (q.Count > 0) return true;
-            if (lan != null) return false;
+            if (lan != null) { foreach (var p in peers) if (lan.QueuedMs(p.m_SteamID) > 200.0) return true; return false; } // (the test link: as Steam's, a fifth of a second waiting)
             foreach (var p in peers)
             {
                 var id = new SteamNetworkingIdentity(); id.SetSteamID(p);
@@ -58,13 +58,13 @@ namespace FPSBase.Net
 
         void ReadGrains(CSteamID from, BinaryReader r)
         {
-            try { FPSBase.Grains.GrainNet.Read(r, from.m_SteamID); }
+            try { if (!FPSBase.Grains.GrainNet.Read(r, from.m_SteamID)) AskResend(from, 1); }
             catch (System.Exception e) { Debug.LogWarning($"[Net] couldn't read a friend's grains: {e.Message}"); }
         }
 
         void ReadClods(CSteamID from, BinaryReader r)
         {
-            try { FPSBase.Mining.DirtGrains.NetRead(r, from.m_SteamID); }
+            try { if (!FPSBase.Mining.DirtGrains.NetRead(r, from.m_SteamID)) AskResend(from, 2); }
             catch (System.Exception e) { Debug.LogWarning($"[Net] couldn't read a friend's clods: {e.Message}"); }
         }
 

@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 111  ·  Dec 6, 2026", title = "Three players see the same dirt",
+                body =
+                "• Three-player games stay in step. On a busy link the dirt drifted apart between players: a friend's bucket looked full when it wasn't, ground by a caving trench was metres different on each screen, and some of it stayed wrong for good. In a test copying Steam's send rate for each friend, a friend's bucket showed twice the dirt it held and the ground was off by up to 3.7 m. With this update both match." + "\n" +
+                "• A tall wall caving in now caves on one game only (whoever dug there last) and the others get the result. Before, every game caved the wall its own way, so the dirt went different on each screen and the flood of messages choked the link." + "\n" +
+                "• The ground repairs itself: every few seconds the host and each friend compare their ground square by square, and any square that's different is put back to the host's." + "\n" +
+                "• Who's driving, and a newly bought or delivered machine, now go ahead of the dirt, so a new dozer shows up for your friends even in the middle of heavy digging. A friend who joins late sees the others' machines moving, with what's in their buckets, not frozen where they were." + "\n" +
+                "• Friends no longer see a river going straight up into the sky. Water from a friend's game was drawn on ground your game hadn't made yet, which read as 10 km up." + "\n" +
+                "• Pressing the use key on a machine now leaves a note in the game's log (what was picked, and what had the screen), to chase the tow menu needing a few tries on some friends' games. Everyone needs this update to play together." },
             new Post { date = "Update 110  ·  Dec 6, 2026", title = "No dirt spikes, machines don't beach",
                 body =
                 "• No more spikes of dirt by the mountains. The countryside is dug in 28 m squares, and each square leaves its thin edge for the next square to settle. At the edge of the map there's no next square, so dirt you pushed up against the mountains stood up in tall spikes that never slid down. Now a square settles its own edge when nothing is next to it." + "\n" +
@@ -934,6 +942,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Three players (one joining late): dig a deep trench and let its walls cave while a friend dozes and fills a bucket: everyone sees the same ground and the same load",
+            "Multiplayer: buy or deliver a machine while friends are digging: it shows up for them straight away",
+            "Multiplayer: no rivers going straight up into the sky on a friend's screen",
+            "Tow a machine (look at it, F): if the menu needs more than one press, send Player.log from AppData/LocalLow/FPSBase/Down and Dirty",
             "Open the map (M) and click a red dot: the phone opens on that lot's Property page, and Buy works from there",
             "Push dirt with a dozer right up against the mountains at the edge of the map: no tall spikes stand up, it slumps",
             "Multiplayer: have a friend bulldoze a heap while you watch: no spikes on either screen",

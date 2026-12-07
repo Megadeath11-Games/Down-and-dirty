@@ -145,6 +145,7 @@ namespace FPSBase.Core
 
         public void OpenPanel(string title, Action draw, float width = 600f)
         {
+            panelOpenedFrame = Time.frameCount; panelDrawnFrame = -1;
             panelWidth = width;
             panelTitle = title;
             panelDraw = draw;
@@ -155,6 +156,7 @@ namespace FPSBase.Core
         /// <summary>A big shop window that lays itself out in the rect it's given (no outer scroll).</summary>
         public void OpenShop(string title, Action<Rect> draw, Vector2? size = null)
         {
+            panelOpenedFrame = Time.frameCount; panelDrawnFrame = -1;
             shopSize = size ?? new Vector2(1280f, 800f);
             panelTitle = title;
             panelDraw = () => { };
@@ -169,7 +171,23 @@ namespace FPSBase.Core
         /// <summary>Set by a shop: shown at the top right of its window (your money).</summary>
         public string PanelCorner { get; set; }
 
-        public void ClosePanel() { askInvite = false; panelDraw = null; panelDrawRect = null; PanelCorner = null; towing = null; towDest = null; }
+        // (Dec 6 2026, the tow menu taking three tries on a friend's game: the log says when a window opened, when it was first drawn and
+        // what closed it, so a friend's log shows where it went)
+        int panelOpenedFrame = -1, panelDrawnFrame = -1;
+        /// <summary>What has the screen (for the log).</summary>
+        public string BlockedBy => (paused ? "pause menu " : "") + (panelDraw != null ? $"window '{panelTitle}' (open {Time.frameCount - panelOpenedFrame} frames, drawn {(panelDrawnFrame >= 0 ? "yes" : "not yet")}) " : "") + (menuOpen ? "main menu " : "") + (chatOpen ? "chat " : "") + (FPSBase.Net.NetSession.OverlayOpen ? "Steam overlay" : "");
+
+        public void ClosePanel()
+        {
+            if (panelDraw != null && (panelTitle == "Map" || towing != null))
+            {
+                var st = new System.Diagnostics.StackTrace(1, false);
+                string by = st.FrameCount > 0 ? st.GetFrame(0).GetMethod()?.Name : "?";
+                Debug.Log($"[Panel] '{panelTitle}' closed by {by} after {Time.frameCount - panelOpenedFrame} frames (drawn: {(panelDrawnFrame >= 0 ? "yes" : "no")})");
+            }
+            ClosePanelNow();
+        }
+        void ClosePanelNow() { askInvite = false; panelDraw = null; panelDrawRect = null; PanelCorner = null; towing = null; towDest = null; }
 
         /// <summary>Just started hosting: open the multiplayer panel asking who to invite (friends in the game at the top).</summary>
         public void OfferInvites() { OpenMultiplayer(); askInvite = true; }
@@ -255,6 +273,7 @@ namespace FPSBase.Core
             fpsSmooth = Mathf.Lerp(fpsSmooth, 1f / Mathf.Max(Time.unscaledDeltaTime, 1e-4f), 0.05f);
             // playing: locked in the middle. A menu, the map or the phone open: free to move but kept inside the
             // game's window (so it can't wander onto another monitor). Only let go when the game isn't in front.
+            if (panelDraw != null && panelDrawnFrame < 0 && Time.frameCount - panelOpenedFrame == 60) Debug.Log("[Panel] open a second but not drawn yet: " + BlockedBy);
             var want = !Application.isFocused ? CursorLockMode.None : !BlocksGameplay ? CursorLockMode.Locked : CursorLockMode.Confined;
             ApplyCursor(want, want != CursorLockMode.Locked);
         }
@@ -564,12 +583,15 @@ namespace FPSBase.Core
         // ------------------------------------------------------------------ towing (paid fast travel for a machine)
 
         FPSBase.Vehicles.VehicleBase towing;
+        /// <summary>The machine the map is open to tow (tests).</summary>
+        public FPSBase.Vehicles.VehicleBase Towing => towing;
         Vector3? towDest;
 
         /// <summary>Open the map to pick where a tow truck should take `v` (you ride along).</summary>
         public void OpenTow(FPSBase.Vehicles.VehicleBase v)
         {
             mapView = default;
+            Debug.Log($"[Panel] tow window for {(v != null ? v.displayName : "nothing")} (was: '{PanelTitle}', occupied {(v != null && v.Occupied)}, frame {Time.frameCount})");
             OpenShop("Map", DrawMapRect, MapWindow);
             towing = v; towDest = null;
         }
@@ -699,7 +721,7 @@ namespace FPSBase.Core
             GUI.Label(new Rect(key.x + 10, key.y + 2, key.width - 20, 20), "<color=#ff5a40>▲</color> you   <color=#5ab4ff>▲</color> friends   <color=#e84a3a>●</color> land for sale   <color=#4fd95a>●</color> your land   <color=#ffdb33>◆</color> ping   <color=#ffe050>●</color> customer   <color=#ff8020>●</color> job taken   <color=#ffd060>■</color> your claim", mapLegend);
             GUI.Label(new Rect(key.x + 10, key.y + 21, key.width - 20, 20), "Scroll to zoom, drag to move   ·   point at a dot to see the land, click it to buy   ·   right-click to ping (again to clear it)", mapLegend);
 
-            if (towing != null && (towing == null || towing.Occupied)) { towing = null; towDest = null; }
+            if (towing != null && (towing == null || towing.Occupied)) { Debug.Log("[Panel] tow dropped: the machine has someone in it"); towing = null; towDest = null; }
             if (towing != null)
             {
                 Dot(towing.transform.position, 12, new Color(1f, 0.6f, 0.1f), towing.displayName);
@@ -845,6 +867,11 @@ namespace FPSBase.Core
             GUI.skin = FPSBase.UI.ShopTheme.Skin;
             panelStyle ??= new GUIStyle { normal = { background = FPSBase.UI.ShopTheme.TexDeep }, border = new RectOffset(7, 7, 7, 7) };
             bool shop = panelDrawRect != null;
+            if (panelDrawnFrame < 0 && Event.current.type == EventType.Repaint)
+            {
+                panelDrawnFrame = Time.frameCount;
+                if (panelTitle == "Map") Debug.Log($"[Panel] map drawn {Time.frameCount - panelOpenedFrame} frames after opening{(towing != null ? ", to tow " + towing.displayName : "")}");
+            }
             float w = shop ? Mathf.Min(shopSize.x, Screen.width - 40f) : Mathf.Min(panelWidth, Screen.width - 40f), h = shop ? Mathf.Min(shopSize.y, Screen.height - 40f) : Mathf.Min(660f, Screen.height - 80f);
             var r = new Rect(Mathf.Round((Screen.width - w) / 2f), Mathf.Round((Screen.height - h) / 2f), w, h);
             FPSBase.UI.ShopTheme.Fill(new Rect(0, 0, Screen.width, Screen.height), new Color(0f, 0f, 0f, 0.35f));

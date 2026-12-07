@@ -100,6 +100,7 @@ namespace FPSBase.Mining
             var packed = new MemoryStream();
             using (var zs = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, true)) zs.Write(raw.GetBuffer(), 0, (int)raw.Length);
             w.Write((int)packed.Length); w.Write(packed.GetBuffer(), 0, (int)packed.Length);
+            w.Write(nsent.Count); // (Dec 6 2026: how many of ours a friend should have now; one that missed some asks for them all again)
             return true;
         }
 
@@ -119,12 +120,17 @@ namespace FPSBase.Mining
             foreach (var d in nfriends.Values) foreach (var kv in d) into.Add((kv.Key, kv.Value.still ? kv.Value.p : PredictClod(kv.Value.p, kv.Value.v, now - kv.Value.t)));
         }
 
-        public static void NetRead(BinaryReader r, ulong from)
+        /// <summary>(tests) times a friend's clods here weren't what they'd sent.</summary>
+        public static long NetOutOfStep;
+
+        /// <summary>Takes a friend's clods in; false when what we have of theirs isn't what they say we should (ask for it all again).</summary>
+        public static bool NetRead(BinaryReader r, ulong from)
         {
             bool reset = r.ReadBoolean();
             Vector3 o = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
             int len = r.ReadInt32();
             var packed = new MemoryStream(r.ReadBytes(len));
+            int expect = r.BaseStream.Length - r.BaseStream.Position >= 4 ? r.ReadInt32() : -1;
             var raw = new MemoryStream();
             using (var zs = new DeflateStream(packed, CompressionMode.Decompress)) zs.CopyTo(raw);
             raw.Position = 0;
@@ -157,6 +163,8 @@ namespace FPSBase.Mining
             for (int e = 0; e < gn; e++) d.Remove(br.ReadUInt32());
             NetReadClods += n;
             if (n > 0) _ = Instance; // (something to draw them)
+            if (expect >= 0 && d.Count != expect) { NetOutOfStep++; return false; }
+            return true;
         }
 
         public static void NetForget(ulong from) => nfriends.Remove(from);

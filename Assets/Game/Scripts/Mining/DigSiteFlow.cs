@@ -164,6 +164,7 @@ namespace FPSBase.Mining
             if (!wallCollapse) return;
             int i = z * res + x;
             if (crumbleSet.Contains(i)) return;
+            if (FriendsWall(x, z)) return;
             float d = native[z, x] - LowestNeighbour(x, z, out _);
             if (d <= cell * 1.15f) return; // under ~49°: everything stands
             float step = WallStep(x, z, out float a, out float b);
@@ -192,6 +193,7 @@ namespace FPSBase.Mining
         void Collapse(int x, int z, bool asGrains)
         {
             if (netHeld.Count > 0 && NetHeld(z * res + x)) return; // (caving on a friend's game: it comes as ground)
+            if (FriendsWall(x, z)) return;
             float lowest = LowestNeighbour(x, z, out int lk);
             float d = native[z, x] - lowest;
             float step = WallStep(x, z, out _, out _);

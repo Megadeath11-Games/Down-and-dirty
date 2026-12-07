@@ -332,8 +332,11 @@ namespace FPSBase.Net
                 var host = HostSteam;
                 foreach (var v in VehicleBase.All)
                     if (v.NetId > 0 && v.NetId < SpawnIdBase && !v.Occupied) { v.SetNetRemote(true); owner[v.NetId] = host; }
+                // (Dec 6 2026, three players: to everyone, not only the host. The others send what their own games run: a friend's
+                // machine they were driving stayed frozen here, its bucket as it was, when only the host's world came)
                 var w = Begin(MsgHello);
-                Send(host, w, true);
+                if (Dec6Sync) { Send(w, true, null); if (!peers.Contains(host)) Send(host, w, true); }
+                else Send(host, w, true);
                 // machines we bought before joining, and the one we're sitting in
                 foreach (var kv in spawnedListing) SendSpawn(kv.Key, kv.Value, null);
                 foreach (var v in VehicleBase.All) if (v.Occupied) SendClaim(v, true);
@@ -360,7 +363,8 @@ namespace FPSBase.Net
             }
             lobby = CSteamID.Nil;
             hostAtStart = CSteamID.Nil;
-            backlog.Clear(); linkRoom.Clear();
+            backlog.Clear(); linkRoom.Clear(); firstQ.Clear();
+            ownDue.Clear(); sumList.Clear(); sumAt = 0; askedAt.Clear(); fixedAt.Clear();
             peers.Clear();
             foreach (var a in avatars.Values) if (a.root != null) Destroy(a.root);
             avatars.Clear();
@@ -378,7 +382,12 @@ namespace FPSBase.Net
             var now = new List<CSteamID>();
             foreach (var m in MemberList()) if (m != me) now.Add(m);
             foreach (var p in now)
-                if (!peers.Contains(p) && announce) GameUI.Toast($"{NameOf(p)} joined the game");
+                if (!peers.Contains(p) && announce)
+                {
+                    GameUI.Toast($"{NameOf(p)} joined the game");
+                    // (what our game runs goes to them, in case their hello doesn't reach us: Hello, NetGroundCheck.cs)
+                    if (!IsHost && Dec6Sync) ownDue[p.m_SteamID] = Time.unscaledTime + 2f;
+                }
             foreach (var p in peers)
                 if (!now.Contains(p)) PeerLeft(p);
             peers.Clear(); peers.AddRange(now);
@@ -497,7 +506,7 @@ namespace FPSBase.Net
 
         bool LinkHasRoom(CSteamID to)
         {
-            if (lan != null) return true; // (the test link on this PC has no Steam queue to keep short)
+            if (lan != null) { double ms = lan.QueuedMs(to.m_SteamID); WorstQueueMs = Mathf.Max(WorstQueueMs, (float)ms); return ms < QueueAim * 1000.0; } // (the test link: a queue only when it's given a speed, "-netrate")
             int f = Time.frameCount;
             if (!linkRoom.TryGetValue(to.m_SteamID, out var lr) || lr.frame != f)
             {
@@ -542,6 +551,32 @@ namespace FPSBase.Net
             }
         }
 
+        /// <summary>
+        /// (Dec 6 2026, "my friends cant even see my bulldozer") Reliable, but ahead of whatever's waiting for room to that player (dug
+        /// ground, clods): who's driving a machine, a machine bought. Queued behind a backlog of dirt, a friend's game went on thinking
+        /// someone else ran the machine and threw its moves away.
+        /// </summary>
+        void SendFirst(BinaryWriter w, CSteamID? to)
+        {
+            if (!Dec6Sync) { if (to.HasValue) Send(to.Value, w, true); else Send(w, true, null); return; }
+            var ms = (MemoryStream)w.BaseStream;
+            if (to.HasValue) SendFirstBytes(to.Value, ms.GetBuffer(), (int)ms.Length);
+            else foreach (var p in peers) SendFirstBytes(p, ms.GetBuffer(), (int)ms.Length);
+        }
+        readonly Dictionary<ulong, Queue<byte[]>> firstQ = new();
+        void SendFirstBytes(CSteamID to, byte[] data, int len)
+        {
+            if (!firstQ.TryGetValue(to.m_SteamID, out var q) || q.Count == 0)
+            {
+                var r = RawSend(to, data, len, true);
+                if (r == EResult.k_EResultOK) { UsedRoom(to, len); return; }
+                if (r != EResult.k_EResultLimitExceeded && r != EResult.k_EResultRateLimitExceeded) return;
+            }
+            // (Steam's own queue is full: ahead of the rest of ours, in order)
+            if (q == null) firstQ[to.m_SteamID] = q = new Queue<byte[]>();
+            var copy = new byte[len]; Buffer.BlockCopy(data, 0, copy, 0, len); q.Enqueue(copy);
+        }
+
         EResult RawSend(CSteamID to, byte[] data, int len, bool reliable)
         {
             BytesOut += len;
@@ -559,6 +594,18 @@ namespace FPSBase.Net
 
         void FlushBacklog()
         {
+            foreach (var kv in firstQ)
+            {
+                var q = kv.Value; var to = new CSteamID(kv.Key);
+                while (q.Count > 0)
+                {
+                    var b = q.Peek();
+                    var r = RawSend(to, b, b.Length, true);
+                    if (r == EResult.k_EResultLimitExceeded || r == EResult.k_EResultRateLimitExceeded) break;
+                    q.Dequeue();
+                    if (r == EResult.k_EResultOK) UsedRoom(to, b.Length);
+                }
+            }
             foreach (var kv in backlog)
             {
                 var q = kv.Value;
@@ -615,7 +662,7 @@ namespace FPSBase.Net
             byte type = r.ReadByte();
             switch (type)
             {
-                case MsgHello: SendWorldTo(from); break;
+                case MsgHello: Hello(from); break;
                 case MsgPlayer: ReadPlayer(from, r); break;
                 case MsgVehicles: ReadVehicles(from, r); break;
                 case MsgClaim: ReadClaim(from, r); break;
@@ -677,6 +724,9 @@ namespace FPSBase.Net
                 case MsgWater: ReadWater(from, r); break;
                 case MsgGrains: ReadGrains(from, r); break;
                 case MsgClods: ReadClods(from, r); break;
+                case MsgGroundSums: ReadGroundSums(from, r); break;
+                case MsgGroundFix: ReadGroundFix(from, r); break;
+                case MsgResendAsk: ReadResendAsk(r); break;
                 case MsgBye: break;
             }
         }
@@ -713,6 +763,8 @@ namespace FPSBase.Net
             NatureTick(dt);
             WaterTick(dt);
             GrainsTick(dt);
+            GroundCheckTick(dt);
+            OwnDueTick();
             ShowRemotes(Time.deltaTime);
         }
 
@@ -941,7 +993,7 @@ namespace FPSBase.Net
             w.Write(v.NetId); w.Write(listing); w.Write(v.name);
             WriteV3(w, v.transform.position); WriteQ(w, v.transform.rotation);
             w.Write(owner.TryGetValue(v.NetId, out var o) ? o.m_SteamID : me.m_SteamID);
-            if (to.HasValue) Send(to.Value, w, true); else Send(w, true, null);
+            SendFirst(w, to);
         }
 
         void SendSpawnTrailer(Trailer t, int listing, CSteamID? to)
@@ -951,7 +1003,7 @@ namespace FPSBase.Net
             w.Write(t.NetId); w.Write(listing); w.Write(t.name);
             WriteV3(w, t.transform.position); WriteQ(w, t.transform.rotation);
             w.Write(t.NetRemote && t.NetHeldBy != 0 ? t.NetHeldBy : me.m_SteamID);
-            if (to.HasValue) Send(to.Value, w, true); else Send(w, true, null);
+            SendFirst(w, to);
         }
 
         void ReadSpawn(CSteamID from, BinaryReader r)
@@ -994,7 +1046,7 @@ namespace FPSBase.Net
             w.Write(v.NetId); w.Write(driving);
             WriteV3(w, v.transform.position); WriteQ(w, v.transform.rotation);
             v.NetWrite(w);
-            Send(w, true, null);
+            SendFirst(w, null);
         }
 
         void ReadClaim(CSteamID from, BinaryReader r)
@@ -1223,8 +1275,15 @@ namespace FPSBase.Net
         /// <summary>For the tests: time spent sending / reading the ground, and how much went.</summary>
         public static double TerrainSendMs, TerrainReadMs; public static long TerrainSentBytes, TerrainSentCells, TerrainReadCells;
 
+        /// <summary>(tests) times the ground waited for a full link.</summary>
+        public static long TerrainHeldBack;
+
         void SendTerrain()
         {
+            // (Dec 6 2026, "after some digging espicially near a tall wall that starts to erode it just ruins the sync") the link backed
+            // up: the changed squares wait here (each once, however often it changes, and at its latest) instead of piling up behind
+            // each other in the queue; what's queued goes first
+            if (Dec6Sync && LinkBusy()) { TerrainHeldBack++; return; }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             var sites = DigSite.Ordered();
             for (int k = 0; k < sites.Count; k++)

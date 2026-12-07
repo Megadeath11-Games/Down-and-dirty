@@ -18,7 +18,7 @@ namespace FPSBase.DebugTools
     /// the same script; one player does something, the other checks that it shows up the same on their game.
     /// They take turns through little files in the folder, and each writes its results to host.txt / join.txt.
     /// </summary>
-    public class NetBot : MonoBehaviour
+    public partial class NetBot : MonoBehaviour
     {
         string dir, role, other;
         bool host;
@@ -147,6 +147,7 @@ namespace FPSBase.DebugTools
         {
             Info($"{role} starting (frame {Time.frameCount}), {crew} players, connection: {LanLink.SimInfo}");
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "vrperf") { yield return VrPerf.RunNet(role, dir, crew); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "trio") { yield return TrioScript(); yield break; } // (three players: NetBotTrio.cs)
             if (role == "join2") { yield return Observer(); yield break; }
             yield return Frames(120);
             var net = NetSession.Instance;
@@ -167,6 +168,7 @@ namespace FPSBase.DebugTools
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "grains") { yield return GrainsScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "grainbed") { yield return GrainBedScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "pile") { yield return PileScript(); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "tow") { yield return TowScript(); yield break; }
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while
             Vector3 p1 = new Vector3(40f, 0f, -170f);
@@ -1570,6 +1572,98 @@ namespace FPSBase.DebugTools
         /// the friend's game leaves the host's heap to the host, sends next to nothing back, the heap ends the same on
         /// both and stops moving, and nothing backs up.
         /// </summary>
+        // ------------------------------------------------------------------ calling a tow (NETBOT_SCRIPT=tow)
+        /// <summary>(Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens") each player in turn looks at
+        /// the host's dozer, scrolls to "Call a tow truck" and presses the real use key: the map opens to tow it on the first press.</summary>
+        IEnumerator TowScript()
+        {
+            var net = NetSession.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var site = DigSite.Instance;
+            var ui = GameUI.Instance;
+            if (host)
+            {
+                net.Host();
+                yield return Expect(() => NetSession.InSession && net.IsHost, 5f, "the host's game is up");
+                Mark("hosted");
+            }
+            else
+            {
+                yield return Wait("hosted");
+                net.JoinLan();
+                yield return Expect(() => NetSession.InSession && !net.IsHost, 20f, "joined the host's game");
+            }
+            yield return Sync("in");
+            yield return Expect(() => ui != null && !ui.InMainMenu, 10f, "in the world");
+            Vector3 st = new Vector3(30f, 0f, -125f); st.y = site.SurfaceY(st) + 0.6f;
+            if (host)
+            {
+                dealer.DevDeliver(Listing(dealer, "Medium Dozer")); yield return Frames(30);
+                var dz0 = Newest(typeof(Bulldozer));
+                var rb = dz0.GetComponent<Rigidbody>();
+                rb.isKinematic = true; dz0.transform.SetPositionAndRotation(st, Quaternion.identity); rb.position = st; rb.rotation = Quaternion.identity; rb.isKinematic = false;
+                Physics.SyncTransforms();
+                Share("dz", dz0.NetId.ToString());
+            }
+            yield return Seconds(6f);
+            yield return Sync("placed");
+            int id;
+            if (host) id = Newest(typeof(Bulldozer)).NetId; else { yield return Get("dz"); id = int.Parse(got); }
+            VehicleBase dz = null;
+            yield return Expect(() => (dz = ById(id)) != null, 20f, "the dozer is on this game");
+            if (dz == null) { yield return End(); yield break; }
+            var ins = UnityEngine.InputSystem.InputSystem.settings;
+            ins.backgroundBehavior = UnityEngine.InputSystem.InputSettings.BackgroundBehavior.IgnoreFocus;
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb == null) kb = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>();
+            var errors = new List<string>();
+            void OnLog(string m, string stck, LogType t) { if (t == LogType.Exception || t == LogType.Error) errors.Add(m + " " + stck.Split('\n')[0]); }
+            Application.logMessageReceived += OnLog;
+            var pi = Me;
+            foreach (var turn in new[] { "host", "join" })
+            {
+                yield return Sync("turn" + turn);
+                if (role != turn) { yield return Sync("done" + turn); continue; }
+                Vector3 c0 = dz.transform.TransformPoint(VehicleSpot.LocalBounds(dz.transform).center);
+                float side = VehicleSpot.LocalBounds(dz.transform).extents.x + 1.2f;
+                Vector3 me = c0 + dz.transform.right * (side + 1.5f); me.y = site.SurfaceY(me) + 0.1f;
+                pi.PlaceAt(me, Quaternion.LookRotation(-dz.transform.right).eulerAngles.y);
+                PlayerInteractor.AimOverride = () => new Ray(c0 + dz.transform.right * side, -dz.transform.right);
+                var seen = new StringBuilder();
+                for (int f = 0; f < 30; f++) { if (f % 6 == 0) seen.Append($"[{(pi.Current != null ? pi.Current.name : "-")}:{pi.Options.Count}] "); yield return null; }
+                Info($"{role}: looking: {seen}");
+                for (int attempt = 1; attempt <= 3; attempt++)
+                {
+                    int tow = -1;
+                    for (int i = 0; i < pi.Options.Count; i++) if (pi.Options[i].label.StartsWith("Call a tow")) tow = i;
+                    string opts = ""; foreach (var o in pi.Options) opts += $"{o.label.Split(' ')[0]}{(o.enabled ? "" : "(off: " + o.note + ")")}; ";
+                    Info($"{role} try {attempt}: {pi.Options.Count} options ({opts}), tow #{tow}, panel '{ui.PanelTitle}', occupied {dz.Occupied}, remote {dz.NetRemote}, driven {dz.NetRemoteDriven}");
+                    if (tow < 0) { Fail($"{role}: the look-at menu has 'Call a tow truck'"); break; }
+                    pi.Selected = tow;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState(Controls.Get(GameAction.Interact)));
+                    yield return null;
+                    UnityEngine.InputSystem.InputSystem.QueueStateEvent(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                    var sb = new StringBuilder();
+                    for (int f = 0; f < 20; f++) { if (f % 2 == 0) sb.Append($"[{ui.PanelTitle ?? "-"} tow={(ui.Towing != null ? "y" : "n")} blk={(ui.BlocksGameplay ? 1 : 0)} cur={Cursor.lockState}] "); yield return null; }
+                    Info($"{role} try {attempt} frames: {sb}");
+                    ScreenCapture.CaptureScreenshot(Path.Combine(dir, $"tow_{role}_{attempt}.png"));
+                    yield return Frames(3);
+                    bool open = ui.PanelTitle == "Map" && ui.Towing == dz;
+                    Check(attempt > 1 || open, $"{role}: the first press on 'Call a tow truck' opens the map to tow the dozer (panel '{ui.PanelTitle}', towing {(ui.Towing != null ? ui.Towing.displayName : "nothing")})");
+                    if (open) { Info($"{role}: opened on try {attempt}"); break; }
+                    ui.ClosePanel();
+                    yield return Frames(5);
+                }
+                ui.ClosePanel();
+                PlayerInteractor.AimOverride = null;
+                yield return Frames(5);
+                yield return Sync("done" + turn);
+            }
+            Application.logMessageReceived -= OnLog;
+            Check(errors.Count == 0, $"no errors ({errors.Count}{(errors.Count > 0 ? ": " + string.Join(" | ", errors.GetRange(0, Mathf.Min(3, errors.Count))) : "")})");
+            yield return End();
+        }
+
         IEnumerator PileScript()
         {
             var net = NetSession.Instance;

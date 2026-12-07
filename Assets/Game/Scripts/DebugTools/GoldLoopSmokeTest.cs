@@ -354,6 +354,7 @@ namespace FPSBase.DebugTools
                         case "dozerstuck": yield return DozerStuckTests(); break;
                         case "dozerrock": yield return DozerRockTests(); break;
                         case "ridgetrace": yield return RidgeTrace(); break;
+                        case "towkey": yield return TowKeyTests(); break; // (Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens")
                         case "bellyslide": yield return BellySlideTests(); break; // (Dec 6 2026, "the bulldozer gets stuck very easily", "the grader also gets stuck to easlily") // (Dec 6 2026, "the bulldozer gets stuck very easily and like if u hold w when ur stuck it slowly rocks frowardsa nd back")
                         case "trailerfly": yield return TrailerFlyTests(); break;
                         case "freebucket": yield return FreeBucketTests(); break;
@@ -17384,6 +17385,58 @@ namespace FPSBase.DebugTools
         /// <summary>(Dec 6 2026, diagnosis) the 22 t dozer set on a ridge of dirt under its belly, driven forward: what holds it, a step at a time.</summary>
         /// <summary>(Dec 6 2026) Each dozer and the grader set down on a ridge of dirt under its belly and driven forward: it slides off it
         /// and goes on (the body slides on dirt like steel), where with the old grip it stuck and lurched.</summary>
+        /// <summary>(Dec 6 2026) Look at a machine, scroll to "Call a tow truck" and press the real use key: the map opens on the first press, with that machine to tow.</summary>
+        IEnumerator TowKeyTests()
+        {
+            var site = DigSite.Instance;
+            var pi = FindFirstObjectByType<PlayerInteractor>();
+            var ui = GameUI.Instance;
+            var ins = UnityEngine.InputSystem.InputSystem.settings;
+            var bg0 = ins.backgroundBehavior; var ed0 = ins.editorInputBehaviorInPlayMode;
+            ins.backgroundBehavior = UnityEngine.InputSystem.InputSettings.BackgroundBehavior.IgnoreFocus;
+            ins.editorInputBehaviorInPlayMode = UnityEngine.InputSystem.InputSettings.EditorInputBehaviorInPlayMode.AllDeviceInputAlwaysGoesToGameView;
+            var kb = UnityEngine.InputSystem.Keyboard.current; bool madeKb = false;
+            if (kb == null) { kb = UnityEngine.InputSystem.InputSystem.AddDevice<UnityEngine.InputSystem.Keyboard>(); madeKb = true; }
+            VehicleBase v = null;
+            foreach (var c in VehicleBase.All) if (c != null && !c.Occupied && !c.Buried && site.Contains(c.transform.position)) { v = c; break; }
+            if (v == null || pi == null) { Check(false, "a machine to tow and a player on foot"); yield break; }
+            var errors = new System.Collections.Generic.List<string>();
+            void OnLog(string m, string st, LogType t) { if (t == LogType.Exception || t == LogType.Error) errors.Add(m); }
+            Application.logMessageReceived += OnLog;
+            Vector3 c0 = v.transform.TransformPoint(VehicleSpot.LocalBounds(v.transform).center);
+            Vector3 me = c0 - v.transform.forward * 0f + v.transform.right * 7f; me.y = site.SurfaceY(me) + 0.05f;
+            pi.PlaceAt(me, Quaternion.LookRotation(c0 - me).eulerAngles.y);
+            float side = VehicleSpot.LocalBounds(v.transform).extents.x + 1.2f;
+            PlayerInteractor.AimOverride = () => new Ray(c0 + v.transform.right * side, -v.transform.right);
+            for (int i = 0; i < 5; i++) yield return null;
+            UnityEngine.InputSystem.Key F = Controls.Get(GameAction.Interact);
+            for (int attempt = 1; attempt <= 3; attempt++)
+            {
+                int tow = -1;
+                for (int i = 0; i < pi.Options.Count; i++) if (pi.Options[i].label.StartsWith("Call a tow")) tow = i;
+                log.AppendLine($"INFO  try {attempt}: looking at {(pi.Current != null ? pi.Current.name : "nothing")}, {pi.Options.Count} options, tow is #{tow}, panel '{ui.PanelTitle}'");
+                if (tow < 0) { Check(false, "the look-at menu has 'Call a tow truck'"); break; }
+                pi.Selected = tow;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState(F));
+                yield return null;
+                UnityEngine.InputSystem.InputSystem.QueueStateEvent(kb, new UnityEngine.InputSystem.LowLevel.KeyboardState());
+                var sb = new System.Text.StringBuilder();
+                for (int f = 0; f < 6; f++) { sb.Append($"[{ui.PanelTitle ?? "-"} tow={(ui.Towing != null ? ui.Towing.displayName : "-")} block={ui.BlocksGameplay}] "); yield return null; }
+                log.AppendLine($"INFO  try {attempt} frames: {sb}");
+                bool open = ui.PanelTitle == "Map" && ui.Towing == v;
+                Check(attempt > 1 || open, $"the first press of {Controls.KeyName(F)} on 'Call a tow truck' opens the map to tow the {v.displayName} (panel '{ui.PanelTitle}', towing {(ui.Towing != null ? ui.Towing.displayName : "nothing")})");
+                if (open) break;
+                ui.ClosePanel();
+                for (int i = 0; i < 3; i++) yield return null;
+            }
+            Check(errors.Count == 0, $"no errors on the way ({errors.Count}{(errors.Count > 0 ? ": " + errors[0] : "")})");
+            Application.logMessageReceived -= OnLog;
+            PlayerInteractor.AimOverride = null;
+            ui.ClosePanel();
+            if (madeKb) UnityEngine.InputSystem.InputSystem.RemoveDevice(kb);
+            ins.backgroundBehavior = bg0; ins.editorInputBehaviorInPlayMode = ed0;
+        }
+
         IEnumerator BellySlideTests()
         {
             var site = DigSite.Instance;

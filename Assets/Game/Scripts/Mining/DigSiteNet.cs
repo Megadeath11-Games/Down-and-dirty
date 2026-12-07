@@ -129,11 +129,144 @@ namespace FPSBase.Mining
             try { ReadCells(r, count); } finally { holdingForNet = false; }
         }
 
+        // ------------------------------------------------------------------ the same ground on every game
+        // (Dec 6 2026, "the desync is still insane with 2 friends and me ... the dirt on the ground isent accurate") Every game sends
+        // the squares it changes, but two games changing the same squares at once, or a message that never got there (a friend
+        // still joining, a link that broke and came back), left the ground different for good. Now the ground is looked at in
+        // blocks of 16 by 16 squares: the host and each friend swap a fingerprint of every worked block, and where one differs
+        // and nobody has changed it for a few seconds, the host's squares are sent and the friend's game takes them.
+
+        public const int NetBlock = 16;
+        readonly Dictionary<int, float> blockAny = new(), blockOwn = new();
+        /// <summary>When this game last changed each square itself (the last few seconds): those are on their way to the host.</summary>
+        readonly Dictionary<int, float> ownCellAt = new();
+        bool OwnCellQuiet(int i, float s) => !ownCellAt.TryGetValue(i, out float t) || UnityEngine.Time.time - t > s;
+        float blockPurgeAt;
+        int BlocksX => (res + NetBlock - 1) / NetBlock;
+        int BlockOfCell(int i) => ((i / res) / NetBlock) * BlocksX + (i % res) / NetBlock;
+
+        void TouchBlock(int i, bool own)
+        {
+            int b = BlockOfCell(i); float t = UnityEngine.Time.time;
+            blockAny[b] = t; if (own) { blockOwn[b] = t; ownCellAt[i] = t; }
+            if (t > blockPurgeAt && (blockAny.Count > 4096 || ownCellAt.Count > 20000))
+            {
+                blockPurgeAt = t + 10f;
+                var old = new List<int>();
+                foreach (var kv in blockAny) if (t - kv.Value > 30f) old.Add(kv.Key);
+                foreach (int k in old) { blockAny.Remove(k); blockOwn.Remove(k); }
+                old.Clear();
+                foreach (var kv in ownCellAt) if (t - kv.Value > 10f) old.Add(kv.Key);
+                foreach (int k in old) ownCellAt.Remove(k);
+            }
+        }
+
+        // (Dec 6 2026, "after some digging espicially near a tall wall that starts to erode it just ruins the sync. my friends cant even
+        // see my bulldozer") A steep wall caves in after a random few seconds (up to ten in clay), the hold on a friend's squares is a
+        // second and a bit: every game caved the same wall its own way, at its own moment, with its own clods, and sent it to the
+        // others, which caved it again. The ground went different on every game, and the flood of it held up everything else (who's
+        // driving the dozer). Now a wall is caved only by the game whose own machines last changed it, or the hole at its foot:
+        // the others get it as ground.
+        readonly HashSet<int> friendLast = new();
+        /// <summary>(tests) walls left to a friend's game to cave in.</summary>
+        public static long FriendWallSkips;
+        bool FriendsWall(int x, int z)
+        {
+            if (friendLast.Count == 0 || !FPSBase.Net.NetSession.Dec6Sync) return false;
+            if (friendLast.Contains(z * res + x)) { FriendWallSkips++; return true; }
+            LowestNeighbour(x, z, out int lk);
+            int ax = x + nx[lk], az = z + nz[lk];
+            if (ax >= 0 && az >= 0 && ax < res && az < res && friendLast.Contains(az * res + ax)) { FriendWallSkips++; return true; }
+            return false;
+        }
+
+        /// <summary>The ground's arrays are here (not a far-off piece let go).</summary>
+        public bool NetAlive => orig != null;
+        /// <summary>Nobody (this game or a friend's) has changed block `b` for `s` seconds.</summary>
+        public bool BlockQuiet(int b, float s) => !blockAny.TryGetValue(b, out float t) || UnityEngine.Time.time - t > s;
+        /// <summary>This game's own machines haven't changed block `b` for `s` seconds.</summary>
+        public bool BlockOwnQuiet(int b, float s) => !blockOwn.TryGetValue(b, out float t) || UnityEngine.Time.time - t > s;
+        public bool BlockValid(int b) => b >= 0 && b < BlocksX * BlocksX;
+
+        /// <summary>Every block with a square changed since the start, in order.</summary>
+        public void WorkedBlocks(List<int> into)
+        {
+            into.Clear();
+            var set = new HashSet<int>();
+            foreach (int i in everChanged) set.Add(BlockOfCell(i));
+            into.AddRange(set); into.Sort();
+        }
+
+        /// <summary>A fingerprint of block `b`: its squares as they go to a friend (so a copy that came over the network matches exactly).</summary>
+        public uint BlockHash(int b)
+        {
+            int bx = b % BlocksX, bz = b / BlocksX;
+            int x0 = bx * NetBlock, z0 = bz * NetBlock, x1 = Mathf.Min(res, x0 + NetBlock), z1 = Mathf.Min(res, z0 + NetBlock);
+            uint h = 2166136261u;
+            for (int z = z0; z < z1; z++)
+                for (int x = x0; x < x1; x++)
+                {
+                    H(ref h, native[z, x]); H(ref h, loose[z, x]); H(ref h, looseGold[z, x]);
+                    H(ref h, looseSand[z, x]); H(ref h, looseGravel[z, x]); H(ref h, looseClay[z, x]);
+                    Hi(ref h, (trampled[z, x] ? 1 : 0) | (Mathf.RoundToInt(Mathf.Clamp01(packed[z, x]) * 127f) << 1));
+                }
+            return h;
+        }
+        static void H(ref uint h, float v) => Hi(ref h, System.BitConverter.SingleToInt32Bits(v));
+        static void Hi(ref uint h, int v) { unchecked { h = (h ^ (uint)v) * 16777619u; h ^= h >> 13; } }
+
+        /// <summary>Every square of block `b`.</summary>
+        public List<int> BlockCells(int b)
+        {
+            int bx = b % BlocksX, bz = b / BlocksX;
+            int x0 = bx * NetBlock, z0 = bz * NetBlock, x1 = Mathf.Min(res, x0 + NetBlock), z1 = Mathf.Min(res, z0 + NetBlock);
+            var l = new List<int>((x1 - x0) * (z1 - z0));
+            for (int z = z0; z < z1; z++) for (int x = x0; x < x1; x++) l.Add(z * res + x);
+            return l;
+        }
+
+        float fixOwnQuiet = -1f;
+        readonly HashSet<int> fixTaken = new();
+
+        /// <summary>
+        /// The host's squares for blocks that differed here: taken in as a friend's (theirs to settle for a moment), but not in a block
+        /// this game's own machine changed in the last `ownQuiet` seconds (that's on its way to the host). Returns the blocks changed.
+        /// </summary>
+        public int ReadHostFix(BinaryReader r, int count, float ownQuiet)
+        {
+            fixOwnQuiet = ownQuiet; fixTaken.Clear();
+            holdingForNet = true;
+            try { ReadCells(r, count); } finally { holdingForNet = false; fixOwnQuiet = -1f; }
+            return fixTaken.Count;
+        }
+
+        /// <summary>(tests) how many worked blocks this ground has, and a fingerprint of them all.</summary>
+        public string NetFingerprint()
+        {
+            if (orig == null) return "asleep";
+            var l = new List<int>(); WorkedBlocks(l);
+            uint h = 2166136261u;
+            foreach (int b in l) { Hi(ref h, b); Hi(ref h, (int)BlockHash(b)); }
+            return $"{l.Count} blocks {h:x8}";
+        }
+
+        /// <summary>(tests) the blocks whose fingerprint isn't the one given (block:hash pairs).</summary>
+        public Dictionary<int, uint> NetBlockHashes()
+        {
+            var d = new Dictionary<int, uint>();
+            if (orig == null) return d;
+            var l = new List<int>(); WorkedBlocks(l);
+            foreach (int b in l) d[b] = BlockHash(b);
+            return d;
+        }
+
         void NetMark(int x, int z)
         {
             if (applyingNet || orig == null) return;
             if (countryTile) CountryMarks++;
             int i = z * res + x;
+            TouchBlock(i, true);
+            if (friendLast.Count > 0) friendLast.Remove(i);
             scratchTouched?.Add(i); // (changed by this game's own machines during a scratch)
             everChanged.Add(i);
             netChanged.Add(i);
@@ -312,11 +445,22 @@ namespace FPSBase.Mining
                     float pk = (tb >> 1) / 127f;
                     int x = i % res, z = i / res;
                     if (x < 0 || z < 0 || x >= res || z >= res) continue;
+                    if (fixOwnQuiet > 0f)
+                    {
+                        // (the host's squares putting a block right: not a square this game changed itself a moment ago (that's on its
+                        // way to the host), and only those that differ. Square by square, not the block: a wall caving in for a minute
+                        // kept its blocks busy and nothing round it was put right)
+                        if (!OwnCellQuiet(i, fixOwnQuiet)) continue;
+                        if (native[z, x] == nat && loose[z, x] == lo && looseGold[z, x] == go && looseSand[z, x] == sa && looseGravel[z, x] == gr &&
+                            looseClay[z, x] == cl && trampled[z, x] == tr && Mathf.RoundToInt(Mathf.Clamp01(packed[z, x]) * 127f) == (tb >> 1)) continue;
+                        fixTaken.Add(BlockOfCell(i));
+                    }
                     float was = Surf(x, z);
                     native[z, x] = nat; loose[z, x] = lo; looseGold[z, x] = go;
                     looseSand[z, x] = sa; looseGravel[z, x] = gr; looseClay[z, x] = cl;
                     trampled[z, x] = tr; packed[z, x] = pk;
-                    if (holdingForNet) HoldForNet(i); // (theirs to settle for now)
+                    if (holdingForNet) { HoldForNet(i); friendLast.Add(i); } // (theirs to settle for now, and their walls to cave in)
+                    TouchBlock(i, false);
                     // a friend's blade cut this away: show it as clods rolling in front of their blade (only for show:
                     // the dirt itself arrives as ground from their game when their clods come to rest)
                     // (gathered into blocks of the map's squares first, like your own blade does: on fine ground one clod

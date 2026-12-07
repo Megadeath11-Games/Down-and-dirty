@@ -15,7 +15,7 @@ namespace FPSBase.Core
         public Interactable Current { get; private set; }
         /// <summary>The look-at menu for `Current` (empty = a plain prompt).</summary>
         public List<InteractOption> Options { get; } = new();
-        public int Selected { get; private set; }
+        public int Selected { get; set; }
         /// <summary>A menu is up: the scroll wheel picks options (and doesn't jump).</summary>
         public static bool MenuActive { get; private set; }
 
@@ -28,7 +28,15 @@ namespace FPSBase.Core
             Current = null;
             Options.Clear();
             MenuActive = false;
-            if (GameUI.Instance != null && GameUI.Instance.BlocksGameplay) return;
+            if (GameUI.Instance != null && GameUI.Instance.BlocksGameplay)
+            {
+                // (Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens": a trail in the log of the
+                // use key pressed while something has the screen, so a friend's log says what had it)
+                var k = Controls.Get(GameAction.Interact);
+                var kb = Keyboard.current;
+                if (kb != null && k != Key.None && kb[k].wasPressedThisFrame) Debug.Log("[Use] " + Controls.KeyName(k) + " pressed, not used: " + GameUI.Instance.BlockedBy);
+                return;
+            }
             if (viewCamera == null) viewCamera = GetComponentInChildren<Camera>();
 
             // in third person the camera is behind you: start the ray level with your head, not at the camera
@@ -62,6 +70,7 @@ namespace FPSBase.Core
                 else
                 {
                     var o = Options[Selected];
+                    Debug.Log($"[Use] {Current.name}: '{o.label}' (#{Selected + 1} of {Options.Count}{(o.enabled ? "" : ", can't: " + o.note)})");
                     if (!o.enabled) GameUI.Toast(string.IsNullOrEmpty(o.note) ? "Can't do that right now" : o.note);
                     else o.run?.Invoke(this);
                 }

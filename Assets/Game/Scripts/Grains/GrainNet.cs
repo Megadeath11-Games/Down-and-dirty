@@ -48,6 +48,8 @@ namespace FPSBase.Grains
         /// <summary>(tests) grains sent and taken in, all told.</summary>
         public static long SentGrains, ReadGrains, SentGone, ReadGone, WriteCalls, WriteStale;
         public static int SentCount => sent.Count;
+        /// <summary>(tests) our grains a friend has riding in machine `netId` (what GhostsIn counts on their game).</summary>
+        public static int SentIn(int netId) { int n = 0; foreach (var s in sent.Values) if (s.frame == netId) n++; return n; }
 
         /// <summary>A friend joined (or our copies were lost): everything again from scratch.</summary>
         public static void ResendAll() { resetNext = true; }
@@ -110,6 +112,7 @@ namespace FPSBase.Grains
                 hadSim = false; resetNext = false; sent.Clear(); lastReads = -1;
                 w.Write(true); w.Write(0f); w.Write(0f); w.Write(0f); w.Write(0f); w.Write((ushort)0);
                 WritePacked(w, new MemoryStream());
+                w.Write(0); // (how many of ours they should have now: none)
                 return true;
             }
             int n = sim.NetCopy(out var pos, out var vel, out var st, out float ct, out int reads);
@@ -130,6 +133,7 @@ namespace FPSBase.Grains
                 var rr = new MemoryStream(); var rrw = new BinaryWriter(rr);
                 rrw.Write(0); rrw.Write(gone.Count); foreach (int k in gone) WriteSlot(rrw, k); rrw.Flush();
                 WritePacked(w, rr);
+                w.Write(sent.Count);
                 return true;
             }
             lastReads = reads; hadSim = true;
@@ -217,6 +221,9 @@ namespace FPSBase.Grains
             long end = raw.Position; raw.Position = countAt; rw.Write(entries); rw.Flush(); raw.Position = end;
             SentGrains += entries;
             WritePacked(w, raw);
+            // (Dec 6 2026, "peoples buckets are full") how many of our grains a friend should have now: one that missed some (still
+            // joining, a broken link) has a bucket that never empties, and asks for them all again
+            w.Write(sent.Count);
             return true;
         }
 
@@ -244,7 +251,22 @@ namespace FPSBase.Grains
         static readonly Dictionary<int, float> streamedAt = new();
 
         /// <summary>A friend's machine whose bucket or box holds grains they send (draw those, not a heap of its own).</summary>
-        public static bool Streamed(int netId) => netId != 0 && streamedAt.TryGetValue(netId, out float t) && Time.time - t < 2f;
+        public static bool Streamed(int netId) => netId != 0 && ((streamedAt.TryGetValue(netId, out float t) && Time.time - t < 2f) || HasGhosts(netId));
+
+        // (Dec 6 2026, "peoples buckets are full") on a full link a friend's grains wait their turn behind the ground, for more than the two
+        // seconds above: their bucket then drew a full heap of its own on top of their grains still riding in it. A bucket with a
+        // friend's grains in it is theirs to show, however long since the last word.
+        static int ghostFrame = -1;
+        static readonly HashSet<int> ghostIds = new();
+        static bool HasGhosts(int netId)
+        {
+            if (ghostFrame != Time.frameCount)
+            {
+                ghostFrame = Time.frameCount; ghostIds.Clear();
+                foreach (var s in senders.Values) foreach (var g in s.g.Values) if (g.f != null) ghostIds.Add(g.f.netId);
+            }
+            return ghostIds.Contains(netId);
+        }
 
         /// <summary>(tests) a friend's grains we have, and those riding in a machine of theirs.</summary>
         public static int GhostCount { get { int n = 0; foreach (var s in senders.Values) n += s.g.Count; return n; } }
@@ -258,7 +280,8 @@ namespace FPSBase.Grains
             foreach (var s in senders.Values) foreach (var kv in s.g) if (Place(kv.Value, out var p)) into.Add((kv.Key, p, kv.Value.f != null));
         }
 
-        public static void Read(BinaryReader r, ulong from)
+        /// <summary>Takes a friend's grains in; false when what we have of theirs isn't what they say we should (ask for it all again).</summary>
+        public static bool Read(BinaryReader r, ulong from)
         {
             bool reset = r.ReadBoolean();
             Vector3 o = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
@@ -278,11 +301,12 @@ namespace FPSBase.Grains
             }
             int len = r.ReadInt32();
             var packed = new MemoryStream(r.ReadBytes(len));
+            int expect = r.BaseStream.Length - r.BaseStream.Position >= 4 ? r.ReadInt32() : -1;
             var raw = new MemoryStream();
             using (var z = new DeflateStream(packed, CompressionMode.Decompress)) z.CopyTo(raw);
             raw.Position = 0;
             var br = new BinaryReader(raw);
-            if (raw.Length < 4) return;
+            if (raw.Length < 4) return expect < 0 || sd.g.Count == expect;
             int n = br.ReadInt32();
             float now = Time.time;
             for (int e = 0; e < n; e++)
@@ -311,7 +335,11 @@ namespace FPSBase.Grains
             ReadGone += nr;
             ReadGrains += n;
             EnsureDrawer();
+            if (expect >= 0 && sd.g.Count != expect) { OutOfStep++; return false; }
+            return true;
         }
+        /// <summary>(tests) times a friend's grains here weren't what they'd sent.</summary>
+        public static long OutOfStep;
 
         /// <summary>A friend left (or a new world): their grains go.</summary>
         public static void Forget(ulong from) { senders.Remove(from); }

@@ -20,6 +20,10 @@ namespace FPSBase.World
         static readonly Dictionary<ulong, Remote> remotes = new();
         static readonly Dictionary<Vector2Int, int> sentSig = new();   // what each changed piece of our window was when last sent
         static readonly Queue<Vector2Int> toBuild = new();
+        // (friend's pieces drawn where our game didn't know the ground yet: drawn again once it does)
+        static readonly HashSet<Vector2Int> waitGround = new();
+        /// <summary>(tests) the highest a friend's water has been drawn over the ground under it, since the last ask (m).</summary>
+        public static float KeptHighest;
         /// <summary>(tests) pieces sent and taken in from friends.</summary>
         public static int NetPiecesIn, NetPiecesOut;
 
@@ -138,10 +142,29 @@ namespace FPSBase.World
             if (w0 != null) w0.FarShown();
         }
 
+        /// <summary>(tests) a piece of water as a friend's game would send it, `depth` deep all over, kept to be drawn.</summary>
+        public static void TestFriendPiece(Vector2Int key, float depth)
+        {
+            var d = new float[ChunkCells * ChunkCells];
+            for (int i = 0; i < d.Length; i++) d[i] = depth;
+            if (!pieces.TryGetValue(key, out var pc)) pieces[key] = pc = new Piece { key = key };
+            pc.stored = d; pc.kept = true; pc.changed = 1f;
+            if (!toBuild.Contains(key)) toBuild.Enqueue(key);
+        }
+
+        /// <summary>(tests) a friend's piece as it's drawn on our game: false if it isn't; `top` the highest it's drawn.</summary>
+        public static bool KeptDrawn(Vector2Int key, out float top)
+        {
+            top = 0f;
+            if (!pieces.TryGetValue(key, out var pc) || pc.go == null || !pc.go.activeSelf || pc.mesh == null) return false;
+            top = pc.mesh.bounds.max.y;
+            return true;
+        }
+
         /// <summary>A friend left: their river readings no longer count (the water they changed stays, as a save keeps it).</summary>
         public static void Forget(ulong from) => remotes.Remove(from);
 
-        static void ClearNet() { remotes.Clear(); sentSig.Clear(); toBuild.Clear(); }
+        static void ClearNet() { remotes.Clear(); sentSig.Clear(); toBuild.Clear(); waitGround.Clear(); }
 
         /// <summary>(main thread, the steps joined) a friend's water drawn, a piece a frame; and what comes into our window less what their dam upstream holds back.</summary>
         void ApplyRemote()
@@ -151,9 +174,14 @@ namespace FPSBase.World
                 var k = toBuild.Dequeue();
                 if (pieces.TryGetValue(k, out var pc) && pc.kept && pc.stored != null && !(placed && InWindow(k, origin) && ready[(k.y - origin.y) * NC + (k.x - origin.x)]))
                 {
-                    BuildStored(pc);
+                    if (BuildStored(pc)) waitGround.Add(k); else waitGround.Remove(k);
                     FarShown();
                 }
+            }
+            else if (waitGround.Count > 0 && Time.frameCount % 30 == 0)
+            {
+                foreach (var k in waitGround) toBuild.Enqueue(k);
+                waitGround.Clear();
             }
             for (int i = 0; i < inlets.Count; i++)
             {
@@ -212,14 +240,20 @@ namespace FPSBase.World
         static readonly int[] sIdx = new int[(ChunkCells + 1) * (ChunkCells + 1)];
         static readonly float[] sGround = new float[ChunkCells * ChunkCells];
 
-        /// <summary>A piece kept as a friend left it (not in our window): drawn from its depths on the ground as it is here.</summary>
-        static void BuildStored(Piece pc)
+        /// <summary>A piece kept as a friend left it (not in our window): drawn from its depths on the ground as it is here.
+        /// True: some of it is on ground our game doesn't know yet (left out for now, to be drawn again).</summary>
+        /// <remarks>(Dec 6 2026, "my friends still see the rivers going straight up") where our game has no ground (a piece of the map not
+        /// made yet, or past its edge) the ground reads as 10 km up, and the friend's water there was drawn standing on it: a column of water
+        /// into the sky. The water our own game runs had been kept off such spots (Nov 28); a friend's wasn't.</remarks>
+        static bool BuildStored(Piece pc)
         {
             var d = pc.stored;
             float ox = pc.key.x * ChunkM, oz = pc.key.y * ChunkM;
             for (int z = 0; z < ChunkCells; z++)
                 for (int x = 0; x < ChunkCells; x++)
                     sGround[z * ChunkCells + x] = d[z * ChunkCells + x] > 0.01f ? Ground(ox + (x + 0.5f) * C, oz + (z + 0.5f) * C) : 0f;
+            bool missing = false;
+            bool Wet(int i) { if (d[i] <= 0.01f) return false; if (sGround[i] > OffMap) { missing = true; return false; } return true; }
             smv.Clear(); smt.Clear();
             for (int i = 0; i < sIdx.Length; i++) sIdx[i] = -1;
             int V(int vx, int vz)
@@ -232,8 +266,7 @@ namespace FPSBase.World
                     {
                         int x = vx + dx, z = vz + dz;
                         if (x < 0 || z < 0 || x >= ChunkCells || z >= ChunkCells) continue;
-                        float dep = d[z * ChunkCells + x];
-                        if (dep > 0.01f) { sum += sGround[z * ChunkCells + x] + dep; n++; }
+                        if (Wet(z * ChunkCells + x)) { sum += sGround[z * ChunkCells + x] + d[z * ChunkCells + x]; n++; }
                     }
                 sIdx[vi] = smv.Count;
                 smv.Add(new Vector3(ox + vx * C, n > 0 ? sum / n : 0f, oz + vz * C));
@@ -242,11 +275,11 @@ namespace FPSBase.World
             for (int z = 0; z < ChunkCells; z++)
                 for (int x = 0; x < ChunkCells; x++)
                 {
-                    if (d[z * ChunkCells + x] <= 0.01f) continue;
+                    if (!Wet(z * ChunkCells + x)) continue;
                     int a = V(x, z), b = V(x + 1, z), c = V(x, z + 1), e = V(x + 1, z + 1);
                     smt.Add(a); smt.Add(c); smt.Add(e); smt.Add(a); smt.Add(e); smt.Add(b);
                 }
-            if (smt.Count == 0) { if (pc.go != null) pc.go.SetActive(false); return; }
+            if (smt.Count == 0) { if (pc.go != null) pc.go.SetActive(false); return missing; }
             if (pc.go == null)
             {
                 pc.go = new GameObject($"River water (running) {pc.key.x},{pc.key.y}");
@@ -258,6 +291,15 @@ namespace FPSBase.World
             pc.mesh.Clear();
             pc.mesh.SetVertices(smv); pc.mesh.SetTriangles(smt, 0);
             pc.mesh.RecalculateNormals(); pc.mesh.RecalculateBounds();
+            // (tests) how high over the ground the drawn top stands, at worst
+            for (int z = 0; z < ChunkCells; z++)
+                for (int x = 0; x < ChunkCells; x++)
+                    if (d[z * ChunkCells + x] > 0.01f && sGround[z * ChunkCells + x] < OffMap)
+                    {
+                        int vi = sIdx[z * (ChunkCells + 1) + x];
+                        if (vi >= 0) KeptHighest = Mathf.Max(KeptHighest, smv[vi].y - sGround[z * ChunkCells + x]);
+                    }
+            return missing;
         }
     }
 }

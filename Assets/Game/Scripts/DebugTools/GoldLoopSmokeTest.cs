@@ -330,6 +330,7 @@ namespace FPSBase.DebugTools
                         case "country": yield return CountryTests(); break;
                         case "sharedflush": yield return SharedFlushTests(); break;
                         case "rivers": yield return RiverTests(); break;
+                        case "friendwater": yield return FriendWaterTests(); break;
                         case "usermap": yield return UserMapTests(); break;
                         case "countrydig": yield return CountryDigTests(); break;
                         case "land": yield return LandTests(); break;
@@ -18760,6 +18761,55 @@ namespace FPSBase.DebugTools
         /// also the bed of the rivers should be rocky like a real river bed, also add small creeks coming down the mountains": the
         /// water runs downstream, a dam across it holds it back (it rises behind, below goes dry), a ditch from it fills, water left
         /// changed is kept, the beds are stony, and creeks run down from the high ground.</summary>
+        /// <summary>(Dec 6 2026, "my friends still see the rivers going straight up") water a friend's game sends is drawn on ours on
+        /// the ground as we have it: where we have no ground (past the map's edge, a piece of the map not made yet) none is drawn, not a
+        /// column of it 10 km into the sky; and on the map it lies on the ground.</summary>
+        IEnumerator FriendWaterTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var vcam = cam != null ? cam.GetComponent<VehicleCamera>() : null; if (vcam != null) vcam.enabled = false;
+            var gb = FPSBase.World.WorldGen.Bounds;
+            Vector3 q = Vector3.zero, far = Vector3.zero; bool found = false;
+            foreach (var rv in FPSBase.World.WorldGen.Rivers)
+            {
+                if (rv.creek || found) continue;
+                for (int j = 0; j < rv.path.Count && !found; j += 5)
+                {
+                    var a = rv.path[j];
+                    if (a.x < gb.xMin + 150f || a.x > gb.xMax - 150f || a.z < gb.yMin + 150f || a.z > gb.yMax - 150f) continue;
+                    for (int k = j + 5; k < rv.path.Count; k += 5)
+                    {
+                        var b = rv.path[k];
+                        if (b.x < gb.xMin + 150f || b.x > gb.xMax - 150f || b.z < gb.yMin + 150f || b.z > gb.yMax - 150f) continue;
+                        if ((b - a).magnitude > 350f) { q = a; far = b; found = true; break; }
+                    }
+                }
+            }
+            Check(found, "a river with two spots far apart on it");
+            if (!found) yield break;
+            for (int i = 0; i < 40; i++) { if (cam != null) cam.transform.position = q + Vector3.up * 8f; FPSBase.World.CountryGround.Step(q); yield return null; }
+            FPSBase.World.RiverWater.Place(q);
+            FPSBase.World.RiverWater.Run(5f);
+            float cm = FPSBase.World.RiverWater.ChunkM;
+            var onMap = new Vector2Int(Mathf.FloorToInt(far.x / cm), Mathf.FloorToInt(far.z / cm));
+            var offMap = new Vector2Int(Mathf.FloorToInt((gb.xMax + 80f) / cm), Mathf.FloorToInt(q.z / cm));
+            FPSBase.World.RiverWater.KeptHighest = 0f;
+            FPSBase.World.RiverWater.TestFriendPiece(onMap, 0.6f);
+            FPSBase.World.RiverWater.TestFriendPiece(offMap, 0.6f);
+            for (int i = 0; i < 90; i++) { if (cam != null) cam.transform.position = q + Vector3.up * 8f; yield return null; }
+            bool inShown = FPSBase.World.RiverWater.KeptDrawn(onMap, out float inTop), outShown = FPSBase.World.RiverWater.KeptDrawn(offMap, out float outTop);
+            float gFar = FPSBase.World.RiverWater.Ground(far.x, far.z);
+            log.AppendLine($"INFO  a friend's water: on the map at {far} drawn {inShown}, top {inTop:0.0} (ground there {gFar:0.0}); past the map's edge drawn {outShown}, top {outTop:0.0}; highest over its ground {FPSBase.World.RiverWater.KeptHighest:0.00} m");
+            Check(inShown && inTop < gFar + 40f, $"a friend's water on the map is drawn on the ground (top {inTop:0.0}, ground {gFar:0.0})");
+            Check(FPSBase.World.RiverWater.KeptHighest < 1.5f, $"and no more than its depth over the ground anywhere ({FPSBase.World.RiverWater.KeptHighest:0.00} m for 0.6 m of water)");
+            Check(!outShown || outTop < 1000f, $"where we have no ground (past the map's edge) no column of it goes up into the sky ({(outShown ? $"drawn up to {outTop:0} m" : "none drawn")})");
+        }
+
         IEnumerator RiverTests()
         {
             var WG = typeof(FPSBase.World.WorldGen);

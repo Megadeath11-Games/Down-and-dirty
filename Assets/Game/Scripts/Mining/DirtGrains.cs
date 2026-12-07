@@ -335,13 +335,17 @@ namespace FPSBase.Mining
         public static void TestSnapshot(List<(Vector3 born, Vector3 p, Vector3 v, bool pushed, int how)> into)
         {
             into.Clear();
-            if (inst != null) for (int i = 0; i < inst.count; i++) if (!inst.g[i].visual && inst.g[i].sinkT <= 0f) into.Add((new Vector3(inst.g[i].tid, 0f, 0f), inst.g[i].dpOn ? inst.g[i].dp : inst.g[i].p, inst.g[i].v, inst.g[i].pushed, inst.g[i].how | (inst.g[i].onClod ? 4 : 0)));
+            if (inst != null) for (int i = 0; i < inst.count; i++) if (!inst.g[i].visual && inst.g[i].sinkT <= 0f) into.Add((new Vector3(inst.g[i].tid, 0f, 0f), inst.g[i].dpOn && !TestRawP ? inst.g[i].dp : inst.g[i].p, inst.g[i].v, inst.g[i].pushed, inst.g[i].how | (inst.g[i].onClod ? 4 : 0)));
         }
         /// <summary>(tests) true: the clods don't bump each other.</summary>
         public static bool TestNoBump;
 
         /// <summary>(tests) false: every clod at a blade's face gets a new random kick every step, as before.</summary>
         public static bool SteadyPush = true;
+        /// <summary>(tests) how far past the blade's own step a clod behind the face is put out in front a step (m).</summary>
+        public static float TestPushSlack = 0.02f;
+        /// <summary>(tests) the snapshot gives where clods are, not where they're drawn.</summary>
+        public static bool TestRawP;
         /// <summary>Shove every clod that's behind a blade face out in front of it, at the blade's speed.</summary>
         void ApplyPushers(float dt)
         {
@@ -367,7 +371,7 @@ namespace FPSBase.Mining
                     // behind (or in) the face: out in front of it, moving with it (a few cm a step at most: a clod
                     // well behind the face comes round in front over a few steps, not in one jump)
                     float outBy = q.r - lon;
-                    if (SmoothLanding) outBy = Mathf.Min(outBy, Mathf.Max(0f, speed) * dt * 1.5f + (SteadyPush ? 0.02f : 0.06f));
+                    if (SmoothLanding) outBy = Mathf.Min(outBy, Mathf.Max(0f, speed) * dt * 1.5f + (SteadyPush ? TestPushSlack : 0.06f));
                     if (outBy > MaxPushJump) MaxPushJump = outBy;
                     q.p += b.fwd * outBy;
                     if (q.sinkT > 0f) { q.sinkT = 0f; if (!q.visual) q.r = RadiusOf(q.load.volume) * Mathf.Max(0.6f, q.sinkR / Mathf.Max(1e-4f, RadiusOf(q.sinkVol))); }
@@ -543,7 +547,7 @@ namespace FPSBase.Mining
             if (d2 >= rr * rr || d2 < 1e-10f) return;
             float dist = Mathf.Sqrt(d2), id = 1f / dist;
             float nx = dx * id, ny = dy * id, nz = dz * id;
-            float push = (rr - dist) * 0.5f;
+            float push = (rr - dist) * 0.5f * Mathf.Clamp01(BumpSoft);
             sPx[a] += nx * push; sPy[a] += ny * push; sPz[a] += nz * push;
             sPx[b] -= nx * push; sPy[b] -= ny * push; sPz[b] -= nz * push;
             ref Grain ga = ref g[sIdx[a]];

@@ -166,7 +166,7 @@ namespace FPSBase.Vehicles
         {
             // nobody driving (parked, or rolling / test-driven without a driver): the blade still works the ground it
             // moves through, and a heap it pushed earlier and left behind doesn't keep holding the machine back
-            if (!Occupied && !NetRemote)
+            if (!Occupied && !NetRemote && !(TestAsDriven && AutoDriven))
             {
                 if (Mathf.Abs(ForwardSpeed) > 0.05f) Work(ForwardSpeed, Time.fixedDeltaTime);
                 // (stopped: the heap it's up against still pushes back, or the machine lurches into it every time it
@@ -175,6 +175,10 @@ namespace FPSBase.Vehicles
             }
             base.FixedUpdate();
         }
+
+        /// <summary>(tests) a test-driven dozer works its blade every frame, as one with a driver does, not every physics step.</summary>
+        public static bool TestAsDriven;
+        protected override void IdleUpdate(float dt) { if (TestAsDriven && AutoDriven && !NetRemote) Work(ForwardSpeed, dt); }
 
         protected override void DriveUpdate(float dt)
         {
@@ -210,6 +214,8 @@ namespace FPSBase.Vehicles
         float cutLoad, cutEnergyDensity = 45000f;
         /// <summary>What the blade's heap and cut are holding the dozer back with (N).</summary>
         public float BladeLoad => resistForce;
+        /// <summary>The heap's drag as a share of its weight (tests: 0.9 = as before).</summary>
+        public static float HeapDrag = 0.6f;
         /// <summary>For the tests: the cut's share of the blade load (N).</summary>
         public float CutLoad => cutLoad;
 
@@ -338,7 +344,9 @@ namespace FPSBase.Vehicles
                 float cutWant = v > 0.02f && cv > 1e-6 ? cutEnergyDensity * bladeWidth * depthIn : 0f;
                 cutLoad = Mathf.Lerp(cutLoad, cutWant, 1f - Mathf.Exp(-dt * 8f));
                 // (going forward into it, or stopped against it: backing away, the heap's left behind)
-                resistForce = v > -0.02f ? heapKg * 9.81f * 0.9f + cutLoad : 0f;
+                // (Dec 2026, "dozers slow down too much when pushing a full blade") the heap slides on the ground under it, dirt on dirt,
+                // about 0.6 of its weight; at 0.9 a full blade held every dozer to half its speed (the medium 4.8 of 9.8 km/h)
+                resistForce = v > -0.02f ? heapKg * 9.81f * HeapDrag + cutLoad : 0f;
             }
             else
             {

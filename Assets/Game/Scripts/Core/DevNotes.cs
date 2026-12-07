@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 112  ·  Dec 6, 2026", title = "Clods roll, a full blade keeps going",
+                body =
+                "• The clods in front of a dozer blade roll instead of shaking. In a heap the blade squeezes, every clod pushed its neighbours fully apart every frame, into the next ones, which pushed it back: they jumped 3 to 5 cm a frame. Now they ease apart over a few frames. In the test the shake went from 30-55 mm a frame to 5-12." + "\n" +
+                "• A dozer pushing a full blade keeps more of its speed. The heap dragged on the ground as if it were grinding, not sliding: the medium dozer went 4.8 km/h with a full blade, now 6.3; the mining dozer 4.5, now 6.0; the small one 4.1, now 5.3." },
             new Post { date = "Update 111  ·  Dec 6, 2026", title = "Three players see the same dirt",
                 body =
                 "• Three-player games stay in step. On a busy link the dirt drifted apart between players: a friend's bucket looked full when it wasn't, ground by a caving trench was metres different on each screen, and some of it stayed wrong for good. In a test copying Steam's send rate for each friend, a friend's bucket showed twice the dirt it held and the ground was off by up to 3.7 m. With this update both match." + "\n" +
@@ -942,6 +946,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Push a big heap with a dozer: the clods in front of the blade roll over and tumble, no shaking",
+            "Push a full blade of dirt with the medium dozer: it keeps going at about 6 km/h, not a crawl",
             "Three players (one joining late): dig a deep trench and let its walls cave while a friend dozes and fills a bucket: everyone sees the same ground and the same load",
             "Multiplayer: buy or deliver a machine while friends are digging: it shows up for them straight away",
             "Multiplayer: no rivers going straight up into the sky on a friend's screen",

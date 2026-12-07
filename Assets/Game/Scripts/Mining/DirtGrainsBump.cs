@@ -14,7 +14,7 @@ namespace FPSBase.Mining
     struct ClodBumpJob : IJob
     {
         public int count, live;
-        public float small, maxR, inv;
+        public float small, maxR, inv, soft;
         [ReadOnly] public NativeArray<byte> active;
         [ReadOnly] public NativeArray<float> r;
         public NativeArray<Vector3> p, v;
@@ -132,7 +132,7 @@ namespace FPSBase.Mining
             if (d2 >= rr * rr || d2 < 1e-10f) return;
             float dist = Mathf.Sqrt(d2), id = 1f / dist;
             float nx = dx * id, ny = dy * id, nz = dz * id;
-            float push = (rr - dist) * 0.5f;
+            float push = (rr - dist) * 0.5f * soft;
             sPx[a] += nx * push; sPy[a] += ny * push; sPz[a] += nz * push;
             sPx[b] -= nx * push; sPy[b] -= ny * push; sPz[b] -= nz * push;
             int ia = sIdx[a], ib = sIdx[b];
@@ -158,6 +158,12 @@ namespace FPSBase.Mining
         public const int BumpTableSize = 8192;
         /// <summary>(tests) false: the clods bump each other with the plain C# version.</summary>
         public static bool BurstBump = true;
+        /// <summary>
+        /// How much of their overlap two clods are pushed apart by in one frame. (Dec 2026, "fix the issue with the vibrating clods")
+        /// All of it at once, a heap the blade squeezes jumped: each clod pushed out its whole overlap, into the next, which pushed it back,
+        /// 4 to 9 cm a frame as drawn. A share a frame and they ease apart over a few, and roll. (tests: 1 = as before)
+        /// </summary>
+        public static float BumpSoft = 0.35f;
 
         NativeArray<byte> nbActive, nbOnClod;
         NativeArray<float> nbR, nbSPx, nbSPy, nbSPz, nbSR;
@@ -210,7 +216,7 @@ namespace FPSBase.Mining
             float small = Mathf.Clamp(sumR / live * 1.6f, 0.05f, 0.3f);
             var job = new ClodBumpJob
             {
-                count = count, live = live, small = small, maxR = maxR, inv = 1f / (1.64f * small),
+                count = count, live = live, small = small, maxR = maxR, inv = 1f / (1.64f * small), soft = Mathf.Clamp01(BumpSoft),
                 active = nbActive, r = nbR, p = nbP, v = nbV, onClod = nbOnClod,
                 slotStart = nbSlotStart, gSlot = nbGSlot, sIdx = nbSIdx, sX = nbSX, sY = nbSY, sZ = nbSZ, sK = nbSK,
                 sPx = nbSPx, sPy = nbSPy, sPz = nbSPz, sR = nbSR, bigs = nbBigs,

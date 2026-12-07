@@ -48,6 +48,7 @@ namespace FPSBase.DebugTools
                         case "tyres": DumpPickup.TyreBodies = false; break;
                         case "park": VehicleBase.ParkHold = false; break;
                         case "burst": DirtGrains.BurstBump = false; break;
+                        case "bumpold": DirtGrains.BumpSoft = 1f; break;
                     }
                 log.AppendLine($"INFO  switched off for this run: {off}");
             }
@@ -351,6 +352,16 @@ namespace FPSBase.DebugTools
                         case "fitperfs": FitPerfStill = true; yield return FitPerfTests(); FitPerfStill = false; break;
                         case "trackstuck": yield return TrackStuckTests(); break;
                         case "dozerpile": yield return DozerPileTests(); break;
+                        case "dozerpileold": Bulldozer.HeapDrag = 0.9f; yield return DozerPileTests(); Bulldozer.HeapDrag = 0.6f; break;
+                        case "dozerpiled": Bulldozer.TestAsDriven = true; yield return DozerPileTests(); Bulldozer.TestAsDriven = false; break;
+                        case "shakeprobe":
+                            Bulldozer.TestAsDriven = true;
+                            foreach (float bs in new[] { 1f, 0.35f, 0.2f })
+                            { DirtGrains.BumpSoft = bs; log.AppendLine($"INFO  ==== probe: bump {bs:0.00}"); yield return DozerPileTests(); }
+                            DirtGrains.BumpSoft = 0.35f;
+                            Bulldozer.TestAsDriven = false; break;
+                        case "dozerfull": yield return DozerFullBladeTests(); break;
+                        case "dozerfullold": Bulldozer.HeapDrag = 0.9f; FullBladeMin = 0f; yield return DozerFullBladeTests(); Bulldozer.HeapDrag = 0.6f; FullBladeMin = 0.6f; break;
                         case "dozerstuck": yield return DozerStuckTests(); break;
                         case "dozerrock": yield return DozerRockTests(); break;
                         case "ridgetrace": yield return RidgeTrace(); break;
@@ -1329,6 +1340,61 @@ namespace FPSBase.DebugTools
                     Check(feelGo[0][ph] > feelGo[1][ph] * 1.15f + 0.5f && feelGo[1][ph] > feelGo[2][ph] * 1.15f + 0.5f, $"{machine}: {names[ph]} goes further the lower the resistance (0%: {feelGo[0][ph]:0.0} deg, 100%: {feelGo[1][ph]:0.0}, 200%: {feelGo[2][ph]:0.0} in the first second)");
         }
         static readonly float[][] feelGo = new float[3][];
+
+        /// <summary>(Dec 2026, "dozers slow down too much when pushing a full blade") each dozer at full throttle, blade at the ground,
+        /// into a long row of loose dirt that fills its blade: how fast it goes with a full blade against running free.</summary>
+        IEnumerator DozerFullBladeTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null) continue;
+                Vector3 st = new Vector3(-20f + (k % 3) * 20f, 0f, -160f + (k / 3) * 40f); k++;
+                if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 30f)) { log.AppendLine($"INFO  full blade spot {st} is off the dig site"); continue; }
+                st.y = site.SurfaceY(st);
+                var dz = Instantiate(l.prefab, st + Vector3.up * 0.3f, Quaternion.identity).GetComponent<Bulldozer>();
+                var rb = dz.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+                dz.fuel = dz.fuelCapacity;
+                Vector3 fwd = dz.transform.forward;
+                float C = dz.heapCapacity;
+                // a row of loose dirt from 5 m ahead of the blade, 14 m long: the blade fills over its first 7 m
+                for (float d = 5f; d < 19f; d += 0.5f)
+                {
+                    Vector3 p = dz.bladeEdge.position + fwd * d;
+                    site.Deposit(new Vector3(p.x, site.SurfaceY(p), p.z), MaterialLoad.Mix(C / 14f, 0f, 0f, 0f, 0f), dz.bladeWidth * 0.4f);
+                }
+                site.SettleNow();
+                dz.SetBlade(0f);
+                float w = rb.mass * 9.81f, vFree = 0f, P = dz.DrivePower;
+                float sumV = 0f; int nV = 0; float sumLoad = 0f, sumHeap = 0f;
+                Vector3 p0 = dz.transform.position;
+                dz.TestDrive(1f);
+                var sb = new System.Text.StringBuilder();
+                float next = 0f;
+                for (float t = 0f; t < 25f; t += Time.deltaTime)
+                {
+                    float sp = dz.ForwardSpeed, went = Vector3.Dot(dz.transform.position - p0, fwd);
+                    if (went < 4f && t > 1f) vFree = Mathf.Max(vFree, sp);
+                    bool full = dz.HeapVolume > C * 0.8f;
+                    if (full) { sumV += sp; nV++; sumLoad += dz.BladeLoad; sumHeap += dz.HeapVolume; }
+                    if (t >= next) { next += 1f; sb.Append($"[{t:0}s {went:0.0}m {sp * 3.6f:0.0}km/h heap {dz.HeapVolume:0.0} load {dz.BladeLoad / w * 100f:0}%] "); }
+                    if (went > 24f) break;
+                    yield return null;
+                }
+                dz.TestDrive(0f);
+                float vFull = nV > 0 ? sumV / nV : 0f;
+                log.AppendLine($"INFO  full blade {dz.displayName}: {rb.mass / 1000f:0.0} t, {P / 1000f:0} kW, blade {C:0.#} m3; free {vFree * 3.6f:0.0} km/h, full blade {vFull * 3.6f:0.0} km/h ({(vFree > 0f ? vFull / vFree : 0f):P0}), heap {(nV > 0 ? sumHeap / nV : 0f):0.0} m3, load {(nV > 0 ? sumLoad / nV / w : 0f):P0} of its weight");
+                log.AppendLine("INFO    " + sb);
+                Check(nV > 0, $"{dz.displayName}: the blade filled up ({dz.HeapVolume:0.0} of {C:0.#} m3)");
+                Check(nV > 0 && vFull > vFree * FullBladeMin, $"{dz.displayName}: a full blade still goes {(vFree > 0f ? vFull / vFree : 0f):P0} of its free speed ({vFull * 3.6f:0.0} of {vFree * 3.6f:0.0} km/h)");
+                Destroy(dz.gameObject);
+                yield return null;
+            }
+        }
+        public static float FullBladeMin = 0.55f;
 
         IEnumerator PileResistTests()
         {
@@ -17322,7 +17388,7 @@ namespace FPSBase.DebugTools
                     }
                     (last, next) = (next, last); (lastP, nextP) = (nextP, lastP);
                 }
-                void KeepWorking() { if (Mathf.Abs(d.ForwardSpeed) <= 0.05f) d.Work(d.ForwardSpeed, Time.deltaTime); } // (a driver's machine works every frame, stopped or not)
+                void KeepWorking() { if (Mathf.Abs(d.ForwardSpeed) <= 0.05f && !Bulldozer.TestAsDriven) d.Work(d.ForwardSpeed, Time.deltaTime); } // (a driver's machine works every frame, stopped or not)
                 string State() { var p = d.Pull; return $"speed {d.ForwardSpeed:0.00} m/s, blade {d.BladeHeight * 100f:0} cm, reading {d.HeapVolume:0.00} m3 of {d.heapCapacity:0.0} (really ahead and above the edge {Ahead(d.bladeEdge.position.y - 0.03f):0.00}, ahead at any height {Ahead(-1e4f):0.00}), blade load {d.BladeLoad / 1000f:0} kN (cut {d.CutLoad / 1000f:0}), pull {p.pull / 1000f:0} kN of {p.cap / 1000f:0}, resist {p.resist / 1000f:0}, limited {p.limited}, slipping {p.slipping}, belts {d.BeltSlip:0.00} m/s, buried {d.Buried} ({d.BuryDepth:0.00}), push back {d.BladePushBack * 100f:0}%, tilt {Vector3.Angle(d.transform.up, Vector3.up):0} deg, clods {DirtGrains.Live}"; }
                 // ---- push the pile
                 Vector3 pStart = d.transform.position;

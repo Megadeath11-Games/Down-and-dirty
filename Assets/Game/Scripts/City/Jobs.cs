@@ -990,7 +990,9 @@ namespace FPSBase.City
                     if (tp.z <= 0f) continue;
                     var tc = new GUIContent($"Dig to the blue box: {j.depth:0.0#} m deep  ·  {j.width * 100f:0} cm wide  ·  {j.Length:0.0} m long");
                     var ts = trenchLabel.CalcSize(tc);
+                    GUI.color = new Color(1f, 1f, 1f, 0.8f * GameSettings.LabelOpacity);
                     GUI.Box(Free(new Rect(tp.x - ts.x / 2f - 6f, Screen.height - tp.y - 14f, ts.x + 12f, 28f)), tc, trenchLabel);
+                    GUI.color = Color.white;
                 }
                 foreach (var j in jobs)
                 {
@@ -1002,7 +1004,18 @@ namespace FPSBase.City
                     string who = WhoHas(j);
                     var c = new GUIContent($"{j.House.Address}  ·  {j.Title}{(who == "you" ? "" : $" ({who})")}  ·  {dist:0} m");
                     var size = beaconLabel.CalcSize(c);
-                    GUI.Box(Free(new Rect(sp.x - size.x / 2f - 6f, Screen.height - sp.y - 14f, size.x + 12f, 28f)), c, beaconLabel);
+                    // (Dec 6 2026, "make these more transparent and scale with distance") full size up close, about half
+                    // by 600 m; see-through, more so further off, and the labels' opacity setting on top
+                    float sc = Mathf.Lerp(1f, 0.5f, Mathf.InverseLerp(40f, 600f, dist));
+                    float op = Mathf.Lerp(0.7f, 0.45f, Mathf.InverseLerp(40f, 600f, dist)) * GameSettings.LabelOpacity;
+                    float w = size.x + 12f, h = 28f;
+                    var fr = Free(new Rect(sp.x - w * sc / 2f, Screen.height - sp.y - h * sc / 2f, w * sc, h * sc));
+                    var m0 = GUI.matrix;
+                    GUIUtility.ScaleAroundPivot(new Vector2(sc, sc), fr.center);
+                    GUI.color = new Color(1f, 1f, 1f, op);
+                    GUI.Box(new Rect(fr.center.x - w / 2f, fr.center.y - h / 2f, w, h), c, beaconLabel);
+                    GUI.matrix = m0;
+                    GUI.color = Color.white;
                 }
             }
             int n = Unread;

@@ -75,6 +75,15 @@ namespace FPSBase.Core
         }
         static float? labelOpacity;
 
+        /// <summary>(Dec 6 2026, "add a transparency slider for the machine and controls in the bottom left and make it default to more
+        /// transparent then it is right now") how solid the machine panel's background is, 0..1 (1 = as it was).</summary>
+        public static float HudOpacity
+        {
+            get => hudOpacity ??= GetF("set.hudOpacity", 0.45f);
+            set { hudOpacity = Mathf.Clamp(value, 0f, 1f); SetF("set.hudOpacity", hudOpacity.Value); }
+        }
+        static float? hudOpacity;
+
         /// <summary>How big a label over something `d` m away is drawn: full size close up, smaller further off.</summary>
         public static float LabelScale(float d) => Mathf.Clamp(14f / Mathf.Max(1f, d), 0.45f, 1f);
 

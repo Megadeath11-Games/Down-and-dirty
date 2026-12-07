@@ -1596,7 +1596,8 @@ namespace FPSBase.Vehicles
             ChainLine();
 
         // (Nov 27 2026) no bucket bar: the bucket's full when it's heaped and spilling over, not at a number. The bar only comes up to warn of digging too hard
-        public override float HudBar => Overload > 0.12f ? 0f : -1f;
+        // (Dec 6 2026, "remove the digging to hard notification at the bottom of the screen") no bar at all now
+        public override float HudBar => -1f;
         public override string HudBarLabel => Overload > 0.12f
             ? $"DIGGING TOO HARD  —  the ground is lifting the machine ({Overload * 100f:0}% of its weight). Ease off the boom or curl slower."
             : $"Bucket {bucketLoad.volume * 1000f:0} L";   // (no "full": the bucket's full when it's heaped and spilling over)

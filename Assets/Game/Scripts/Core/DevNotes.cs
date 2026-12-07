@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 113  ·  Dec 6, 2026", title = "A cleaner screen",
+                body =
+                "• A cleaner screen: the DIGGING TOO HARD bar at the bottom is gone, and so is the list of keys at the top left (they're in Help, F1, and the key bindings). The FPS counter, if you have it on, is now at the top left." + "\n" +
+                "• The machine panel at the bottom left is more see-through, with a slider for it in Options, Game, under Labels: Machine panel opacity." + "\n" +
+                "• The job labels over the houses are more see-through and get smaller the further away they are." },
             new Post { date = "Update 112  ·  Dec 6, 2026", title = "Clods roll, a full blade keeps going",
                 body =
                 "• The clods in front of a dozer blade roll instead of shaking. In a heap the blade squeezes, every clod pushed its neighbours fully apart every frame, into the next ones, which pushed it back: they jumped 3 to 5 cm a frame. Now they ease apart over a few frames. In the test the shake went from 30-55 mm a frame to 5-12." + "\n" +
@@ -946,6 +951,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Get in a machine: the panel at the bottom left is more see-through, and Options, Game, Machine panel opacity changes it (0% no box at all)",
+            "Dig hard into the ground with an excavator: no DIGGING TOO HARD bar comes up at the bottom. No keys listed at the top left, and the FPS counter (Options) shows there",
+            "Accept a few jobs: the labels over the houses are see-through and smaller the further away they are",
             "Push a big heap with a dozer: the clods in front of the blade roll over and tumble, no shaking",
             "Push a full blade of dirt with the medium dozer: it keeps going at about 6 km/h, not a crawl",
             "Three players (one joining late): dig a deep trench and let its walls cave while a friend dozes and fills a bucket: everyone sees the same ground and the same load",

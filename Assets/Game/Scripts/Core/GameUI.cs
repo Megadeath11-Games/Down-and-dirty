@@ -351,7 +351,8 @@ namespace FPSBase.Core
                 GUI.Label(new Rect(r.x + 12, r.y + 34, 240, 24), $"Gold: {eco.GoldGrams:0.00} g" + (eco.Unlimited ? $"   ·   earned ${eco.Money:N0}" : ""), hudSmall);
             }
 
-            if (GameSettings.ShowFps) GUI.Label(new Rect(10, Screen.height - 26, 120, 22), $"{fpsSmooth:0} FPS", hudSmall);
+            // (Dec 6 2026, "move the fps counter to the top left")
+            if (GameSettings.ShowFps) GUI.Label(new Rect(10, 10, 120, 22), $"{fpsSmooth:0} FPS", hudSmall);
             if (FPSBase.Net.NetSession.InSession && !paused) DrawChat();
 
             // Vehicle HUD (bottom left)
@@ -364,10 +365,15 @@ namespace FPSBase.Core
                 float ch = Mathf.Max(116f, hudSmall.CalcHeight(new GUIContent(controls), 450f));
                 float h = 36f + bh + 2f + ch + 6f;
                 var r = new Rect(10, Screen.height - 10 - h, 470, h);
+                // (Dec 6 2026) as see-through as the setting says; the words fade less than the box, to stay readable
+                float op = GameSettings.HudOpacity;
+                GUI.color = new Color(1f, 1f, 1f, op);
                 GUI.Box(r, GUIContent.none, box);
+                GUI.color = new Color(1f, 1f, 1f, Mathf.Lerp(0.55f, 1f, op));
                 GUI.Label(new Rect(r.x + 10, r.y + 6, 450, 28), ActiveVehicle.HudTitle, hudBig);
                 GUI.Label(new Rect(r.x + 10, r.y + 36, 450, bh), body, hudSmall);
                 GUI.Label(new Rect(r.x + 10, r.y + 38 + bh, 450, ch), controls, hudSmall);
+                GUI.color = Color.white;
             }
 
             // Big fill bar (bucket / dump box)
@@ -400,8 +406,7 @@ namespace FPSBase.Core
             if (!paused && panelDraw == null) { DrawCompass(here); DrawMinimap(here); }
             if (zone != null && !paused)
                 GUI.Label(new Rect(Screen.width / 2f - 300, 76, 600, 30), zone.zoneName + "  —  SAFE ZONE", prompt);
-            if (!paused && panelDraw == null)
-                GUI.Label(new Rect(10, 10, 420, 22), $"[{Controls.N(GameAction.Map)}] map & machines   [{Controls.N(GameAction.Help)}] help" + (ActiveVehicle == null ? $"   [{Controls.N(GameAction.DetectorToggle)}] metal detector" : $"   [{Controls.N(GameAction.Recover)}] flip upright"), hudSmall);
+            // (Dec 6 2026, "remove the hot keys in the top left": they're in Help and the key bindings)
 
             // Interaction prompt
             if (player != null && player.isActiveAndEnabled && player.Current != null && !BlocksGameplay)
@@ -1098,6 +1103,8 @@ namespace FPSBase.Core
             float lo = Slider("Name tags and site labels: opacity", GameSettings.LabelOpacity, 0.15f, 1f, "{0:P0}");
             if (Mathf.Abs(lo - GameSettings.LabelOpacity) > 0.005f) GameSettings.LabelOpacity = Mathf.Round(lo * 20f) / 20f;
             Note("They also get smaller the further away they are.");
+            float ho = Slider("Machine panel (bottom left): opacity", GameSettings.HudOpacity, 0f, 1f, "{0:P0}");
+            if (Mathf.Abs(ho - GameSettings.HudOpacity) > 0.005f) GameSettings.HudOpacity = Mathf.Round(ho * 20f) / 20f;
 
             MT.SectionTitle("Excavator controls");
             int mode = (int)GameSettings.ExcavatorControls;

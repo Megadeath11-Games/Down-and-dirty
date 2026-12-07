@@ -342,6 +342,20 @@ namespace FPSBase.Core
             for (int i = 0; i < 30; i++) yield return null;
             ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "hud_minimap.png"));
             for (int i = 0; i < 10; i++) yield return null;
+            {
+                // in a machine, the FPS counter on: the machine panel at its opacity (Dec 6 2026), the counter top left
+                FPSBase.Vehicles.VehicleBase mach = null;
+                foreach (var v in FPSBase.Vehicles.VehicleBase.All) if (v != null && !v.Occupied && v is FPSBase.Vehicles.MiniExcavator) { mach = v; break; }
+                if (mach == null) foreach (var v in FPSBase.Vehicles.VehicleBase.All) if (v != null && !v.Occupied) { mach = v; break; }
+                bool fps0 = GameSettings.ShowFps;
+                GameSettings.ShowFps = true;
+                if (mach != null && player != null) mach.Interact(player);
+                for (int i = 0; i < 60; i++) yield return null;
+                log.AppendLine($"in a machine: {(ActiveVehicle != null ? ActiveVehicle.HudTitle : "none")}, panel opacity {GameSettings.HudOpacity:P0}");
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(folder, "hud_machine.png"));
+                for (int i = 0; i < 10; i++) yield return null;
+                GameSettings.ShowFps = fps0;
+            }
             System.IO.File.WriteAllText(System.IO.Path.Combine(folder, "loadshot.txt"), log.ToString());
             Application.Quit();
         }

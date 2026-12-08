@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 116  ·  Dec 7, 2026", title = "Excavator buckets fill right up, nothing dumped behind them",
+                body =
+                "• Excavator buckets were counted full at about two thirds of the way: a bucket showed 114% with the dirt not even level in it. Every bit of dirt counted as more room than it takes up. Now a bucket is full when it's really full, and the panel shows how full its room is (and how much dirt is in it)." + "\n" +
+                "• Because it thought it was full, the bucket dropped what it went on cutting behind it, which piled up and stood in spikes (4.6 m3 in one pull of the 20 t's stick). Now nothing is dropped behind a bucket that isn't full, and the 20 t's bucket comes up fuller (about four fifths of its room in a test pull, was three fifths)." },
             new Post { date = "Update 115  ·  Dec 7, 2026", title = "No more dirt piling up behind the bucket",
                 body =
                 "• Excavators at low dig resistance: a full bucket dragged on no longer keeps cutting and dumping what won't fit behind it. In one test dig the 20 t dropped about ten bucketfuls in one spot behind its bucket, which piled up and stood up in spikes; now it's under two, spread across the bucket's width." + "\n" +
@@ -962,6 +966,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Excavator: dig a bucket in: the panel's % full matches how full it looks (100% is level to a little heaped)",
+            "20 t excavator: pull the stick in through the ground: no pile or spikes of dirt build up behind the bucket, and it comes up near full",
             "20 t excavator at 0% resistance: dig and pull in past a full bucket: no pile or spikes of dirt build up behind the bucket",
             "Excavator at 0% resistance: dig hard with a full bucket: the machine still stays on its tracks",
             "Main menu: watch for a couple of minutes: the excavator stays level, its loads go in the truck, the truck fills and tips",

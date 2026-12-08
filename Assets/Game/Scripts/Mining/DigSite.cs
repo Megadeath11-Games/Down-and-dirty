@@ -796,12 +796,24 @@ namespace FPSBase.Mining
         static readonly System.Collections.Generic.Dictionary<int, (float d, int n)> frameAdds = new();
         static int frameAddsAt = -1;
 
+        /// <summary>(tests) on: every bit of dirt put on the ground is added up by what put it there (AddsBy, m3).</summary>
+        public static bool TraceAdds; public static readonly System.Collections.Generic.Dictionary<string, float> AddsBy = new();
         void AddLoose(int x, int z, MaterialLoad l)
         {
             x = Mathf.Clamp(x, 1, res - 2); z = Mathf.Clamp(z, 1, res - 2);
             OffBlock(ref x, ref z); // (landing on a block: it slides off beside it)
             float v = l.volume - l.rock; // boulders never go into the loose dirt
             if (v <= 0f) return;
+            if (TraceAdds)
+            {
+                var st = new System.Diagnostics.StackTrace(1, false); string k = ""; int got = 0;
+                for (int i = 0; i < st.FrameCount && got < 2; i++)
+                {
+                    var mm = st.GetFrame(i).GetMethod(); if (mm == null || mm.Name == "Deposit" || mm.Name == "AddLoose") continue;
+                    k += (got > 0 ? " < " : "") + mm.DeclaringType?.Name + "." + mm.Name; got++;
+                }
+                AddsBy.TryGetValue(k, out float t0); AddsBy[k] = t0 + v;
+            }
             float was = loose[z, x];
             loose[z, x] += v / cellArea;
             if (WatchDrops && v / cellArea > BigDrop) { BigDrop = v / cellArea; BigDropWho = new System.Diagnostics.StackTrace(1, false).ToString().Replace(System.Environment.NewLine, " < "); }

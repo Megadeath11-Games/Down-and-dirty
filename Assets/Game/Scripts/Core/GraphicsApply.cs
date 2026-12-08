@@ -23,7 +23,7 @@ namespace FPSBase.Core
             // (VR: the headset sets the pace, not the monitor's V-Sync or a frame cap)
             if (FPSBase.VR.Vr.On) { QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1; }
             SmoothSync.Applied(); // (it starts again from vsync as set)
-            AudioListener.volume = GameSettings.MasterVolume;
+            AudioListener.volume = GameSettings.TestMute ? 0f : GameSettings.MasterVolume;
             AutoRes.On = GameSettings.AutoResolution || FPSBase.VR.Vr.On; // (in VR always: a late frame in a headset is a jump of the whole world)
             Resolution();
             PostFx();

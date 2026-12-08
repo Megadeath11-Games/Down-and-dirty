@@ -111,7 +111,14 @@ namespace FPSBase.Core
 
         // ------------------------------------------------------------------ audio (0..1)
 
-        public static float MasterVolume { get => master ??= GetF("set.volMaster", 0.8f); set { master = Mathf.Clamp01(value); SetF("set.volMaster", master.Value); AudioListener.volume = master.Value; } }
+        public static float MasterVolume { get => master ??= GetF("set.volMaster", 0.8f); set { master = Mathf.Clamp01(value); SetF("set.volMaster", master.Value); AudioListener.volume = TestMute ? 0f : master.Value; } }
+        /// <summary>(Dec 7 2026, "make sure whenever unity is launched ... it pops up fully muted") the game started by the automated tests (or
+        /// with -mute): silent from its first moment, whatever the volume's set to.</summary>
+        public static bool TestMute => testMute ??= Application.isBatchMode || HasArg("-mute", "-netbot", "-nettest", "-smoke", "-menushot", "-loadshot", "-vehicleshots", "-allocprobe");
+        static bool? testMute;
+        static bool HasArg(params string[] names) { var a = System.Environment.GetCommandLineArgs(); foreach (var n in names) if (System.Array.IndexOf(a, n) >= 0) return true; return false; }
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSplashScreen)]
+        static void MuteTests() { if (TestMute) AudioListener.volume = 0f; }
         public static float EngineVolume { get => engine ??= GetF("set.volEngine", 0.8f); set { engine = Mathf.Clamp01(value); SetF("set.volEngine", engine.Value); } }
         public static float EffectsVolume { get => effects ??= GetF("set.volEffects", 0.9f); set { effects = Mathf.Clamp01(value); SetF("set.volEffects", effects.Value); } }
         public static float FootstepVolume { get => steps ??= GetF("set.volSteps", 0.8f); set { steps = Mathf.Clamp01(value); SetF("set.volSteps", steps.Value); } }

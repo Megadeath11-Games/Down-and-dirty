@@ -518,7 +518,7 @@ namespace FPSBase.Vehicles
                 if (gap > 0f) { gFresh *= Mathf.Exp(-gap / 0.5f); gSpilt *= Mathf.Exp(-gap / 4f); }
                 float came = inNow - gInsideWas; gInsideWas = inNow;
                 if (came > 0f) gSpilt = Mathf.Max(0f, gSpilt - came);   // (it got in: not spilt)
-                if (gSpilt > bucketCapacity * 1.5f) return bucketCapacity * GrainHeaped;   // (a bucketful and a half lying outside it: no more cut for now)
+                if (gSpilt > bucketCapacity * 1.5f) return GrainFullAt;   // (a bucketful and a half lying outside it: no more cut for now)
                 return inNow + Mathf.Min(gFresh, gSpilt);
             }
             float from = Mathf.Max(gRecentAt, gCutAt + 0.3f);
@@ -529,6 +529,8 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>(tests) what a full bucket spilled over its sides (m3).</summary>
+        /// <summary>(tests) off: what's cut past full (counted with what's still to get in) is dropped behind the bucket, as before.</summary>
+        public static bool SpillWhenRoomFull = true;
         public float GrainSpilled; Vector3 gSpillTip, gSpillTipNext; float gSpillTipAt = -10f;
         void GrainCarve(DigSite site, MaterialLoad scooped, MaterialLoad pushed, Vector3 sAt, Vector3 pAt)
         {
@@ -541,7 +543,9 @@ namespace FPSBase.Vehicles
             if (!scooped.IsEmpty && GrainFullStall && gTool != null)
             {
                 // (a little more heaps on the lip: a tenth of the bucket a second, not 5% of it every frame, which was 16 m3 a second)
-                float room = Mathf.Max(0f, bucketCapacity * GrainHeaped - GrainHeld()) + bucketCapacity * 0.1f * Time.deltaTime;
+                // (Dec 7 2026) only once it really is full: counted with what was cut and hasn't got in yet, a 20 t dragged in on the stick
+                // alone was "full" two thirds of the way and dropped 2.4 m3 behind it. The cut's still held back by that count (Carve)
+                float room = Mathf.Max(0f, GrainFullAt - (SpillWhenRoomFull ? (gTool.Inside + gTool.RestoreInFlight) * GrainSim.Vg : GrainHeld())) + bucketCapacity * 0.1f * Time.deltaTime;
                 // (Nov 29 2026, "my frames dip to like 20 when digging with the 70 ton") what a full bucket can't take spills over its sides,
                 // as ground: it went with what the back scraped, to where that was shoved, and when that was nothing there was no such
                 // place and it went to the map's (0, 0): a heap growing in the middle of the map, and the ground's collider redone from the

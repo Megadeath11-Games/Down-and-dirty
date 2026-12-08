@@ -12975,9 +12975,16 @@ namespace FPSBase.DebugTools
                     if (f++ % (grainDigLive ? 20 : 60) == 0) log.AppendLine($"INFO    {what} {f}: {(grainDigLive ? $"[pen {e.LastPenetration * 100f:0} cm by {e.PenetrationBy}, ground holds {e.Overload * 100f:0}%, rose {e.transform.position.y - y0:0.00} m, boom {e.BoomAngle:0} stick {e.StickAngle:0} bucket {e.BucketAngle:0}, stalls {e.Stalls}, {(probe != null ? probe.Take(rb.mass * 9.81f) : "")}, tracks {e.suspension.Touching}/{e.suspension.Contacts}, nose {Vector3.SignedAngle(Vector3.ProjectOnPlane(r0 * Vector3.forward, Vector3.up), e.transform.forward, e.transform.right):0.0}, roll {Vector3.SignedAngle(r0 * Vector3.up, Vector3.ProjectOnPlane(e.transform.up, e.transform.forward), e.transform.forward):0.0}] " : "")}{Probe()}; clods push {e.GrainPush:0.00}, heap drag {e.HeapDrag:0.00}, dig slow {e.DigSlow:0.00}");
                     float ms = Time.unscaledDeltaTime * 1000f; frameSum += ms; frameWorst = Mathf.Max(frameWorst, ms); stepSum += sim.StepMs; frameN++; if (ms > 40f) slowN++;
                     yield return move.Current;
+                    if (System.Environment.GetEnvironmentVariable("EX_SHOTS") == "1" && (what == "dig" || what == "curl" || what == "lift") && f % 40 == 1 && f < 240)
+                        yield return ShotAt(e.bucketPivot.position + e.transform.right * (3.2f * e.sizeScale) + Vector3.up * (0.6f * e.sizeScale), e.bucketPivot.position + Vector3.down * (0.5f * e.sizeScale), $"Screenshots/leak_{Time.frameCount:000000}_{what}_{f}.png");
                 }
             }
             yield return To(10f, -70f, 0f, 0f, 3f);
+            // (Dec 7 2026, rise diagnostic) the ground round the bucket before the dig, in the machine's frame
+            Vector3 rTip0 = e.bucketTip.position, rF = e.transform.forward; rF.y = 0f; rF.Normalize(); Vector3 rR = Vector3.Cross(Vector3.up, rF);
+            float rStep = site.Cell, rHalf = 5f * e.sizeScale; int rN = Mathf.CeilToInt(rHalf * 2f / rStep) + 1; float[] rH0 = new float[rN * rN];
+            for (int a = 0; a < rN; a++) for (int b = 0; b < rN; b++) rH0[a * rN + b] = site.SurfaceY(rTip0 + rF * (-rHalf + a * rStep) + rR * (-rHalf + b * rStep));
+            FPSBase.Mining.DigSite.AddsBy.Clear(); FPSBase.Mining.DigSite.TraceAdds = true;
             grainHeapAdded = 0f;
             if (grainDigHeap > 0f)
             {
@@ -13014,7 +13021,22 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  WHERE curled and lifted: " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
             grainFillWas = inBucket / cap;
             if (grainDigHeap > 0f) log.AppendLine($"INFO  dragged through a loose heap, the {machine}'s bucket comes up ({inBucket / cap * 100f:0}% of {cap:0.00} m³; {e.GrainSpiltNow:0.00} m³ cut and not got in)");
-            log.AppendLine($"INFO  FILL {machine}: {inBucket / cap * 100f:0}% of a {cap:0.00} m³ bucket; cut {e.GrainCut:0.00} m³ ({e.GrainCut / cap * 100f:0}% of the bucket), {(sim.AliveCount - e.GrainToolNow.Inside) * FPSBase.Grains.GrainSim.Vg:0.00} m³ left lying outside it; the mouth cut {e.GrainScooped:0.00}, the back and sides scraped {e.GrainPushed - e.GrainSpilled:0.00}, a full bucket spilt behind it {e.GrainSpilled:0.00}; heaped cavity {(e.GrainToolNow.capMax - e.GrainToolNow.capMin):0.00} (+{e.GrainToolNow.heapAbove:0.00} above)");
+            {
+                FPSBase.Mining.DigSite.TraceAdds = false;
+                Vector3 tipNow = e.bucketTip.position; float fNow = Vector3.Dot(tipNow - rTip0, rF), sNow = Vector3.Dot(tipNow - rTip0, rR);
+                var tops = new System.Collections.Generic.List<(float d, float f, float s, float h)>(); float upSum = 0f; int upN = 0;
+                for (int a = 0; a < rN; a++) for (int b = 0; b < rN; b++)
+                {
+                    float f = -rHalf + a * rStep, s = -rHalf + b * rStep; float d = site.SurfaceY(rTip0 + rF * f + rR * s) - rH0[a * rN + b];
+                    if (d > 0.02f) { upSum += d * rStep * rStep; upN++; tops.Add((d, f, s, rH0[a * rN + b] + d)); }
+                }
+                tops.Sort((p, q) => q.d.CompareTo(p.d));
+                var sbr = new System.Text.StringBuilder();
+                for (int i = 0; i < Mathf.Min(8, tops.Count); i++) sbr.Append($" [{tops[i].d:0.00} m up at {tops[i].f:0.0} fwd {tops[i].s:0.0} right]");
+                log.AppendLine($"INFO  RISE {machine}: the dig started with the teeth at 0 and ended {fNow:0.0} fwd {sNow:0.0} right (fwd = away from the machine); ground risen over 2 cm on {upN} squares, {upSum:0.00} m3; highest:{sbr}");
+                foreach (var kv in FPSBase.Mining.DigSite.AddsBy) if (kv.Value > 0.01f) log.AppendLine($"INFO  RISE put down by {kv.Key}: {kv.Value:0.00} m3");
+            }
+            log.AppendLine($"INFO  FILL {machine}: {inBucket / cap * 100f:0}% of a {cap:0.00} m³ bucket (its room {e.GrainRoomFill * 100f:0}% full); cut {e.GrainCut:0.00} m³ ({e.GrainCut / cap * 100f:0}% of the bucket), {(sim.AliveCount - e.GrainToolNow.Inside) * FPSBase.Grains.GrainSim.Vg:0.00} m³ left lying outside it; the mouth cut {e.GrainScooped:0.00}, the back and sides scraped {e.GrainPushed - e.GrainSpilled:0.00}, a full bucket spilt behind it {e.GrainSpilled:0.00}; the drawn bucket holds {e.GrainStruckVolume:0.00} struck, {e.GrainHeapedVolume:0.00} heaped, the room found {e.GrainCavityVolume:0.00}; the grains in it take up {inBucket * FPSBase.Grains.GrainSim.Packing / 0.62f:0.00} m3 of room (counted {FPSBase.Grains.GrainSim.Vg * 1000f:0.00} L each, packing {FPSBase.Grains.GrainSim.Packing:0.00}); heaped cavity {(e.GrainToolNow.capMax - e.GrainToolNow.capMin):0.00} (+{e.GrainToolNow.heapAbove:0.00} above)");
             if (grainPerf) log.AppendLine("INFO  cost, lifted: " + GrainCost(sim));
             Check(inBucket > cap * 0.4f, $"the bucket comes up with a load of grains ({inBucket:0.00} m³ of a {cap:0.00} m³ bucket)");
             if (!intoTruck)

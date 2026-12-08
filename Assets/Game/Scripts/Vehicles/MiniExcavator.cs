@@ -43,6 +43,15 @@ namespace FPSBase.Vehicles
         public float digRate = 0.12f;        // m^3/s at full input
         /// <summary>(tests) false: a full grain bucket cuts on at full rate (the old way). GrainHeaped: how full (of its rated size) it heaps.</summary>
         public static bool GrainFullStall = true; public static float GrainHeaped = 1.25f;
+        /// <summary>(Dec 7 2026, "this bucket is considered 114% full when the dirt isn't even heaping in it") a grain stands for 1.25 L of dirt
+        /// (GrainSim.Vg, at its packing of 0.42) but takes up only about two thirds of that in the bucket (grains lie at about 0.62): counted
+        /// by the dirt they stand for, the 20 t's bucket was full at two thirds of its room, and what it cut on (4.6 m3 in one pull of the stick)
+        /// was dropped behind it. On: full is when the room's full, a little heaped (GrainFullRoom of its rated size); off: the old count.</summary>
+        public static bool GrainFullByRoom = true; public static float GrainFullRoom = 1.05f, GrainRoomPack = 0.62f;
+        /// <summary>How much dirt (m3, as the grains count it) the bucket holds when it's full.</summary>
+        public float GrainFullAt => GrainFullByRoom ? bucketCapacity * GrainFullRoom * GrainRoomPack / Mathf.Max(0.1f, FPSBase.Grains.GrainSim.Packing) : bucketCapacity * GrainHeaped;
+        /// <summary>How full the bucket's room is (1 = its rated size), from the grains in it.</summary>
+        public float GrainRoomFill => bucketCapacity > 0f && gTool != null ? gTool.Inside * FPSBase.Grains.GrainSim.Vg * (GrainFullByRoom ? Mathf.Max(0.1f, FPSBase.Grains.GrainSim.Packing) / GrainRoomPack : 1f) / bucketCapacity : 0f;
         /// <summary>(tests) how hard a full bucket holds the arm back: its drag (0..1), and the stall shoved on into the bank (power asked past the pump's).</summary>
         public static float FullDrag = 0.35f, FullStall = 1f;
         public float digRadius = 0.35f;
@@ -826,10 +835,10 @@ namespace FPSBase.Vehicles
             float gRoom = float.MaxValue, gRoomIn = float.MaxValue;
             if (gMode && GrainFullStall && scooping)
             {
-                gRoom = Mathf.Max(0f, bucketCapacity * GrainHeaped - GrainHeld());
+                gRoom = Mathf.Max(0f, GrainFullAt - GrainHeld());
                 // (the drag is for a bucket that really is full: what it cut lately and is still falling in caps the cut, but dragged
                 // the curl of a half-full one, and the load fell out as it slowly came round)
-                gRoomIn = gTool != null ? Mathf.Max(0f, bucketCapacity * GrainHeaped - (gTool.Inside + gTool.RestoreInFlight) * FPSBase.Grains.GrainSim.Vg) : gRoom;
+                gRoomIn = gTool != null ? Mathf.Max(0f, GrainFullAt - (gTool.Inside + gTool.RestoreInFlight) * FPSBase.Grains.GrainSim.Vg) : gRoom;
                 // (the full bucket setting: under 100% it cuts on past full, the extra heaping up and spilling over, so the bank doesn't hold
                 // the arm: at 0% up to one and a half more buckets a second). Not while curling: curling in is how a full bucket comes out of
                 // the bank, and cutting on there only slowed the curl

@@ -24,6 +24,8 @@ namespace FPSBase.Vehicles
         {
             if (bucketCapacity <= 0f) return "";
             float v = gMode && gTool != null ? gTool.Inside * GrainSim.Vg : bucketLoad.volume;
+            // (grains: how full its room is, and the dirt that is; see GrainFullByRoom)
+            if (gMode && gTool != null) return $"{GrainRoomFill * 100f:0}% full ({v:0.00} m³ of dirt) · ";
             return $"{v / bucketCapacity * 100f:0}% full ({v:0.00} of {bucketCapacity:0.00} m³) · ";
         }
 

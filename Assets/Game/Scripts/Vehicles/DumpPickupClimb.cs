@@ -18,7 +18,7 @@ namespace FPSBase.Vehicles
         /// spinning tread pulls on the lumps it's sitting on too. Only while the tread is turning faster than the truck goes over the
         /// ground there (it's the spin that grips), never with the brakes on.
         /// </summary>
-        public static bool TyreClimb = false; // (off until its tests are through; Dec 7 2026)
+        public static bool TyreClimb = true;
         /// <summary>(tests) true: the spinning tread pulls on lumps it's sitting on too, not only on a lip ahead of it. Off: it climbed
         /// no better with it, and a truck stuck at a bank too steep for it hardly spun its wheels.</summary>
         public static bool TyreLumpGrip = false;

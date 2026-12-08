@@ -13,6 +13,9 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 118  ·  Dec 8, 2026", title = "Trucks climb out of shallow ditches",
+                body =
+                "• Trucks stuck spinning all their wheels at the lip of a shallow ditch: a spinning tyre now grips the lip of dug dirt and rolls up over it (the 25 t haul truck climbs a 0.5 m lip in about 2 seconds, loaded or empty). Walls, and anything taller than the tyre's axle, still stop them." },
             new Post { date = "Update 117  ·  Dec 7, 2026", title = "Dozers: no spikes, the ground keeps up, no more stuck on nothing",
                 body =
                 "• Dozers making pass after pass into a hill: the dirt stood up in spikes. Fifty or sixty clods sinking into the heap in front of the blade at the same moment all went into one small square, 3.5 to 4.5 m of dirt at once. Now once a spot has had a quarter of a metre, the rest spread out round it (in the test the tallest spike went from about 1.1 m to under 0.3 m)." + "\n" +
@@ -974,6 +977,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Haul truck: drive into a shallow ditch you dug (about half a metre deep) and stop, then drive out: it climbs out, loaded or empty",
+            "Trucks: drive at a tall dug wall or a bank higher than the wheels: it still stops them, no driving up walls",
             "Dozer: make five or six passes into a small hill, blade a little down: no spikes of dirt, and the ground right round you keeps up (no steps where it didn't redraw)",
             "Dozer: drive up onto your own spoil heap until it stops: back off it (or drive down off it) and it goes",
             "Dozer: drive about over freshly pushed, slumping dirt: no getting stuck on nothing",

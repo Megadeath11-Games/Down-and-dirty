@@ -553,8 +553,11 @@ namespace FPSBase.Vehicles
                     Vector3 back = gSpillTip - bucketTip.position; back.y = 0f;
                     if (back.sqrMagnitude < 1e-6f) { back = transform.position - bucketTip.position; back.y = 0f; back = -back; } // (barely moving: the far side, away from the machine)
                     back = back.sqrMagnitude > 1e-6f ? back.normalized : -transform.forward;
-                    float sp = Mathf.Max(site.Cell * 1.5f, hw * 0.4f);
-                    site.Deposit(sAt + back * (hw * 1.2f + sp), scooped, sp);
+                    // (spread across the bucket's width in three, as the scraped dirt is: in one spot it stood up in a spike)
+                    float sp = Mathf.Max(site.Cell * 1.5f, hw * 0.5f);
+                    Vector3 across = bucketPivot.right; across.y = 0f; across = across.sqrMagnitude > 1e-6f ? across.normalized : Vector3.Cross(Vector3.up, back);
+                    var spill3 = scooped.Scaled(1f / 3f);
+                    for (int k = -1; k <= 1; k++) site.Deposit(sAt + back * (hw * 1.2f + sp) + across * (k * hw * 0.65f), spill3, sp);
                     GrainPushed += scooped.volume; GrainSpilled += scooped.volume; // (tests)
                     scooped = keep;
                 }

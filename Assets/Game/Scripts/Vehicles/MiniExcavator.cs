@@ -689,6 +689,8 @@ namespace FPSBase.Vehicles
         float digSoftNow;
         /// <summary>(tests) true: with the setting down the back and teeth also cut quicker and a steep stab still scoops.</summary>
         public static bool DigCutSoft = true;
+        /// <summary>(tests) how much more than full a bucket cuts each second at 0% full-bucket resistance, in buckets (it spills behind the bucket).</summary>
+        public static float PastFullRate = 0f;
         /// <summary>(tests) off: a bucket scoops when it's dragged mouth first, whether its cutting edge is in the ground or not.</summary>
         public static bool EdgeMustCut = true;
         /// <summary>(tests) how steeply the teeth went down last step (0 dragged through .. 1 stabbed straight in).</summary>
@@ -833,7 +835,9 @@ namespace FPSBase.Vehicles
                 // the bank, and cutting on there only slowed the curl
                 // (Dec 6 2026) curling too, when the setting's turned down: a full bucket curled on with the boom pressed couldn't cut, and the
                 // steel stuck in the bank lifted the machine (the 50 t 0.6 m at 0%)
-                float pastFull = LastInputs.bucket > -0.1f || DigSoftens ? 1.5f * Mathf.Max(0f, 1f - ResFull) : 0f;
+                // (Dec 7 2026, "spikes when digging with the 20 ton ... dirt build up behind the bucket") a fifth of a bucket a second at 0%, not
+                // one and a half: the 20 t's dig at 0% cut 14.5 m3 past full, ten bucketfuls, all dropped behind it
+                float pastFull = LastInputs.bucket > -0.1f || DigSoftens ? PastFullRate * Mathf.Max(0f, 1f - ResFull) : 0f;
                 budget = Mathf.Min(budget, gRoom + bucketCapacity * (0.1f + pastFull) * dt);
             }
             float cut = site.CarveBelow(cW, cL, cS, cV, cn, budget, out var sc, out var pu, out var sAt, out var pAt);

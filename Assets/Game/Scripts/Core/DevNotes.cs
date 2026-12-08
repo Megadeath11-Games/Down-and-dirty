@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 115  ·  Dec 7, 2026", title = "No more dirt piling up behind the bucket",
+                body =
+                "• Excavators at low dig resistance: a full bucket dragged on no longer keeps cutting and dumping what won't fit behind it. In one test dig the 20 t dropped about ten bucketfuls in one spot behind its bucket, which piled up and stood up in spikes; now it's under two, spread across the bucket's width." + "\n" +
+                "• The machine still stays down on its tracks digging at 0%." },
             new Post { date = "Update 114  ·  Dec 7, 2026", title = "The main menu's machines work properly",
                 body =
                 "• The main menu: the excavator behind it no longer stands itself up on its tracks or gets shoved about. It eases its bucket in, the dozer pushes its pile up in front of it instead of into it, and every load lands in the truck, which fills up and tips." + "\n" +
@@ -958,6 +962,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "20 t excavator at 0% resistance: dig and pull in past a full bucket: no pile or spikes of dirt build up behind the bucket",
+            "Excavator at 0% resistance: dig hard with a full bucket: the machine still stays on its tracks",
             "Main menu: watch for a couple of minutes: the excavator stays level, its loads go in the truck, the truck fills and tips",
             "Multiplayer: a friend dumps a full bucket: you see it empty right away, not still full",
             "Excavator at 0% resistance: dig in hard with the boom down and curl: the machine stays on its tracks (it can tip a little)",

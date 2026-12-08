@@ -13014,7 +13014,7 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  WHERE curled and lifted: " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
             grainFillWas = inBucket / cap;
             if (grainDigHeap > 0f) log.AppendLine($"INFO  dragged through a loose heap, the {machine}'s bucket comes up ({inBucket / cap * 100f:0}% of {cap:0.00} m³; {e.GrainSpiltNow:0.00} m³ cut and not got in)");
-            log.AppendLine($"INFO  FILL {machine}: {inBucket / cap * 100f:0}% of a {cap:0.00} m³ bucket; cut {e.GrainCut:0.00} m³ ({e.GrainCut / cap * 100f:0}% of the bucket), {(sim.AliveCount - e.GrainToolNow.Inside) * FPSBase.Grains.GrainSim.Vg:0.00} m³ left lying outside it; the mouth cut {e.GrainScooped:0.00}, the back and sides scraped {e.GrainPushed:0.00}; heaped cavity {(e.GrainToolNow.capMax - e.GrainToolNow.capMin):0.00} (+{e.GrainToolNow.heapAbove:0.00} above)");
+            log.AppendLine($"INFO  FILL {machine}: {inBucket / cap * 100f:0}% of a {cap:0.00} m³ bucket; cut {e.GrainCut:0.00} m³ ({e.GrainCut / cap * 100f:0}% of the bucket), {(sim.AliveCount - e.GrainToolNow.Inside) * FPSBase.Grains.GrainSim.Vg:0.00} m³ left lying outside it; the mouth cut {e.GrainScooped:0.00}, the back and sides scraped {e.GrainPushed - e.GrainSpilled:0.00}, a full bucket spilt behind it {e.GrainSpilled:0.00}; heaped cavity {(e.GrainToolNow.capMax - e.GrainToolNow.capMin):0.00} (+{e.GrainToolNow.heapAbove:0.00} above)");
             if (grainPerf) log.AppendLine("INFO  cost, lifted: " + GrainCost(sim));
             Check(inBucket > cap * 0.4f, $"the bucket comes up with a load of grains ({inBucket:0.00} m³ of a {cap:0.00} m³ bucket)");
             if (!intoTruck)

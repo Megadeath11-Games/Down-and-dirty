@@ -47,6 +47,7 @@ namespace FPSBase.Mining
             public uint tid;      // (tests) its own number
             public Vector3 dp;    // where it's drawn (dpOn: set)
             public bool dpOn;
+            public int castStep, castK; // (Dec 8 2026) the step its look for machines was batched in, and which one (+1; 0 = none)
         }
 
         /// <summary>Test switch: off = the old way (a clod that comes to rest is gone into the ground at once).</summary>
@@ -616,7 +617,7 @@ namespace FPSBase.Mining
             }
         }
 
-        void OnDestroy() { if (inst == this) inst = null; BumpFree(); }
+        void OnDestroy() { if (inst == this) inst = null; BumpFree(); if (castCmds.IsCreated) castCmds.Dispose(); if (castRes.IsCreated) castRes.Dispose(); }
 
         // ------------------------------------------------------------------ spawning
 
@@ -824,10 +825,40 @@ namespace FPSBase.Mining
         /// <summary>(tests) false: every clod over 0.3 m/s looks for machines every step, and asks every piece of ground whose it is, as before.</summary>
         public static bool QuickStep = true;
 
+        /// <summary>(Dec 8 2026, "i still drop to 20 fps when digging or dozing solo") false: each clod looks for machines on its own in the
+        /// step, one after another (the old way: 1800 looks a frame behind a dozer's blade, 4.4 ms). True: all of a step's looks are made
+        /// first, together over the cores, then used one by one exactly as before.</summary>
+        public static bool BatchCasts = true;
+        Unity.Collections.NativeArray<RaycastCommand> castCmds; Unity.Collections.NativeArray<RaycastHit> castRes;
+        const int CastHits = 8;
+
+        void BatchLooks(float dt, Vector3 grav)
+        {
+            if (!castCmds.IsCreated) { castCmds = new Unity.Collections.NativeArray<RaycastCommand>(MaxGrains, Unity.Collections.Allocator.Persistent); castRes = new Unity.Collections.NativeArray<RaycastHit>(MaxGrains * CastHits, Unity.Collections.Allocator.Persistent); }
+            var qp = new QueryParameters(~0, false, QueryTriggerInteraction.Collide, false);
+            int nc = 0;
+            for (int i = 0; i < count && nc < MaxGrains; i++)
+            {
+                ref Grain q = ref g[i];
+                q.castStep = stepNo; q.castK = 0;
+                if (q.sinkT > 0f || q.visual) continue;
+                // (as the step will have it: gravity and the air's drag on it first)
+                Vector3 v = (q.v + grav) * (1f - 0.05f * dt);
+                if (!((QuickStep ? v.sqrMagnitude * dt * dt * 9f > q.r * q.r : v.sqrMagnitude > 0.09f) || ((i + stepNo) % 3) == 0)) continue;
+                Vector3 d = v * dt; float len = d.magnitude;
+                if (len <= 1e-5f) continue;
+                castCmds[nc] = new RaycastCommand(q.p, d / len, qp, len + q.r);
+                q.castK = ++nc;
+            }
+            if (nc > 0) RaycastCommand.ScheduleBatch(castCmds.GetSubArray(0, nc), castRes.GetSubArray(0, nc * CastHits), 32, CastHits).Complete();
+        }
+
         void StepCore(float dt)
         {
             stepNo++;
             Vector3 grav = Physics.gravity * dt;
+            RefreshReceivers();
+            if (BatchCasts) BatchLooks(dt, grav);
             for (int i = 0; i < count; i++)
             {
                 ref Grain q = ref g[i];
@@ -855,11 +886,12 @@ namespace FPSBase.Mining
                 // (Dec 4 2026, "still dropping to 24fps when dozing with the medium dozer") "slow" was under 0.3 m/s: every clod a blade pushes
                 // goes faster than that, so all 3000 of a big heap looked for machines every step. It's by how far it goes against its own
                 // size now: a third of it in a step or more looks every step, the rest every third (it looks its own size further than it goes)
-                if (!q.visual && ((QuickStep ? q.v.sqrMagnitude * dt * dt * 9f > q.r * q.r : q.v.sqrMagnitude > 0.09f) || ((i + stepNo) % 3) == 0))
+                RaycastHit h; IMaterialReceiver rec; bool batched = BatchCasts && q.castStep == stepNo; // (looked for already this step, with the others: a clod made in the step looks now)
+                if (batched ? q.castK > 0 : !q.visual && ((QuickStep ? q.v.sqrMagnitude * dt * dt * 9f > q.r * q.r : q.v.sqrMagnitude > 0.09f) || ((i + stepNo) % 3) == 0))
                 {
                     Vector3 d = np - q.p;
                     float len = d.magnitude;
-                    if (len > 1e-5f && Cast(ref q, d / len, len + q.r, out RaycastHit h, out IMaterialReceiver rec))
+                    if (len > 1e-5f && (batched ? CastLooked(ref q, q.castK - 1, out h, out rec) : Cast(ref q, d / len, len + q.r, out h, out rec)))
                     {
                         if (rec != null && TryGive(rec, ref q)) gone = true;
                         else
@@ -1077,14 +1109,28 @@ namespace FPSBase.Mining
                 c.v = bounceV + Vector3.ProjectOnPlane(Random.insideUnitSphere, n) * 1.6f + n * Random.Range(0.3f, 1.2f);
                 c.rot = Random.rotation; c.spinAxis = Random.onUnitSphere;
                 if (k > 0) c.id = 0; // (a new clod: a number of its own)
+                if (k > 0) c.castStep = 0; // (and it looks for machines itself: the batched look was the whole lump's, from before it broke)
                 if (k == 0) g[i] = c; else g[count++] = c;
             }
         }
 
         bool Cast(ref Grain q, Vector3 dir, float dist, out RaycastHit best, out IMaterialReceiver receiver)
         {
-            best = default; receiver = null;
             int n = Physics.RaycastNonAlloc(q.p, dir, hits, dist, ~0, QueryTriggerInteraction.Collide);
+            return Pick(ref q, n, out best, out receiver);
+        }
+
+        /// <summary>The same as Cast, from what the batched look found (BatchLooks).</summary>
+        bool CastLooked(ref Grain q, int k, out RaycastHit best, out IMaterialReceiver receiver)
+        {
+            int n = 0;
+            for (int j = 0; j < CastHits; j++) { var h = castRes[k * CastHits + j]; if (h.collider == null) break; hits[n++] = h; }
+            return Pick(ref q, n, out best, out receiver);
+        }
+
+        bool Pick(ref Grain q, int n, out RaycastHit best, out IMaterialReceiver receiver)
+        {
+            best = default; receiver = null;
             float bd = float.MaxValue; bool found = false;
             for (int k = 0; k < n; k++)
             {
@@ -1106,8 +1152,44 @@ namespace FPSBase.Mining
         }
 
         /// <summary>A receiver (truck bed, hopper, yard bay, pile) whose catch area contains `p`, with room left.</summary>
+        // (Dec 8 2026) where the receivers are, this step: a clod on a dozer's blade or the dirt with none near asks the physics nothing
+        // (390 looks round a point a frame behind a blade, 2.1 ms). FixedOnly: false = look round every point as before
+        public static bool ReceiversNear = true;
+        readonly List<Bounds> recvBounds = new();
+        readonly List<Component> recvFixed = new(); readonly Dictionary<Component, Collider[]> recvCols = new();
+        float recvListAt = -1f;
+        void RefreshReceivers()
+        {
+            recvBounds.Clear();
+            if (!ReceiversNear) return;
+            if (Time.time - recvListAt > 0.25f || Time.time < recvListAt)
+            {
+                recvListAt = Time.time; recvFixed.Clear();
+                foreach (var c in Object.FindObjectsByType<DirtPile>(FindObjectsSortMode.None)) recvFixed.Add(c);
+                foreach (var c in Object.FindObjectsByType<WashPlant>(FindObjectsSortMode.None)) recvFixed.Add(c);
+                foreach (var c in Object.FindObjectsByType<AggregateYard>(FindObjectsSortMode.None)) recvFixed.Add(c);
+                foreach (var v in Vehicles.VehicleBase.All) if (v is IMaterialReceiver && v != null) recvFixed.Add(v);
+                if (recvCols.Count > 64) recvCols.Clear();
+            }
+            foreach (var c in recvFixed)
+            {
+                if (c == null) continue;
+                if (!recvCols.TryGetValue(c, out var cols) || cols == null) recvCols[c] = cols = c.GetComponentsInChildren<Collider>(true);
+                bool any = false; Bounds b = default;
+                foreach (var k in cols) { if (k == null || !k.enabled || !k.gameObject.activeInHierarchy) continue; if (!any) { b = k.bounds; any = true; } else b.Encapsulate(k.bounds); }
+                if (any) { b.Expand(1f); recvBounds.Add(b); }
+            }
+        }
+        bool NearReceiver(Vector3 p)
+        {
+            if (!ReceiversNear) return true;
+            for (int k = 0; k < recvBounds.Count; k++) if (recvBounds[k].Contains(p)) return true;
+            return false;
+        }
+
         IMaterialReceiver ReceiverAt(Vector3 p, bool fixedOnly = false)
         {
+            if (!NearReceiver(p)) return null;
             int n = Physics.OverlapSphereNonAlloc(p, 0.35f, overlaps, ~0, QueryTriggerInteraction.Collide);
             for (int k = 0; k < n; k++)
             {

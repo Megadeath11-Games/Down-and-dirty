@@ -388,6 +388,9 @@ namespace FPSBase.Vehicles
                     hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true;
                     hd.renderingPathCustomFrameSettings.SetEnabled(f, false);
                 }
+                // (Dec 8 2026, "i still drop to 20 fps when digging or dozing solo") no shadow maps of its own: each picture drew the sun's
+                // shadows over its whole view again (most of its 3-4 ms), for a picture a few hundred pixels across
+                if (!CamShadows) { hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.ShadowMaps] = true; hd.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.ShadowMaps, false); }
             }
             catch (System.Exception e) { Debug.LogWarning("rear camera frame settings: " + e.Message); }
             rear.texture = rearTex;
@@ -437,6 +440,9 @@ namespace FPSBase.Vehicles
                     hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)f] = true;
                     hd.renderingPathCustomFrameSettings.SetEnabled(f, false);
                 }
+                // (Dec 8 2026, "i still drop to 20 fps when digging or dozing solo") no shadow maps of its own: each picture drew the sun's
+                // shadows over its whole view again (most of its 3-4 ms), for a picture a few hundred pixels across
+                if (!CamShadows) { hd.renderingPathCustomFrameSettingsOverrideMask.mask[(uint)FrameSettingsField.ShadowMaps] = true; hd.renderingPathCustomFrameSettings.SetEnabled(FrameSettingsField.ShadowMaps, false); }
             }
             catch (System.Exception e) { Debug.LogWarning("360 camera frame settings: " + e.Message); }
             top.texture = topTex;
@@ -576,6 +582,8 @@ namespace FPSBase.Vehicles
 
         /// <summary>How many times a second the rear camera and the 360 view are each drawn.</summary>
         public static float CamRate = 12f;
+        /// <summary>(tests) true: the cab's camera pictures draw shadows (the old way).</summary>
+        public static bool CamShadows = false;
         /// <summary>(tests) false: drawn whether or not the screen is in your view (the way before).</summary>
         public static bool CamsOnlySeen = true;
         static int camFrame = -1; float rearDue, topDue;

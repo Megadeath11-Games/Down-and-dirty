@@ -14,7 +14,9 @@ namespace FPSBase.World
     public class TownBatcher : MonoBehaviour
     {
         public const float Tile = 64f;
-        public static int MergedRenderers, Tiles;
+        public static int MergedRenderers, Tiles, SmallParts;
+        /// <summary>A kept part this big or smaller (m) stops being drawn below `SmallCull` of the screen's height (0: never).</summary>
+        public static float SmallPart = 2.5f, SmallCull = 0.008f;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void AtLoad()
@@ -92,6 +94,22 @@ namespace FPSBase.World
             }
             MergedRenderers = merged; Tiles = tiles;
             Debug.Log($"[Town] merged {merged} fixed town parts into {tiles} tile meshes ({skipped} kept as they were)");
+            // (Dec 8 2026, "around 90 to 100 when driving or walking") the small parts kept as they were (fence boards, mailboxes, steps:
+            // they can be knocked about) are left out of the picture once they're a speck on the screen, as Unity's level of detail does
+            // it: 500 of them were each drawn twice a frame (and into the shadows) from anywhere in town
+            int culled = 0;
+            if (SmallCull > 0f)
+                foreach (var mr in GetComponentsInChildren<MeshRenderer>(false))
+                {
+                    if (!mr.enabled || mr.GetComponentInParent<LODGroup>() != null) continue;
+                    var sz = mr.bounds.size;
+                    if (Mathf.Max(sz.x, Mathf.Max(sz.y, sz.z)) > SmallPart) continue;
+                    var lg = mr.gameObject.AddComponent<LODGroup>();
+                    lg.SetLODs(new[] { new LOD(SmallCull, new Renderer[] { mr }) });
+                    lg.RecalculateBounds();
+                    culled++;
+                }
+            SmallParts = culled;
         }
     }
 }

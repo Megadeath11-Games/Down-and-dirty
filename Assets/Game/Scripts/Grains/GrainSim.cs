@@ -372,6 +372,10 @@ namespace FPSBase.Grains {
     int bandRow;
     /// <summary>(perf2) Ground rows re-read from the world each physics step (the whole window comes round in 225 / this many steps). Every fine-ground edit also marks its own nodes (OnFineCell), so the band only has to find changes nobody announced. It was 14 (about 0.9 ms a step); -prows 14 restores it.</summary>
     public static int BandRows = Mathf.Clamp((int)ArgF("-prows", 5f), 1, 64);
+    /// <summary>(Dec 8 2026) false: the ground under the grains is swept every step even with all of them asleep and no machine at work (the old way).</summary>
+    public static bool QuietRows = true; public static int QuietRowSteps; public static float QuietFar = 90f;
+    /// <summary>(tests) what keeps the ground sweep going: grains awake, coming or going, and the steel at work.</summary>
+    public string QuietWhy() { var qc = Mining.TuftRenderer.ActiveCamera(); var sb = new System.Text.StringBuilder($"window at {WindowCenter:0}, camera {(qc != null ? qc.name + " at " + qc.transform.position.ToString("0") : "none")}, moved {Recentres} times; {AliveCount} grains, {AwakeCount} awake, {spawnSlots.Count} coming, {killData.Count} going; steel at work:"); foreach (var t in tools) if (t.active) sb.Append(" " + (t.hasOwner && t.owner != null ? t.owner.name : "(none)") + (t.carry ? " carry" : " push")); return sb.ToString(); }
     // ---- simulation origin: every position on the GPU is relative to this point (a float near y 594 / z -3700 is too coarse for a resting grain's 0.04 mm per substep)
     Vector3 origin; bool originSet;
     public Vector3 Origin { get { return origin; } }
@@ -849,8 +853,16 @@ namespace FPSBase.Grains {
       ghChanges0 = ghChanges;
       if (WindowValid) {
         pT = GrainPerf.T();
-        int rows = BandRows; int r0 = bandRow, r1 = Mathf.Min(GN - 1, bandRow + rows - 1);
-        long pR = GrainPerf.T(); RefreshRows(r0, r1); bandRow = r1 + 1 >= GN ? 0 : r1 + 1; GrainPerf.Add(GrainPerf.RefRows, pR); pR = GrainPerf.T();
+        // (Dec 8 2026, "i still drop to 20 fps ... 90 to 100 when driving") with every grain asleep, none coming or going and no steel at
+        // work, the slow sweep of the ground under them waits: a change there is still read where it's made (RefreshDirty). Driving away
+        // from a dig the sweep read ground the far side of the map, 11.5 ms a frame (35 fps in the pickup)
+        bool toolOn = false; foreach (var t in tools) if (t.active) { toolOn = true; break; }
+        // (and with you far off: parked machines' steel stays "at work" and a few grains on it never sleep)
+        var qc = Mining.TuftRenderer.ActiveCamera(); bool qFar = qc != null && new Vector2(qc.transform.position.x - WindowCenter.x, qc.transform.position.z - WindowCenter.z).sqrMagnitude > QuietFar * QuietFar;
+        bool quietRows = QuietRows && (qFar || ((AwakeCount == 0 || AliveCount == 0) && spawnSlots.Count == 0 && killData.Count == 0 && !toolOn));
+        if (quietRows) QuietRowSteps++;
+        int rows = quietRows ? 0 : BandRows; int r0 = bandRow, r1 = Mathf.Min(GN - 1, bandRow + rows - 1);
+        long pR = GrainPerf.T(); if (rows > 0) { RefreshRows(r0, r1); bandRow = r1 + 1 >= GN ? 0 : r1 + 1; } GrainPerf.Add(GrainPerf.RefRows, pR); pR = GrainPerf.T();
         RefreshDirty(); GrainPerf.Add(GrainPerf.RefDirty, pR);
         CheckRebase();
         UploadGround(stepDt);

@@ -358,11 +358,19 @@ namespace FPSBase.Core
             // Vehicle HUD (bottom left)
             if (ActiveVehicle != null && !paused)
             {
-                string body = ActiveVehicle.HudBody;
-                string controls = ActiveVehicle.HudControls;
-                // (as tall as the lines need: some machines have more keys than others)
-                float bh = Mathf.Max(112f, hudSmall.CalcHeight(new GUIContent(body), 450f));
-                float ch = Mathf.Max(116f, hudSmall.CalcHeight(new GUIContent(controls), 450f));
+                // (Dec 8 2026, "i still drop to 20 fps when digging or dozing solo") the machine's words are made and measured 10 times a
+                // second, not every frame: the panel's long lines were made, measured and laid out afresh twice a frame (1-1.5 ms in a machine)
+                if (!HudCache || !ReferenceEquals(hudFor, ActiveVehicle) || Time.unscaledTime >= hudDue || hudFont != hudSmall.fontSize)
+                {
+                    hudFor = ActiveVehicle; hudDue = Time.unscaledTime + 0.1f;
+                    hudBody = ActiveVehicle.HudBody; string hc = ActiveVehicle.HudControls;
+                    // (as tall as the lines need: some machines have more keys than others)
+                    hudBh = Mathf.Max(112f, hudSmall.CalcHeight(new GUIContent(hudBody), 450f));
+                    if (hc != hudControls || hudFont != hudSmall.fontSize) { hudControls = hc; hudCh = Mathf.Max(116f, hudSmall.CalcHeight(new GUIContent(hc), 450f)); }
+                    hudFont = hudSmall.fontSize;
+                }
+                string body = hudBody, controls = hudControls;
+                float bh = hudBh, ch = hudCh;
                 float h = 36f + bh + 2f + ch + 6f;
                 var r = new Rect(10, Screen.height - 10 - h, 470, h);
                 // (Dec 6 2026) as see-through as the setting says; the words fade less than the box, to stay readable
@@ -382,12 +390,19 @@ namespace FPSBase.Core
                 float f = Mathf.Clamp01(ActiveVehicle.HudBar);
                 // as wide as the words need (between the machine panel on the left and the minimap), wrapping
                 // onto more lines above if they still don't fit
-                var label = new GUIContent(ActiveVehicle.HudBarLabel);
                 barLabel ??= new GUIStyle(prompt) { fontSize = 16, wordWrap = true, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(10, 10, 4, 4) };
                 float cx = Screen.width / 2f;
                 float room = 2f * Mathf.Max(230f, Mathf.Min(cx - 495f, Screen.width - 286f - cx));
-                float bw = Mathf.Clamp(barLabel.CalcSize(label).x + 8f, 460f, room);
-                float bh = Mathf.Max(30f, barLabel.CalcHeight(label, bw));
+                // (as the panel's words: made and measured 10 times a second)
+                if (!HudCache || barContent == null || !ReferenceEquals(barFor, ActiveVehicle) || Time.unscaledTime >= barDue || room != barRoom)
+                {
+                    barFor = ActiveVehicle; barDue = Time.unscaledTime + 0.1f; barRoom = room;
+                    barContent = new GUIContent(ActiveVehicle.HudBarLabel);
+                    barW = Mathf.Clamp(barLabel.CalcSize(barContent).x + 8f, 460f, room);
+                    barH = Mathf.Max(30f, barLabel.CalcHeight(barContent, barW));
+                }
+                var label = barContent;
+                float bw = barW, bh = barH;
                 var r = new Rect(cx - bw / 2f, Screen.height - 44 - bh, bw, bh);
                 GUI.Box(r, GUIContent.none, box);
                 var fill = new Rect(r.x + 3, r.y + 3, (r.width - 6) * f, r.height - 6);
@@ -1005,6 +1020,9 @@ namespace FPSBase.Core
         Vector2 pauseScroll;
         static readonly string[] PauseTabs = { "Game", "Audio", "Graphics", "Controls" };
         float fpsSmooth, applyTimer;
+        /// <summary>(tests) false: the machine panel's and the fill bar's words are made and measured every frame (the old way).</summary>
+        public static bool HudCache = true;
+        object hudFor, barFor; float hudDue, barDue, hudBh, hudCh, barW, barH, barRoom; int hudFont = -1; string hudBody, hudControls; GUIContent barContent;
 
         /// <summary>
         /// The settings window (the main menu's Options and the pause menu): its title, `above` (the pause menu's save

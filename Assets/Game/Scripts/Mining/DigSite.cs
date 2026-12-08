@@ -1283,15 +1283,17 @@ namespace FPSBase.Mining
                 bool quiet = Quiet;
                 Relax(slumpBudget, SharedSlump ? Mathf.Max(quiet ? 0.15f : 0.4f, (quiet ? 1f : FrameSlumpAllMs) / Mathf.Max(1, slumpSitesLast)) : FrameSlumpMs);
             }
-            DryOut(Time.deltaTime);
-            ProcessCrumbles(false);
-            DrawGrass();
-            DrawClumps();
+            using (pmDry.Auto()) DryOut(Time.deltaTime);
+            using (pmCrumbles.Auto()) ProcessCrumbles(false);
+            using (pmGrass.Auto()) DrawGrass();
+            using (pmClumps.Auto()) DrawClumps();
             Core.LagParts.SiteUpdMs += Core.LagParts.Since(t0);
         }
 
         // redraw what changed: as many pieces as fit in a few milliseconds (a busy heap stays smooth), nearest first
-        void LateUpdate() { long t0 = Core.LagParts.T(); UpdateLods(); Flush(64, 2f); CatchUpDecor(); Core.LagParts.SiteLateMs += Core.LagParts.Since(t0); }
+        void LateUpdate() { long t0 = Core.LagParts.T(); using (pmLods.Auto()) { UpdateLods(); FlatShadowsTick(); } using (pmFlush.Auto()) Flush(64, 2f); using (pmDecor.Auto()) CatchUpDecor(); Core.LagParts.SiteLateMs += Core.LagParts.Since(t0); }
+        static readonly Unity.Profiling.ProfilerMarker pmDry = new("DigSite.DryOut"), pmCrumbles = new("DigSite.Crumbles"), pmGrass = new("DigSite.Grass"), pmClumps = new("DigSite.Clumps"),
+            pmLods = new("DigSite.Lods"), pmFlush = new("DigSite.Flush"), pmDecor = new("DigSite.Decor");
 
         /// <summary>Push height changes to the physics collider and rebuild up to `maxChunks` changed meshes.</summary>
         public void Flush(int maxChunks) => Flush(maxChunks, float.MaxValue);
@@ -1656,6 +1658,38 @@ namespace FPSBase.Mining
 
         void RebuildChunk(int ci, int cj) => RebuildChunk(ci, cj, Eye());
 
+        /// <summary>(tests) false: every ground piece casts shadows, however flat (the old way). True: one more than `FlatShadowNear` m
+        /// off with no slope in it steeper than the sun is high doesn't.</summary>
+        public static bool FlatNoShadow = true;
+        public static float FlatShadowNear = 45f;
+        static Light sunLight; static int sunFrame = -1; static float sunElev;
+        /// <summary>How high the sun is, degrees (0 with none: then everything casts).</summary>
+        static float SunElevation()
+        {
+            if (sunFrame == Time.frameCount) return sunElev;
+            sunFrame = Time.frameCount;
+            if (sunLight == null || !sunLight.isActiveAndEnabled) sunLight = RenderSettings.sun;
+            sunElev = sunLight != null && sunLight.isActiveAndEnabled ? Mathf.Asin(Mathf.Clamp(-sunLight.transform.forward.y, -1f, 1f)) * Mathf.Rad2Deg : 0f;
+            return sunElev;
+        }
+        readonly Dictionary<Mesh, float> pieceRise = new();
+        float flatCheckAt;
+
+        void FlatShadow(MeshRenderer mr, float rise, Vector3 eye)
+        {
+            var want = !FlatNoShadow || rise > SunElevation() - 5f || mr.bounds.SqrDistance(eye) < FlatShadowNear * FlatShadowNear ? ShadowCastingMode.On : ShadowCastingMode.Off;
+            if (mr.shadowCastingMode != want) mr.shadowCastingMode = want;
+        }
+
+        /// <summary>Twice a second: the flat pieces you've come near cast shadows again, the ones you've left stop.</summary>
+        void FlatShadowsTick()
+        {
+            if (Time.unscaledTime < flatCheckAt || pieceRise.Count == 0) return;
+            flatCheckAt = Time.unscaledTime + 0.45f + Random.value * 0.1f;
+            Vector3 eye = Eye();
+            foreach (var kv in pieceRise) if (pieceRenderer.TryGetValue(kv.Key, out var mr) && mr != null) FlatShadow(mr, kv.Value, eye);
+        }
+
         /// <summary>For the frame-time experiments: every ground piece casts shadows (true) or none do.</summary>
         public static void TestShadows(bool on)
         {
@@ -1809,6 +1843,7 @@ namespace FPSBase.Mining
                             }
                 }
             long tp1 = System.Diagnostics.Stopwatch.GetTimestamp(); PointsMs += (tp1 - tp0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; PiecePoints += np;
+            float maxD = 0f; // (the most a square's corners differ in height across it: how steep it gets)
             // (most pieces have nothing hidden under a building: looked at once, not five times a square)
             bool anyHidden = false;
             if (hidden != null)
@@ -1833,6 +1868,7 @@ namespace FPSBase.Mining
                     // cut then runs along the facets instead of zig-zagging across them (no saw teeth)
                     float dAD = vBuf[ka].y - vBuf[kd].y, dBC = vBuf[kb].y - vBuf[kc].y;
                     if (dAD < 0f) dAD = -dAD; if (dBC < 0f) dBC = -dBC;
+                    if (dAD > maxD) maxD = dAD; if (dBC > maxD) maxD = dBC;
                     float dd2 = dAD - dBC;
                     bool alongAD = dd2 > 0.02f || dd2 < -0.02f ? dAD < dBC : ((px + pz + (xa + za) / st) & 1) == 0;
                     if (alongAD) { TriK(ka, kc, kd); TriK(ka, kd, kb); }
@@ -1868,6 +1904,15 @@ namespace FPSBase.Mining
             mesh.subMeshCount = used;
             for (int k = 0, sm = 0; k < tN.Length; k++) if ((mask & (1 << k)) != 0) mesh.SetTriangles(tA[k] ?? (tA[k] = new int[3]), 0, tN[k], sm++, false);
             SetPieceMaterials(mesh, mask);
+            // (Dec 8 2026, "i still drop to 20 fps when digging or dozing solo") a piece further off with no slope in it as steep as the sun is
+            // high casts no shadow anything could show: the slopes facing away are dark from the light alone, and what stands on it casts
+            // its own. Each was drawn again into the sun's shadow maps, a third of all the draws a frame. Near you, or with a bank, a pit's
+            // wall or a heap's face steeper than the sun, it still does (with the sun low, all of them)
+            if (pieceRenderer.TryGetValue(mesh, out var pmr) && pmr != null)
+            {
+                float steep = Mathf.Atan(maxD / Mathf.Max(1e-4f, st * cell * 1.4142f)) * Mathf.Rad2Deg;
+                pieceRise[mesh] = steep; FlatShadow(pmr, steep, Eye());
+            }
             var lb = new Bounds();
             lb.SetMinMax(new Vector3(xa * cell, minY, za * cell), new Vector3(xb * cell, maxY, zb * cell));
             mesh.bounds = lb;

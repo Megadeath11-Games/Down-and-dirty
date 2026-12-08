@@ -94,12 +94,65 @@ namespace FPSBase.DebugTools
             }
         }
 
+        /// <summary>What the frame's draw calls are: the renderers drawn (by the camera or into the shadows), by what they belong to.</summary>
+        static string Census()
+        {
+            var d = new Dictionary<string, int[]>(); int nr = 0, nm = 0;
+            foreach (var rr in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            {
+                if (!(rr is MeshRenderer || rr is SkinnedMeshRenderer) || !rr.enabled || !rr.gameObject.activeInHierarchy || !rr.isVisible) continue;
+                string k;
+                var site = rr.GetComponentInParent<Mining.DigSite>();
+                if (site != null) k = rr.name.StartsWith("Quarter") ? "dig ground quarters" : "dig ground " + rr.name.Split(' ')[0];
+                else
+                {
+                    var t = rr.transform; while (t.parent != null && t.parent.parent != null) t = t.parent; // (the thing under its group)
+                    k = (t.parent != null ? t.parent.name + "/" : "") + t.name;
+                    k = k.Replace("(Clone)", "").Trim(); int cut = k.Length; while (cut > 0 && (char.IsDigit(k[cut - 1]) || k[cut - 1] == ' ' || k[cut - 1] == '_')) cut--; k = k.Substring(0, cut);
+                }
+                if (!d.TryGetValue(k, out var a)) d[k] = a = new int[3];
+                int m = rr.sharedMaterials.Length;
+                a[0]++; a[1] += m; if (rr.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off) a[2] += m;
+                nr++; nm += m;
+            }
+            var l = new List<KeyValuePair<string, int[]>>(d); l.Sort((p, q) => q.Value[1].CompareTo(p.Value[1]));
+            var sb = new StringBuilder($"{nr} renderers, {nm} materials;");
+            for (int i = 0; i < Mathf.Min(14, l.Count); i++) sb.Append($" {l[i].Key} {l[i].Value[0]}/{l[i].Value[1]}/{l[i].Value[2]};");
+            return sb.ToString();
+        }
+
         static IEnumerator Spot(StringBuilder log, string reportPath, string name, int n, int frames, System.Action each, bool record = true)
         {
             var r = new Result();
             int steps0 = World.RiverWater.Steps, cuts0 = World.RiverWater.Cuts;
+            var gp0 = (double[])Grains.GrainPerf.Ms.Clone(); double gs0 = LagParts.GrainStepMs, gd0 = LagParts.GrainDrawMs, cl0 = LagParts.ClodMs, su0 = LagParts.SiteUpdMs, sl0 = LagParts.SiteLateMs, ex0 = LagParts.ExcavMs;
+            double ds0 = Mining.DirtGrains.StepMs, dp0 = Mining.DirtGrains.PushersMs, dc0 = Mining.DirtGrains.CollideMs, dd0 = Mining.DirtGrains.DrawMs;
+            double gR0 = Mining.DigSite.RebuildMs, gP0 = Mining.DigSite.PointsMs, gT0 = Mining.DigSite.TrisMs, gU0 = Mining.DigSite.UploadMs, gX0 = Mining.DigSite.RelaxMs, gB0 = Mining.DigSite.PushMs, gD0 = Mining.DigSite.DecorMs, gC0 = Mining.DigSite.ColliderMs; int gN0 = Mining.DigSite.Rebuilds;
             yield return Measure(frames, r, each);
             log.AppendLine($"INFO  {name}: {Line(r)}");
+            {
+                string[] gn = { "step", "ground", "tools", "substeps", "readback", "settle readback", "drop loose", "7", "8", "9", "10", "11", "12", "13", "draw", "tool acc", "spawn", "17", "18", "19", "emit", "push out", "ground rows", "ground dirty", "upload loop", "upload set" };
+                var sb = new StringBuilder(); int fr = Mathf.Max(1, r.frames);
+                for (int k = 0; k < gn.Length; k++) { double v = (Grains.GrainPerf.Ms[k] - gp0[k]) / fr; if (v >= 0.05) sb.Append($" {gn[k]} {v:0.0};"); }
+                if (Grains.GrainSim.I != null) log.AppendLine($"INFO    the loose dirt: {Grains.GrainSim.I.QuietWhy()}; quiet steps so far {Grains.GrainSim.QuietRowSteps}");
+                log.AppendLine($"INFO    ms a frame: grain steps {(LagParts.GrainStepMs - gs0) / fr:0.0} (in them:{sb}), grain drawing {(LagParts.GrainDrawMs - gd0) / fr:0.0}, clods {(LagParts.ClodMs - cl0) / fr:0.0} (moving {(Mining.DirtGrains.StepMs - ds0) / fr:0.0}, blades {(Mining.DirtGrains.PushersMs - dp0) / fr:0.0}, bumping {(Mining.DirtGrains.CollideMs - dc0) / fr:0.0}, drawing {(Mining.DirtGrains.DrawMs - dd0) / fr:0.0}), dig ground {(LagParts.SiteUpdMs - su0) / fr:0.0}+{(LagParts.SiteLateMs - sl0) / fr:0.0}, excavators {(LagParts.ExcavMs - ex0) / fr:0.0}");
+            }
+            { float fr9 = Mathf.Max(1, r.frames);
+              log.AppendLine($"INFO    dig ground a frame: {(Mining.DigSite.Rebuilds - gN0) / fr9:0.00} pieces redrawn in {(Mining.DigSite.RebuildMs - gR0) / fr9:0.00} ms (points {(Mining.DigSite.PointsMs - gP0) / fr9:0.00}, facets {(Mining.DigSite.TrisMs - gT0) / fr9:0.00}, upload {(Mining.DigSite.UploadMs - gU0) / fr9:0.00}, grass and clods {(Mining.DigSite.DecorMs - gD0) / fr9:0.00}), settling {(Mining.DigSite.RelaxMs - gX0) / fr9:0.00}, blade pushing {(Mining.DigSite.PushMs - gB0) / fr9:0.00} (its settling in it), collider {(Mining.DigSite.ColliderMs - gC0) / fr9:0.00}"); }
+            log.AppendLine($"INFO    drawn: {Census()}");
+            { var sb2 = new StringBuilder(); int nh = 0;
+              var town = GameObject.Find("Town");
+              if (town != null) foreach (var rr in town.GetComponentsInChildren<MeshRenderer>(false))
+              {
+                  if (!rr.enabled || !rr.isVisible || rr.transform.parent == null || rr.name.StartsWith("Town tile")) continue;
+                  var t = rr.transform; string path = t.name; while (t.parent != null && t.parent != town.transform) { t = t.parent; path = t.name + "/" + path; }
+                  if (!path.StartsWith("House")) continue;
+                  if (nh++ >= 8) continue;
+                  var mf = rr.GetComponent<MeshFilter>(); var sbc = new StringBuilder();
+                  for (var p = rr.transform; p != null && p != town.transform; p = p.parent) foreach (var mb in p.GetComponents<MonoBehaviour>()) if (mb != null) sbc.Append(mb.GetType().Name + ",");
+                  sb2.Append($" {path} [mesh {(mf != null && mf.sharedMesh != null ? mf.sharedMesh.name + (mf.sharedMesh.isReadable ? "" : " unreadable") : "none")}, rb {rr.GetComponentInParent<Rigidbody>() != null}, {sbc}];");
+              }
+              log.AppendLine($"INFO    town parts drawn on their own: {nh};{sb2}"); }
             foreach (var c in r.card) log.AppendLine($"INFO    {c}");
             for (int si = 0; si < Mathf.Min(8, r.slow.Count); si++) log.AppendLine($"INFO    a {r.slow[si].ms:0.0} ms frame: {r.slow[si].what}");
             var w = World.RiverWater.Instance;
@@ -159,6 +212,7 @@ namespace FPSBase.DebugTools
 
         public static IEnumerator Run(StringBuilder log, string reportPath)
         {
+            if (System.Environment.GetEnvironmentVariable("VRPERF_ONLY") == "save") { yield return RunSave(log, reportPath); yield break; }
             if (!World.WorldGen.Generated)
             {
                 var ms = World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
@@ -396,6 +450,158 @@ namespace FPSBase.DebugTools
                 if (vcam != null) vcam.TestCabView(false);
                 truck.Exit();
             }
+            Controls.TestHeld.Clear();
+            QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
+            log.AppendLine("PASS  measured");
+        }
+
+        // ------------------------------------------------------------------ a player's own save (VRPERF_ONLY=save, VRPERF_SAVE=its path)
+
+        /// <summary>
+        /// (Dec 8 2026, "i still drop to 20 fps when digging or dozing solo ... make sure I can hold 60fps when digging and around
+        /// 90 to 100 when driving or walking") The player's own world, as they play it: a copy of their save loaded (never saved
+        /// over), then walking about, dozing back and forth with their dozer, digging with their 20 t from the cab, and driving.
+        /// The made-up map the other readings use has none of a played world's dug ground, clods and machines.
+        /// </summary>
+        /// <summary>What each thing that could be cut is worth: the same work measured with it as it is and with it changed (in turn).</summary>
+        static IEnumerator Tries(StringBuilder log, string what, System.Action each)
+        {
+            if (System.Environment.GetEnvironmentVariable("VRPERF_TRIES") == "0") yield break;
+            var tries = new (string name, System.Action on, System.Action off)[]
+            {
+                ("as it is", null, null),
+                ("the dig ground casts no shadows", () => Mining.DigSite.TestShadows(false), () => Mining.DigSite.TestShadows(true)),
+                ("cab screen cameras 6 times a second", () => CabScreen.CamRate = 6f, () => CabScreen.CamRate = 12f),
+                ("cab screen cameras off", () => CabScreen.CamRate = 0.001f, () => CabScreen.CamRate = 12f),
+                ("no on-screen text (GameUI off)", () => { if (GameUI.Instance != null) GameUI.Instance.enabled = false; }, () => { if (GameUI.Instance != null) GameUI.Instance.enabled = true; }),
+                ("as it is (again)", null, null),
+            };
+            foreach (var t in tries)
+            {
+                t.on?.Invoke();
+                for (int i = 0; i < 60; i++) { each?.Invoke(); yield return null; }
+                var r = new Result();
+                yield return Measure(450, r, each);
+                t.off?.Invoke();
+                log.AppendLine($"INFO    {what}, {t.name}: {Line(r)}");
+            }
+        }
+
+        static IEnumerator RunSave(StringBuilder log, string reportPath)
+        {
+            string path = System.Environment.GetEnvironmentVariable("VRPERF_SAVE");
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) { log.AppendLine($"FAIL  the save to measure is there ({path})"); yield break; }
+            string err = "never finished";
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            yield return SaveGame.Load(path, e => err = e);
+            SaveGame.CurrentName = null; // (a copy: nothing is ever saved into the player's own)
+            if (err != null) { log.AppendLine($"FAIL  loaded the save ({err})"); yield break; }
+            log.AppendLine($"INFO  loaded {System.IO.Path.GetFileName(path)} in {sw.Elapsed.TotalSeconds:0.0} s");
+            int vs0 = QualitySettings.vSyncCount, fl0 = Application.targetFrameRate;
+            QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
+            for (int i = 0; i < 30; i++) yield return null;
+            var cam = Camera.main != null ? Camera.main : Mining.TuftRenderer.ActiveCamera();
+            var pi = Object.FindFirstObjectByType<PlayerInteractor>();
+            log.AppendLine($"INFO  {Screen.width}x{Screen.height}, quality {QualitySettings.names[QualitySettings.GetQualityLevel()]}, {SystemInfo.graphicsDeviceName}, {SystemInfo.processorType}; water window {GameSettings.WaterRange}");
+            var vs = Object.FindObjectsByType<VehicleBase>(FindObjectsSortMode.None);
+            { var sb = new StringBuilder(); foreach (var v in vs) sb.Append($" {v.displayName} at {v.transform.position:0};"); log.AppendLine($"INFO  {vs.Length} machines:{sb}; {Mining.DigSite.All.Count} dig grounds, {Mining.DirtGrains.Live} clods"); }
+            int n = 40;
+            yield return Settle(3000);
+
+            // walking about where the save left you
+            Controls.TestHeld.Clear();
+            float tw = Time.time;
+            System.Action walk = () => { Controls.TestHeld.Clear(); Controls.TestHeld[((Time.time - tw) % 8f) < 4f ? GameAction.MoveForward : GameAction.MoveBack] = 1f; };
+            for (int i = 0; i < 120; i++) { walk(); yield return null; }
+            yield return Spot(log, reportPath, "walking about", n++, 600, walk);
+            Controls.TestHeld.Clear();
+            for (int i = 0; i < 10; i++) yield return null;
+
+            VehicleBase Pick(System.Func<VehicleBase, bool> f) { foreach (var v in vs) if (v != null && f(v)) return v; return null; }
+            // dozing: blade down a little and push, blade up and back, again
+            var dz = Pick(v => v is Bulldozer && v.displayName.Contains("22 t")) ?? Pick(v => v is Bulldozer);
+            if (dz != null && pi != null)
+            {
+                var d = (Bulldozer)dz;
+                pi.PlaceAt(d.transform.position - d.transform.right * 3f, 0f);
+                yield return null;
+                d.SetBlade(0f);
+                d.Interact(pi);
+                var vcam = d.vehicleCamera;
+                float t0 = Time.time; Vector3 p0 = d.transform.position; int most = 0;
+                System.Action doze = () =>
+                {
+                    if (vcam != null) vcam.TestCabView(true, 10f, 0f);
+                    Controls.TestHeld.Clear();
+                    float t = (Time.time - t0) % 14f;
+                    if (t < 0.8f) { Controls.TestHeld[GameAction.BladeDown] = 1f; Controls.TestHeld[GameAction.DriveForward] = 0.8f; }
+                    else if (t < 8f) Controls.TestHeld[GameAction.DriveForward] = 0.8f;
+                    else if (t < 8.8f) Controls.TestHeld[GameAction.BladeUp] = 1f;
+                    else Controls.TestHeld[GameAction.DriveBack] = 0.8f;
+                    most = Mathf.Max(most, Mining.DirtGrains.Live);
+                };
+                for (int i = 0; i < 300; i++) { doze(); yield return null; }
+                yield return Spot(log, reportPath, $"dozing with the {d.displayName}", n++, 900, doze);
+                yield return Tries(log, "dozing", doze);
+                log.AppendLine($"INFO    up to {most} clods; it went {Vector3.Distance(p0, d.transform.position):0} m from where it was");
+                Controls.TestHeld.Clear();
+                if (vcam != null) vcam.TestCabView(false);
+                d.Exit();
+                for (int i = 0; i < 10; i++) yield return null;
+            }
+            else log.AppendLine("INFO  no dozer in the save");
+
+            // digging from the cab of the 20 t
+            var ex = (MiniExcavator)(Pick(v => v is MiniExcavator && v.displayName.Contains("20 t")) ?? Pick(v => v is MiniExcavator));
+            if (ex != null && pi != null)
+            {
+                pi.PlaceAt(ex.transform.position - ex.transform.right * 4f, 0f);
+                yield return null;
+                ex.Interact(pi);
+                var vcam = ex.vehicleCamera;
+                System.Action cab = () => { if (vcam != null) vcam.TestCabView(true, 18f, 0f); };
+                float t0 = Time.time;
+                System.Action dig = () =>
+                {
+                    cab();
+                    float t = (Time.time - t0) % 11f;
+                    Controls.TestHeld.Clear();
+                    if (t < 2.5f) { Controls.TestHeld[GameAction.BoomDown] = 0.8f; Controls.TestHeld[GameAction.StickOut] = 0.6f; }
+                    else if (t < 5.5f) { Controls.TestHeld[GameAction.StickIn] = 1f; Controls.TestHeld[GameAction.ExBucketCurl] = 0.7f; Controls.TestHeld[GameAction.BoomDown] = 0.15f; }
+                    else if (t < 7.5f) { Controls.TestHeld[GameAction.BoomUp] = 1f; Controls.TestHeld[GameAction.SwingLeft] = 0.8f; Controls.TestHeld[GameAction.ExBucketCurl] = 0.3f; }
+                    else if (t < 9f) { Controls.TestHeld[GameAction.ExBucketDump] = 1f; Controls.TestHeld[GameAction.StickOut] = 0.5f; }
+                    else { Controls.TestHeld[GameAction.SwingRight] = 0.8f; Controls.TestHeld[GameAction.BoomDown] = 0.3f; }
+                };
+                for (int i = 0; i < 300; i++) { dig(); yield return null; }
+                yield return Spot(log, reportPath, $"digging with the {ex.displayName}", n++, 900, dig);
+                yield return Tries(log, "digging", dig);
+                log.AppendLine($"INFO    cut {ex.StatCut:0.00} m3; loose dirt {(Grains.GrainSim.I != null ? Grains.GrainSim.I.AliveCount : 0)} grains, {Mining.DirtGrains.Live} clods");
+                Controls.TestHeld.Clear();
+                if (vcam != null) vcam.TestCabView(false);
+                ex.Exit();
+                for (int i = 0; i < 10; i++) yield return null;
+            }
+            else log.AppendLine("INFO  no excavator in the save");
+
+            // driving: a pickup or truck of the save's
+            var tr = (DumpPickup)(Pick(v => v is DumpPickup && !v.displayName.Contains(" t")) ?? Pick(v => v is DumpPickup));
+            if (tr != null && pi != null)
+            {
+                pi.PlaceAt(tr.transform.position - tr.transform.right * 3f, 0f);
+                yield return null;
+                tr.Interact(pi);
+                var vcam = tr.vehicleCamera;
+                float t0 = Time.time;
+                System.Action drive = () => { if (vcam != null) vcam.TestCabView(true, 4f, 0f); Controls.TestHeld.Clear(); Controls.TestHeld[GameAction.DriveForward] = 0.6f; Controls.TestHeld[((Time.time - t0) % 12f) < 6f ? GameAction.SteerLeft : GameAction.SteerRight] = 0.25f; };
+                for (int i = 0; i < 120; i++) { drive(); yield return null; }
+                Vector3 p0 = tr.transform.position;
+                yield return Spot(log, reportPath, $"driving the {tr.displayName}", n++, 900, drive);
+                log.AppendLine($"INFO    it drove {Vector3.Distance(p0, tr.transform.position):0} m");
+                Controls.TestHeld.Clear();
+                if (vcam != null) vcam.TestCabView(false);
+                tr.Exit();
+            }
+            else log.AppendLine("INFO  no truck in the save");
             Controls.TestHeld.Clear();
             QualitySettings.vSyncCount = vs0; Application.targetFrameRate = fl0;
             log.AppendLine("PASS  measured");

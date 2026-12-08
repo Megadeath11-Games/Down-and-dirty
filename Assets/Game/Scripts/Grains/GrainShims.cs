@@ -143,7 +143,9 @@ namespace FPSBase.Grains
         public static int PhysSteps, IdleSteps, RepeatUnit, RepeatN, SkipMask; public static long StepsTotal;
         public static bool SkipDraw, SkipSolve, NoChipShadow;
         public static void Ensure() { }
-        public static long T() => 0;
-        public static void Add(int slot, long t0) { }
+        /// <summary>(Dec 8 2026) ms spent in each part of the grain steps since the start (read by VrPerf): it was a no-op shim.</summary>
+        public static readonly double[] Ms = new double[32];
+        public static long T() => System.Diagnostics.Stopwatch.GetTimestamp();
+        public static void Add(int slot, long t0) { if (slot >= 0 && slot < Ms.Length) Ms[slot] += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
     }
 }

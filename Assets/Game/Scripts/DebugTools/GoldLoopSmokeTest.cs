@@ -13217,6 +13217,7 @@ namespace FPSBase.DebugTools
             if (intoTruck)
             {
                 for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                float spillShort = 0f, spillElse = 0f;
                 {
                     float near = 0f, far = 0f, side = 0f, all = 0f, nearAt = 0f, nearAtMin = 99f; Vector3 away = spillBed.center - e.transform.position; away.y = 0f; away.Normalize();
                     for (int i = 0; i < spillN; i++) for (int j = 0; j < spillN; j++)
@@ -13227,9 +13228,15 @@ namespace FPSBase.DebugTools
                         float ha = Mathf.Abs(Vector3.Dot(spillBed.extents, new Vector3(Mathf.Abs(away.x), 0f, Mathf.Abs(away.z))));
                         if (fa < -ha) { near += v; nearAt += v * fa; nearAtMin = Mathf.Min(nearAtMin, fa); } else if (fa > ha) far += v; else side += v;
                     }
+                    spillShort = near; spillElse = far + side;
                     log.AppendLine($"INFO  missed the bed: {all:0.00} m³ on the ground round the truck ({near:0.00} short of it, {far:0.00} past it, {side:0.00} off its sides); the short dirt on average {(near > 0f ? -nearAt / near : 0f):0.00} m from the bed's middle toward the machine (furthest {-nearAtMin:0.00}), the bed's half length {Mathf.Abs(Vector3.Dot(spillBed.extents, new Vector3(Mathf.Abs(away.x), 0f, Mathf.Abs(away.z)))):0.00} m");
                 }
-                Check(tk.load.volume > (carried - left) * 0.8f, $"the grains pour into the truck's bed and are its load ({tk.load.volume:0.00} m³ of the {carried - left:0.00} poured; {sim.CaughtGrains} grains caught, {tk.load.goldGrams:0.0} g of gold)");
+                // (Dec 8 2026, the user: "Some spillage from a heaping bucket is normal") a heaped bucket's heap runs off over the teeth first as
+                // it opens, 1-2 m short of a 10 t truck's bed: that's allowed, up to 30% of the load. What comes down over the truck is its load,
+                // and none goes over its far side or off its sides
+                float poured = carried - left;
+                Check(tk.load.volume > (poured - spillShort) * 0.8f && spillShort < poured * 0.3f && spillElse < poured * 0.05f,
+                    $"the grains pour into the truck's bed and are its load ({tk.load.volume:0.00} m³ of the {poured:0.00} poured; {spillShort:0.00} ran off the heap short of the truck, {spillElse:0.00} past it or off its sides; {sim.CaughtGrains} grains caught, {tk.load.goldGrams:0.0} g of gold)");
                 Vector3 tb = tk.bedVolume.bounds.center;
                 yield return ShotAt(tb + new Vector3(4f, 4f, 4f), tb, "Screenshots/grains_truck.png");
                 if (DumpPickup.GrainBeds)

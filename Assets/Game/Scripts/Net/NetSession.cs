@@ -352,6 +352,7 @@ namespace FPSBase.Net
         {
             if (!InSession) return;
             bool wasClient = !IsHost;
+            ForgetQueued();
             Send(Begin(MsgBye), true, null);
             GrainsForgetAll();
             if (lan != null) { lan.Dispose(); lan = null; lanEntered = false; }
@@ -623,6 +624,20 @@ namespace FPSBase.Net
 
         readonly IntPtr[] inbox = new IntPtr[64];
 
+        // (Dec 8 2026, "my friends loading into my world they load in there screen freezes then it unfreezes after like 15 or 30
+        // seconds") Timed on the player's own save: a friend's game froze for 10.9 s in one frame as they joined. It made the host's
+        // whole map in it (10 s: the map comes first in what the host sends), then the trees, the dug ground and the rocks. Now
+        // what comes in waits in a line: the map is made a step a frame behind the loading screen (as a saved world loads), and
+        // the rest is handled up to MsgBudgetMs a frame, the screen moving all the while.
+        readonly Queue<(CSteamID from, byte[] data)> inq = new();
+        IEnumerator<float> mapSteps; // (the host's map being made here)
+        bool joinCurtain; // (the loading screen up over a friend's join)
+        /// <summary>How long a frame may spend on what came in (at least one message a frame).</summary>
+        public static float MsgBudgetMs = 10f;
+        /// <summary>(tests) messages waiting their turn, the most there were, and frames that left some for the next.</summary>
+        public static int Queued => Instance != null ? Instance.inq.Count : 0;
+        public static int QueuedMost, BudgetFrames;
+
         void Receive()
         {
             if (lan != null)
@@ -633,9 +648,9 @@ namespace FPSBase.Net
                     BytesIn += bytes.Length;
                     var from = new CSteamID(fromId);
                     if (!InSession || !IsMember(from)) continue;
-                    try { Handle(from, new BinaryReader(new MemoryStream(bytes))); }
-                    catch (Exception e) { Debug.LogWarning($"Bad network message from {from}: {e}"); }
+                    inq.Enqueue((from, bytes));
                 }
+                HandleQueued();
                 return;
             }
             for (int ch = 0; ch < 2; ch++)
@@ -651,15 +666,61 @@ namespace FPSBase.Net
                         var from = m.m_identityPeer.GetSteamID();
                         SteamNetworkingMessage_t.Release(inbox[i]);
                         if (!InSession || !IsMember(from)) continue;
-                        try { Handle(from, new BinaryReader(new MemoryStream(data))); }
-                        catch (Exception e) { Debug.LogWarning($"Bad network message from {from}: {e.Message}"); }
+                        inq.Enqueue((from, data));
                     }
             }
+            HandleQueued();
         }
+
+        /// <summary>The host's map made a step further (if it's being made), then what came in, in order, up to the frame's budget.</summary>
+        void HandleQueued()
+        {
+            if (inq.Count > QueuedMost) QueuedMost = inq.Count;
+            if (mapSteps != null)
+            {
+                bool more;
+                try { more = mapSteps.MoveNext(); }
+                catch (Exception e) { Debug.LogException(e); more = false; }
+                if (more) { LoadCurtain.Progress(0.05f + 0.8f * mapSteps.Current); var d = FPSBase.World.WorldGen.Doing; if (!string.IsNullOrEmpty(d)) LoadCurtain.Step(d); return; }
+                mapSteps.Dispose(); mapSteps = null;
+                LoadCurtain.Step("Putting your friend's world in place", 0.86f);
+            }
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            long budget = (long)(MsgBudgetMs * 0.001 * System.Diagnostics.Stopwatch.Frequency);
+            int done = 0;
+            while (inq.Count > 0 && mapSteps == null && InSession)
+            {
+                if (done > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - t0 > budget) { BudgetFrames++; break; }
+                var (from, data) = inq.Dequeue(); done++;
+                if (!IsMember(from)) continue;
+                try { Handle(from, new BinaryReader(new MemoryStream(data))); }
+                catch (Exception e) { Debug.LogWarning($"Bad network message from {from}: {e}"); }
+            }
+            if (joinCurtain && mapSteps == null && inq.Count == 0) { joinCurtain = false; LoadCurtain.Progress(1f); LoadCurtain.Hide(3); }
+            else if (joinCurtain && mapSteps == null) LoadCurtain.Progress(0.86f + 0.13f * (1f - Mathf.Clamp01(inq.Count / 400f)));
+        }
+
+        /// <summary>What was waiting dropped, and a map half made finished off (the game is being left).</summary>
+        void ForgetQueued()
+        {
+            inq.Clear();
+            if (mapSteps != null) { try { while (mapSteps.MoveNext()) { } } catch (Exception e) { Debug.LogException(e); } mapSteps.Dispose(); mapSteps = null; }
+            if (joinCurtain) { joinCurtain = false; LoadCurtain.Hide(3); }
+        }
+
+        /// <summary>(tests: a friend's join timed) how long the messages of each kind took to handle, and how many.</summary>
+        public static readonly double[] MsgMs = new double[64]; public static readonly int[] MsgN = new int[64];
 
         void Handle(CSteamID from, BinaryReader r)
         {
+            long h0 = System.Diagnostics.Stopwatch.GetTimestamp();
             byte type = r.ReadByte();
+            try { HandleType(type, from, r); }
+            finally { MsgMs[type & 63] += (System.Diagnostics.Stopwatch.GetTimestamp() - h0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; MsgN[type & 63]++; }
+        }
+
+        void HandleType(byte type, CSteamID from, BinaryReader r)
+        {
             switch (type)
             {
                 case MsgHello: Hello(from); break;
@@ -719,7 +780,15 @@ namespace FPSBase.Net
                 case MsgRockGone: ReadRockGone(r); break;
                 case MsgRockBook: ReadRockBook(r); break;
                 case MsgTrees: ReadTrees(from, r); break;
-                case MsgMap: if (!IsHost) FPSBase.World.WorldGen.Generate(FPSBase.World.MapSettings.Read(r)); break;
+                case MsgMap:
+                    if (!IsHost)
+                    {
+                        // (made a step a frame from the next frame on, behind the loading screen: see HandleQueued)
+                        mapSteps?.Dispose();
+                        mapSteps = FPSBase.World.WorldGen.GenerateSteps(FPSBase.World.MapSettings.Read(r));
+                        if (!joinCurtain) { joinCurtain = true; LoadCurtain.Show("Joining your friend's world"); LoadCurtain.Step("Building the land", 0.05f); }
+                    }
+                    break;
                 case MsgLots: FPSBase.World.PropertyMarket.Instance?.Read(r); break;
                 case MsgWater: ReadWater(from, r); break;
                 case MsgGrains: ReadGrains(from, r); break;

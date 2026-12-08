@@ -245,7 +245,7 @@ namespace FPSBase.World
                 // the new land, blended into what stays
                 height = new float[ResZ, ResX];
                 var prot = new float[ResZ, ResX];
-                int rowsAFrame = Mathf.Max(1, ResZ / 16); // (the longest step, most of a big map's wait: a bit a frame, so the bar moves through it)
+                int rowsAFrame = Mathf.Max(1, ResZ / 48); // (the longest step, most of a big map's wait: a bit a frame, so the bar moves through it. Dec 8 2026: a 48th, 0.1 s a frame on a big map, was a 16th at 0.3 s)
                 for (int z = 0; z < ResZ; z++)
                 {
                     for (int x = 0; x < ResX; x++)

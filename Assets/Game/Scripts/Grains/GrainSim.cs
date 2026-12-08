@@ -1585,7 +1585,7 @@ namespace FPSBase.Grains {
     }
     /// <summary>How far below its grain's centre a clod is drawn (m).</summary>
     public static float DrawDropM => DrawDrop * GrainR;
-    void LateUpdate() { long t0 = Core.LagParts.T(); CatchStep(); DrawNow(); Core.LagParts.GrainDrawMs += Core.LagParts.Since(t0); }
+    void LateUpdate() { long t0 = Core.LagParts.T(); long pc = GrainPerf.T(); CatchStep(); GrainPerf.Add(7, pc); pc = GrainPerf.T(); DrawNow(); GrainPerf.Add(GrainPerf.Draw, pc); Core.LagParts.GrainDrawMs += Core.LagParts.Since(t0); }
 
     // ---- (FPS-BaseBuilder) trucks and hoppers: this game's beds and hoppers aren't steel the grains know, so a grain falling
     // through one (a truck bed, the wash plant's hopper) becomes that receiver's load there, as a falling clod does
@@ -1600,7 +1600,11 @@ namespace FPSBase.Grains {
       catchSeen = DrawReads;
       if (Time.time - catchersAt > 1.5f || catchersAt < 0f) {
         catchersAt = Time.time; catchers.Clear();
-        foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None)) if (mb is Mining.IGrainCatch c && mb.isActiveAndEnabled) catchers.Add(c);
+        // (Dec 8 2026, "dosent hitch or stutter when digging") by kind, not every script there is: going through all of them every
+        // 1.5 s was a 10-20 ms frame while digging
+        foreach (var mb in FindObjectsByType<FPSBase.Vehicles.DumpPickup>(FindObjectsSortMode.None)) if (mb.isActiveAndEnabled) catchers.Add(mb);
+        foreach (var mb in FindObjectsByType<Mining.WashPlant>(FindObjectsSortMode.None)) if (mb.isActiveAndEnabled) catchers.Add(mb);
+        foreach (var mb in FindObjectsByType<Mining.AggregateYard>(FindObjectsSortMode.None)) if (mb.isActiveAndEnabled) catchers.Add(mb);
       }
       if (catchers.Count == 0) return;
       foreach (var c in catchers) {

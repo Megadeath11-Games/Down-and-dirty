@@ -63,10 +63,50 @@ namespace FPSBase.Mining
             // clods sinking in on one spot in the same frame went into one square, 3.5 to 4.5 m of dirt in a frame: rolling off a square at a
             // time stopped short where everything round it was as high. Past a quarter of a metre there this frame, each one after spreads over
             // a disc as wide as all of them together need to lie no deeper than that
-            if (StackSpread && landed.TryGetValue(k0, out float tot) && tot / (16f * cellArea) > RollAfter * 0.5f)
-                r = Mathf.Max(r, Mathf.Min(2.5f, Mathf.Sqrt(tot / (Mathf.PI * RollAfter * 0.5f)) * 1.2f));
-            if (r <= cell * 0.75f) AddLoose(Mathf.RoundToInt((p.x - origin.x) / cell), Mathf.RoundToInt((p.z - origin.z) / cell), l);
+            bool spread = StackSpread && landed.TryGetValue(k0, out float tot) && tot / (16f * cellArea) > RollAfter * 0.5f;
+            if (spread) r = Mathf.Max(r, Mathf.Min(2.5f, Mathf.Sqrt(landed[k0] / (Mathf.PI * RollAfter * 0.5f)) * 1.2f));
+            int lx = Mathf.RoundToInt((p.x - origin.x) / cell), lz = Mathf.RoundToInt((p.z - origin.z) / cell);
+            if (r <= cell * 0.75f) AddLoose(lx, lz, l);
+            else if (spread && gathering) Gather(p, l, r, lx, lz);
             else Deposit(p, l, r);
+        }
+
+        // (Dec 8 2026, "make sure that 55 to 60 fps is actually real and dosent hitch or stutter when digging or dozering") a heap of a
+        // thousand clods in front of a dozer sinking in the same step each spread its dirt over a disc up to 5 m across, one after another:
+        // 1700 squares a clod, a whole second in one frame. In a clods' step, those spread ones are gathered by 2 m patch and each patch
+        // goes down once at the step's end, over the widest disc any of them asked for, round where they sank (weighted by their dirt)
+        /// <summary>(tests) false: each spread clod's dirt goes down over its own disc when it sinks (the way before).</summary>
+        public static bool GatherLandings = System.Environment.GetEnvironmentVariable("GATHERLAND") != "0";
+        static bool gathering;
+        static readonly List<DigSite> gatherSites = new();
+        struct Gathered { public Vector3 at; public MaterialLoad load; public float r; }
+        readonly Dictionary<int, Gathered> gathered = new();
+        readonly List<int> gatheredKeys = new();
+        /// <summary>The clods' step starts: spread landings wait for EndGather.</summary>
+        public static void BeginGather() { gathering = GatherLandings; }
+        /// <summary>The clods' step is done: each gathered patch goes into the ground.</summary>
+        public static void EndGather()
+        {
+            gathering = false;
+            for (int i = 0; i < gatherSites.Count; i++) if (gatherSites[i] != null) gatherSites[i].FlushGathered();
+            gatherSites.Clear();
+        }
+        void Gather(Vector3 p, MaterialLoad l, float r, int lx, int lz)
+        {
+            int key = (lz >> 4) * (res + 16) + (lx >> 4);
+            if (gathered.Count == 0 && !gatherSites.Contains(this)) gatherSites.Add(this);
+            if (!gathered.TryGetValue(key, out var gg)) { gg = new Gathered(); gatheredKeys.Add(key); }
+            gg.at += p * l.volume; gg.load.Add(l); gg.r = Mathf.Max(gg.r, r);
+            gathered[key] = gg;
+        }
+        void FlushGathered()
+        {
+            for (int i = 0; i < gatheredKeys.Count; i++)
+            {
+                var gg = gathered[gatheredKeys[i]];
+                if (gg.load.volume > 0f) Deposit(gg.at / gg.load.volume, gg.load, gg.r);
+            }
+            gathered.Clear(); gatheredKeys.Clear();
         }
 
         /// <summary>

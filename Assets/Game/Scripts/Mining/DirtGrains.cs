@@ -810,13 +810,13 @@ namespace FPSBase.Mining
         }
 
         /// <summary>Time spent moving clods (for the frame-rate readout).</summary>
-        public static double StepMs, PushersMs, CollideMs, DrawMs;
+        public static double StepMs, PushersMs, CollideMs, DrawMs, SinkMs;
 
         void Step(float dt)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            try { StepCore(dt); }
-            finally { StepMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
+            try { DigSite.BeginGather(); StepCore(dt); }
+            finally { DigSite.EndGather(); StepMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
         }
 
         int stepNo;
@@ -868,7 +868,10 @@ namespace FPSBase.Mining
                 q.shoved += dt;
                 if (q.sinkT > 0f)
                 {
-                    if (Sink(ref q, site, dt)) { g[i] = g[--count]; i--; }
+                    long sk0 = System.Diagnostics.Stopwatch.GetTimestamp();
+                    bool sank = Sink(ref q, site, dt);
+                    SinkMs += (System.Diagnostics.Stopwatch.GetTimestamp() - sk0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+                    if (sank) { g[i] = g[--count]; i--; }
                     continue;
                 }
                 // a clod that's come off the blade (tumbled off its end, down a side hill) is just a clod again: it

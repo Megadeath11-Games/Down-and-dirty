@@ -18,7 +18,7 @@ namespace FPSBase.DebugTools
     {
         static readonly FrameTiming[] ft = new FrameTiming[1];
 
-        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99; public int over14, frames; public List<(float ms, string what)> slow = new(); public List<string> card = new(); }
+        class Result { public double ms, main, render, gpu, scripts, physics, batches, setPass, tris, draws, worst, p99, p999; public int over14, over25, over33, frames, gcs; public List<(float ms, string what)> slow = new(); public List<string> marks = new(); public int[] bySteps = new int[4]; public double[] msBySteps = new double[4]; public List<string> card = new(); }
 
         static IEnumerator Measure(int frames, Result o, System.Action each = null, System.Func<bool> until = null)
         {
@@ -28,23 +28,29 @@ namespace FPSBase.DebugTools
             var rd = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Render, "Draw Calls Count");
             double main = 0, render = 0, gpu = 0, scripts = 0, physics = 0, batches = 0, setPass = 0, tris = 0, draws = 0; int ng = 0;
             var each1 = new List<float>(frames);
+            var mk = new Unity.Profiling.ProfilerRecorder[markNames.Length];
+            for (int q = 0; q < markNames.Length; q++) mk[q] = Unity.Profiling.ProfilerRecorder.StartNew(markCats[q], markNames[q], 1);
+            var mkv = new List<float[]>(frames);
             var cardMs = new List<float>(frames); var did = new List<string>(frames); int rb0 = Mining.DigSite.Rebuilds;
-            var all = System.Diagnostics.Stopwatch.StartNew(); var one = new System.Diagnostics.Stopwatch();
+            int gcAll0 = System.GC.CollectionCount(0); var all = System.Diagnostics.Stopwatch.StartNew(); var one = new System.Diagnostics.Stopwatch();
             int asked = frames; frames = 0;
             for (int i = 0; i < asked && (until == null || frames < 30 || !until()); i++)
             {
                 frames++;
                 each?.Invoke();
                 var lp0 = new[] { LagParts.CountryMs, LagParts.WaterMs, LagParts.SiteUpdMs, LagParts.SiteLateMs, LagParts.GrassMs, LagParts.NatureMs, LagParts.MapMs, LagParts.GrainStepMs, LagParts.GrainDrawMs };
-                int gc0 = System.GC.CollectionCount(0); World.CountryGround.ResetSlowStep(); LagParts.WaterWhat = "";
+                int gc0 = System.GC.CollectionCount(0); int clods0 = Mining.DirtGrains.Live; var fp0 = FineParts(); World.CountryGround.ResetSlowStep(); LagParts.WaterWhat = "";
+                float fx0 = Time.fixedTime;
                 one.Restart();
                 yield return null;
                 each1.Add((float)one.Elapsed.TotalMilliseconds);
+                { var mv = new float[markNames.Length]; for (int q = 0; q < markNames.Length; q++) mv[q] = mk[q].Valid ? (markCats[q].Name == "Memory" ? mk[q].LastValue / 1024f : mk[q].LastValue * 1e-6f) : -1f; mkv.Add(mv); }
+                int fsteps = Mathf.Clamp(Mathf.RoundToInt((Time.fixedTime - fx0) / Mathf.Max(1e-4f, Time.fixedDeltaTime)), 0, 3); o.bySteps[fsteps]++; o.msBySteps[fsteps] += one.Elapsed.TotalMilliseconds;
                 // (the slow ones, and what was in them: this frame's own scripts so far, the last one's late work and drawing)
                 if (one.Elapsed.TotalMilliseconds > 19.0)
                 {
-                    o.slow.Add(((float)one.Elapsed.TotalMilliseconds, $"scripts {LagTiming.LastUpdate:0.0}, physics-step scripts {LagTiming.LastFixedScripts:0.0}, physics {LagTiming.LastPhysics:0.0}, the rest {LagTiming.LastRest:0.0}; new ground {LagParts.CountryMs - lp0[0]:0.0} [{World.CountryGround.SlowStep}], river {LagParts.WaterMs - lp0[1]:0.0} [{LagParts.WaterWhat}], dig ground {LagParts.SiteUpdMs - lp0[2]:0.0}+{LagParts.SiteLateMs - lp0[3]:0.0}, grass {LagParts.GrassMs - lp0[4]:0.0}, trees {LagParts.NatureMs - lp0[5]:0.0}, map {LagParts.MapMs - lp0[6]:0.0}, grains {LagParts.GrainStepMs - lp0[7]:0.0}+{LagParts.GrainDrawMs - lp0[8]:0.0}{(System.GC.CollectionCount(0) != gc0 ? ", MEMORY CLEAN-UP" : "")}"));
-                    o.slow.Sort((a, b) => b.ms.CompareTo(a.ms)); if (o.slow.Count > 12) o.slow.RemoveAt(12);
+                    o.slow.Add(((float)one.Elapsed.TotalMilliseconds, $"scripts {LagTiming.LastUpdate:0.0}, physics-step scripts {LagTiming.LastFixedScripts:0.0}, physics {LagTiming.LastPhysics:0.0}, the rest {LagTiming.LastRest:0.0}; new ground {LagParts.CountryMs - lp0[0]:0.0} [{World.CountryGround.SlowStep}], river {LagParts.WaterMs - lp0[1]:0.0} [{LagParts.WaterWhat}], dig ground {LagParts.SiteUpdMs - lp0[2]:0.0}+{LagParts.SiteLateMs - lp0[3]:0.0}, grass {LagParts.GrassMs - lp0[4]:0.0}, trees {LagParts.NatureMs - lp0[5]:0.0}, map {LagParts.MapMs - lp0[6]:0.0}, grains {LagParts.GrainStepMs - lp0[7]:0.0}+{LagParts.GrainDrawMs - lp0[8]:0.0}{(System.GC.CollectionCount(0) != gc0 ? ", MEMORY CLEAN-UP" : "")}; {Mining.DigSite.Rebuilds - rb0} pieces redrawn, clods {clods0}->{Mining.DirtGrains.Live}; at frame {frames - 1}, {fsteps} physics steps; in it:{FineDiff(fp0)}"));
+                    o.slow.Sort((a, b) => b.ms.CompareTo(a.ms)); if (o.slow.Count > 40) o.slow.RemoveAt(40);
                 }
                 FrameTimingManager.CaptureFrameTimings();
                 if (FrameTimingManager.GetLatestTimings(1, ft) > 0) { main += ft[0].cpuMainThreadFrameTime; render += ft[0].cpuRenderThreadFrameTime; gpu += ft[0].gpuFrameTime; ng++; }
@@ -55,7 +61,7 @@ namespace FPSBase.DebugTools
                 scripts += LagTiming.LastUpdate + LagTiming.LastFixedScripts; physics += LagTiming.LastPhysics;
                 batches += rb.LastValue; setPass += rs.LastValue; tris += rt.LastValue / 1000.0; draws += rd.LastValue;
             }
-            o.frames = frames; o.ms = all.Elapsed.TotalMilliseconds / frames;
+            o.frames = frames; o.ms = all.Elapsed.TotalMilliseconds / frames; o.gcs = System.GC.CollectionCount(0) - gcAll0;
             o.main = ng > 0 ? main / ng : -1; o.render = ng > 0 ? render / ng : -1; o.gpu = ng > 0 ? gpu / ng : -1;
             o.scripts = scripts / frames; o.physics = physics / frames; o.batches = batches / frames; o.setPass = setPass / frames; o.tris = tris / frames; o.draws = draws / frames;
             {
@@ -73,13 +79,60 @@ namespace FPSBase.DebugTools
                     o.card.Add(sbc.ToString());
                 }
             }
+            {
+                // (Dec 8 2026) the slow frames with Unity's own timers: the frame the wait ends in, then the next
+                var idx = new List<int>(); for (int i = 0; i < each1.Count; i++) if (each1[i] > 25f) idx.Add(i);
+                idx.Sort((a, b) => each1[b].CompareTo(each1[a]));
+                for (int z = 0; z < Mathf.Min(30, idx.Count); z++)
+                {
+                    int i = idx[z]; var sbm = new StringBuilder($"{each1[i]:0.0} ms at {i}:");
+                    for (int h = i; h <= Mathf.Min(i + 1, mkv.Count - 1); h++)
+                    {
+                        sbm.Append(h == i ? " [" : " then ["); var v = mkv[h];
+                        for (int q = 0; q < v.Length; q++) if (v[q] >= (markCats[q].Name == "Memory" ? 64f : 1.5f)) sbm.Append($"{markShort[q]} {v[q]:0.0}; ");
+                        sbm.Append("]");
+                    }
+                    o.marks.Add(sbm.ToString());
+                }
+                var sumv = new double[markNames.Length]; foreach (var v in mkv) for (int q = 0; q < v.Length; q++) if (v[q] > 0) sumv[q] += v[q];
+                var sbs = new StringBuilder("Unity's timers, average a frame:"); for (int q = 0; q < markNames.Length; q++) sbs.Append($" {markShort[q]} {(mk[q].Valid ? (sumv[q] / Mathf.Max(1, mkv.Count)).ToString("0.00") : "n/a")};");
+                o.marks.Insert(0, sbs.ToString());
+                foreach (var r0 in mk) r0.Dispose();
+            }
             each1.Sort();
             o.worst = each1[each1.Count - 1]; o.p99 = each1[Mathf.Clamp(Mathf.CeilToInt(each1.Count * 0.99f) - 1, 0, each1.Count - 1)];
-            o.over14 = 0; foreach (float f in each1) if (f > 14f) o.over14++;
+            o.p999 = each1[Mathf.Clamp(Mathf.CeilToInt(each1.Count * 0.999f) - 1, 0, each1.Count - 1)];
+            o.over14 = 0; o.over25 = 0; o.over33 = 0; foreach (float f in each1) { if (f > 14f) o.over14++; if (f > 25f) o.over25++; if (f > 33.4f) o.over33++; }
             rb.Dispose(); rs.Dispose(); rt.Dispose(); rd.Dispose();
         }
 
-        static string Line(Result r) => $"{r.ms:0.0} ms a frame ({1000.0 / System.Math.Max(0.01, r.ms):0} fps), 1 in 100 over {r.p99:0.0}, worst {r.worst:0.0}, {r.over14} of {r.frames} over 14 ms: main thread {r.main:0.0}, render thread {r.render:0.0}, graphics card {r.gpu:0.0}; scripts {r.scripts:0.0}, physics {r.physics:0.0}; {r.batches:0} batches, {r.setPass:0} set-passes, {r.draws:0} draw calls, {r.tris:0}k triangles";
+        static readonly string[] markNames = { "PlayerLoop", "FixedUpdate.PhysicsFixedUpdate", "FixedBehaviourUpdate", "BehaviourUpdate", "LateBehaviourUpdate", "GC.Collect", "Physics.Simulate", "Physics.Processing", "Physics.BakeCollisionMeshes", "Physics.SyncColliderTransform", "Gfx.WaitForPresentOnGfxThread", "Gfx.WaitForRenderThread", "Gfx.WaitForGfxCommandsFromMainThread", "Loading.ReadObject", "Shader.CreateGPUProgram", "Mesh.UploadMeshData", "Mesh.CreateMesh", "Physics.CreateMeshCollider", "PostLateUpdate.FinishFrameRendering", "Inl_HDRenderPipeline", "Camera.Render", "Culling", "AsyncUploadManager.ScheduleAsyncRead", "Directors.Update", "PreUpdate.AIUpdatePostScript", "GC Allocated In Frame" };
+        static readonly string[] markShort = { "whole loop", "physics step", "physics scripts", "Update", "LateUpdate", "MEMORY CLEAN-UP", "physics sim", "physics work", "collider bake", "collider sync", "wait present", "wait render thread", "render waits main", "loading", "shader build", "mesh upload", "mesh make", "mesh collider", "finish rendering", "HDRP", "camera render", "culling", "async upload", "directors", "AI", "garbage KB" };
+        static readonly Unity.Profiling.ProfilerCategory[] markCats = MakeCats();
+        static Unity.Profiling.ProfilerCategory[] MakeCats() { var c = new Unity.Profiling.ProfilerCategory[markNames.Length]; for (int i = 0; i < c.Length; i++) c[i] = markNames[i] == "GC Allocated In Frame" ? Unity.Profiling.ProfilerCategory.Memory : Unity.Profiling.ProfilerCategory.Internal; return c; }
+        static readonly string[] fineNames = { "clods", "excavators", "settling", "blade pushing", "piece redraw", "collider", "clods moving", "clod blades", "clod bumping", "clod drawing", "grain step", "grain draw", "clod sinking" };
+        static readonly string[] grainNames = { "step", "ground", "tools", "substeps", "readback", "settle readback", "drop loose", "catch", "8", "9", "10", "11", "12", "13", "draw", "tool acc", "spawn", "17", "18", "19", "emit", "push out", "ground rows", "ground dirty", "upload loop", "upload set" };
+        static double[] FineParts()
+        {
+            var g = Grains.GrainPerf.Ms; var a = new double[fineNames.Length + g.Length];
+            a[0] = LagParts.ClodMs; a[1] = LagParts.ExcavMs; a[2] = Mining.DigSite.RelaxMs; a[3] = Mining.DigSite.PushMs; a[4] = Mining.DigSite.RebuildMs; a[5] = Mining.DigSite.ColliderMs;
+            a[6] = Mining.DirtGrains.StepMs; a[7] = Mining.DirtGrains.PushersMs; a[8] = Mining.DirtGrains.CollideMs; a[9] = Mining.DirtGrains.DrawMs; a[10] = LagParts.GrainStepMs; a[11] = LagParts.GrainDrawMs; a[12] = Mining.DirtGrains.SinkMs;
+            for (int i = 0; i < g.Length; i++) a[fineNames.Length + i] = g[i];
+            return a;
+        }
+        static string FineDiff(double[] a0)
+        {
+            var a = FineParts(); var sb = new StringBuilder();
+            for (int i = 0; i < a.Length; i++)
+            {
+                double v = a[i] - a0[i]; if (v < 0.8) continue;
+                int gi = i - fineNames.Length;
+                sb.Append($" {(gi < 0 ? fineNames[i] : "grains " + (gi < grainNames.Length ? grainNames[gi] : gi.ToString()))} {v:0.0};");
+            }
+            return sb.ToString();
+        }
+
+        static string Line(Result r) => $"{r.ms:0.0} ms a frame ({1000.0 / System.Math.Max(0.01, r.ms):0} fps), 1 in 100 over {r.p99:0.0}, worst {r.worst:0.0}, 1 in 1000 over {r.p999:0.0} (1% low {1000.0 / System.Math.Max(0.01, r.p99):0} fps, 0.1% low {1000.0 / System.Math.Max(0.01, r.p999):0} fps), {r.over14} of {r.frames} over 14 ms, {r.over25} over 25, {r.over33} over 33, {r.gcs} memory clean-ups; frames with 0/1/2/3+ physics steps {r.bySteps[0]}/{r.bySteps[1]}/{r.bySteps[2]}/{r.bySteps[3]} at {r.msBySteps[0] / System.Math.Max(1, r.bySteps[0]):0.0}/{r.msBySteps[1] / System.Math.Max(1, r.bySteps[1]):0.0}/{r.msBySteps[2] / System.Math.Max(1, r.bySteps[2]):0.0}/{r.msBySteps[3] / System.Math.Max(1, r.bySteps[3]):0.0} ms: main thread {r.main:0.0}, render thread {r.render:0.0}, graphics card {r.gpu:0.0}; scripts {r.scripts:0.0}, physics {r.physics:0.0}; {r.batches:0} batches, {r.setPass:0} set-passes, {r.draws:0} draw calls, {r.tris:0}k triangles";
 
         /// <summary>Wait till the dig ground round you is all made and the map's picture is done (or `max` frames).</summary>
         static IEnumerator Settle(int max, System.Action each = null)
@@ -131,7 +184,7 @@ namespace FPSBase.DebugTools
             yield return Measure(frames, r, each);
             log.AppendLine($"INFO  {name}: {Line(r)}");
             {
-                string[] gn = { "step", "ground", "tools", "substeps", "readback", "settle readback", "drop loose", "7", "8", "9", "10", "11", "12", "13", "draw", "tool acc", "spawn", "17", "18", "19", "emit", "push out", "ground rows", "ground dirty", "upload loop", "upload set" };
+                string[] gn = { "step", "ground", "tools", "substeps", "readback", "settle readback", "drop loose", "catch", "8", "9", "10", "11", "12", "13", "draw", "tool acc", "spawn", "17", "18", "19", "emit", "push out", "ground rows", "ground dirty", "upload loop", "upload set" };
                 var sb = new StringBuilder(); int fr = Mathf.Max(1, r.frames);
                 for (int k = 0; k < gn.Length; k++) { double v = (Grains.GrainPerf.Ms[k] - gp0[k]) / fr; if (v >= 0.05) sb.Append($" {gn[k]} {v:0.0};"); }
                 if (Grains.GrainSim.I != null) log.AppendLine($"INFO    the loose dirt: {Grains.GrainSim.I.QuietWhy()}; quiet steps so far {Grains.GrainSim.QuietRowSteps}");
@@ -154,7 +207,8 @@ namespace FPSBase.DebugTools
               }
               log.AppendLine($"INFO    town parts drawn on their own: {nh};{sb2}"); }
             foreach (var c in r.card) log.AppendLine($"INFO    {c}");
-            for (int si = 0; si < Mathf.Min(8, r.slow.Count); si++) log.AppendLine($"INFO    a {r.slow[si].ms:0.0} ms frame: {r.slow[si].what}");
+            foreach (var c in r.marks) log.AppendLine($"INFO    timers: {c}");
+            for (int si = 0; si < Mathf.Min(r.frames > 2000 ? 40 : 8, r.slow.Count); si++) log.AppendLine($"INFO    a {r.slow[si].ms:0.0} ms frame: {r.slow[si].what}");
             var w = World.RiverWater.Instance;
             log.AppendLine($"INFO    {name}: river water {World.RiverWater.ActiveBlocks} blocks running, its steps {World.RiverWater.StepMs:0.0} ms ({World.RiverWater.Steps - steps0} steps in {frames} frames, cut short {World.RiverWater.Cuts - cuts0} times); {Mining.DirtGrains.Live} clods; {Physics.simulationMode}, {Time.fixedDeltaTime * 1000f:0} ms steps");
             if (record && Debug.isDebugBuild)
@@ -487,6 +541,10 @@ namespace FPSBase.DebugTools
             }
         }
 
+        // (Dec 8 2026, "make sure that 55 to 60 fps is actually real and dosent hitch") VRPERF_FRAMES makes the dozing and digging runs long
+        static int LongN => int.TryParse(System.Environment.GetEnvironmentVariable("VRPERF_FRAMES"), out int f) && f > 0 ? f : 900;
+        static bool OnlyWork => System.Environment.GetEnvironmentVariable("VRPERF_WORK") == "1";
+
         static IEnumerator RunSave(StringBuilder log, string reportPath)
         {
             string path = System.Environment.GetEnvironmentVariable("VRPERF_SAVE");
@@ -513,7 +571,7 @@ namespace FPSBase.DebugTools
             float tw = Time.time;
             System.Action walk = () => { Controls.TestHeld.Clear(); Controls.TestHeld[((Time.time - tw) % 8f) < 4f ? GameAction.MoveForward : GameAction.MoveBack] = 1f; };
             for (int i = 0; i < 120; i++) { walk(); yield return null; }
-            yield return Spot(log, reportPath, "walking about", n++, 600, walk);
+            if (!OnlyWork) yield return Spot(log, reportPath, "walking about", n++, 600, walk);
             Controls.TestHeld.Clear();
             for (int i = 0; i < 10; i++) yield return null;
 
@@ -541,7 +599,7 @@ namespace FPSBase.DebugTools
                     most = Mathf.Max(most, Mining.DirtGrains.Live);
                 };
                 for (int i = 0; i < 300; i++) { doze(); yield return null; }
-                yield return Spot(log, reportPath, $"dozing with the {d.displayName}", n++, 900, doze);
+                yield return Spot(log, reportPath, $"dozing with the {d.displayName}", n++, LongN, doze);
                 yield return Tries(log, "dozing", doze);
                 log.AppendLine($"INFO    up to {most} clods; it went {Vector3.Distance(p0, d.transform.position):0} m from where it was");
                 Controls.TestHeld.Clear();
@@ -573,7 +631,7 @@ namespace FPSBase.DebugTools
                     else { Controls.TestHeld[GameAction.SwingRight] = 0.8f; Controls.TestHeld[GameAction.BoomDown] = 0.3f; }
                 };
                 for (int i = 0; i < 300; i++) { dig(); yield return null; }
-                yield return Spot(log, reportPath, $"digging with the {ex.displayName}", n++, 900, dig);
+                yield return Spot(log, reportPath, $"digging with the {ex.displayName}", n++, LongN, dig);
                 yield return Tries(log, "digging", dig);
                 log.AppendLine($"INFO    cut {ex.StatCut:0.00} m3; loose dirt {(Grains.GrainSim.I != null ? Grains.GrainSim.I.AliveCount : 0)} grains, {Mining.DirtGrains.Live} clods");
                 Controls.TestHeld.Clear();
@@ -585,7 +643,7 @@ namespace FPSBase.DebugTools
 
             // driving: a pickup or truck of the save's
             var tr = (DumpPickup)(Pick(v => v is DumpPickup && !v.displayName.Contains(" t")) ?? Pick(v => v is DumpPickup));
-            if (tr != null && pi != null)
+            if (tr != null && pi != null && !OnlyWork)
             {
                 pi.PlaceAt(tr.transform.position - tr.transform.right * 3f, 0f);
                 yield return null;

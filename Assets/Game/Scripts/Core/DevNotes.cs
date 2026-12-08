@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 119  ·  Dec 8, 2026", title = "Spinning tyres grip on dirt",
+                body =
+                "• A truck stuck with its wheels spinning in dug dirt pushed with only half its grip: a spinning tyre lost its bite as it would on a road. On dirt it now digs in and keeps nearly all of it (on a road it still loses its bite)." + "\n" +
+                "• Repositioning a truck: it's set down on the ground it's on, not on dirt far below it." },
             new Post { date = "Update 118  ·  Dec 8, 2026", title = "Trucks climb out of shallow ditches",
                 body =
                 "• Trucks stuck spinning all their wheels at the lip of a shallow ditch: a spinning tyre now grips the lip of dug dirt and rolls up over it (the 25 t haul truck climbs a 0.5 m lip in about 2 seconds, loaded or empty). Walls, and anything taller than the tyre's axle, still stop them." },
@@ -977,6 +981,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Truck stuck in soft dug dirt with its wheels spinning: it pushes hard enough to get out of a dip it couldn't before, but still slides on a road if you floor it",
+            "Pickup with a trailer: tip it over and reposition it: both come back upright together, on the ground where you were",
             "Haul truck: drive into a shallow ditch you dug (about half a metre deep) and stop, then drive out: it climbs out, loaded or empty",
             "Trucks: drive at a tall dug wall or a bank higher than the wheels: it still stops them, no driving up walls",
             "Dozer: make five or six passes into a small hill, blade a little down: no spikes of dirt, and the ground right round you keeps up (no steps where it didn't redraw)",

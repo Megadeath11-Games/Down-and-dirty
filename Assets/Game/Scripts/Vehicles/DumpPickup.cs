@@ -850,7 +850,7 @@ namespace FPSBase.Vehicles
         /// bank, every wheel spinning, the truck pushed with half of what it has. On dirt a spinning tyre digs in and still pulls nearly
         /// as hard (on a road it does lose its bite, as before).
         /// </summary>
-        public static bool DirtSpinGrip = false;
+        public static bool DirtSpinGrip = true;
         /// <summary>How well tyre `i` grips where it is now, against firm ground or a road (1), and its rolling drag (for the test).</summary>
         public float TyreGrip(int i) => RealPull.On && tyreGrip != null && i < tyreGrip.Length ? tyreGrip[i] : 1f;
         public float TyreRolling(int i) => tyreRoll != null && i < tyreRoll.Length ? tyreRoll[i] : 0f;

@@ -69,7 +69,9 @@ namespace FPSBase.Vehicles
         public static Vector3 Floor(Vector3 p)
         {
             var site = DigSite.At(p);
-            if (site != null && site.Contains(p)) return VehicleDealer.GroundAt(p);
+            // (Dec 8 2026) only when it's down at the dirt: the tests' pads float high above the dig field, and a truck repositioned
+            // up there was set down on whatever dirt lay 400 m below it
+            if (site != null && site.Contains(p)) { Vector3 dirt = VehicleDealer.GroundAt(p); if (p.y - dirt.y < 20f) return dirt; }
             int n = Physics.RaycastNonAlloc(new Vector3(p.x, p.y + 60f, p.z), Vector3.down, under, 120f, ~0, QueryTriggerInteraction.Ignore);
             // (the terrain is the ground where there is any: nothing that might lie under it counts)
             float low = float.MaxValue, terrain = float.MinValue;

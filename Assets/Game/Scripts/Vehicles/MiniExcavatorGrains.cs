@@ -400,7 +400,10 @@ namespace FPSBase.Vehicles
         /// <summary>How fast the load is going forward as it leaves the teeth, m/s for a bucket a metre from pin to teeth (it goes with the square root of that); 0: no throw.</summary>
         public static float GrainPourThrow = 0.9f;
         /// <summary>(Dec 2026) The same with nothing holding the load in: it slides off the floor sooner and faster, and came down 0.6 m past the marker (half of it over the far side of a truck's bed).</summary>
-        public static float GrainPourThrowFree = 1.55f;
+        /// (Dec 8 2026) Since the bucket's room counts full when it's full and the back plate goes up to the hinge (Updates 116-117) the load
+        /// leaves faster again: it came down 0.5-0.75 m past the marker, a quarter of it over the far side of a truck parked by it. Now the main
+        /// pour comes down within 0.1 m of it. A heaped bucket's heap runs off over the teeth first as it opens, 1-2 m short of that.
+        public static float GrainPourThrowFree = 2.15f;
 
         void GrainBoxes()
         {

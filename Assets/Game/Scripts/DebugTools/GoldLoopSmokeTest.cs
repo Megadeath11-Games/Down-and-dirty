@@ -13059,7 +13059,9 @@ namespace FPSBase.DebugTools
             // swing round and tip it out
             // (Dec 2026) carried with its mouth about level, as a load is carried: curled right in (-145) the drawn bucket lies on its back
             // and the heap on it runs out over its back wall, as a real one's does (the old block steel held it in)
-            float CarryCurl = MiniExcavator.FreeBucket && !intoTruck ? -125f : -145f;   // (into the truck: the pose the truck is set out under)
+            // (Dec 8 2026) into the truck too: the truck is set out under the dump marker for the pose the arm is in, so it needn't be curled right
+            // in; curled right in, a bucket filled to its heap (Update 116) ran a fifth of it out over its back wall on the swing
+            float CarryCurl = MiniExcavator.FreeBucket ? -125f : -145f;
             yield return Watch(To(44f, -40f, CarryCurl, e.SwingAngle, 2.5f), "raise");
             yield return new WaitForSeconds(1.2f); // (what's heaped past the mound rolls off as it comes up: it's the rest that should ride the swing)
             log.AppendLine($"INFO  speed while digging and lifting: {frameN} frames, {frameSum / Mathf.Max(1, frameN):0.0} ms a frame on average, slowest {frameWorst:0} ms, {slowN} over 40 ms; the grain step {stepSum / Mathf.Max(1, frameN):0.00} ms a frame (CPU); up to {sim.AliveCount} grains");
@@ -13169,6 +13171,10 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO  truck under the bucket: bed {tk.bedVolume.bounds.min:0.00} .. {tk.bedVolume.bounds.max:0.00}, the bucket's mouth at {dP:0.00}, teeth {e.bucketTip.position:0.00}");
             }
             bool tipDone = false;
+            // (Dec 8 2026) where the dirt that misses the truck's bed lands: the ground round it before and after the pour
+            float[,] spillH0 = null; Bounds spillBed = default; const float spillCell = 0.25f; const int spillN = 40;
+            float SpillH(int i, int j) => site.SurfaceY(spillBed.center + new Vector3((i - spillN / 2) * spillCell, 0f, (j - spillN / 2) * spillCell));
+            if (intoTruck) { spillBed = tk.bedVolume.bounds; spillH0 = new float[spillN, spillN]; for (int i = 0; i < spillN; i++) for (int j = 0; j < spillN; j++) spillH0[i, j] = SpillH(i, j); }
             IEnumerator PourWatch()
             {
                 // (grainperf) how the load falls out: the grains' speeds every few frames while it pours
@@ -13211,6 +13217,18 @@ namespace FPSBase.DebugTools
             if (intoTruck)
             {
                 for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+                {
+                    float near = 0f, far = 0f, side = 0f, all = 0f, nearAt = 0f, nearAtMin = 99f; Vector3 away = spillBed.center - e.transform.position; away.y = 0f; away.Normalize();
+                    for (int i = 0; i < spillN; i++) for (int j = 0; j < spillN; j++)
+                    {
+                        float d = SpillH(i, j) - spillH0[i, j]; if (d < 0.003f) continue;
+                        float v = d * spillCell * spillCell; all += v;
+                        Vector3 o = new Vector3((i - spillN / 2) * spillCell, 0f, (j - spillN / 2) * spillCell); float fa = Vector3.Dot(o, away), sd = Vector3.Dot(o, Vector3.Cross(Vector3.up, away));
+                        float ha = Mathf.Abs(Vector3.Dot(spillBed.extents, new Vector3(Mathf.Abs(away.x), 0f, Mathf.Abs(away.z))));
+                        if (fa < -ha) { near += v; nearAt += v * fa; nearAtMin = Mathf.Min(nearAtMin, fa); } else if (fa > ha) far += v; else side += v;
+                    }
+                    log.AppendLine($"INFO  missed the bed: {all:0.00} m³ on the ground round the truck ({near:0.00} short of it, {far:0.00} past it, {side:0.00} off its sides); the short dirt on average {(near > 0f ? -nearAt / near : 0f):0.00} m from the bed's middle toward the machine (furthest {-nearAtMin:0.00}), the bed's half length {Mathf.Abs(Vector3.Dot(spillBed.extents, new Vector3(Mathf.Abs(away.x), 0f, Mathf.Abs(away.z)))):0.00} m");
+                }
                 Check(tk.load.volume > (carried - left) * 0.8f, $"the grains pour into the truck's bed and are its load ({tk.load.volume:0.00} m³ of the {carried - left:0.00} poured; {sim.CaughtGrains} grains caught, {tk.load.goldGrams:0.0} g of gold)");
                 Vector3 tb = tk.bedVolume.bounds.center;
                 yield return ShotAt(tb + new Vector3(4f, 4f, 4f), tb, "Screenshots/grains_truck.png");
@@ -13246,7 +13264,9 @@ namespace FPSBase.DebugTools
                         Bounds bb0 = tk.bedVolume.bounds; bb0.Expand(new Vector3(0.2f, 2f, 0.2f));
                         sim.Snapshot(out var gq, out var gsq); float hiY = bb0.min.y;
                         for (int i = 0; i < sim.HighWater; i++) if ((gsq[i] & 1u) != 0u && bb0.Contains(gq[i])) hiY = Mathf.Max(hiY, gq[i].y);
-                        for (float t = 0f; t < 5f && e.bucketTip.position.y > hiY + 0.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+                        // (Dec 8 2026) eased down the last metre and a bit: let go at full speed, the boom's own easing carried the teeth another half
+                        // metre down, into the top of the load (-0.04 m over it), and the clods it really touched were counted as moved by nothing
+                        for (float t = 0f; t < 8f && e.bucketTip.position.y > hiY + 0.5f; t += Time.deltaTime) { float gap = e.bucketTip.position.y - (hiY + 0.5f); e.TestControl(new MiniExcavator.Inputs { boom = gap > 1.2f ? -1f : -Mathf.Clamp(gap / 1.2f, 0.12f, 1f) }); yield return null; }
                         e.TestControl(new MiniExcavator.Inputs());
                         for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
                         sim.Snapshot(out var gp0, out var gs0); var was = new System.Collections.Generic.Dictionary<int, Vector3>();

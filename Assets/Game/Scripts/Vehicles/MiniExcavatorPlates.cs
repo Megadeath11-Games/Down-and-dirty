@@ -16,6 +16,8 @@ namespace FPSBase.Vehicles
     {
         /// <summary>(tests) false: a drawn bucket's steel is blocks on a grid over it, the way before.</summary>
         public static bool GrainFitPlates = true;
+        /// <summary>(tests) false: no unseen plate standing up from the back wall's top (the way before). BackGuardRise: how high, a share of the heap over the rim.</summary>
+        public static bool BackGuard = System.Environment.GetEnvironmentVariable("BACKGUARD") != "0"; public static float BackGuardRise = 0.9f;
         /// <summary>The most plates a bucket's steel is made of.</summary>
         public static int GrainPlateMax = 128;
         /// <summary>(tests) the room between the plates, level with the back wall's top (m3), how the last bucket was fitted, and how long the fitting took (ms).</summary>
@@ -151,7 +153,17 @@ namespace FPSBase.Vehicles
             gSteelBoxes = fit.boxes; GrainBoxCount = fit.boxes.Count; GrainEarPoints = fit.earTris; GrainCavityVolume = fit.volume; GrainStruckVolume = fit.struck; GrainHeapedVolume = fit.heaped; GrainFitNote = fit.note;
             FitCapacity(fit.heaped);
             if (gTool == null) return true;
-            gTool.SetBoxes(fit.boxes);
+            // (Dec 7 2026, "the back of the digging bucket still leaks dirt espeically if i just curl in and out a few times the dirt makes its way
+            // out the back") a real bucket's back plate runs on up to its hinge; the drawn one's back wall stops low, and what was heaped over
+            // it rolled off the back as it curled. An unseen plate in the back wall, standing up past its top as high as a heap reaches
+            if (BackGuard && fit.hasLid && gSteelBoxes == fit.boxes)
+            {
+                float wide = fit.capMax.x - fit.capMin.x, th = Mathf.Max(0.04f, 0.035f * wide), rise = Mathf.Max(0.1f, fit.heapAbove * BackGuardRise);
+                float yR = fit.lid.w, zB = fit.lid.x;
+                var guard = new GrainTool.Box { c = new Vector3(0.5f * (fit.capMin.x + fit.capMax.x), yR - 0.5f * rise + 0.03f, zB - 0.5f * th), h = new Vector3(0.5f * wide + th, 0.5f * rise + 0.03f, 0.5f * th), q = Quaternion.identity };
+                gSteelBoxes = new List<GrainTool.Box>(fit.boxes) { guard }; GrainBoxCount = gSteelBoxes.Count;
+            }
+            gTool.SetBoxes(gSteelBoxes);
             gTool.capMin = fit.capMin; gTool.capMax = fit.capMax; gTool.heapAbove = fit.heapAbove;
             gTool.hasLid = fit.hasLid; gTool.lid = fit.lid; gTool.lidTab = fit.hasLid ? fit.lidTab : null;
             // (the rim isn't level in this frame, the back wall's top is its low side: what's heaped over it counts whole, up to the teeth)

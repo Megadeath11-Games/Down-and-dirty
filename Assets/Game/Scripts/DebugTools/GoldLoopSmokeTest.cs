@@ -13,7 +13,7 @@ namespace FPSBase.DebugTools
     /// Automated check of the gold loop (no input needed): dig -> pour into truck -> pour into hopper -> wash -> clean up -> sell.
     /// Also checks the vehicles settle on the ground. Writes Logs/smoketest.txt and a screenshot.
     /// </summary>
-    public class GoldLoopSmokeTest : MonoBehaviour
+    public partial class GoldLoopSmokeTest : MonoBehaviour
     {
         public string reportPath = "Logs/smoketest.txt";
         public string shotPath = "Screenshots/mining.png";
@@ -48,6 +48,11 @@ namespace FPSBase.DebugTools
                         case "tyres": DumpPickup.TyreBodies = false; break;
                         case "park": VehicleBase.ParkHold = false; break;
                         case "burst": DirtGrains.BurstBump = false; break;
+                        case "climb": DumpPickup.TyreClimb = false; DumpPickup.DirtSpinGrip = false; break;
+                        case "climb1": DumpPickup.TyreClimb = false; break;
+                        case "spin1": DumpPickup.DirtSpinGrip = false; break;
+                        case "lump1": DumpPickup.TyreLumpGrip = false; break;
+                        case "climbon": DumpPickup.TyreClimb = true; DumpPickup.DirtSpinGrip = true; break;
                         case "bumpold": DirtGrains.BumpSoft = 1f; break;
                         case "digsoft": MiniExcavator.DigSoftens = false; break;
                     }
@@ -292,6 +297,7 @@ namespace FPSBase.DebugTools
                         case "exroadx": yield return ExRoadExperiment(); break;
                         case "procgen": yield return ProcGenTests(); break;
                         case "loosehill": yield return LooseHillTests(); break;
+                        case "ditch": yield return TruckDitchTests(); break;
                         case "heavy": yield return HeavyTests(); break;
                         case "skidcarry": yield return SkidCarryTests(); break;
                         case "equip": yield return EquipTrailerTests(); break;
@@ -353,6 +359,7 @@ namespace FPSBase.DebugTools
                         case "fitperfs": FitPerfStill = true; yield return FitPerfTests(); FitPerfStill = false; break;
                         case "trackstuck": yield return TrackStuckTests(); break;
                         case "dozerpile": yield return DozerPileTests(); break;
+                        case "dozerhill": Bulldozer.TestAsDriven = true; yield return DozerHillTests(); Bulldozer.TestAsDriven = false; break;
                         case "dozerpileold": Bulldozer.HeapDrag = 0.9f; yield return DozerPileTests(); Bulldozer.HeapDrag = 0.6f; break;
                         case "dozerpiled": Bulldozer.TestAsDriven = true; yield return DozerPileTests(); Bulldozer.TestAsDriven = false; break;
                         case "shakeprobe":
@@ -12910,6 +12917,7 @@ namespace FPSBase.DebugTools
             MiniExcavator.GrainPlateCheck = m => log.AppendLine("INFO  plates vs meshes: " + m);
             var e = Instantiate(prefab, new Vector3(0f, -50f, 0f), Quaternion.identity).GetComponent<MiniExcavator>();
             var rb = e.GetComponent<Rigidbody>();
+            if (System.Environment.GetEnvironmentVariable("EX_CLEAN") == "1") log.AppendLine($"INFO  the clean-up bucket on: {(e.HasCleanBucket && e.SetCleanBucket(true, true))}");
             Vector3 at = new Vector3(30f - 16f * (spot % 3), 0f, -100f + 24f * (spot / 3));
             if (!site.Contains(at)) log.AppendLine($"INFO  (digging at {at} is off the dig field)"); at.y = site.SurfaceY(at);
             rb.isKinematic = true;
@@ -13211,14 +13219,71 @@ namespace FPSBase.DebugTools
                     int inBed = tk.GrainBedTool != null ? tk.GrainBedTool.Inside : 0;
                     Check(tk.GrainBed && inBed * FPSBase.Grains.GrainSim.Vg > tk.load.volume * 0.8f && sim.CaughtGrains == 0,
                         $"in the truck's box they stay grains: its steel holds them ({inBed} grains, {inBed * FPSBase.Grains.GrainSim.Vg:0.00} m³; the load reads {tk.load.volume:0.00} m³; {sim.CaughtGrains} turned into clods)");
+                    // (Dec 7 2026, "when swinging a bucket near a truck bed full of clods the clods move even if the bucket didn't hit them")
+                    {
+                        var bt = tk.bedVolume.transform; var inv = Quaternion.Inverse(bt.rotation);
+                        sim.Snapshot(out var gp0, out var gs0); var was = new System.Collections.Generic.Dictionary<int, Vector3>();
+                        Bounds bb0 = tk.bedVolume.bounds; bb0.Expand(new Vector3(0.2f, 2f, 0.2f));
+                        for (int i = 0; i < sim.HighWater; i++) if ((gs0[i] & 1u) != 0u && bb0.Contains(gp0[i])) was[i] = inv * ((Vector3)gp0[i] - bt.position);
+                        int rc0 = sim.Recentres, bo0 = tk.BedOns; float tipMin = 99f;
+                        for (int k = 0; k < 6; k++)
+                        {
+                            for (float t = 0f; t < 0.7f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { swing = (k & 1) == 0 ? 1f : -1f }); tipMin = Mathf.Min(tipMin, e.bucketTip.position.y - bb0.max.y); yield return null; }
+                        }
+                        e.TestControl(new MiniExcavator.Inputs());
+                        for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                        sim.Snapshot(out var gp1, out var gs1); int moved = 0, gone = 0; float most = 0f;
+                        foreach (var kv in was)
+                        {
+                            if ((gs1[kv.Key] & 1u) == 0u) { gone++; continue; }
+                            float d = (inv * ((Vector3)gp1[kv.Key] - bt.position) - kv.Value).magnitude; most = Mathf.Max(most, d); if (d > 0.1f) moved++;
+                        }
+                        log.AppendLine($"INFO  SWING the bucket swung back and forth over the loaded box (its teeth at least {tipMin:0.00} m over the box's top): of {was.Count} clods in it {moved} moved over 10 cm, {gone} gone (most {most:0.00} m); the grain window moved {sim.Recentres - rc0} times, the load made grains again {tk.BedOns - bo0} times");
+                    }
+                    // (and again with the bucket brought down to just over the load: the user's bucket was near it, not 3 m up)
+                    {
+                        var bt = tk.bedVolume.transform; var inv = Quaternion.Inverse(bt.rotation);
+                        Bounds bb0 = tk.bedVolume.bounds; bb0.Expand(new Vector3(0.2f, 2f, 0.2f));
+                        sim.Snapshot(out var gq, out var gsq); float hiY = bb0.min.y;
+                        for (int i = 0; i < sim.HighWater; i++) if ((gsq[i] & 1u) != 0u && bb0.Contains(gq[i])) hiY = Mathf.Max(hiY, gq[i].y);
+                        for (float t = 0f; t < 5f && e.bucketTip.position.y > hiY + 0.5f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = -1f }); yield return null; }
+                        e.TestControl(new MiniExcavator.Inputs());
+                        for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                        sim.Snapshot(out var gp0, out var gs0); var was = new System.Collections.Generic.Dictionary<int, Vector3>();
+                        for (int i = 0; i < sim.HighWater; i++) if ((gs0[i] & 1u) != 0u && bb0.Contains(gp0[i])) was[i] = inv * ((Vector3)gp0[i] - bt.position);
+                        int rc0 = sim.Recentres, bo0 = tk.BedOns; float near = 99f;
+                        for (int k = 0; k < 6; k++)
+                            for (float t = 0f; t < 0.7f; t += Time.deltaTime)
+                            {
+                                e.TestControl(new MiniExcavator.Inputs { swing = (k & 1) == 0 ? 1f : -1f });
+                                Vector3 tp = e.bucketTip.position, bp2 = e.bucketPivot.position;
+                                foreach (var kv in was) { Vector3 w = bt.position + bt.rotation * kv.Value; near = Mathf.Min(near, Mathf.Min((w - tp).magnitude, (w - bp2).magnitude)); }
+                                yield return null;
+                            }
+                        e.TestControl(new MiniExcavator.Inputs());
+                        for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+                        sim.Snapshot(out var gp1, out var gs1); int moved = 0, gone = 0; float most = 0f;
+                        foreach (var kv in was)
+                        {
+                            if ((gs1[kv.Key] & 1u) == 0u) { gone++; continue; }
+                            float dd = (inv * ((Vector3)gp1[kv.Key] - bt.position) - kv.Value).magnitude; most = Mathf.Max(most, dd); if (dd > 0.1f) moved++;
+                        }
+                        log.AppendLine($"INFO  SWING LOW the bucket brought down to {e.bucketTip.position.y - hiY:0.00} m over the top of the load and swung back and forth (nearest a clod came to its teeth or pin {near:0.00} m): of {was.Count} clods {moved} moved over 10 cm, {gone} gone (most {most:0.00} m); the grain window moved {sim.Recentres - rc0} times, the load made grains again {tk.BedOns - bo0} times");
+                        Check(moved < Mathf.Max(3, was.Count / 50) || near < 0.3f, $"swinging the bucket just over a loaded truck without touching the load, its clods stay put ({moved} of {was.Count} moved, the bucket {near:0.00} m from the nearest)");
+                        for (float t = 0f; t < 2f; t += Time.deltaTime) { e.TestControl(new MiniExcavator.Inputs { boom = 1f }); yield return null; }
+                        e.TestControl(new MiniExcavator.Inputs());
+                    }
                     // the grain window goes elsewhere (the excavator moved on): the load is kept as a count, shown as a heap; back, it's grains again
                     float before = tk.load.volume;
                     Vector3 away = at + new Vector3(0f, 0f, 70f); away.y = site.SurfaceY(away);
                     e.TestControl(null);   // (nobody working the excavator: it doesn't pull the window back to itself)
                     sim.Center(away);
                     for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
-                    Check(!tk.GrainBed && tk.GrainBanked && Mathf.Abs(tk.load.volume - before) < before * 0.03f + 0.01f,
-                        $"with the grain window gone, the box keeps its load as a heap ({tk.load.volume:0.00} of {before:0.00} m³, banked {tk.GrainBanked})");
+                    Check(!tk.GrainBed && (tk.GrainBanked || tk.FrozenShown) && Mathf.Abs(tk.load.volume - before) < before * 0.03f + 0.01f,
+                        $"with the grain window gone, the box keeps its load ({tk.load.volume:0.00} of {before:0.00} m³, heap {tk.GrainBanked}, its clods as they lay {tk.FrozenShown})");
+                    if (DumpPickup.FrozenShow) Check(tk.FrozenShown && !tk.GrainBanked && FPSBase.Grains.FrozenLoads.Count(tk) * FPSBase.Grains.GrainSim.Vg > before * 0.85f,
+                        $"with the grain window gone, the load still looks the same: its clods as they lay, not the old heap ({FPSBase.Grains.FrozenLoads.Count(tk)} clods drawn, {FPSBase.Grains.FrozenLoads.Count(tk) * FPSBase.Grains.GrainSim.Vg:0.00} of {before:0.00} m3)");
+                    yield return ShotAt(tb + new Vector3(4f, 4f, 4f), tb, "Screenshots/grains_truck_frozen.png");
                     sim.Center(tk.bedVolume.bounds.center);
                     e.TestControl(new MiniExcavator.Inputs());
                     for (int i = 0; i < 90; i++) yield return new WaitForFixedUpdate();
@@ -13619,7 +13684,7 @@ namespace FPSBase.DebugTools
             for (float t = 0f; t < 20f; t += Time.deltaTime)
             {
                 tk.TestDrive(1f);
-                if (tk.GrainBanked) { banked = true; break; }
+                if (tk.GrainBanked || tk.FrozenShown) { banked = true; break; }
                 vBefore = tk.load.volume;
                 yield return null;
             }
@@ -17139,6 +17204,14 @@ namespace FPSBase.DebugTools
             yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 4f, () => site.IsUnderground(e.bucketTip.position + Vector3.down * 0.25f * e.sizeScale));
             yield return Hold(new MiniExcavator.Inputs { stick = -1f, bucket = -0.6f, boom = -0.15f }, 6f, () => e.GrainCut - cut0 >= cap * 1.1f);
             log.AppendLine($"INFO  dug: {e.GrainCut - cut0:0.00} m3 cut for a {cap:0.00} m3 bucket, {InNow()} clods in it; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
+            // (Dec 7 2026, "the back of the digging bucket still leaks dirt especially if i just curl in and out a few times")
+            Begin("curled in and out in the cut");
+            for (int k = 0; k < 6; k++)
+            {
+                yield return Hold(new MiniExcavator.Inputs { bucket = (k & 1) == 0 ? -1f : 1f }, 0.5f);
+                if (System.Environment.GetEnvironmentVariable("EX_SHOTS") == "1" && k < 4) yield return ShotAt(e.bucketPivot.position + e.transform.right * (3.2f * e.sizeScale) + Vector3.up * (0.4f * e.sizeScale), e.bucketPivot.position + Vector3.down * (0.4f * e.sizeScale), $"Screenshots/curl_cut_{k}_{e.BucketAngle:0}.png");
+            }
+            log.AppendLine($"INFO  curled in and out in the cut: {InNow()} clods in it; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
             Begin("curling in and lifting");
             yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 0.15f }, 4f, () => e.BucketAngle <= -115f);
             yield return Hold(new MiniExcavator.Inputs { bucket = -1f, boom = 1f }, 2f, () => e.BucketAngle <= -140f);
@@ -17160,6 +17233,15 @@ namespace FPSBase.DebugTools
             yield return Hold(new MiniExcavator.Inputs { boom = -1f }, 0.6f); yield return Hold(new MiniExcavator.Inputs { boom = 1f }, 0.6f);
             yield return Hold(new MiniExcavator.Inputs { stick = 1f }, 0.6f); yield return Hold(new MiniExcavator.Inputs { stick = -1f }, 0.6f);
             Begin("stopped after the arm"); yield return Hold(new MiniExcavator.Inputs(), 1.2f);
+            int curl0 = InNow();
+            Begin("curled in and out in the air");
+            for (int k = 0; k < 6; k++)
+            {
+                yield return Hold(new MiniExcavator.Inputs { bucket = (k & 1) == 0 ? 1f : -1f }, 0.45f);
+                if (System.Environment.GetEnvironmentVariable("EX_SHOTS") == "1" && k < 3) yield return ShotAt(e.bucketPivot.position + e.transform.right * (3.2f * e.sizeScale) + Vector3.up * (0.4f * e.sizeScale), e.bucketPivot.position + Vector3.down * (0.4f * e.sizeScale), $"Screenshots/curl_air_{k}_{e.BucketAngle:0}.png");
+            }
+            Begin("stopped after the curls"); yield return Hold(new MiniExcavator.Inputs(), 1.2f);
+            log.AppendLine($"INFO  curled in and out in the air: {InNow()} clods in it of {curl0}; " + BucketWhere(sim, e.GrainToolNow, 3f * e.sizeScale));
             int worked = InNow();
             Begin("dumping"); yield return Hold(new MiniExcavator.Inputs { bucket = 1f }, 3.5f);
             Begin("emptied"); yield return Hold(new MiniExcavator.Inputs(), 1.2f);
@@ -17387,6 +17469,146 @@ namespace FPSBase.DebugTools
         /// to 24fps when dozing with the medium dozer", "its counting this as a very full load of dirt in front of the blade", "the dozer seems to
         /// get stuck after pushing a big pile. lifting the blade and trying to go forward does nothing") a big pile pushed until the machine stalls
         /// or 14 s are up, then the blade lifted and driven on; the reading against the dirt really ahead of the blade, the clods' shake, the frames.</summary>
+        /// <summary>(Dec 7 2026, "do multiple passes with the dozer trying to break through a small hill and you will see 1. the spikes and
+        /// terrian not updating even in single player. and 2 the dozer getting annoyingly easily stuck") every dozer, driven as a player does,
+        /// makes passes into a small hill of unbroken ground, backing out between them, then drives over the worked ground with its blade up.
+        /// Every frame: spikes round the blade, the physics ground against the dirt, the drawn ground waiting, and the machine stalling.</summary>
+        IEnumerator DozerHillTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            string only = System.Environment.GetEnvironmentVariable("DOZER_ONLY");
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null || l.name.Contains("(Arctic)") || l.name.Contains("(Blackout)")) continue;
+                if (!string.IsNullOrEmpty(only) && !l.name.Contains(only)) continue;
+                Vector3 st = new Vector3(10f + k * 30f, 0f, -170f); k++;
+                if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 40f)) { Check(false, $"dozer hill: the spot {st} is on the dig site"); continue; }
+                st.y = site.SurfaceY(st);
+                float baseY = st.y;
+                // a small hill of unbroken ground, 1.2 m high and 9 m across, its foot 6 m ahead
+                const float R = 4.5f, H = 1.2f;
+                Vector3 hc = st + Vector3.forward * 10.5f;
+                bool collapse = site.wallCollapse; site.wallCollapse = true;
+                // (the test can only take ground away: a flat floor cut 1.2 m down all round, leaving the hill standing on it)
+                float zA = st.z - 8f, zB = hc.z + R + 12f;
+                site.TestCut(new Vector3(hc.x, baseY, (zA + zB) * 0.5f), 9f, (zB - zA) * 0.5f, (wx, wz) => { float r = Vector2.Distance(new Vector2(wx, wz), new Vector2(hc.x, hc.z)) / R; return baseY - H + (r < 1f ? H * (0.5f + 0.5f * Mathf.Cos(r * Mathf.PI)) : 0f); });
+                baseY -= H;
+                DirtGrains.ClearAll(); site.SettleNow();
+                for (int i = 0; i < 5; i++) yield return null;
+                float HillLeft() { float v = 0f; for (float x = -R; x <= R; x += 0.5f) for (float z = -R - 3f; z <= R + 6f; z += 0.5f) { var p = hc + new Vector3(x, 0f, z); v += Mathf.Max(0f, site.SurfaceY(p) - baseY) * 0.25f; } return v; }
+                float hill0 = HillLeft();
+                Camera cabCam = null, mainCam = null;
+                st.y = site.SurfaceY(st);
+                var d = Instantiate(l.prefab, st + Vector3.up * 0.4f, Quaternion.identity).GetComponent<Bulldozer>();
+                var rb = d.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                d.fuel = d.fuelCapacity; d.SetBlade(0.3f);
+                for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO  DOZHILL {d.displayName}: a {hill0:0.0} m3 hill of unbroken ground ({H} m high, {2f * R} m across) ahead; blade {d.bladeWidth:0.0} m wide");
+                float worstSpike = 0f, worstCol = 0f, worstWait = 0f, worstStall = 0f, totalStall = 0f; string worstColAt = "", worstWaitAt = "";
+                var colRun = new System.Collections.Generic.Dictionary<long, int>(); var colNext = new System.Collections.Generic.Dictionary<long, int>();
+                string Ahead2()
+                {
+                    // the ground just ahead of and behind the hull, against the bottom of its tracks; and what of the machine is touching what
+                    var bc = d.GetComponent<BoxCollider>(); if (bc == null) return "";
+                    Vector3 f = d.transform.forward; f.y = 0f; f.Normalize();
+                    Vector3 c = d.transform.TransformPoint(bc.center); float half = bc.size.z * 0.5f * d.transform.lossyScale.z, bot = d.transform.TransformPoint(bc.center - Vector3.up * bc.size.y * 0.5f).y;
+                    string s = "; ground over the hull's bottom";
+                    foreach (float k in new[] { -1.4f, -1f, -0.5f, 0f, 0.5f, 1f, 1.2f, 1.5f }) { Vector3 q = c + f * (half * k); s += $" {k:+0.0;-0.0}:{(site.Contains(q) ? site.SurfaceY(q) - bot : 0f):+0.00;-0.00}"; }
+                    var hits = Physics.OverlapBox(c, Vector3.Scale(bc.size * 0.5f, d.transform.lossyScale) + Vector3.one * 0.05f, d.transform.rotation, ~0, QueryTriggerInteraction.Ignore);
+                    var names = new System.Collections.Generic.List<string>();
+                    foreach (var h in hits) if (!h.transform.IsChildOf(d.transform) && names.Count < 5) names.Add(h.name);
+                    return s + $"; the hull touches [{string.Join(", ", names)}]";
+                }
+                string Why()
+                {
+                    var p = d.Pull; Vector3 e = d.bladeEdge.position, f = d.transform.forward; f.y = 0f; f.Normalize();
+                    float cy = site.TestColliderY(e + f * 0.3f), sy = site.SurfaceY(e + f * 0.3f), ny = site.NativeY(e + f * 0.3f);
+                    var su = d.Suspension;
+                    return $"speed {d.ForwardSpeed:0.00} m/s, blade {d.BladeHeight * 100f:0} cm (edge {e.y - sy:+0.00;-0.00} m to the ground ahead, {e.y - ny:+0.00;-0.00} to the unbroken ground), heap {d.HeapVolume:0.00} m3, " +
+                           $"held back {d.BladeLoad / 1000f:0} kN (cut {d.CutLoad / 1000f:0}), pull {p.pull / 1000f:0} of {p.cap / 1000f:0} kN{(p.limited ? " (at its limit)" : "")}{(p.slipping ? " slipping" : "")}, grip {p.mu:0.00}, " +
+                           $"resist {p.resist / 1000f:0} kN, rolling {p.rolling / 1000f:0} kN, tracks touching {su.Touching}/{su.Contacts}, pitch {Mathf.DeltaAngle(0f, d.transform.eulerAngles.x):0.0} deg, blade pushback {d.BladePushBack:0.00}, " +
+                           $"physics ground ahead {cy - sy:+0.00;-0.00} m off the dirt, {DirtGrains.Live} clods{(d.Buried ? ", BURIED" : "")}{(rb.isKinematic ? ", held still" : "")}" + Ahead2();
+                }
+                IEnumerator Run(string phase, float throttle, float blade, float secs, float stopZ, int pass)
+                {
+                    watchSpike = 0f; watchWhen = ""; watchPhase = phase; watchTip = d.bladeEdge; watching = true; StartCoroutine(SpikeWatch());
+                    DigSite.WatchDrops = true; DigSite.BigDrop = 0f; DigSite.BigDropWho = ""; DigSite.BigFrame = 0f; DigSite.BigFrameWho = "";
+                    float stuck = 0f, longest = 0f, stuckSum = 0f, nextCheck = 0f, maxCol = 0f, maxWait = 0f; bool told = false;
+                    Vector3 p0 = d.transform.position;
+                    d.TestDrive(throttle);
+                    float t = 0f;
+                    for (; t < secs; t += Time.deltaTime)
+                    {
+                        d.SetBlade(Mathf.MoveTowards(d.BladeHeight, blade, 0.5f * Time.deltaTime));
+                        // (the view from the cab, as a player's: the ground nearest it is redrawn first)
+                        if (cabCam != null) { cabCam.transform.position = d.transform.position + Vector3.up * 3f - d.transform.forward * 0.5f; cabCam.transform.rotation = Quaternion.LookRotation(d.transform.forward + Vector3.down * 0.3f); }
+                        yield return null;
+                        float sp = d.ForwardSpeed * Mathf.Sign(throttle);
+                        bool slow = t > 1.5f && sp < 0.15f;
+                        stuck = slow ? stuck + Time.deltaTime : 0f; if (slow) stuckSum += Time.deltaTime; longest = Mathf.Max(longest, stuck);
+                        if (stuck > 1f && !told) { told = true; log.AppendLine($"INFO    DOZHILL {phase}: STUCK {Vector3.Dot(d.bladeEdge.position - hc, Vector3.forward):+0.0;-0.0} m from the hill's middle: {Why()}"); }
+                        if (stuck > 0.2f && stuck - Time.deltaTime <= 0.2f && !told) log.AppendLine($"INFO    DOZHILL {phase}: slowed to {sp:0.00} m/s at {Vector3.Dot(d.bladeEdge.position - hc, Vector3.forward):+0.0;-0.0} m: {Why()}");
+                        if (stuck <= 0f) told = false;
+                        if (t >= nextCheck)
+                        {
+                            nextCheck = t + 0.1f;
+                            // the physics ground against the dirt, round the blade and under the machine (a point off by more than 12 cm
+                            // for 3 checks running, 0.3 s, is ground that isn't being updated)
+                            Vector3 e = d.bladeEdge.position; colNext.Clear();
+                            for (float x = -3f; x <= 3f; x += 0.5f) for (float z = -6f; z <= 3f; z += 0.5f)
+                            {
+                                Vector3 q = new Vector3(Mathf.Round((e.x + x) * 2f) / 2f, 0f, Mathf.Round((e.z + z) * 2f) / 2f);
+                                if (!site.Contains(q)) continue;
+                                float cy = site.TestColliderY(q), sy = site.SurfaceY(q);
+                                if (float.IsNaN(cy) || Mathf.Abs(cy - sy) < 0.12f) continue;
+                                long key = ((long)Mathf.RoundToInt(q.x * 2f) << 32) ^ (uint)Mathf.RoundToInt(q.z * 2f);
+                                colRun.TryGetValue(key, out int n); colNext[key] = n + 1;
+                                if (n + 1 >= 3 && Mathf.Abs(cy - sy) > maxCol) { maxCol = Mathf.Abs(cy - sy); if (maxCol > worstCol) { worstCol = maxCol; worstColAt = $"{phase}, {(q - e).magnitude:0.0} m from the blade, physics {cy - sy:+0.00;-0.00} m off the dirt for {(n + 1) * 0.1f:0.0} s (dirt at {sy:0.00}, physics {cy:0.00}, its range {site.TestFloorY:0.00} to {site.TestCeiling:0.00}; piece waiting {(site.TestPieceWaiting(q, out float pw) ? pw.ToString("0.00") + " s" : "no")})"; } }
+                            }
+                            (colRun, colNext) = (colNext, colRun);
+                            foreach (var q in new[] { e, e + d.transform.forward * 2f, d.transform.position })
+                                if (site.Contains(q) && site.TestPieceWaiting(q, out float since) && since > maxWait) { maxWait = since; if (since > worstWait) { worstWait = since; worstWaitAt = $"{phase}, {(site.RedrawDue ? "redraw due" : "not due")}, frame {Time.unscaledDeltaTime * 1000f:0} ms, {DigSite.Rebuilds} redrawn so far, {DigSite.QuartersPutOff} quarters put off, {(q - TuftRenderer.ActiveCamera().transform.position).magnitude:0.0} m from the camera"; } }
+                        }
+                        if (stopZ > -1e8f && (throttle > 0f ? d.bladeEdge.position.z > stopZ : d.transform.position.z < stopZ)) break;
+                    }
+                    // (no stop between: a driverless machine stopped in its own cut counts as buried and is held still, which a player's never is)
+                    watching = false; DigSite.WatchDrops = false;
+                    worstSpike = Mathf.Max(worstSpike, watchSpike); worstStall = Mathf.Max(worstStall, longest); totalStall += stuckSum;
+                    float went = Vector3.Dot(d.transform.position - p0, Vector3.forward);
+                    log.AppendLine($"INFO  DOZHILL {d.displayName} {phase}: went {went:+0.0;-0.0} m in {t:0.0} s, blade edge reached {Vector3.Dot(d.bladeEdge.position - hc, Vector3.forward):+0.0;-0.0} m from the hill's middle; " +
+                                   $"slow/stopped {stuckSum:0.0} s (longest {longest:0.0} s); hill left {HillLeft():0.0} of {hill0:0.0} m3; tallest spike {watchSpike:0.00} m ({watchWhen}); " +
+                                   $"physics ground off the dirt for 0.3 s+: {maxCol:0.00} m; drawn ground waiting up to {maxWait:0.00} s");
+                    if (watchSpike > 0.3f) log.AppendLine($"INFO    DOZHILL spike: most on one square at once {DigSite.BigDrop:0.00} m by {DigSite.BigDropWho}; most in one frame {DigSite.BigFrame:0.00} m in {DigSite.BigFrameDrops} drops by {DigSite.BigFrameWho}");
+                }
+                // (the view from the cab, as a player's, the ground nearest it redrawn first: a camera of its own, the player's own follows the player)
+                mainCam = TuftRenderer.ActiveCamera(); cabCam = new GameObject("Dozer test cab camera").AddComponent<Camera>(); if (mainCam != null) mainCam.enabled = false;
+                float startZ = d.transform.position.z;
+                for (int pass = 1; pass <= 5; pass++)
+                {
+                    // blade a little into the ground, as a player does to take the hill down (a bit deeper each pass)
+                    yield return Run($"pass {pass} into the hill", 1f, -0.05f - 0.03f * pass, 16f, hc.z + R + 4f, pass);
+                    yield return Run($"pass {pass} backing out", -1f, 0.4f, 12f, startZ, pass);
+                }
+                // then over the worked ground and back with the blade carried
+                // (the blade right up, as a player does to drive over a heap)
+                yield return Run("blade up, over the worked ground", 1f, d.bladeRange.y, 16f, hc.z + R + 6f, 6);
+                yield return Run("blade up, back again", -1f, d.bladeRange.y, 16f, startZ, 6);
+                log.AppendLine($"INFO  DOZHILL {d.displayName}: worst spike {worstSpike:0.00} m, physics ground off {worstCol:0.00} m ({worstColAt}), drawn ground waiting up to {worstWait:0.00} s ({worstWaitAt}), longest stall {worstStall:0.0} s, {totalStall:0.0} s slow in all; hill left {HillLeft():0.0} of {hill0:0.0} m3");
+                Destroy(cabCam.gameObject); if (mainCam != null) mainCam.enabled = true;
+                Check(worstSpike < 0.4f, $"{d.displayName}: passes into a hill, no spike of dirt stands up round the blade ({worstSpike:0.00} m tallest)");
+                Check(worstCol < 0.15f, $"{d.displayName}: passes into a hill, the ground it drives on keeps up with the dirt ({worstCol:0.00} m off for 0.3 s or more; {worstColAt})");
+                Check(worstWait < 0.5f, $"{d.displayName}: passes into a hill, the drawn ground keeps up ({worstWait:0.00} s longest wait; {worstWaitAt})");
+                Check(worstStall < 1.5f, $"{d.displayName}: passes into a hill, it doesn't get stuck ({worstStall:0.0} s longest stall, {totalStall:0.0} s slow in all)");
+                Check(HillLeft() < hill0 * 0.6f, $"{d.displayName}: five passes take the hill down ({HillLeft():0.0} of {hill0:0.0} m3 left above the ground round it)");
+                Destroy(d.gameObject);
+                DirtGrains.ClearAll();
+                site.wallCollapse = collapse;
+                yield return null;
+            }
+        }
+
         IEnumerator DozerPileTests()
         {
             var site = DigSite.Instance;
@@ -17471,6 +17693,9 @@ namespace FPSBase.DebugTools
                 }
                 void KeepWorking() { if (Mathf.Abs(d.ForwardSpeed) <= 0.05f && !Bulldozer.TestAsDriven) d.Work(d.ForwardSpeed, Time.deltaTime); } // (a driver's machine works every frame, stopped or not)
                 string State() { var p = d.Pull; return $"speed {d.ForwardSpeed:0.00} m/s, blade {d.BladeHeight * 100f:0} cm, reading {d.HeapVolume:0.00} m3 of {d.heapCapacity:0.0} (really ahead and above the edge {Ahead(d.bladeEdge.position.y - 0.03f):0.00}, ahead at any height {Ahead(-1e4f):0.00}), blade load {d.BladeLoad / 1000f:0} kN (cut {d.CutLoad / 1000f:0}), pull {p.pull / 1000f:0} kN of {p.cap / 1000f:0}, resist {p.resist / 1000f:0}, limited {p.limited}, slipping {p.slipping}, belts {d.BeltSlip:0.00} m/s, buried {d.Buried} ({d.BuryDepth:0.00}), push back {d.BladePushBack * 100f:0}%, tilt {Vector3.Angle(d.transform.up, Vector3.up):0} deg, clods {DirtGrains.Live}"; }
+                // (Dec 7 2026, "im still getting SPIKES! you need to fix this with the dozers") the ground round the blade looked at every frame
+                watchSpike = 0f; watchWhen = ""; watchPhase = "pushing"; watchTip = d.bladeEdge; watching = true; StartCoroutine(SpikeWatch());
+                DigSite.WatchDrops = true; DigSite.BigDrop = 0f; DigSite.BigDropWho = ""; DigSite.BigFrame = 0f; DigSite.BigFrameWho = "";
                 // ---- push the pile
                 Vector3 pStart = d.transform.position;
                 d.TestDrive(1f);
@@ -17485,6 +17710,10 @@ namespace FPSBase.DebugTools
                     tPush = t;
                     if (stalled > 1f) { stall = true; break; }
                 }
+                watching = false; DigSite.WatchDrops = false;
+                log.AppendLine($"INFO  DOZSPIKE {d.displayName}: tallest spike while pushing {watchSpike:0.00} m over the ground round it ({watchWhen}; {watchLoose:0.00} m of it loose dirt); most put on one square at once {DigSite.BigDrop:0.00} m by {DigSite.BigDropWho}");
+                log.AppendLine($"INFO  DOZSPIKE {d.displayName}: most put on one square in one frame {DigSite.BigFrame:0.00} m in {DigSite.BigFrameDrops} drops, by {DigSite.BigFrameWho}");
+                Check(watchSpike < 0.5f, $"{d.displayName}: pushing a big pile, no spike of dirt stands up round the blade ({watchSpike:0.00} m tallest)");
                 float secs = Time.realtimeSinceStartup - tStart; int pushFrames = frames;
                 float pushed = Vector3.Dot(d.transform.position - pStart, Vector3.forward);
                 log.AppendLine($"INFO  dozer pile {d.displayName}: a {pileVol:0.0} m3 pile pushed {pushed:0.0} m in {tPush:0.0} s{(stall ? ", then stalled" : "")}: {State()}");

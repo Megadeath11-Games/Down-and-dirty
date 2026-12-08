@@ -843,7 +843,14 @@ namespace FPSBase.Vehicles
 
         // ------------------------------------------------------------------ the ground under each tyre
 
-        float[] fwdGrip0, tyreGrip, tyreRoll;
+        float[] fwdGrip0, fwdAsym0, tyreGrip, tyreRoll;
+        /// <summary>
+        /// (Dec 7 2026, "spinning all 6 wheels but cant climb out of this ditch") Tests: off = the old way. Unity counts any spin of a
+        /// wheel on a truck that's standing still as all slip, and these tyres were set to keep only half their grip slipping: stuck at a
+        /// bank, every wheel spinning, the truck pushed with half of what it has. On dirt a spinning tyre digs in and still pulls nearly
+        /// as hard (on a road it does lose its bite, as before).
+        /// </summary>
+        public static bool DirtSpinGrip = false; // (off until its tests are through; Dec 7 2026)
         /// <summary>How well tyre `i` grips where it is now, against firm ground or a road (1), and its rolling drag (for the test).</summary>
         public float TyreGrip(int i) => RealPull.On && tyreGrip != null && i < tyreGrip.Length ? tyreGrip[i] : 1f;
         public float TyreRolling(int i) => tyreRoll != null && i < tyreRoll.Length ? tyreRoll[i] : 0f;
@@ -859,8 +866,8 @@ namespace FPSBase.Vehicles
             if (wheels == null) return;
             if (fwdGrip0 == null || fwdGrip0.Length != wheels.Length)
             {
-                fwdGrip0 = new float[wheels.Length]; tyreGrip = new float[wheels.Length]; tyreRoll = new float[wheels.Length];
-                for (int i = 0; i < wheels.Length; i++) { fwdGrip0[i] = wheels[i] != null ? wheels[i].forwardFriction.stiffness : 1f; tyreGrip[i] = 1f; }
+                fwdGrip0 = new float[wheels.Length]; fwdAsym0 = new float[wheels.Length]; tyreGrip = new float[wheels.Length]; tyreRoll = new float[wheels.Length];
+                for (int i = 0; i < wheels.Length; i++) { fwdGrip0[i] = wheels[i] != null ? wheels[i].forwardFriction.stiffness : 1f; fwdAsym0[i] = wheels[i] != null ? wheels[i].forwardFriction.asymptoteValue : 0.5f; tyreGrip[i] = 1f; }
             }
             GroundDrag = 0f;
             Vector3 vel = rb.linearVelocity;
@@ -868,9 +875,10 @@ namespace FPSBase.Vehicles
             {
                 var w = wheels[i];
                 if (w == null) continue;
-                float grip = 1f, roll = 0f;
+                float grip = 1f, roll = 0f; bool dirt = false;
                 if (RealPull.On && w.GetGroundHit(out WheelHit hit))
                 {
+                    dirt = DigSite.IsSiteCollider(hit.collider) || hit.collider is TerrainCollider;
                     RealPull.Ground(hit.point, hit.collider, false, out float mu, out float rolling);
                     // (the tyres were set up for a road: grip there is 1. Never so slick it can't be driven out)
                     // (loose fill is slick enough to spin the tyres in, floored at a crawl)
@@ -893,7 +901,8 @@ namespace FPSBase.Vehicles
                 tyreGrip[i] = grip; tyreRoll[i] = roll;
                 var ff = w.forwardFriction;
                 float wantF = fwdGrip0[i] * grip;
-                if (Mathf.Abs(ff.stiffness - wantF) > 0.01f) { ff.stiffness = wantF; w.forwardFriction = ff; }
+                float wantA = DirtSpinGrip && dirt ? Mathf.Max(fwdAsym0[i], ff.extremumValue * 0.85f) : fwdAsym0[i];
+                if (Mathf.Abs(ff.stiffness - wantF) > 0.01f || Mathf.Abs(ff.asymptoteValue - wantA) > 0.01f) { ff.stiffness = wantF; ff.asymptoteValue = wantA; w.forwardFriction = ff; }
             }
         }
 

@@ -63,6 +63,8 @@ namespace FPSBase.Grains {
     public int BankedTotal { get { return Banked[0] + Banked[1] + Banked[2] + Banked[3]; } }
     /// <summary>(FPS-BaseBuilder) The gold (g) in the banked grains.</summary>
     public float BankedGold;
+    /// <summary>(FPS-BaseBuilder) on: where each banked grain lay (world), its soil and its slot, kept so the load can be shown as it lay (FrozenLoads).</summary>
+    public bool KeepBankedPts; public readonly System.Collections.Generic.List<(Vector3 p, byte soil, int slot)> BankedPts = new System.Collections.Generic.List<(Vector3 p, byte soil, int slot)>();
     /// <summary>Move what the sim banked from this tool into `store` (a machine's own per-soil count while its tool is away).</summary>
     public void TakeBanked(int[] store) { for (int k = 0; k < 4; k++) { store[k] += Banked[k]; Banked[k] = 0; } }
     public Vector3 pos, posPrev; public Quaternion rot = Quaternion.identity, rotPrev = Quaternion.identity;
@@ -1293,6 +1295,7 @@ namespace FPSBase.Grains {
         Vector3 p = pos[i];
         if (pred != null && !pred(p)) continue;
         var holder = HeldBy(p);
+        if (holder != null && holder.KeepBankedPts) holder.BankedPts.Add((p, (byte)((st[i] >> 3) & 3u), i));
         if (holder != null) { holder.Banked[(int)((st[i] >> 3) & 3u)]++; holder.BankedGold += slotGold[i]; Kill(i, p); BankedGrains++; continue; }   // in a container: it leaves with the container
         Settle(i, p); FlushedGrains++;
       }

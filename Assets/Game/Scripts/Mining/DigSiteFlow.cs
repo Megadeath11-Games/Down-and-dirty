@@ -55,7 +55,16 @@ namespace FPSBase.Mining
             if (l.IsEmpty) return;
             // (over the clod's own footprint: a big clod tipped into one 12.5 cm square stood up as a thin spike)
             float r = Mathf.Max(footprint, Mathf.Pow(l.volume, 1f / 3f) * 0.9f);
+            // (counted over a patch half a metre across: clods sinking in on squares side by side each stayed under it, and piled up between them)
+            int k0 = -1 - ((Mathf.RoundToInt((p.z - origin.z) / cell) >> 2) * res + (Mathf.RoundToInt((p.x - origin.x) / cell) >> 2));
+            { landed.TryGetValue(k0, out float tp); landed[k0] = tp + l.volume; }
             p = RollOff(p, l.volume);
+            // (Dec 7 2026, "im still getting SPIKES! you need to fix this with the dozers") inside a big heap in front of a dozer, fifty or sixty
+            // clods sinking in on one spot in the same frame went into one square, 3.5 to 4.5 m of dirt in a frame: rolling off a square at a
+            // time stopped short where everything round it was as high. Past a quarter of a metre there this frame, each one after spreads over
+            // a disc as wide as all of them together need to lie no deeper than that
+            if (StackSpread && landed.TryGetValue(k0, out float tot) && tot / (16f * cellArea) > RollAfter * 0.5f)
+                r = Mathf.Max(r, Mathf.Min(2.5f, Mathf.Sqrt(tot / (Mathf.PI * RollAfter * 0.5f)) * 1.2f));
             if (r <= cell * 0.75f) AddLoose(Mathf.RoundToInt((p.x - origin.x) / cell), Mathf.RoundToInt((p.z - origin.z) / cell), l);
             else Deposit(p, l, r);
         }
@@ -95,6 +104,8 @@ namespace FPSBase.Mining
         }
         /// <summary>(tests) how deep a square fills in one frame before clods landing on it roll off down its sides (m).</summary>
         public static float RollAfter = 0.25f;
+        /// <summary>(tests) false: clods landing on a spot already filled this frame go into one square (the way before).</summary>
+        public static bool StackSpread = System.Environment.GetEnvironmentVariable("STACKSPREAD") != "0";
 
         /// <summary>Steepest step (m per cell) the loose dirt in this cell can hold: dry sand ~30°, dirt ~34°, clay ~42°.</summary>
         float MaxStepAt(int x, int z)
@@ -328,7 +339,10 @@ namespace FPSBase.Mining
         /// it, then the clods rolling ahead of it), packed down. Its cut already took off what stood above the edge,
         /// so what's left behind is the line of the edge: an even road. Returns m^3 spread.
         /// </summary>
-        public float GradeBehind(Vector3 a, Vector3 b, Vector3 forward, float maxVolume)
+        public float GradeBehind(Vector3 a, Vector3 b, Vector3 forward, float maxVolume) => GradeBehind(a, b, forward, maxVolume, float.MaxValue, true);
+
+        /// <summary>As above; no low spot is filled more than `maxFill` m, and with `takeClods` off only loose ground in front is used.</summary>
+        public float GradeBehind(Vector3 a, Vector3 b, Vector3 forward, float maxVolume, float maxFill, bool takeClods)
         {
             forward.y = 0f;
             if (forward.sqrMagnitude < 1e-6f || maxVolume <= 0f) return 0f;
@@ -347,6 +361,7 @@ namespace FPSBase.Mining
                 {
                     if (!InStrip(x, z, out float edgeY, out bool behind) || !behind) continue;
                     float s = Surf(x, z);
+                    edgeY = Mathf.Min(edgeY, s + maxFill);
                     if (s < edgeY - 0.005f) need += (edgeY - s) * cellArea;
                 }
             need = Mathf.Min(need, maxVolume);
@@ -362,7 +377,7 @@ namespace FPSBase.Mining
                     var m = Remove(x, z, Mathf.Min(s - edgeY, (need - carry.volume) / cellArea), edgeY);
                     if (!m.IsEmpty) { carry.Add(m); Touch(x, z); }
                 }
-            if (carry.volume < need)
+            if (carry.volume < need && takeClods)
                 carry.Add(DirtGrains.TakePushed(mid + forward * 0.8f, reach, need - carry.volume));
             if (carry.volume <= 1e-5f) return 0f;
             // spread it into the low spots (each gets its share of what there is)
@@ -372,6 +387,7 @@ namespace FPSBase.Mining
                 {
                     if (!InStrip(x, z, out float edgeY, out bool behind) || !behind) continue;
                     float s = Surf(x, z);
+                    edgeY = Mathf.Min(edgeY, s + maxFill);
                     if (s >= edgeY - 0.005f) continue;
                     float v = (edgeY - s) * cellArea * share;
                     var part = carry.Take(Mathf.Min(v, carry.volume));

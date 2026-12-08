@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 117  ·  Dec 7, 2026", title = "Dozers: no spikes, the ground keeps up, no more stuck on nothing",
+                body =
+                "• Dozers making pass after pass into a hill: the dirt stood up in spikes. Fifty or sixty clods sinking into the heap in front of the blade at the same moment all went into one small square, 3.5 to 4.5 m of dirt at once. Now once a spot has had a quarter of a metre, the rest spread out round it (in the test the tallest spike went from about 1.1 m to under 0.3 m)." + "\n" +
+                "• The ground not updating: the piece of ground nearest you is redrawn first, and while you push dirt it changes every frame, so below about 33 frames a second the piece beside it could wait 3 seconds or more, a step or a spike where the two met. Now a piece that's waited comes first (under a second in the test, usually the next frame)." + "\n" +
+                "• Dozers stuck on nothing: up on their own spoil heap or nosed down into a dip, the tracks' grip went on holding the machine there, and it could go neither up nor down. Now it drives off downhill with gravity helping (a heap of loose dirt steeper than about 30 degrees is still too steep to climb, as for a real dozer). And dirt slumping right beside you now changes the ground the machine drives on straight away: it could stand as an unseen bump for a moment." + "\n" +
+                "• Excavator buckets: curling in and out, the dirt heaped over the back wall rolled out the back. The back now stands up to the hinge as a real bucket's does (the 20 t lost about 0.1 m3 out the back in a test, now none)." + "\n" +
+                "• Clean-up bucket: the ground no longer moves about behind it without turning into clods, and cleaning the bottom of a trench it digs down instead of the ground caving in behind it." + "\n" +
+                "• A loaded truck driven away no longer turns into a smaller striped heap: the load keeps its clods." },
             new Post { date = "Update 116  ·  Dec 7, 2026", title = "Excavator buckets fill right up, nothing dumped behind them",
                 body =
                 "• Excavator buckets were counted full at about two thirds of the way: a bucket showed 114% with the dirt not even level in it. Every bit of dirt counted as more room than it takes up. Now a bucket is full when it's really full, and the panel shows how full its room is (and how much dirt is in it)." + "\n" +
@@ -966,6 +974,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Dozer: make five or six passes into a small hill, blade a little down: no spikes of dirt, and the ground right round you keeps up (no steps where it didn't redraw)",
+            "Dozer: drive up onto your own spoil heap until it stops: back off it (or drive down off it) and it goes",
+            "Dozer: drive about over freshly pushed, slumping dirt: no getting stuck on nothing",
+            "20 t excavator: dig a full bucket, then curl in and out a few times: no dirt comes out the back of the bucket",
+            "20 t clean-up bucket: clean the bottom of a trench: it digs down, the ground doesn't cave in behind it or move without turning into clods",
+            "Load a truck, drive it away a good way: the load keeps its clods, it doesn't turn into a smaller striped heap",
             "Excavator: dig a bucket in: the panel's % full matches how full it looks (100% is level to a little heaped)",
             "20 t excavator: pull the stick in through the ground: no pile or spikes of dirt build up behind the bucket, and it comes up near full",
             "20 t excavator at 0% resistance: dig and pull in past a full bucket: no pile or spikes of dirt build up behind the bucket",

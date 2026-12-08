@@ -39,6 +39,8 @@ namespace FPSBase.Vehicles
         }
 
         /// <summary>The result of one step (for the tests and the readouts).</summary>
+        /// <summary>(tests) false: the hold on a slope comes off the grip going downhill too (the way before).</summary>
+        public static bool DownhillFree = System.Environment.GetEnvironmentVariable("DOWNHILLFREE") != "0";
         public struct Step { public float pull, cap, mu, rolling, resist; public bool limited, slipping; }
 
         /// <summary>
@@ -72,7 +74,15 @@ namespace FPSBase.Vehicles
             // (and parked, the brakes lock the tracks and the grousers bite: it stops with its standing grip)
             bool parked = Mathf.Abs(wantL) < 0.05f;
             float muNow = s.mu * (parked ? StaticGrip : Mathf.Lerp(StaticGrip, 1f, Mathf.InverseLerp(0.1f, 0.5f, Mathf.Abs(vl))));
-            float traction = Mathf.Max(0f, muNow * N - holding);
+            // (Dec 7 2026, "the dozers still get stuck on nothing") what holds it on the slope was taken off its grip whichever way it went:
+            // on a heap of loose dirt steep enough that holding it there took all the grip, it could go neither up nor down, nose stuck
+            // down into a dip or up on its own spoil heap, for good. Going the way gravity pulls, the hold along the way it's going is let go
+            // and gravity helps; only the hold across the slope still takes its share. Uphill the climb still has to beat the hold
+            float traction;
+            Vector3 ga = Vector3.ProjectOnPlane(Physics.gravity, n); float gaM = ga.magnitude;
+            float share = DownhillFree && gaM > 1e-3f ? Mathf.Clamp(Vector3.Dot(ga, fwd) / gaM, -1f, 1f) : 0f;
+            if (share * dl > 0f) traction = Mathf.Max(0f, muNow * N - holding * Mathf.Sqrt(1f - share * share) + holding * Mathf.Abs(share));
+            else traction = Mathf.Max(0f, muNow * N - holding);
             float engine = power * 0.85f / Mathf.Max(Mathf.Abs(vl2), 0.4f);
             s.cap = driving ? Mathf.Min(traction, engine) : traction;
             float maxDv = s.cap * dt / m;

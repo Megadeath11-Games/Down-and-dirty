@@ -1250,7 +1250,13 @@ namespace FPSBase.Mining
             NetMark(x, z);
             int i0 = Mathf.Clamp((x - 1) / chunkCells, 0, chunksX - 1), i1 = Mathf.Clamp(x / chunkCells, 0, chunksX - 1);
             int j0 = Mathf.Clamp((z - 1) / chunkCells, 0, chunksZ - 1), j1 = Mathf.Clamp(z / chunkCells, 0, chunksZ - 1);
-            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) { chunkSoft[j, i] = softMark && (!chunkDirty[j, i] || chunkSoft[j, i]); chunkDirty[j, i] = true; }
+            if (chunkDirtyAt == null || chunkDirtyAt.GetLength(0) != chunksZ || chunkDirtyAt.GetLength(1) != chunksX) chunkDirtyAt = new float[chunksZ, chunksX];
+            for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++)
+            {
+                // (tests) when it first needed redrawing as dug (not only settled)
+                if (!softMark && (!chunkDirty[j, i] || chunkSoft[j, i])) chunkDirtyAt[j, i] = Time.unscaledTime;
+                chunkSoft[j, i] = softMark && (!chunkDirty[j, i] || chunkSoft[j, i]); chunkDirty[j, i] = true;
+            }
             if (quarterDirty == null) return;
             int hc = chunkCells / 2;
             for (int dz = -1; dz <= 0; dz++)
@@ -1313,6 +1319,23 @@ namespace FPSBase.Mining
         public bool RedrawDue => AnyDueChunk(Time.unscaledTime, Eye());
         /// <summary>(tests) pieces of this one redrawn so far.</summary>
         public int MyRebuilds;
+        /// <summary>(tests) the drawn piece of ground under `p` is waiting to be redrawn; how long since it was last drawn (s).</summary>
+        public bool TestPieceWaiting(Vector3 p, out float since)
+        {
+            int ci = Mathf.Clamp(Mathf.FloorToInt((p.x - origin.x) / cell) / chunkCells, 0, chunksX - 1), cj = Mathf.Clamp(Mathf.FloorToInt((p.z - origin.z) / cell) / chunkCells, 0, chunksZ - 1);
+            // (only a piece changed by digging, pushing or dumping: one changed only by settling waits its turn on purpose)
+            if (!chunkDirty[cj, ci] || chunkSoft[cj, ci] || chunkDirtyAt == null) { since = 0f; return false; }
+            since = Time.unscaledTime - Mathf.Max(chunkDirtyAt[cj, ci], chunkBuiltAt[cj, ci]); return true;
+        }
+        float[,] chunkDirtyAt;
+        /// <summary>(tests) the highest the physics ground can stand, and the lowest (m).</summary>
+        public float TestCeiling => baseY + sizeY; public float TestFloorY => baseY;
+        /// <summary>(tests) the height of the physics ground (what machines stand on) at `p`; NaN off it.</summary>
+        public float TestColliderY(Vector3 p)
+        {
+            var col = GetComponent<TerrainCollider>();
+            return col != null && col.Raycast(new Ray(new Vector3(p.x, baseY + sizeY + 20f, p.z), Vector3.down), out var h, sizeY + 60f) ? h.point.y : float.NaN;
+        }
         /// <summary>(tests) every piece of it to be redrawn, as if dug; how many that is.</summary>
         public int TestDirtyAll() { hardMarkAt = Time.unscaledTime; for (int j = 0; j < chunksZ; j++) for (int i = 0; i < chunksX; i++) { chunkDirty[j, i] = true; chunkSoft[j, i] = false; } return chunksX * chunksZ; }
         bool AnyDueChunk(float now, Vector3 eye)
@@ -1343,6 +1366,10 @@ namespace FPSBase.Mining
         static int softColFrame = -1, softColPts;
         /// <summary>(tests) false: every changed piece's physics heights are redone that frame (the way before).</summary>
         public static bool SoftHeights = true;
+        /// <summary>(tests) false: the nearest changed piece is always redrawn first however long another has waited (the way before).</summary>
+        public static bool AgedRedraw = System.Environment.GetEnvironmentVariable("AGEDREDRAW") != "0";
+        /// <summary>(tests) false: settling near you waits its turn for the physics too (the way before). NearHeightsM: how near (m, to a piece's middle).</summary>
+        public static bool NearHeights = System.Environment.GetEnvironmentVariable("NEARHEIGHTS") != "0"; public static float NearHeightsM = 24f;
         static readonly System.Collections.Generic.Dictionary<long, float[,]> colBuf = new();
 
         void ColMark(int x, int z)
@@ -1394,13 +1421,18 @@ namespace FPSBase.Mining
                     // (Dec 2026) each changed piece's own box, its sides rounded up to 16 squares: the buffers are then a few sizes, kept,
                     // where a box round each run of pieces was a new size nearly every frame (200-300 KB of garbage a frame)
                     bool allNow = maxMs >= float.MaxValue || !SoftHeights || !Application.isPlaying; float nowC = Time.unscaledTime;
+                    // (Dec 7 2026, "the dozers still get stuck on nothing") a heap slumping beside the machine you're in had its physics
+                    // heights waiting their turn: the ground it drove on stood up to 1.5 m off the dirt for a third of a second, an unseen
+                    // bump. Close to you (your camera: in a machine, its cab) they're redone that frame like dug ground
+                    Vector3 colEye = NearHeights ? Eye() : new Vector3(1e9f, 0f, 1e9f);
                     if (Time.frameCount != softColFrame) { softColFrame = Time.frameCount; softColPts = 0; }
                     for (int j = 0; j < chunksZ; j++)
                         for (int i = 0; i < chunksX; i++)
                         {
                             if (cbx1[j, i] < cbx0[j, i]) continue;
                             int w = Mathf.Min(res, ((cbx1[j, i] - cbx0[j, i]) / 16 + 1) * 16), h = Mathf.Min(res, ((cbz1[j, i] - cbz0[j, i]) / 16 + 1) * 16);
-                            if (!allNow && !cbHard[j, i])
+                            float pcx = origin.x + (i + 0.5f) * chunkCells * cell - colEye.x, pcz = origin.z + (j + 0.5f) * chunkCells * cell - colEye.z;
+                            if (!allNow && !cbHard[j, i] && pcx * pcx + pcz * pcz > NearHeightsM * NearHeightsM)
                             {
                                 if (nowC - cbAt[j, i] < 0.12f || softColPts > 24000) { colWaiting = true; continue; }
                                 softColPts += w * h;
@@ -1483,6 +1515,11 @@ namespace FPSBase.Mining
                         float cx = origin.x + (i + 0.5f) * chunkCells * cell - eye.x, cz = origin.z + (j + 0.5f) * chunkCells * cell - eye.z;
                         float dd = cx * cx + cz * cz;
                         if (now - chunkBuiltAt[j, i] < (chunkSoft[j, i] ? SoftWait(dd) : HardRedraw)) continue; // (settling only: it waits its turn)
+                        // (Dec 7 2026, "the spikes and terrian not updating even in single player") nearest first, but one that's waited comes
+                        // forward: pushing with a dozer, the piece under you changes every frame and below about 33 frames a second it was due
+                        // again every frame, so it was the one redrawn every frame and the piece beside it, changed too, waited 3 s and more:
+                        // dirt standing up as a step or a spike where the two met
+                        if (AgedRedraw && !chunkSoft[j, i]) { float wq = (now - chunkBuiltAt[j, i]) / 0.15f; dd /= 1f + wq * wq; }
                         if (dd < bd) { bd = dd; bi = i; bj = j; }
                     }
                 if (bi < 0) break;

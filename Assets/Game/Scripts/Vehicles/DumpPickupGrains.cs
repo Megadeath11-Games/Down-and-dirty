@@ -26,6 +26,7 @@ namespace FPSBase.Vehicles
         float gPullAt = -9f, gLoadCameAt = -9f, gWindowCameAt = -9f;
         /// <summary>(tests) false: a box the grain window was just brought to turns its load to grains in the same step (the way before).</summary>
         public static bool SpreadBedOn = System.Environment.GetEnvironmentVariable("VR_OLD_DUMP") != "1";
+        float frozenVol = -1f;   // (the load shown as its clods as they lay: see FrozenLoads)
         GrainTool gBed; bool gBedOn; float gMixAt = -9f; MaterialLoad gMix; float gRimH; bool gBankShown;
         readonly int[] gCount = new int[4];
         readonly List<GrainTool.Box> gBoxes = new List<GrainTool.Box>();
@@ -34,6 +35,10 @@ namespace FPSBase.Vehicles
         public GrainTool GrainBedTool => gBed;
         /// <summary>(tests) the box's load is a count kept while the grain window is elsewhere (shown as a heap).</summary>
         public bool GrainBanked => gBankShown;
+        /// <summary>(tests) how many times the box's load has been made grains.</summary>
+        public int BedOns { get; private set; }
+        /// <summary>(tests) off: a load driven out of the grain window is shown as the old heap. FrozenShown: it's shown as its clods now.</summary>
+        public static bool FrozenShow = true; public bool FrozenShown => frozenVol >= 0f && FrozenLoads.Has(this);
         /// <summary>(tests) volume that's left the box as grains since it was made (m3).</summary>
         public float GrainPoured { get; private set; }
         // (not a friend's truck: its box's grains are on their game, sent here to be drawn)
@@ -135,6 +140,8 @@ namespace FPSBase.Vehicles
         void BedOn(GrainSim sim)
         {
             gBed = sim.AddTool(); if (gBed == null) return;
+            BedOns++;
+            gBed.KeepBankedPts = true; FrozenLoads.Clear(this); frozenVol = -1f;
             gBed.follow = bedVolume.transform; gBed.followPos = bedVolume.center; gBed.followRot = Quaternion.Euler(180f, 0f, 0f);
             gBed.owner = this; gBed.hasOwner = true; gBed.carry = true; gBed.hold = true; gBed.shed = false; gBed.friction = 0.35f;
             BedPose(out var p, out var q);
@@ -174,6 +181,15 @@ namespace FPSBase.Vehicles
                     load = l; if (rock > 0f) { load.rock = rock; load.volume += rock; }
                 }
                 else { float rock = load.rock; load = new MaterialLoad(); if (rock > 0f) { load.rock = rock; load.volume = rock; } }
+                // (Dec 7 2026, "after driving for a second the load turns from normal to this and shrinks") its clods are shown just as they lay,
+                // riding in the box, not the old striped heap, until they're grains again or the load changes
+                if (n > 0 && gBed.BankedPts.Count > 0 && bedPivot != null && FrozenShow)
+                {
+                    var pts = new List<FrozenLoads.Pt>(gBed.BankedPts.Count); var turn = Matrix4x4.Rotate(Quaternion.Inverse(bedPivot.rotation));
+                    foreach (var b in gBed.BankedPts) pts.Add(new FrozenLoads.Pt { l = bedPivot.InverseTransformPoint(b.p), soil = b.soil, look = turn * GrainSim.LookOf(b.slot) });
+                    FrozenLoads.Set(this, bedPivot, pts); frozenVol = load.volume;
+                }
+                gBed.BankedPts.Clear();
                 System.Array.Clear(gBed.Banked, 0, 4); gBed.BankedGold = 0f;
             }
             gBed = null; gBedOn = false;
@@ -309,6 +325,17 @@ namespace FPSBase.Vehicles
         void GrainVisuals()
         {
             if (gBedOn) { if (gBankShown || (clumps != null && clumps.enabled)) ShowLoadAs(false); return; }
+            if (frozenVol >= 0f)
+            {
+                if (!load.IsEmpty && Mathf.Abs(load.volume - frozenVol) <= 0.03f * Mathf.Max(0.1f, frozenVol) && tilt < 2f && FrozenLoads.Has(this))
+                {
+                    if (clumps != null && clumps.enabled) { clumps.ClearSilently(); clumps.enabled = false; }
+                    if (gBankShown) { gBankShown = false; if (bedContents != null) foreach (var r in bedContents.GetComponentsInChildren<Renderer>(true)) r.enabled = false; if (bedMound != null) foreach (var r in bedMound.GetComponentsInChildren<Renderer>(true)) r.enabled = false; }
+                    return;
+                }
+                FrozenLoads.Clear(this); frozenVol = -1f;
+                ShowLoadAs(GrainBedWanted && !load.IsEmpty);
+            }
             bool heap = GrainBedWanted && !load.IsEmpty;
             if (heap != gBankShown || (clumps != null && clumps.enabled == heap)) ShowLoadAs(heap);
         }

@@ -868,13 +868,17 @@ namespace FPSBase.Vehicles
             // (Dec 2 2026, "dosent leave the ground smooth enough ... when im just scraping with a clean up bucket") the clean-up bucket's
             // straight edge evens the strip it has just passed over, as a grader's moldboard does: what stood above the edge it cut off,
             // and the low spots behind it are filled to the line of the edge from the loose dirt it's rolling along in front
-            if (CleanGrades && CleanBucketOn && tsp > 0.05f && edgeIn)
+            // (Dec 7 2026, "clearing the bottom of a trench with the clean up bucket it seems to not make any progress digging down ... just
+            // kinda caves in behind it", "the ground can move without turning into clods") only when it's dragged without scooping (smoothing,
+            // not digging), only the dips of a few cm, and only from loose ground in front, not the clods it's digging: it filled what it had
+            // just cut back up to the edge with the dirt in front of it, every frame, as ground
+            if (CleanGrades && CleanBucketOn && tsp > 0.05f && edgeIn && !scooping)
             {
                 Vector3 gradeV = vTip; gradeV.y = 0f;
                 if (gradeV.sqrMagnitude > 0.0025f)
                 {
                     Vector3 edgeHalf = bucketPivot.right * (BucketWidthNow * 0.47f);
-                    site.GradeBehind(bucketTip.position - edgeHalf, bucketTip.position + edgeHalf, gradeV, Mathf.Max(0.01f, gradeV.magnitude * BucketWidthNow * 0.15f * dt));
+                    site.GradeBehind(bucketTip.position - edgeHalf, bucketTip.position + edgeHalf, gradeV, Mathf.Max(0.01f, gradeV.magnitude * BucketWidthNow * 0.15f * dt), 0.04f * sizeScale, false);
                 }
             }
             if (cut > 0f && scooping) lastCutAt = Time.time;

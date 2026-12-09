@@ -28,6 +28,9 @@ namespace FPSBase.Mining
         public static long NetSentClods, NetReadClods;
 
         public static void NetResendAll() { nreset = true; }
+        static readonly MemoryStream netRaw = new(), netPacked = new();
+        static readonly BinaryWriter netRawW = new(netRaw);
+        static readonly List<uint> netGone = new();
 
         static Vector3 PredictClod(Vector3 p, Vector3 v, float dt)
         {
@@ -57,7 +60,9 @@ namespace FPSBase.Mining
             if (n > 0) o = me.g[0].p;
             o = new Vector3(Mathf.Round(o.x), Mathf.Round(o.y), Mathf.Round(o.z));
             float now = Time.time;
-            var raw = new MemoryStream(); var rw = new BinaryWriter(raw);
+            // (Dec 9 2026, frame time) the same buffers each time, emptied (new ones 15 times a second, grown to a few hundred kB with a heap
+            // of clods moving, were all garbage for the memory clean-up to stop the game for); the bytes sent are the same
+            var raw = netRaw; raw.SetLength(0); raw.Position = 0; var rw = netRawW;
             rw.Write(0);
             int entries = 0;
             nseen.Clear();
@@ -88,7 +93,7 @@ namespace FPSBase.Mining
                 nsent[q.id] = new NSent { p = o + new Vector3(x, y, z) / 100f, v = still ? Vector3.zero : new Vector3(vx, vy, vz) / 100f, t = now, r = q.r, cat = q.cat, still = still };
                 entries++;
             }
-            var gone = new List<uint>();
+            var gone = netGone; gone.Clear();
             foreach (var k in nsent.Keys) if (!nseen.Contains(k)) gone.Add(k);
             foreach (var k in gone) nsent.Remove(k);
             if (entries == 0 && gone.Count == 0 && !reset) return false;
@@ -97,7 +102,7 @@ namespace FPSBase.Mining
             long end = raw.Position; raw.Position = 0; rw.Write(entries); rw.Flush(); raw.Position = end;
             NetSentClods += entries;
             w.Write(reset); w.Write(o.x); w.Write(o.y); w.Write(o.z);
-            var packed = new MemoryStream();
+            var packed = netPacked; packed.SetLength(0); packed.Position = 0;
             using (var zs = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, true)) zs.Write(raw.GetBuffer(), 0, (int)raw.Length);
             w.Write((int)packed.Length); w.Write(packed.GetBuffer(), 0, (int)packed.Length);
             w.Write(nsent.Count); // (Dec 6 2026: how many of ours a friend should have now; one that missed some asks for them all again)

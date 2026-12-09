@@ -159,6 +159,7 @@ namespace FPSBase.DebugTools
                         case "menudig": yield return MenuDigTests(); break;
                         case "exload": yield return ExcavatorLoadTests(); break;
                         case "grains": yield return GrainDigTests(false); break;
+                        case "carryleak": yield return GrainDigTests(false, "Compact Excavator 5 t", 0); yield return GrainDigTests(false, "Excavator 20 t", 1); yield return GrainDigTests(false, "Heavy Excavator 50 t", 2); break;
                         case "graintruck": yield return GrainDigTests(true); break;
                         case "grainhopper": yield return GrainHopperTests(); break;
                         case "grainpush": yield return GrainPushTests(); break;
@@ -13061,12 +13062,86 @@ namespace FPSBase.DebugTools
             // and the heap on it runs out over its back wall, as a real one's does (the old block steel held it in)
             // (Dec 8 2026) into the truck too: the truck is set out under the dump marker for the pose the arm is in, so it needn't be curled right
             // in; curled right in, a bucket filled to its heap (Update 116) ran a fifth of it out over its back wall on the swing
-            float CarryCurl = MiniExcavator.FreeBucket ? -125f : -145f;
-            yield return Watch(To(44f, -40f, CarryCurl, e.SwingAngle, 2.5f), "raise");
+            float CarryCurl = float.TryParse(System.Environment.GetEnvironmentVariable("CARRYCURL"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float ccv) ? ccv : MiniExcavator.FreeBucket ? -125f : -145f;
+            // (Dec 8 2026, "Yes look into it": a heaped bucket kept 57-70% of its load round the swing) carried with the stick tucked in
+            // (-90), as a driver carries a load. Reached out (-40) with the boom up, a bucket curled to its end stop (-131 to -134) hangs
+            // with its teeth down and its mouth toward the cab, and its heap pours off over the teeth and its sides: followed grain by
+            // grain, every one lost came off the heap past the rim, none from inside. Tucked in, the 5 t kept 100%, the 20 t 92-99% and
+            // the 50 t 96-98%, and opening it 15 degrees and curling it back in three times lost nothing.
+            // (CARRYSTICK: the stick angle it is carried at; CURLOUT: how far CURLCYCLES opens it each time)
+            float CarryStick = float.TryParse(System.Environment.GetEnvironmentVariable("CARRYSTICK"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float csv) ? csv : -90f;
+            float CurlOut = float.TryParse(System.Environment.GetEnvironmentVariable("CURLOUT"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float cov) ? cov : 30f;
+            yield return Watch(To(44f, CarryStick, CarryCurl, e.SwingAngle, 2.5f), "raise");
             yield return new WaitForSeconds(1.2f); // (what's heaped past the mound rolls off as it comes up: it's the rest that should ride the swing)
             log.AppendLine($"INFO  speed while digging and lifting: {frameN} frames, {frameSum / Mathf.Max(1, frameN):0.0} ms a frame on average, slowest {frameWorst:0} ms, {slowN} over 40 ms; the grain step {stepSum / Mathf.Max(1, frameN):0.00} ms a frame (CPU); up to {sim.AliveCount} grains");
             log.AppendLine($"INFO  before the swing: {e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg:0.00} m³ in, steel {e.GrainBoxCount} plates");
             float preSwing = e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : 0f;
+            // (Dec 8 2026, "Yes look into it": why a heaped bucket keeps only 57-70% of its load through a swing) every grain counted in the
+            // bucket as the swing starts, followed step by step: which side of the bucket it leaves over, whether it was in the bucket or
+            // heaped past its rim, and whether the bucket was swinging or standing still then
+            bool leakRun = true; string leakReport = null;
+            IEnumerator LeakWatch()
+            {
+                var gt = e.GrainToolNow; if (gt == null) yield break;
+                float m = 0.1f, hA = gt.heapAbove;
+                int Out(Vector3 l)
+                {
+                    float[] o = { gt.capMin.x - m - l.x, l.x - gt.capMax.x - m, gt.capMin.y - hA - m - l.y, l.y - gt.capMax.y - m, gt.capMin.z - m - l.z, l.z - gt.capMax.z - m };
+                    int k = -1; float best = 0f; for (int j = 0; j < 6; j++) if (o[j] > best) { best = o[j]; k = j; }
+                    return k;
+                }
+                string[] face = { "side x-", "side x+", "mouth (y-)", "back (y+)", "end z-", "end z+" };
+                // the bucket's sides as the swing starts: which way each faces, in the machine's frame (right, up, forward)
+                var fs = new System.Text.StringBuilder();
+                Vector3[] ax = { Vector3.left, Vector3.right, Vector3.down, Vector3.up, Vector3.back, Vector3.forward };
+                for (int j = 0; j < 6; j++) { Vector3 w = gt.rot * ax[j]; fs.Append($" {face[j]} faces ({Vector3.Dot(w, e.transform.right):0.00}, {Vector3.Dot(w, e.transform.up):0.00}, {Vector3.Dot(w, e.transform.forward):0.00});"); }
+                Vector3 upL = Quaternion.Inverse(gt.rot) * Vector3.up;
+                sim.Snapshot(out var p0, out var s0);
+                var at = new System.Collections.Generic.Dictionary<int, bool>(); // (grain: started heaped past the rim)
+                Quaternion inv = Quaternion.Inverse(gt.rot);
+                for (int i = 0; i < sim.HighWater; i++)
+                {
+                    if ((s0[i] & 1u) == 0u) continue;
+                    Vector3 l = inv * ((Vector3)p0[i] - gt.pos);
+                    if (Out(l) < 0) at[i] = l.y < gt.rimY;
+                }
+                int start = at.Count, heap0 = 0; foreach (var kv in at) if (kv.Value) heap0++;
+                var counts = new int[6, 2, 2]; int gone = 0; var firstAt = new float[6, 2, 2]; float t0 = Time.time, sw0 = e.SwingAngle;
+                var left = new System.Collections.Generic.List<int>();
+                while (leakRun)
+                {
+                    yield return new WaitForFixedUpdate(); yield return new WaitForFixedUpdate();
+                    float sp = Mathf.Abs(Mathf.DeltaAngle(sw0, e.SwingAngle)) / Mathf.Max(1e-3f, Time.fixedDeltaTime * 2f); sw0 = e.SwingAngle;
+                    int ph = sp > 8f ? 0 : 1;
+                    sim.Snapshot(out var p, out var s); inv = Quaternion.Inverse(gt.rot); left.Clear();
+                    foreach (var kv in at)
+                    {
+                        int i = kv.Key;
+                        if ((s[i] & 1u) == 0u) { gone++; left.Add(i); continue; }
+                        int k = Out(inv * ((Vector3)p[i] - gt.pos));
+                        if (k < 0) continue;
+                        int h = kv.Value ? 1 : 0;
+                        if (counts[k, h, ph]++ == 0) firstAt[k, h, ph] = Time.time - t0;
+                        left.Add(i);
+                    }
+                    foreach (int i in left) at.Remove(i);
+                }
+                var sb = new System.Text.StringBuilder($"{start} grains in or heaped over the bucket as the swing starts ({heap0} past the rim; world up in the bucket's frame {upL:0.00}); {at.Count} still there at the end; left over:");
+                for (int k = 0; k < 6; k++) for (int h = 0; h < 2; h++) for (int ph = 0; ph < 2; ph++)
+                    if (counts[k, h, ph] > 0) sb.Append($" {face[k]} {counts[k, h, ph]} from {(h == 1 ? "the heap" : "inside")} while {(ph == 0 ? "swinging" : "still")} (first at {firstAt[k, h, ph]:0.0} s);");
+                if (gone > 0) sb.Append($" {gone} turned back into ground;");
+                sb.Append(" the sides:").Append(fs);
+                leakReport = sb.ToString();
+            }
+            StartCoroutine(LeakWatch());
+            // (CURLCYCLES=n: opened a little and curled back in n times before the swing, as the user does: "dirt leaking out of the back
+            // of the bucket, especially when curling in and out a few times")
+            if (int.TryParse(System.Environment.GetEnvironmentVariable("CURLCYCLES"), out int ccN) && ccN > 0)
+            {
+                for (int c = 0; c < ccN; c++) { yield return To(44f, CarryStick, CarryCurl + CurlOut, e.SwingAngle, 1.5f); yield return To(44f, CarryStick, CarryCurl, e.SwingAngle, 1.5f); }
+                yield return new WaitForSeconds(0.5f);
+                log.AppendLine($"INFO  curled out and in {ccN} times: {e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg:0.00} m³ in (was {preSwing:0.00})");
+            }
             int awakeMax = 0, awakeSum = 0, awakeN = 0;
             IEnumerator Count(IEnumerator move)
             {
@@ -13095,9 +13170,9 @@ namespace FPSBase.DebugTools
                 }
             }
             // round, back and round again quicker (the way a player swings to the truck and back)
-            yield return Count(To(44f, -40f, CarryCurl, 90f, 4f));
-            yield return Count(To(44f, -40f, CarryCurl, 0f, 2.5f));
-            yield return Count(To(44f, -40f, CarryCurl, 90f, 2.5f));
+            yield return Count(To(44f, CarryStick, CarryCurl, 90f, 4f));
+            yield return Count(To(44f, CarryStick, CarryCurl, 0f, 2.5f));
+            yield return Count(To(44f, CarryStick, CarryCurl, 90f, 2.5f));
             // (Nov 29 2026, "the dirt that is overflow lags behind then gets slingshot off when i stop swinging") a full-stick swing let go of
             // all at once: how many grains near the bucket go on at a swing's speed (over 1.5 m/s sideways) in the second after
             yield return Hold(new MiniExcavator.Inputs { swing = -1f }, 1.6f);
@@ -13123,6 +13198,8 @@ namespace FPSBase.DebugTools
                 if (machine == null) Check(flung < 60, $"stopping a swing doesn't fling the heap off the bucket ({flung} grains going on at over 1.5 m/s)");
             }
             float carried = e.GrainToolNow != null ? e.GrainToolNow.Inside * FPSBase.Grains.GrainSim.Vg : 0f;
+            leakRun = false; for (int i = 0; i < 6 && leakReport == null; i++) yield return new WaitForFixedUpdate();
+            log.AppendLine($"INFO  LEAK {machine ?? "Excavator 20 t"} (bucket {e.BucketAngle:0}): {leakReport}");
             log.AppendLine($"INFO  swinging: up to {awakeMax} grains awake ({awakeSum / Mathf.Max(1, awakeN)} on average) of {sim.AliveCount}; {preSwing:0.00} m³ in before, {carried:0.00} after");
             // (the load rides in the bucket: it doesn't come awake and tumble out on the swing)
             // (Dec 4 2026: six runs kept 84 to 94% of it, most 86 to 88: 85 was the toss of a coin)
@@ -13153,7 +13230,7 @@ namespace FPSBase.DebugTools
             // (Dec 2026: on the new models 300 of a dug load's 1300 clods sat inside the steel by the bucket's hinge, for good)
             { int ins = SteelStats("after the swing"); Check(ins <= 4, $"dug and swung round, no clods are stuck inside the bucket's steel ({ins})"); }
             // (the swing let go of above left the arm part way round: back over where it tips, as before that check was added)
-            yield return To(44f, -40f, CarryCurl, 90f, 4f);
+            yield return To(44f, -40f, CarryCurl, 90f, 4f); // (reached out over where it tips, as before: the truck goes under the marker for this pose)
             yield return Hold(new MiniExcavator.Inputs(), 0.5f);
             DumpPickup tk = null;
             if (intoTruck)

@@ -883,7 +883,9 @@ namespace FPSBase.Mining
         }
 
         /// <summary>Time spent moving clods (for the frame-rate readout).</summary>
-        public static double StepMs, PushersMs, CollideMs, DrawMs, SinkMs;
+        public static double StepMs, PushersMs, CollideMs, DrawMs, SinkMs, CastMs;
+        /// <summary>(tests) false: a sinking clod puts a sliver of its dirt down every frame (the way before).</summary>
+        public static bool SinkInParts = System.Environment.GetEnvironmentVariable("OLD_SINK") != "1";
 
         void Step(float dt)
         {
@@ -931,7 +933,7 @@ namespace FPSBase.Mining
             stepNo++;
             Vector3 grav = Physics.gravity * dt;
             RefreshReceivers();
-            if (BatchCasts) BatchLooks(dt, grav);
+            if (BatchCasts) { long c0 = System.Diagnostics.Stopwatch.GetTimestamp(); BatchLooks(dt, grav); CastMs += (System.Diagnostics.Stopwatch.GetTimestamp() - c0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
             for (int i = 0; i < count; i++)
             {
                 ref Grain q = ref g[i];
@@ -1318,7 +1320,10 @@ namespace FPSBase.Mining
                 // and the last step puts down everything that's left
                 bool last = q.sinkT >= q.sinkFor;
                 float due = q.load.volume - q.sinkVol * (1f - f);
-                if (!q.visual && !q.load.IsEmpty && (last || due >= 1e-4f))
+                // (Dec 8 2026, "optimize the code for digging etc to stop lag when dirt is moving") a sliver every frame was each time
+                // spread over the clod's whole footprint, 30-40 squares: two or three hundred clods sinking at once in front of a dozer was
+                // 3-7 ms of a slow frame. Now a quarter of it at a time (the clod is shrinking into the ground meanwhile: it still hides it)
+                if (!q.visual && !q.load.IsEmpty && (last || due >= (SinkInParts ? Mathf.Max(1e-4f, q.sinkVol * 0.25f) : 1e-4f)))
                 {
                     bool all = last || q.load.volume - due < 1e-4f;
                     var part = all ? q.load : q.load.Take(due);

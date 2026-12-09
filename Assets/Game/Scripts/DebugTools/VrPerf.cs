@@ -181,6 +181,7 @@ namespace FPSBase.DebugTools
             var gp0 = (double[])Grains.GrainPerf.Ms.Clone(); double gs0 = LagParts.GrainStepMs, gd0 = LagParts.GrainDrawMs, cl0 = LagParts.ClodMs, su0 = LagParts.SiteUpdMs, sl0 = LagParts.SiteLateMs, ex0 = LagParts.ExcavMs;
             double ds0 = Mining.DirtGrains.StepMs, dp0 = Mining.DirtGrains.PushersMs, dc0 = Mining.DirtGrains.CollideMs, dd0 = Mining.DirtGrains.DrawMs;
             double gR0 = Mining.DigSite.RebuildMs, gP0 = Mining.DigSite.PointsMs, gT0 = Mining.DigSite.TrisMs, gU0 = Mining.DigSite.UploadMs, gX0 = Mining.DigSite.RelaxMs, gB0 = Mining.DigSite.PushMs, gD0 = Mining.DigSite.DecorMs, gC0 = Mining.DigSite.ColliderMs; int gN0 = Mining.DigSite.Rebuilds;
+            long rl0 = Mining.DigSite.RelaxLooks, rm0 = Mining.DigSite.RelaxMoves; double cm0 = Mining.DirtGrains.CastMs, sk0 = Mining.DirtGrains.SinkMs;
             yield return Measure(frames, r, each);
             log.AppendLine($"INFO  {name}: {Line(r)}");
             {
@@ -191,7 +192,9 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO    ms a frame: grain steps {(LagParts.GrainStepMs - gs0) / fr:0.0} (in them:{sb}), grain drawing {(LagParts.GrainDrawMs - gd0) / fr:0.0}, clods {(LagParts.ClodMs - cl0) / fr:0.0} (moving {(Mining.DirtGrains.StepMs - ds0) / fr:0.0}, blades {(Mining.DirtGrains.PushersMs - dp0) / fr:0.0}, bumping {(Mining.DirtGrains.CollideMs - dc0) / fr:0.0}, drawing {(Mining.DirtGrains.DrawMs - dd0) / fr:0.0}), dig ground {(LagParts.SiteUpdMs - su0) / fr:0.0}+{(LagParts.SiteLateMs - sl0) / fr:0.0}, excavators {(LagParts.ExcavMs - ex0) / fr:0.0}");
             }
             { float fr9 = Mathf.Max(1, r.frames);
-              log.AppendLine($"INFO    dig ground a frame: {(Mining.DigSite.Rebuilds - gN0) / fr9:0.00} pieces redrawn in {(Mining.DigSite.RebuildMs - gR0) / fr9:0.00} ms (points {(Mining.DigSite.PointsMs - gP0) / fr9:0.00}, facets {(Mining.DigSite.TrisMs - gT0) / fr9:0.00}, upload {(Mining.DigSite.UploadMs - gU0) / fr9:0.00}, grass and clods {(Mining.DigSite.DecorMs - gD0) / fr9:0.00}), settling {(Mining.DigSite.RelaxMs - gX0) / fr9:0.00}, blade pushing {(Mining.DigSite.PushMs - gB0) / fr9:0.00} (its settling in it), collider {(Mining.DigSite.ColliderMs - gC0) / fr9:0.00}"); }
+              log.AppendLine($"INFO    dig ground a frame: {(Mining.DigSite.Rebuilds - gN0) / fr9:0.00} pieces redrawn in {(Mining.DigSite.RebuildMs - gR0) / fr9:0.00} ms (points {(Mining.DigSite.PointsMs - gP0) / fr9:0.00}, facets {(Mining.DigSite.TrisMs - gT0) / fr9:0.00}, upload {(Mining.DigSite.UploadMs - gU0) / fr9:0.00}, grass and clods {(Mining.DigSite.DecorMs - gD0) / fr9:0.00}), settling {(Mining.DigSite.RelaxMs - gX0) / fr9:0.00}, blade pushing {(Mining.DigSite.PushMs - gB0) / fr9:0.00} (its settling in it), collider {(Mining.DigSite.ColliderMs - gC0) / fr9:0.00}");
+              double rms = Mining.DigSite.RelaxMs - gX0;
+              log.AppendLine($"INFO    settling: {(Mining.DigSite.RelaxLooks - rl0) / fr9:0} squares looked at a frame, {(Mining.DigSite.RelaxMoves - rm0) / fr9:0} slid, {(Mining.DigSite.RelaxLooks - rl0) / System.Math.Max(0.001, rms):0} looked at a ms; clods: looks {(Mining.DirtGrains.CastMs - cm0) / fr9:0.00} ms, sinking {(Mining.DirtGrains.SinkMs - sk0) / fr9:0.00} ms a frame; old ways: {(Mining.DigSite.QuickSettle ? "" : "settling ")}{(Mining.DirtGrains.SinkInParts ? "" : "sinking")}"); }
             log.AppendLine($"INFO    drawn: {Census()}");
             { var sb2 = new StringBuilder(); int nh = 0;
               var town = GameObject.Find("Town");

@@ -66,7 +66,13 @@ namespace FPSBase.DebugTools
             }
         }
         /// <summary>Both players reach the same point.</summary>
-        IEnumerator Sync(string step) { Mark(step); yield return Wait(step); }
+        IEnumerator Sync(string step)
+        {
+            // (a friend's game makes the host's map a step a frame behind the joining screen since Dec 8: wait for it to finish)
+            float t0 = Time.realtimeSinceStartup;
+            while ((NetSession.JoinLoading || (step == "in" && Time.realtimeSinceStartup - t0 < 3f)) && Time.realtimeSinceStartup - t0 < 90f) yield return null; // ("in": the map may not have come yet)
+            Mark(step); yield return Wait(step);
+        }
 
         void Share(string key, string value) => File.WriteAllText(Path.Combine(dir, $"{role}.val.{key}"), value);
         string got;

@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 120  ·  Dec 8, 2026", title = "Smoother digging, dozing and driving; friends join without freezing",
+                body =
+                "• Frame rate (measured on a real save, Ultra 1080p): driving the pickup went from about 35 to 55-62 fps, digging with the 20 t from 38 to about 47 over a long dig, dozing stays about 47. The loose dirt left behind no longer keeps working while you drive away, and less is drawn in the distance (far flat ground casts no shadows it can't show, tiny far-off town bits aren't drawn)." + "\n" +
+                "• Dozer freezes of up to a second are gone: when a big heap in front of the blade sank in all at once, each clod spread its dirt on its own. They now go in patches (the longest frame in four minutes of dozing went from 1 second to 0.06)." + "\n" +
+                "• A stutter every second and a half while digging is gone (the loose dirt searched everything in the world for truck beds)." + "\n" +
+                "• A friend joining your world: their screen froze for 15-30 seconds while their game built your map in one go. Now they get a loading screen with a moving bar, and the game stays live." + "\n" +
+                "• The dump marker over a truck shows where the bucket's load really comes down again (it was landing up to three quarters of a metre past it, over the far side)." + "\n" +
+                "• Still to do: dips into the low 20s remain while dozing or digging hard (thousands of clods moving at once)." },
             new Post { date = "Update 119  ·  Dec 8, 2026", title = "Spinning tyres grip on dirt",
                 body =
                 "• A truck stuck with its wheels spinning in dug dirt pushed with only half its grip: a spinning tyre lost its bite as it would on a road. On dirt it now digs in and keeps nearly all of it (on a road it still loses its bite)." + "\n" +
@@ -981,6 +989,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Doze and dig for a few minutes: no freezes of a second or so, and no regular stutter every second or two while digging",
+            "Drive the pickup round after digging: noticeably smoother than before (no dropping into the 30s)",
+            "Have a friend join your world: a loading screen with a moving bar, not a frozen screen, and everything right once it's gone",
+            "Excavator over a truck: the dump marker sits where the load lands (nothing over the far side of the bed)",
             "Truck stuck in soft dug dirt with its wheels spinning: it pushes hard enough to get out of a dip it couldn't before, but still slides on a road if you floor it",
             "Pickup with a trailer: tip it over and reposition it: both come back upright together, on the ground where you were",
             "Haul truck: drive into a shallow ditch you dug (about half a metre deep) and stop, then drive out: it climbs out, loaded or empty",

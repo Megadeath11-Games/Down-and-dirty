@@ -637,6 +637,8 @@ namespace FPSBase.Net
         /// <summary>(tests) messages waiting their turn, the most there were, and frames that left some for the next.</summary>
         public static int Queued => Instance != null ? Instance.inq.Count : 0;
         public static int QueuedMost, BudgetFrames;
+        /// <summary>(tests) a friend's game still making the host's map, or still behind the joining screen.</summary>
+        public static bool JoinLoading => Instance != null && (Instance.mapSteps != null || Instance.joinCurtain);
 
         void Receive()
         {

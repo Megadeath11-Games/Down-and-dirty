@@ -334,6 +334,7 @@ namespace FPSBase.DebugTools
                         case "update8": yield return Update8Tests(); break;
                         case "update9": yield return Update9Tests(); break;
                         case "town": yield return TownTests(); break;
+                        case "binhaul": yield return BinHaulTests("Haul Truck 25"); yield return BinHaulTests("Dump Truck 10 t"); break;
                         case "shops": yield return ShopShots(); break;
                         case "seam": yield return SeamShots(); break;
                         case "country": yield return CountryTests(); break;
@@ -342,6 +343,7 @@ namespace FPSBase.DebugTools
                         case "friendwater": yield return FriendWaterTests(); break;
                         case "usermap": yield return UserMapTests(); break;
                         case "countrydig": yield return CountryDigTests(); break;
+                        case "roaddig": yield return RoadDigTests(); break;
                         case "land": yield return LandTests(); break;
                         case "waterfx": yield return WaterFxTests(); break;
                         case "perf": yield return PerfTests(); break;
@@ -395,6 +397,7 @@ namespace FPSBase.DebugTools
                             }
                         case "dozerfullold": Bulldozer.HeapDrag = 0.9f; FullBladeMin = 0f; yield return DozerFullBladeTests(); Bulldozer.HeapDrag = 0.6f; FullBladeMin = 0.6f; break;
                         case "dozerstuck": yield return DozerStuckTests(); break;
+                        case "dozerdec8": yield return DozerDec8Tests(); break;
                         case "dozerrock": yield return DozerRockTests(); break;
                         case "ridgetrace": yield return RidgeTrace(); break;
                         case "towkey": yield return TowKeyTests(); break; // (Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens")
@@ -1427,6 +1430,101 @@ namespace FPSBase.DebugTools
             }
         }
         public static float FullBladeMin = 0.55f;
+
+        // (Dec 8 2026, "the blade on the dozer the 22 ton dosent cut at the edges ... it seems to get stuck still espically backing up ... the
+        // dirt settles to quickly when dozing ... the dirt rebuilds right under my track ... maybe make the blade slightly wider. and give it
+        // slightly more grip", "a weird speed glitch where i like speed up and flew like 20 meters forward")
+        IEnumerator DozerDec8Tests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.prefab.GetComponent<Bulldozer>() != null && l.prefab.name.Contains("22")) prefab = l.prefab;
+            Check(prefab != null, "the 22 t dozer");
+            if (prefab == null) yield break;
+            Vector3 st = new Vector3(0f, 0f, -160f);
+            Check(site.Contains(st) && site.Contains(st + Vector3.forward * 30f), "room on the dig site");
+            st.y = site.SurfaceY(st);
+            var dz = Instantiate(prefab, st + Vector3.up * 0.3f, Quaternion.identity).GetComponent<Bulldozer>();
+            var rb = dz.GetComponent<Rigidbody>(); rb.isKinematic = false;
+            for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+            dz.fuel = dz.fuelCapacity;
+            Vector3 fwd = dz.transform.forward, right = dz.transform.right;
+            // the blade as it's drawn
+            float drawnHalf = 0f;
+            foreach (var r in dz.blade.GetComponentsInChildren<Renderer>()) if (r.name.Contains("Blade")) drawnHalf = Mathf.Max(drawnHalf, Mathf.Abs(Vector3.Dot(r.bounds.extents, right)));
+            if (drawnHalf <= 0f) drawnHalf = dz.bladeWidth / Bulldozer.CutWidthK / 0.94f * 0.5f;
+            log.AppendLine($"INFO  the blade drawn {drawnHalf * 2f:0.00} m wide, it cuts {dz.bladeWidth:0.00} m");
+            Check(dz.bladeWidth >= drawnHalf * 2f, $"it cuts as wide as it's drawn, or a little wider ({dz.bladeWidth:0.00} of {drawnHalf * 2f:0.00} m)");
+            // 1: a cut 15 cm down, 8 m: the ground at the blade's drawn ends is cut too
+            Vector3 e0 = dz.bladeEdge.position;
+            var ends = new System.Collections.Generic.List<Vector3>();
+            for (float d = 3f; d < 7f; d += 1f) foreach (float s in new[] { -1f, 1f }) ends.Add(e0 + fwd * d + right * s * (drawnHalf - 0.06f));
+            var before = new float[ends.Count]; for (int i = 0; i < ends.Count; i++) before[i] = site.NativeY(ends[i]);
+            dz.SetBlade(-0.15f);
+            Vector3 p0 = dz.transform.position;
+            dz.TestDrive(0.7f);
+            for (float t = 0f; t < 12f && Vector3.Dot(dz.transform.position - p0, fwd) < 9f; t += Time.deltaTime) yield return null;
+            dz.TestDrive(0f); dz.SetBlade(0.3f);
+            for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+            float cutEnds = 0f; for (int i = 0; i < ends.Count; i++) cutEnds += before[i] - site.NativeY(ends[i]);
+            cutEnds /= ends.Count;
+            Check(cutEnds > 0.05f, $"the ground at the blade's drawn ends is cut ({cutEnds * 100f:0} cm down on average, 6 cm in from each end)");
+            // 2: a full blade pushed 14 m: the dirt settles in front of it, not back under the machine
+            Destroy(dz.gameObject); yield return null;
+            st = new Vector3(20f, 0f, -160f); st.y = site.SurfaceY(st);
+            dz = Instantiate(prefab, st + Vector3.up * 0.3f, Quaternion.identity).GetComponent<Bulldozer>();
+            rb = dz.GetComponent<Rigidbody>(); rb.isKinematic = false;
+            for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+            dz.fuel = dz.fuelCapacity; fwd = dz.transform.forward;
+            for (float d = 3f; d < 12f; d += 0.5f)
+            {
+                Vector3 p = dz.bladeEdge.position + fwd * d;
+                site.Deposit(new Vector3(p.x, site.SurfaceY(p), p.z), MaterialLoad.Mix(dz.heapCapacity * 1.3f / 18f, 0f, 0f, 0f, 0f), dz.bladeWidth * 0.4f);
+            }
+            site.SettleNow();
+            dz.SetBlade(0f);
+            int kept0 = DigSite.KeptOut; float heapMax = 0f, underMax = 0f;
+            p0 = dz.transform.position;
+            dz.TestDrive(1f);
+            for (float t = 0f; t < 20f && Vector3.Dot(dz.transform.position - p0, fwd) < 16f; t += Time.deltaTime)
+            {
+                heapMax = Mathf.Max(heapMax, dz.HeapVolume);
+                // (the loose dirt under the tracks, from just behind the blade to the back of the machine)
+                Vector3 b = dz.bladeEdge.position;
+                for (float d = 1.2f; d < 4.5f; d += 0.5f) foreach (float s in new[] { -0.35f, 0.35f })
+                {
+                    Vector3 q = b - fwd * d + dz.transform.right * s * dz.bladeWidth;
+                    underMax = Mathf.Max(underMax, site.SurfaceY(q) - site.NativeY(q));
+                }
+                yield return null;
+            }
+            float went = Vector3.Dot(dz.transform.position - p0, fwd);
+            log.AppendLine($"INFO  full blade pushed {went:0.0} m: up to {heapMax:0.0} m3 in front of it, {DigSite.KeptOut - kept0} lots of settling dirt put in front instead of under it; loose dirt under its tracks up to {underMax * 100f:0} cm");
+            Check(went > 10f, $"it pushes the full blade along ({went:0.0} m)");
+            Check(heapMax > dz.heapCapacity * 0.6f, $"it fills the blade ({heapMax:0.0} of {dz.heapCapacity:0.#} m3)");
+            Check(underMax < 0.3f, $"the dirt doesn't build up under its tracks ({underMax * 100f:0} cm at most)");
+            // 3: stopped against the heap, it backs straight off it
+            dz.TestDrive(0f);
+            for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+            p0 = dz.transform.position;
+            dz.TestDrive(-1f);
+            float t3 = 0f; for (; t3 < 4f; t3 += Time.deltaTime) { if (Vector3.Dot(p0 - dz.transform.position, fwd) > 3f) break; yield return null; }
+            float back = Vector3.Dot(p0 - dz.transform.position, fwd);
+            dz.TestDrive(0f);
+            Check(back > 3f, $"it backs off the heap it's against (3 m in {t3:0.0} s; went {back:0.0} m)");
+            // 4: a kick of speed (ground shoved in under it): it doesn't go flying
+            for (int i = 0; i < 40; i++) yield return new WaitForFixedUpdate();
+            p0 = dz.transform.position;
+            rb.linearVelocity = fwd * 15f;
+            for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+            float spd = rb.linearVelocity.magnitude;
+            for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+            float flew = Vector3.Distance(dz.transform.position, p0);
+            Check(spd < Mathf.Max(dz.driveSpeed, dz.reverseSpeed) * 1.3f + 1.5f, $"kicked to 15 m/s it's back to its own speed at once ({spd:0.0} m/s three steps on)");
+            Check(flew < 5f, $"it doesn't fly off ({flew:0.0} m in 2 s)");
+            Destroy(dz.gameObject);
+        }
 
         IEnumerator PileResistTests()
         {
@@ -4810,6 +4908,92 @@ namespace FPSBase.DebugTools
         }
 
         static GameObject Prefab0(VehicleDealer dealer, string n) { foreach (var l in dealer.listings) if (l.name.Contains(n)) return l.prefab; return null; }
+
+        // (Dec 8 2026, "whenever yuou buy a material it falls into the truck and then teleports to the left front corner and could cause it to
+        // spill out", "after driving like a couple meters i lost like 90% of my load of gravel it just keeps getting redrawn and then near a
+        // full loadi loose most of it. down to only 1.75m")
+        IEnumerator BinHaulTests(string truck)
+        {
+            var eco = Economy.Instance;
+            var bin = FindFirstObjectByType<FPSBase.City.GravelBin>();
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            var pf = Prefab0(dealer, truck);
+            Check(bin != null && pf != null, $"the landscape supply and the {truck}");
+            if (bin == null || pf == null) yield break;
+            Vector3 at = bin.chute.position; at.y = VehicleDealer.GroundAt(at).y + 0.3f;
+            var tk = Instantiate(pf, at + Vector3.up * 0.6f, Quaternion.Euler(0f, 90f, 0f)).GetComponent<DumpPickup>();
+            Vector3 bed = tk.transform.InverseTransformPoint(tk.bedVolume.transform.TransformPoint(tk.bedVolume.center));
+            tk.transform.position -= tk.transform.TransformVector(new Vector3(bed.x, 0f, bed.z));
+            var trb = tk.GetComponent<Rigidbody>(); if (trb != null) trb.position = tk.transform.position;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; player.transform.position = tk.transform.position + Vector3.up * 6f - tk.transform.forward * 8f; }
+            for (int i = 0; i < 60; i++) yield return new WaitForFixedUpdate();
+            // (the loose dirt's window over the bin, as after digging in town: the gravel comes in as grains)
+            FPSBase.Grains.GrainArgs.GrainDirt = true; // (as the game runs: -graindirt)
+            var gsim = FPSBase.Grains.GrainSim.Ensure();
+            if (gsim != null) { FPSBase.Grains.GrainGround.Site = DigSite.At(bin.chute.position); gsim.Center(bin.chute.position); }
+            for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+            log.AppendLine($"INFO  {tk.displayName}: the grain window at {(gsim != null ? gsim.WindowCenter.ToString("0") : "none")}, valid {(gsim != null && gsim.WindowValid)}, the ground there {(DigSite.At(bin.chute.position) != null ? DigSite.At(bin.chute.position).name : "none")}");
+            eco.Earn(100000f);
+            float want = Mathf.Floor(tk.FreeSpace * 0.95f * 10f) / 10f;
+            Check(bin.Buy(0, want), $"{tk.displayName}: bought {want:0.0} m³ of gravel ({tk.capacity:0.#} m³ bed)");
+            int ons0 = tk.BedOns;
+            float peak = 0f;
+            for (int s = 0; s < 14; s++)
+            {
+                for (int i = 0; i < 50; i++) { yield return new WaitForFixedUpdate(); peak = Mathf.Max(peak, tk.load.volume); if (player != null) player.transform.position = tk.transform.position + Vector3.up * 6f - tk.transform.forward * 8f; }
+                log.AppendLine($"INFO    {s + 1} s: {tk.load.volume:0.00} m³ in the bed, grains in it {(tk.GrainBanked ? "away (counted)" : "on")}, made again {tk.BedOns - ons0} times");
+            }
+            float loaded = tk.load.volume;
+            Check(loaded > want * 0.85f, $"{tk.displayName}: the gravel ends up in the bed ({loaded:0.00} of {want:0.0} m³; up to {peak:0.00} on the way)");
+            // drive off with it, 40 m
+            Vector3 p0 = tk.transform.position; int ons1 = tk.BedOns;
+            tk.TestDrive(0.5f);
+            float low = loaded;
+            for (int s = 0; s < 20; s++)
+            {
+                for (int i = 0; i < 50; i++) { yield return new WaitForFixedUpdate(); if (player != null) player.transform.position = tk.transform.position + Vector3.up * 6f - tk.transform.forward * 8f; }
+                low = Mathf.Min(low, tk.load.volume);
+                log.AppendLine($"INFO    driving {s + 1} s, {Vector3.Distance(tk.transform.position, p0):0.0} m: {tk.load.volume:0.00} m³, made again {tk.BedOns - ons1} times");
+                if (Vector3.Distance(tk.transform.position, p0) > 40f) break;
+            }
+            tk.TestDrive(0f);
+            for (int i = 0; i < 100; i++) yield return new WaitForFixedUpdate();
+            float went = Vector3.Distance(tk.transform.position, p0);
+            log.AppendLine($"INFO  {tk.displayName}: {loaded:0.00} m³ loaded, {tk.load.volume:0.00} after {went:0} m (lowest {low:0.00}), the load made again {tk.BedOns - ons1} times on the way");
+            Check(went > 8f, $"{tk.displayName}: it drove off ({went:0} m)");
+            Check(tk.load.volume > loaded * 0.9f, $"{tk.displayName}: the load stays in the bed driving off ({tk.load.volume:0.00} of {loaded:0.00} m³)");
+            // you walk well away (the grains go to a count) and come back (they're made again in the bed), three times
+            for (int round = 0; round < 3; round++)
+            {
+                float v0 = tk.load.volume; int on0 = tk.BedOns;
+                if (player != null) player.transform.position = tk.transform.position + Vector3.up * 6f + tk.transform.right * 250f;
+                for (int i = 0; i < 150; i++) yield return new WaitForFixedUpdate();
+                bool away = tk.GrainBanked;
+                if (player != null) player.transform.position = tk.transform.position + Vector3.up * 6f - tk.transform.forward * 8f;
+                for (int i = 0; i < 250; i++) yield return new WaitForFixedUpdate();
+                log.AppendLine($"INFO    away and back {round + 1}: away the grains were {(away ? "counted" : "still on")}; {v0:0.00} -> {tk.load.volume:0.00} m³, made again {tk.BedOns - on0} times");
+            }
+            Check(tk.load.volume > loaded * 0.9f, $"{tk.displayName}: walking away and back three times, the load's still in the bed ({tk.load.volume:0.00} of {loaded:0.00} m³)");
+            // towed 120 m with its load
+            {
+                float v0 = tk.load.volume; int on0 = tk.BedOns;
+                Vector3 dest = VehicleDealer.GroundAt(tk.transform.position + tk.transform.forward * 120f);
+                bool towed = tk.TowTo(dest, null);
+                if (player != null) player.transform.position = tk.transform.position + Vector3.up * 6f - tk.transform.forward * 8f;
+                for (int s = 0; s < 8; s++)
+                {
+                    for (int i = 0; i < 50; i++) { yield return new WaitForFixedUpdate(); if (player != null) player.transform.position = tk.transform.position + Vector3.up * 6f - tk.transform.forward * 8f; }
+                    log.AppendLine($"INFO    towed, {s + 1} s on: {tk.load.volume:0.00} m³, made again {tk.BedOns - on0} times");
+                }
+                log.AppendLine($"INFO  towed {(towed ? "" : "(the tow didn't go) ")}120 m: {v0:0.00} -> {tk.load.volume:0.00} m³");
+                Check(tk.load.volume > v0 * 0.9f, $"{tk.displayName}: towed with its load, the load stays in it ({tk.load.volume:0.00} of {v0:0.00} m³)");
+            }
+            if (player != null) player.enabled = true;
+            Destroy(tk.gameObject);
+            for (int i = 0; i < 5; i++) yield return null;
+        }
 
         IEnumerator SkidCarryTests()
         {
@@ -15588,6 +15772,100 @@ namespace FPSBase.DebugTools
         /// <summary>(Nov 28 2026) "when digging outside of the gold mine zone like for example by a river the ground is very hard
         /// compared and its almost impossible to dig smoothly": the same excavator, the same dig, in the mine and out by a river
         /// (its bucket in the piece of ground it stands on, and reaching over into the next).</summary>
+        // (Dec 8 2026, "the roads are poking through and dont adjust if i change the road. and it dosent delete the old road. it should
+        // be counted as a road but a differnt way. like maybe a blue boarder outlining the road?")
+        IEnumerator RoadDigTests()
+        {
+            var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
+            FPSBase.World.WorldGen.Generate(ms);
+            yield return null;
+            Check(FPSBase.World.ForestRoadLive.On, "the forest roads change with the ground");
+            // a level stretch of forest road well away from the highway and its bridges, with dig ground made under it
+            Vector3 at = Vector3.zero, dir = Vector3.forward; bool found = false;
+            var roads = FPSBase.World.WorldGen.ForestRoads;
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            // (the player held still, and the camera the country ground goes by moved with the test's: it lets go of ground far from it)
+            var player = cam != null ? cam.GetComponentInParent<FPSBase.Player.SourceMovement>() : null;
+            if (player != null) { player.enabled = false; var pl = player.GetComponent<FPSBase.Player.PlayerLook>(); if (pl != null) pl.enabled = false; }
+            var eyeCam = TuftRenderer.ActiveCamera();
+            void Eye(Vector3 p) { if (cam != null) cam.transform.position = p; if (eyeCam != null) eyeCam.transform.position = p; if (player != null) player.transform.position = p; }
+            DigSite site = null; int tried = 0;
+            for (int r = 0; r < roads.Count && !found && tried < 8; r++)
+                for (int i = 6; i + 6 < roads[r].Count && !found && tried < 8; i += 3)
+                {
+                    Vector3 p = roads[r][i];
+                    if (Mathf.Abs(p.x - FPSBase.World.WorldGen.HighwayX(p.z)) < 40f || FPSBase.World.WorldGen.WaterEdge(p.x, p.z) < 12f) continue;
+                    if (Mathf.Abs(roads[r][i + 3].y - roads[r][i - 3].y) > 0.6f) continue;
+                    bool bridge = false; foreach (var (rb, a, b) in FPSBase.World.WorldGen.ForestBridges) if (rb == r && i > a - 8 && i < b + 8) bridge = true;
+                    if (bridge) continue;
+                    tried++;
+                    for (int f = 0; f < 60; f++) { Eye(p + Vector3.up * 8f); yield return null; }
+                    var k = FPSBase.World.CountryGround.KeyAt(p.x, p.z);
+                    for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) FPSBase.World.CountryGround.Ensure(new Vector2Int(k.x + x, k.y + z));
+                    site = FPSBase.World.CountryGround.SiteAt(p.x, p.z);
+                    bool drawn = FPSBase.World.LowPolyTerrain.DrawnHeightAt(p.x, p.z, out _);
+                    log.AppendLine($"INFO  road point {p} (road {r}, point {i}): {(site != null && site.Contains(p) ? "dig ground made" : $"no dig ground (landscape drawn there: {drawn})")}");
+                    if (site == null || !site.Contains(p)) continue;
+                    at = p; dir = roads[r][i + 1] - roads[r][i - 1]; dir.y = 0f; dir.Normalize(); found = true;
+                }
+            Check(found, "a level stretch of forest road");
+            if (!found) yield break;
+            for (int i = 0; i < 30; i++) { Eye(at + Vector3.up * 8f); yield return null; }
+            var s2 = FPSBase.World.CountryGround.SiteAt(at.x, at.z);
+            log.AppendLine($"INFO  the road at {at}: ground {site.SurfaceY(at):0.00} (the road {at.y:0.00}); the same piece {s2 == site}, live {site.Live}, holds it {site.Contains(at)}, {(s2 != null ? $"now: live {s2.Live}, holds it {s2.Contains(at)}" : "none now")}");
+            if (s2 != null && s2.Contains(at)) site = s2;
+            Check(site != null && site.Contains(at), "dig ground under the road");
+            if (site == null) yield break;
+            int dirt0 = FPSBase.World.ForestRoadLive.DirtNow;
+            Check(!FPSBase.World.ForestRoadLive.Changed(at) && FPSBase.World.ForestRoadLive.BlueNow == 0 && dirt0 > 0, $"before: the road's dirt strip drawn, no blue lines ({dirt0} strip pieces)");
+            float y0 = site.SurfaceY(at);
+            {
+                var sb = new System.Text.StringBuilder();
+                foreach (float o in new[] { 0f, 0.6f, 1.2f, 1.8f, 2.4f })
+                {
+                    Vector3 q = at + new Vector3(dir.z, 0f, -dir.x) * o; q.y = site.SurfaceY(q) - 0.3f;
+                    sb.Append($"{o:0.0} m out: {site.GroundNameAt(q, out _)}; ");
+                }
+                foreach (var h in Physics.RaycastAll(at + Vector3.up * 20f, Vector3.down, 40f, ~0, QueryTriggerInteraction.Ignore)) sb.Append($"hit {h.collider.name} ({h.collider.GetType().Name}) at {h.point.y:0.00}; ");
+                log.AppendLine("INFO  under the road: " + sb);
+            }
+            // dig a hole across the road, 6 m along it
+            for (float s = -3f; s <= 3f; s += 0.5f)
+                for (float a = -2f; a <= 2f; a += 0.5f)
+                {
+                    Vector3 q = at + dir * s + new Vector3(dir.z, 0f, -dir.x) * a;
+                    q.y = site.SurfaceY(q) - 0.5f;
+                    site.Dig(q, 0.5f, 3f);
+                }
+            float y1 = site.SurfaceY(at);
+            Check(y0 - y1 > 0.3f, $"the road can be dug ({y0 - y1:0.00} m down in its middle)");
+            for (int i = 0; i < 40; i++) { Eye(at + Vector3.up * 8f); yield return null; }
+            int dirt1 = FPSBase.World.ForestRoadLive.DirtNow, blue1 = FPSBase.World.ForestRoadLive.BlueNow;
+            Check(FPSBase.World.ForestRoadLive.Changed(at), $"dug: the road there counts as changed ({FPSBase.World.ForestRoadLive.ChangedPoints} points)");
+            Check(dirt1 < dirt0, $"the old dirt strip's gone there ({dirt0} -> {dirt1} strip pieces)");
+            Check(blue1 > 0, $"and a blue line runs along each edge ({blue1} pieces)");
+            Check(FPSBase.World.WorldGen.OnForestRoad(at.x, at.z, 0f), "it's still a road (the map, the drivers' routes)");
+            if (cam != null) { cam.transform.position = at + Vector3.up * 9f - dir * 9f; cam.transform.rotation = Quaternion.LookRotation(at - cam.transform.position); }
+            yield return null; yield return null;
+            ScreenCapture.CaptureScreenshot("Screenshots/roaddig.png");
+            // fill it back as it was: the strip comes back
+            for (int pass = 0; pass < 6; pass++)
+            {
+                for (float s = -4f; s <= 4f; s += 0.5f)
+                    for (float a = -3f; a <= 3f; a += 0.5f)
+                    {
+                        Vector3 q = at + dir * s + new Vector3(dir.z, 0f, -dir.x) * a;
+                        float want = site.OriginalY(q), now = site.SurfaceY(q);
+                        if (now < want - 0.02f) site.Deposit(new Vector3(q.x, now, q.z), new MaterialLoad((want - now) * 0.25f, 0f));
+                    }
+                for (int i = 0; i < 20; i++) yield return null;
+            }
+            for (int i = 0; i < 40; i++) yield return null;
+            float back = Mathf.Abs(site.SurfaceY(at) - site.OriginalY(at));
+            log.AppendLine($"INFO  filled back: the middle {back:0.00} m off how it was; {FPSBase.World.ForestRoadLive.DirtNow} strip pieces, {FPSBase.World.ForestRoadLive.BlueNow} blue");
+            Check(!FPSBase.World.ForestRoadLive.Changed(at) || back > 0.1f, "filled back level: the dirt strip's back");
+        }
+
         IEnumerator CountryDigTests()
         {
             var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;

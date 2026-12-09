@@ -49,12 +49,13 @@ namespace FPSBase.Vehicles
         /// engine and ground can push, after rolling drag and `resist` (N, a blade's load and so on) have had their share.
         /// </summary>
         public static Vector3 Limit(Rigidbody rb, VehicleBase machine, Vector3 v, Vector3 want, Vector3 fwd, Vector3 n, float power, bool tracks,
-                                    float extraWeight, float resist, Collider under, float grip, out Step s, float holding = 0f, float gravityScale = 1f)
+                                    float extraWeight, float resist, Collider under, float grip, out Step s, float holding = 0f, float gravityScale = 1f, float muScale = 1f)
         {
             s = default;
             // (the machine's own weight, as its suspension and slope hold feel it: they use the same gravity)
             float dt = Time.fixedDeltaTime, m = Mathf.Max(1f, rb.mass), g = -Physics.gravity.y * Mathf.Max(0.1f, gravityScale);
             Ground(rb.worldCenterOfMass, under, tracks, out s.mu, out s.rolling);
+            s.mu *= muScale;
             // what's pressing it onto the ground (and, for a semi, the trailer's weight on the fifth wheel)
             // (`grip` counts the track contacts touching: a dozer whose blade has lifted its nose rides on the back
             // of its tracks, but its weight is still on them, so only a machine nearly off the ground loses its grip)

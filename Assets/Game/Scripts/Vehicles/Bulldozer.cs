@@ -51,9 +51,19 @@ namespace FPSBase.Vehicles
         float fxTimer, pushRate, heapVolume, heapGold, heapTimer, ripRate;
         MaterialLoad heapMix;
 
+        // (Dec 8 2026, "the blade on the dozer the 22 ton dosent cut at the edges", "maybe make the blade slightly wider. and give it slightly
+        // more grip. to 1 get unstuck and push more") the blade cut 94 % of the width it's drawn: 10 cm at each end never touched the dirt
+        // and left a ridge. It cuts a little past its drawn ends now, and its tracks grip 15 % better
+        /// <summary>(tests) false: the blade cuts 94 % of its drawn width, the tracks grip as any machine's (the way before).</summary>
+        public static bool WideCut = System.Environment.GetEnvironmentVariable("DOZER_OLD_BLADE") != "1";
+        /// <summary>The cut's width over the width set when the machine's built (94 % of the drawn blade: 1.1 makes it 103 %).</summary>
+        public const float CutWidthK = 1.1f, DozerGrip = 1.15f;
+        protected override float GripScale => WideCut ? DozerGrip : 1f;
+
         protected override void Awake()
         {
             base.Awake();
+            if (WideCut) bladeWidth *= CutWidthK;
             if (blade != null) bladeBase = blade.localPosition;
             if (liftPivot != null && bladeEdge != null)
             {
@@ -252,6 +262,9 @@ namespace FPSBase.Vehicles
             Vector3 travel = Vector3.ProjectOnPlane(transform.forward, Vector3.up).normalized;
             if (travel.sqrMagnitude > 0.5f && Vector3.Dot(f, travel) > 0f) f = Vector3.Slerp(travel, f, 0.75f).normalized;
             bool square = Mathf.Abs(bladeTilt) < 0.5f && Mathf.Abs(bladeAngle) < 0.5f;
+            // (Dec 8 2026, "the dirt rebuilds right under my track and makes me cut all wonky") the heap's dirt settling stays in front of
+            // the blade, not spread back under the machine
+            if (site.Contains(edge) && travel.sqrMagnitude > 0.5f) DigSite.KeepClear(bladeEdge.position, travel, bladeWidth * 0.5f + 0.4f, bladeWidth * 1.6f + 2.5f);
             double cutE0 = FPSBase.Mining.DigSite.CutEnergyJ, cutV0 = FPSBase.Mining.DigSite.CutBankM3;
             if (v > 0.05f && site.Contains(edge))
             {
@@ -346,7 +359,11 @@ namespace FPSBase.Vehicles
                 // (going forward into it, or stopped against it: backing away, the heap's left behind)
                 // (Dec 2026, "dozers slow down too much when pushing a full blade") the heap slides on the ground under it, dirt on dirt,
                 // about 0.6 of its weight; at 0.9 a full blade held every dozer to half its speed (the medium 4.8 of 9.8 km/h)
-                resistForce = v > -0.02f ? heapKg * 9.81f * HeapDrag + cutLoad : 0f;
+                // (Dec 8 2026, "it seems to get stuck still espically backing up") and not once you're backing away from it: stopped
+                // with the lever back, the heap still held it, a full blade's weight against the reverse taking hold
+                // (and since the heap's dirt stays in front of the blade, not slipping back under the tracks, a full blade is half as much dirt
+                // again: the heap rolls ahead of the blade more than it slides, 0.45 of its weight, so it pushes it as fast as it did the smaller one)
+                resistForce = v > -0.02f && !(WideCut && throttle < -0.05f) ? heapKg * 9.81f * HeapDrag * (WideCut ? 0.75f : 1f) + cutLoad : 0f;
             }
             else
             {

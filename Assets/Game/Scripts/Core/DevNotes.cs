@@ -13,6 +13,15 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 121  ·  Dec 8, 2026", title = "Dozers push more and stop sticking; dug roads; truck loads stay in",
+                body =
+                "• Dozers: the blade cut only 94% of the width you see, so its ends left a ridge. It now cuts out to its drawn ends. The tracks grip 15% better." + "\n" +
+                "• Dozers stuck backing up: a full blade's heap kept holding the machine back even with the lever pulled into reverse. Backing away from it now goes straight off." + "\n" +
+                "• Dirt settling out of the heap in front of the blade no longer spreads back under the tracks (it made you ride up and cut crooked). It goes in front of the blade, and the heap spreads half as wide, so it stays a heap. A full blade is now about 40% more dirt and goes at about the same speed as before." + "\n" +
+                "• No more flying off: ground changing under a machine could kick it out at many times its top speed for 20 m. On its tracks or wheels it now goes no faster than it drives." + "\n" +
+                "• Dirt roads can be dug. Where you dig, fill or pile on one, the old dirt strip goes and a blue line along each edge shows where the road runs (still a road on the map and for the drivers). Level it back and the strip comes back." + "\n" +
+                "• Truck loads: a long truck driving off with a load of grains let go of them only when its back end was already past the edge of where the loose dirt is worked, and the grains there fell out (a 25 t lost 40% in 30 m in the test, now none). A load put back in a box fills it in even layers, not all in its lowest corner." + "\n" +
+                "• You standing on the ground when a piece of the country is made no longer makes the ground under you undiggable." },
             new Post { date = "Update 120  ·  Dec 8, 2026", title = "Smoother digging, dozing and driving; friends join without freezing",
                 body =
                 "• Frame rate (measured on a real save, Ultra 1080p): driving the pickup went from about 35 to 55-62 fps, digging with the 20 t from 38 to about 47 over a long dig, dozing stays about 47. The loose dirt left behind no longer keeps working while you drive away, and less is drawn in the distance (far flat ground casts no shadows it can't show, tiny far-off town bits aren't drawn)." + "\n" +
@@ -989,6 +998,10 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "22 t dozer: doze on flat ground for a few minutes: never stuck, backs straight off a full blade, the blade's ends cut, and no dirt building up under the tracks",
+            "Dozer: no sudden jump forward while pushing",
+            "Dig across a dirt road: the dirt strip goes where you dug and blue lines show the road's edges; level it back and the strip returns",
+            "Buy a full load of gravel in town and drive it to the mine: it stays in the bed, no jumping to one corner",
             "Doze and dig for a few minutes: no freezes of a second or so, and no regular stutter every second or two while digging",
             "Drive the pickup round after digging: noticeably smoother than before (no dropping into the 30s)",
             "Have a friend join your world: a loading screen with a moving bar, not a frozen screen, and everything right once it's gone",

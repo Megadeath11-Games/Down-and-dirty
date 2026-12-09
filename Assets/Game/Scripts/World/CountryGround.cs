@@ -323,6 +323,7 @@ namespace FPSBase.World
         {
             if (t.site == null) return;
             BeforeSleep?.Invoke(NetIndex(t.key), t.site);
+            ForestRoadLive.CheckSite(t.site); // (the road over it as it's left)
             if (!t.site.Worked)
             {
                 DestroyTile(t.go);
@@ -482,10 +483,10 @@ namespace FPSBase.World
                 for (int x = 0; x < hn; x++)
                 {
                     float wx = o.x + x * hc, wz = o.y + z * hc;
-                    bool h = gen && (WorldGen.OnHighway(wx, wz, 0.5f) || WorldGen.OnForestRoad(wx, wz, -1.5f)); // (a forest road's packed gravel bed, like the highway: not dug; its middle, never over a lot line)
+                    bool h = gen && (WorldGen.OnHighway(wx, wz, 0.5f) || (!ForestRoadLive.On && WorldGen.OnForestRoad(wx, wz, -1.5f))); // (Dec 8 2026: the forest roads can be dug now: ForestRoadLive) // (a forest road's packed gravel bed, like the highway: not dug; its middle, never over a lot line)
                     var hit = hits[z * hn + x];
                     if (!h && hit.collider != null)
-                        h = !(hit.collider is TerrainCollider) && hit.rigidbody == null && hit.point.y > gys[z * hn + x] - 0.3f;
+                        h = !(hit.collider is TerrainCollider) && !(hit.collider is CharacterController) /* (Dec 8 2026: not the player standing there) */ && hit.rigidbody == null && hit.point.y > gys[z * hn + x] - 0.3f;
                     hard[z, x] = h;
                 }
             cmds.Dispose(); hits.Dispose();
@@ -593,7 +594,7 @@ namespace FPSBase.World
                 using (var z = new DeflateStream(packed, CompressionMode.Decompress)) z.CopyTo(raw);
                 raw.Position = 0;
                 var s = Ensure(k);
-                if (s != null && s.Res == res) s.ReadCells(new BinaryReader(raw), n);
+                if (s != null && s.Res == res) { s.ReadCells(new BinaryReader(raw), n); ForestRoadLive.CheckSite(s); }
             }
         }
 

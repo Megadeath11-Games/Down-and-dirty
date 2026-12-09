@@ -78,7 +78,13 @@ namespace FPSBase.Vehicles
             if (onSite && !load.IsEmpty && tilt > 0.5f && !gBedOn && (!sim.WindowValid || !sim.Covers(c, 6f))) { GrainGround.Site = site; sim.Center(c); gWindowCameAt = Time.fixedTime; }
             // (Nov 28 2026, "the little dump trucks have the old clod model") the window reaching the box is enough: out in the country the
             // ground is in pieces, and a truck parked on the piece next to the one the excavator was digging kept its old heap of dirt
-            bool covered = onSite && sim.WindowValid && (GrainGround.Site == site || !BedSameGround) && sim.Covers(c, 2f);
+            // (Dec 8 2026, "after driving like a couple meters i lost like 90% of my load of gravel it just keeps getting redrawn") the box
+            // let go of its grains only once its middle was 2 m from the window's edge: a long box's back end was already out past it, and
+            // the grains there went into the ground. It lets them go while the whole box is still well inside, and takes them on again
+            // only further in (not on and off at the edge)
+            float edge = 2f;
+            if (BedEdgeClear && bedVolume != null) { var e = bedVolume.bounds.extents; edge = Mathf.Sqrt(e.x * e.x + e.z * e.z) + (gBedOn ? 3.5f : 4.5f); }
+            bool covered = onSite && sim.WindowValid && (GrainGround.Site == site || !BedSameGround) && sim.Covers(c, edge);
             // (Nov 29 2026, "the dumptruck still uses the old model. intell i go to dump it changes") parked beside the excavator being
             // worked but past the edge of the grain window (it follows the bucket, and moves only when the bucket nears its edge), the box
             // took the clods poured into it as the old heap of dirt. A box within the bucket's reach brings the window over the two of them
@@ -126,6 +132,9 @@ namespace FPSBase.Vehicles
             SyncGrainLoad(sim);
         }
 
+        /// <summary>(tests) false: the box keeps its grains till its middle is 2 m from the window's edge (the way before).</summary>
+        public static bool BedEdgeClear = System.Environment.GetEnvironmentVariable("OLD_BED_EDGE") != "1";
+
         /// <summary>How steep (degrees) a dump box has to be before its load breaks loose and slides out.</summary>
         public static float BreakLoose = 30f;
 
@@ -170,7 +179,7 @@ namespace FPSBase.Vehicles
             if (gBed != null && sim != null)
             {
                 // the grains in the box leave with it: counted per soil, out of the sim
-                if (gBed.active) sim.BankTool(gBed);
+                if (gBed.active) { if (BedEdgeClear) sim.BankToolAll(gBed, 0.3f); else sim.BankTool(gBed); }
                 sim.RemoveTool(gBed);      // (what wasn't yet put back in goes back into the count)
                 int n = gBed.BankedTotal;
                 if (n > 0)

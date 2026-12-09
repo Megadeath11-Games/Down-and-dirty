@@ -64,7 +64,9 @@ namespace FPSBase.Mining
             // time stopped short where everything round it was as high. Past a quarter of a metre there this frame, each one after spreads over
             // a disc as wide as all of them together need to lie no deeper than that
             bool spread = StackSpread && landed.TryGetValue(k0, out float tot) && tot / (16f * cellArea) > RollAfter * 0.5f;
-            if (spread) r = Mathf.Max(r, Mathf.Min(2.5f, Mathf.Sqrt(landed[k0] / (Mathf.PI * RollAfter * 0.5f)) * 1.2f));
+            // (Dec 8 2026, "the dirt settles to quickly when dozing") as deep as a quarter metre, not an eighth: half the width, a heap stays a heap
+            if (spread) r = Mathf.Max(r, TallHeaps ? Mathf.Min(1.8f, Mathf.Sqrt(landed[k0] / (Mathf.PI * RollAfter)) * 1.2f) : Mathf.Min(2.5f, Mathf.Sqrt(landed[k0] / (Mathf.PI * RollAfter * 0.5f)) * 1.2f));
+            p = OutFromUnder(p);
             int lx = Mathf.RoundToInt((p.x - origin.x) / cell), lz = Mathf.RoundToInt((p.z - origin.z) / cell);
             if (r <= cell * 0.75f) AddLoose(lx, lz, l);
             else if (spread && gathering) Gather(p, l, r, lx, lz);
@@ -142,6 +144,49 @@ namespace FPSBase.Mining
             p.x += (ix - x0) * cell; p.z += (iz - z0) * cell;
             return p;
         }
+        /// <summary>(tests) false: a sinking heap's dirt spreads as wide as an eighth of a metre deep, up to 2.5 m round (the way before).</summary>
+        public static bool TallHeaps = System.Environment.GetEnvironmentVariable("DOZER_OLD_HEAP") != "1";
+
+        // (Dec 8 2026, "the dirt rebuilds right under my track and makes me cut all wonky") a pushing blade keeps the ground behind its edge,
+        // as wide as it and as long as the machine, clear of the dirt settling out of its heap: what lands there goes in just in front of it
+        struct KeepOut { public Vector2 edge, f; public float half, back; public int frame; }
+        static readonly List<KeepOut> keeps = new();
+        /// <summary>(tests) false: dirt settles under a pushing dozer as anywhere (the way before).</summary>
+        public static bool KeepUnderBlade = System.Environment.GetEnvironmentVariable("DOZER_OLD_HEAP") != "1";
+        /// <summary>(tests) dirt put in front of a blade that would have settled under its machine.</summary>
+        public static int KeptOut;
+        /// <summary>A blade at `edge` going `f`: keep the ground behind it (`half` either side, `back` long) clear for this frame and the next.</summary>
+        public static void KeepClear(Vector3 edge, Vector3 f, float half, float back)
+        {
+            if (!KeepUnderBlade) return;
+            for (int i = keeps.Count - 1; i >= 0; i--) if (Time.frameCount - keeps[i].frame > 2) keeps.RemoveAt(i);
+            var fl = new Vector2(f.x, f.z); if (fl.sqrMagnitude < 1e-4f) return;
+            keeps.Add(new KeepOut { edge = new Vector2(edge.x, edge.z), f = fl.normalized, half = half, back = back, frame = Time.frameCount });
+        }
+        /// <summary>How far behind a pushing blade's edge this point is (0: not behind one).</summary>
+        static float Behind(float x, float z, out Vector2 f)
+        {
+            f = default;
+            for (int i = 0; i < keeps.Count; i++)
+            {
+                var k = keeps[i];
+                if (Time.frameCount - k.frame > 2) continue;
+                Vector2 d = new Vector2(x, z) - k.edge;
+                float along = Vector2.Dot(d, k.f), lat = Mathf.Abs(d.x * k.f.y - d.y * k.f.x);
+                if (along < 0.1f && along > -k.back && lat < k.half) { f = k.f; return 0.1f - along; }
+            }
+            return 0f;
+        }
+        Vector3 OutFromUnder(Vector3 p)
+        {
+            if (keeps.Count == 0) return p;
+            float b = Behind(p.x, p.z, out var f);
+            if (b <= 0f) return p;
+            KeptOut++;
+            p.x += f.x * (b + 0.25f); p.z += f.y * (b + 0.25f);
+            return p;
+        }
+
         /// <summary>(tests) how deep a square fills in one frame before clods landing on it roll off down its sides (m).</summary>
         public static float RollAfter = 0.25f;
         /// <summary>(tests) false: clods landing on a spot already filled this frame go into one square (the way before).</summary>

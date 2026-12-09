@@ -897,15 +897,18 @@ namespace FPSBase.Mining
             float r = radius > 0f ? Mathf.Max(radius, cell * 0.6f) : Mathf.Clamp(Mathf.Sqrt(load.volume) * 0.9f, Mathf.Max(cell * 0.6f, 0.3f), 1.6f); // (at least 30 cm across however fine the squares)
             Range(at, r, out int x0, out int z0, out int x1, out int z1);
             float sum = 0f;
-            for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) sum += Weight(x, z, at, r);
+            bool keep = keeps.Count > 0; // (not under a pushing dozer: DigSiteFlow)
+            for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) if (!keep || Behind(origin.x + x * cell, origin.z + z * cell, out _) <= 0f) sum += Weight(x, z, at, r);
             if (sum <= 0f)
             {
+                if (keep) at = OutFromUnder(at);
                 AddLoose(Mathf.RoundToInt((at.x - origin.x) / cell), Mathf.RoundToInt((at.z - origin.z) / cell), load);
                 return;
             }
             for (int z = z0; z <= z1; z++)
                 for (int x = x0; x <= x1; x++)
                 {
+                    if (keep && Behind(origin.x + x * cell, origin.z + z * cell, out _) > 0f) continue;
                     float w = Weight(x, z, at, r) / sum;
                     if (w <= 0f) continue;
                     AddLoose(x, z, load.Scaled(w));
@@ -1235,8 +1238,11 @@ namespace FPSBase.Mining
 
         // ------------------------------------------------------------------ change tracking + rendering
 
+        /// <summary>Goes up whenever a height here changes (the forest roads over it look again: World/ForestRoadLive).</summary>
+        [System.NonSerialized] public int HeightEdits;
         void MarkHeights(int x, int z)
         {
+            HeightEdits++;
             if (x < dx0) dx0 = x; if (x > dx1) dx1 = x;
             if (z < dz0) dz0 = z; if (z > dz1) dz1 = z;
             ColMark(x, z);

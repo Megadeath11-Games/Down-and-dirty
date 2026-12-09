@@ -114,6 +114,12 @@ namespace FPSBase.Vehicles
 
         /// <summary>Steel (a blade) forced into the ground further than it cuts pushes the machine up. Each machine knows its own.</summary>
         protected virtual void GroundPushBack() { }
+        /// <summary>The tracks' or tyres' grip over the ground's usual (a dozer's grousers: a little more).</summary>
+        protected virtual float GripScale => 1f;
+        /// <summary>(tests) false: no cap on a sudden kick of speed (the way before).</summary>
+        public static bool SpeedCap = System.Environment.GetEnvironmentVariable("NO_SPEED_CAP") != "1";
+        /// <summary>(tests) times a kick of speed was taken off.</summary>
+        public static int SpeedCapped;
 
         protected virtual void FixedUpdate()
         {
@@ -137,7 +143,7 @@ namespace FPSBase.Vehicles
             Vector3 want = suspension.Contacts > 0 ? suspension.TrackVelocity(v, fwd * speed, n, grip) : Vector3.Lerp(v, fwd * speed + n * vn, grip);
             if (RealPull.On)
             {
-                want = RealPull.Limit(rb, this, v, want, fwd, n, DrivePower, !OnTyres, ExtraDriveWeight, resistForce, suspension.LastGround, grip, out var ps, suspension.HoldForce, suspension.gravityScale);
+                want = RealPull.Limit(rb, this, v, want, fwd, n, DrivePower, !OnTyres, ExtraDriveWeight, resistForce, suspension.LastGround, grip, out var ps, suspension.HoldForce, suspension.gravityScale, GripScale);
                 Pull = ps;
                 suspension.HoldMu = ps.mu * RealPull.StaticGrip;
                 suspension.Commit(want, n);
@@ -145,6 +151,18 @@ namespace FPSBase.Vehicles
                 float real = Vector3.Dot(want, fwd);
                 SetBeltSlip(ps, target, real);
                 if (ps.limited && Mathf.Abs(speed) > Mathf.Abs(real)) speed = Mathf.MoveTowards(speed, real, Mathf.Abs(speed - real) * 0.5f);
+            }
+            // (Dec 8 2026, "when pushing with the dozer blade i just got a weird speed glitch where i like speed up and flew like 20 meters
+            // forward") ground changing under it (dirt landing in under its tracks, a wall of the cut caving in) can kick a machine out of
+            // it at many times its top speed, and then only its grip slows it: 20 m. On its tracks or wheels on the ground it goes no faster
+            // than it drives, and nothing throws it up off the ground faster than a hop
+            if (SpeedCap)
+            {
+                float top = Mathf.Max(driveSpeed, reverseSpeed) * 1.3f + 1f, al = Vector3.Dot(want, fwd), up = Vector3.Dot(want, n);
+                bool kicked = false;
+                if (Mathf.Abs(al) > top) { want -= fwd * (al - Mathf.Sign(al) * top); kicked = true; }
+                if (up > 2.5f) { want -= n * (up - 2.5f); kicked = true; }
+                if (kicked && SpeedCapped++ % 50 == 0) Debug.Log($"[Drive] {name}: a kick of speed taken off ({al:0.0} m/s along, {up:0.0} up; it drives at {top:0.0} at most)");
             }
             rb.linearVelocity = want;
             float turnFactor = turnInPlace ? 1f : Mathf.Clamp(speed / 1.2f, -1f, 1f);

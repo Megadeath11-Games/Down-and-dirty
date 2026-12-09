@@ -570,11 +570,14 @@ namespace FPSBase.Grains {
       return Mathf.Abs(p.x - c.x) < h && Mathf.Abs(p.z - c.z) < h;
     }
     /// <summary>Put the ground window (GN x GN ground nodes) round a point. Grains left outside it are turned back into ground.</summary>
+    /// <summary>(tests) log each move of the window, with who moved it.</summary>
+    public static bool LogMoves = System.Environment.GetEnvironmentVariable("GRAIN_LOG_MOVES") == "1";
     public void Center(Vector3 c) {
       float q = 4f * GrainGround.FC;
       float nx = GrainGround.MinX + Mathf.Round((c.x - GN * 0.5f * GrainGround.FC - GrainGround.MinX) / q) * q, nz = GrainGround.MinZ + Mathf.Round((c.z - GN * 0.5f * GrainGround.FC - GrainGround.MinZ) / q) * q;   // (FPS-BaseBuilder: on the dig site's own ground points, so the grains lie on the ground as it is drawn)
       if (WindowValid && Mathf.Approximately(nx, gx0) && Mathf.Approximately(nz, gz0)) return;
       if (WindowValid && AliveCount > 0) FlushOutside(nx, nz);
+      if (LogMoves) Debug.Log($"[GRAIN] window moved to ({nx + GN * 0.5f * GrainGround.FC:0}, {nz + GN * 0.5f * GrainGround.FC:0})");
       gx0 = nx; gz0 = nz; WindowValid = true; ghGpuValid = false; dirtyNodes.Clear(); GrainGround.HookEpoch++;   // a new window: no rise from the old one
       graceSteps = 0; System.Array.Clear(gh, 0, gh.Length);      // map2: a new window must not compare with, or take the max of, the OLD window's value at the same index (a different place): a stale 558.29 raised cells to a 3 m wall after two re-centres within 40 steps
       RefreshRows(0, GN - 1); graceSteps = 40;
@@ -1206,10 +1209,14 @@ namespace FPSBase.Grains {
           }
         }
         // order: world height (bands of half a layer), then nearest the centre of the cavity (the top band is one mound)
-        float wmin = float.MaxValue; foreach (var l in pts) wmin = Mathf.Min(wmin, (t.pos + q * l).y);
+        // (Dec 8 2026, "whenever yuou buy a material it falls into the truck and then teleports to the left front corner and could cause it to
+        // spill out") a box parked a little nose down and leaning filled from its lowest corner up: the whole load stood in that corner. Nearly
+        // level, it fills in layers along its own floor
+        Vector3 ax = up; if (LayersAlongFloor && Mathf.Abs(up.y) > 0.94f) ax = new Vector3(0f, Mathf.Sign(up.y), 0f);
+        float wmin = float.MaxValue; foreach (var l in pts) wmin = Mathf.Min(wmin, Vector3.Dot(l, ax));
         var order = new List<int>(pts.Count); for (int i = 0; i < pts.Count; i++) order.Add(i);
         var key = new float[pts.Count]; var band = new int[pts.Count];
-        for (int i = 0; i < pts.Count; i++) { band[i] = Mathf.FloorToInt(((t.pos + q * pts[i]).y - wmin) / (0.5f * dy)); key[i] = (pts[i].x - cx) * (pts[i].x - cx) + (pts[i].z - cz) * (pts[i].z - cz); }
+        for (int i = 0; i < pts.Count; i++) { band[i] = Mathf.FloorToInt((Vector3.Dot(pts[i], ax) - wmin) / (0.5f * dy)); key[i] = (pts[i].x - cx) * (pts[i].x - cx) + (pts[i].z - cz) * (pts[i].z - cz); }
         order.Sort((a1, b1) => band[a1] != band[b1] ? band[a1].CompareTo(band[b1]) : key[a1].CompareTo(key[b1]));
         inReg.Clear(); over.Clear();
         foreach (int i in order) { if (inReg.Count + over.Count >= need) break; (inside[i] ? inReg : over).Add(pts[i]); }
@@ -1218,6 +1225,8 @@ namespace FPSBase.Grains {
       nIn = inReg.Count; var res = new List<Vector3>(inReg); res.AddRange(over);
       return res.ToArray();
     }
+    /// <summary>(tests) false: a container's load is put back filling from its lowest point in the world (the way before).</summary>
+    public static bool LayersAlongFloor = System.Environment.GetEnvironmentVariable("OLD_BANK_LAYERS") != "1";
     void StepRestore() {
       foreach (var tt in tools) if (tt != null) { tt.rs2 = tt.rs1; tt.rs1 = tt.rs0; tt.rs0 = 0; }   // (bank2) the in-flight window must run down also when no job is left: it stayed at the last steps' counts for ever and was added to the load number (the 2.0x)
       for (int ji = restoreJobs.Count - 1; ji >= 0; ji--) {
@@ -1240,6 +1249,22 @@ namespace FPSBase.Grains {
       }
     }
 
+    /// <summary>(Dec 8 2026, "after driving like a couple meters i lost like 90% of my load of gravel") every grain in the box or over it, `pad` m past
+    /// its sides and up to 1.5 m over its heap, leaves with it, settled or not: only those resting in the carried region did, and driving, the top of
+    /// the load bounces about in it, so a good part of a load was left behind on the road as the truck drove out of the window.</summary>
+    public void BankToolAll(GrainTool t, float pad) {
+      if (t == null || !inited || AliveCount == 0) return;
+      Snapshot(out var pos, out var st);
+      Quaternion inv = Quaternion.Inverse(t.rot);
+      for (int i = 0; i < hw; i++) {
+        if (!alive[i] || (st[i] & 1u) == 0u) continue;
+        Vector3 p = pos[i], l = inv * (p - t.pos);
+        if (l.x < t.capMin.x - pad || l.x > t.capMax.x + pad || l.z < t.capMin.z - pad || l.z > t.capMax.z + pad || l.y < t.capMin.y - t.heapAbove - 1.5f || l.y > t.capMax.y + 0.1f) continue;
+        int soil = (int)((st[i] >> 3) & 3u);
+        if (t.KeepBankedPts) t.BankedPts.Add((p, (byte)soil, i));
+        t.Banked[soil]++; t.BankedGold += slotGold[i]; Kill(i, p); BankedGrains++;
+      }
+    }
     /// <summary>(FPS-BaseBuilder) The grains in this container leave the sim with it: counted per soil into its Banked (a dump box driven out of the window).</summary>
     public void BankTool(GrainTool t) { if (t != null && inited) FlushWhere(p => HeldBy(p) == t); }
     /// <summary>(FPS-BaseBuilder) Grains of each soil in this container (and their gold) in the latest read-back copy. Never stalls.</summary>

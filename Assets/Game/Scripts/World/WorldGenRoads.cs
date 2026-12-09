@@ -401,6 +401,8 @@ namespace FPSBase.World
         static void DrawForestRoads(MeshKit kit, Transform parent)
         {
             if (ForestRoads.Count == 0) return;
+            // (Dec 8 2026) the dirt strips drawn so they change with the ground under them (ForestRoadLive); the bridges here as before
+            if (ForestRoadLive.On) ForestRoadLive.Make(parent, ForestRoads, ForestBridges);
             var dirt = Mat("Forest road dirt", new Color(0.47f, 0.38f, 0.27f), 0.08f);
             var verge = Mat("Forest road gravel", new Color(0.55f, 0.5f, 0.42f), 0.08f);
             var timber = Mat("Forest bridge timber", new Color(0.36f, 0.27f, 0.18f), 0.1f);
@@ -413,7 +415,7 @@ namespace FPSBase.World
                 var line = new List<Vector3>(rd.Count);
                 void Flush()
                 {
-                    if (line.Count >= 2)
+                    if (line.Count >= 2 && !ForestRoadLive.On)
                     {
                         kit.Ribbon(dirt, line, 0f, ForestRoadHalf - 0.3f, 0f);
                         // (two worn wheel tracks of lighter gravel)

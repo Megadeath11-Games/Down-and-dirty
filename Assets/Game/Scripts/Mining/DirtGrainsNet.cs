@@ -179,14 +179,14 @@ namespace FPSBase.Mining
         void NetDrawGhosts()
         {
             if (nfriends.Count == 0) return;
-            float now = Time.time;
+            float now = Time.time, k = DrawSize; // (drawn as big as their dirt, as ours are)
             foreach (var d in nfriends.Values)
                 foreach (var g in d.Values)
                 {
                     float dt = Mathf.Clamp(now - g.t, 0f, 0.35f);
                     Vector3 p = g.still ? g.p : PredictClod(g.p, g.v, now - g.t);
                     Quaternion rot = g.still || g.axis.sqrMagnitude < 1e-4f ? g.rot : Quaternion.AngleAxis(g.spin * dt, g.axis) * g.rot;
-                    Vector3 sc = new Vector3(g.r * 1.1f, g.r * 0.85f, g.r);
+                    Vector3 sc = new Vector3(g.r * k * 1.1f, g.r * k * 0.85f, g.r * k);
                     lists[g.cat & 3].Add(Matrix4x4.TRS(p, rot, sc));
                 }
         }

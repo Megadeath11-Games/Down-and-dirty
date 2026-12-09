@@ -1426,10 +1426,12 @@ namespace FPSBase.Mining
             foreach (var l in lists) l.Clear();
             NetDrawGhosts(); // (a friend's clods, as they have them)
             float ddt = Time.deltaTime;
+            float k = DrawSize;
             for (int i = 0; i < count; i++)
             {
                 ref Grain q = ref g[i];
-                Vector3 sc = new Vector3(q.r * 1.1f, q.r * 0.85f, q.r);
+                float dr = q.r * k;
+                Vector3 sc = new Vector3(dr * 1.1f, dr * 0.85f, dr);
                 lists[q.cat].Add(Matrix4x4.TRS(DrawnAt(ref q, ddt), q.rot, sc));
             }
             var bounds = new Bounds(Vector3.zero, Vector3.one * 4000f);
@@ -1455,6 +1457,26 @@ namespace FPSBase.Mining
                 Graphics.RenderMeshInstanced(rp, mesh, 0, batch, n);
             }
         }
+
+        /// <summary>
+        /// (Dec 9 2026, "make sure the clods are accurate to the dirt removed i often see when clods settle the dirt mound grows to be huge")
+        /// How much bigger than its radius a clod is drawn, so the lump you see holds as much as the dirt it carries. A clod's radius is that of
+        /// a ball of its dirt, but the lump drawn at that radius (a jittered icosahedron, squashed to 0.85 high) was only 62% of the ball: and
+        /// lying on the dirt, sunk a little into it, a heap of them showed about half the dirt in it, so when it settled the ground came up
+        /// nearly twice the heap. Only the drawing: the clods move, collide and land as before. (tests: TRUE_CLOD_SIZE=0, as before)
+        /// </summary>
+        public static float DrawSize
+        {
+            get
+            {
+                if (!TrueSizeDraw) return 1f;
+                if (mesh == null) mesh = BuildMesh();
+                return meshVolume > 1e-4f ? Mathf.Pow(4f / 3f * Mathf.PI / (meshVolume * 1.1f * 0.85f), 1f / 3f) : 1f; // (about 1.175)
+            }
+        }
+        static float meshVolume;
+        /// <summary>(tests) false: clods drawn at their radius, about 62% of their dirt (the way before).</summary>
+        public static bool TrueSizeDraw = System.Environment.GetEnvironmentVariable("TRUE_CLOD_SIZE") != "0";
 
         /// <summary>The clods' lumpy mesh (unit radius), for the grains to be drawn with.</summary>
         public static Mesh ClodMesh => mesh != null ? mesh : (mesh = BuildMesh());
@@ -1513,6 +1535,10 @@ namespace FPSBase.Mining
             for (int i = 0; i < f.Length; i++) { fv[i] = v[f[i]]; fi[i] = i; }
             var m = new Mesh { name = "DirtClod", vertices = fv, triangles = fi };
             m.RecalculateNormals(); m.RecalculateBounds();
+            // (the lump's own volume, for DrawSize: the sum of the tetrahedra from its middle to each face)
+            float vol = 0f;
+            for (int i = 0; i < fv.Length; i += 3) vol += Vector3.Dot(fv[i], Vector3.Cross(fv[i + 1], fv[i + 2])) / 6f;
+            meshVolume = Mathf.Abs(vol);
             return m;
         }
     }

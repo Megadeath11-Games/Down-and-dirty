@@ -13,6 +13,10 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 122  ·  Dec 8, 2026", title = "Dozers push a full blade at full speed; your lot roads are blue lines",
+                body =
+                "• Dozers: the 'dirt in front of the blade' bar is gone. Each clod in front of the blade now counts its own weight (gravel and clay are heavier than topsoil and sand), and a dozer pushes freely up to a limit before it slows: about 1.6 full blades (small dozer 5.6 t, 22 t 14 t, 66.5 t 47 t). A full blade now goes at full speed (it went at about half before). Past the limit it slows hard and struggles (about 4-5 km/h at well over it). The machine's info panel says how many tonnes you're pushing." + "\n" +
+                "• The road your blade lays on your own lot was a row of flat brown slabs at the ground's first height: dug or piled on, they stood in the air or got buried, and nothing ever took them away. It's now a blue line along each edge of the road, lying on the ground as it is and redrawn as the ground changes. It still counts as a road for the lot's value." },
             new Post { date = "Update 121  ·  Dec 8, 2026", title = "Dozers push more and stop sticking; dug roads; truck loads stay in",
                 body =
                 "• Dozers: the blade cut only 94% of the width you see, so its ends left a ridge. It now cuts out to its drawn ends. The tracks grip 15% better." + "\n" +
@@ -998,6 +1002,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Doze a full blade with the 22 t: it keeps going at full speed; pile on two or three blades' worth and it slows and struggles",
+            "Doze on your own lot: the road shows as blue lines on the ground (no brown slabs), and they follow when you dig or fill there",
             "22 t dozer: doze on flat ground for a few minutes: never stuck, backs straight off a full blade, the blade's ends cut, and no dirt building up under the tracks",
             "Dozer: no sudden jump forward while pushing",
             "Dig across a dirt road: the dirt strip goes where you dug and blue lines show the road's edges; level it back and the strip returns",

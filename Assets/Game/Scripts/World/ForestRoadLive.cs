@@ -50,8 +50,7 @@ namespace FPSBase.World
             {
                 dirtM = Lit("Forest road dirt", new Color(0.47f, 0.38f, 0.27f), 0.08f);
                 gravelM = Lit("Forest road gravel", new Color(0.55f, 0.5f, 0.42f), 0.08f);
-                blueM = Lit("Forest road outline", new Color(0.08f, 0.42f, 1f), 0.25f);
-                blueM.SetColor("_EmissiveColor", new Color(0.05f, 0.25f, 0.8f) * 0.6f);
+                _ = OutlineMaterial;
             }
             roads = list;
             changed = new bool[list.Count][]; overWater = new bool[list.Count][]; edgeY = new float[list.Count][];
@@ -89,6 +88,16 @@ namespace FPSBase.World
                 }
             }
             foreach (var b in blocks.Values) Build(b);
+        }
+
+        /// <summary>The blue the outlines of roads on dug ground are drawn in (the forest roads' and the lot roads').</summary>
+        public static Material OutlineMaterial
+        {
+            get
+            {
+                if (blueM == null) { blueM = Lit("Forest road outline", new Color(0.08f, 0.42f, 1f), 0.25f); blueM.SetColor("_EmissiveColor", new Color(0.05f, 0.25f, 0.8f) * 0.6f); }
+                return blueM;
+            }
         }
 
         static Material Lit(string name, Color c, float smooth)

@@ -473,6 +473,7 @@ namespace FPSBase.World
         {
             if (dirtyTimer > 0f && (dirtyTimer -= Time.deltaTime) <= 0f) Changed?.Invoke();
             DrawOutline();
+            DrawLotRoads();
         }
 
         // ---------------------------------------------------------------- property lines
@@ -540,8 +541,73 @@ namespace FPSBase.World
             outline.SetPositions(pts.ToArray());
         }
 
+        // (Dec 8 2026, "the roads are poking through and dont adjust if i change the road. and it dosent delete the old road. it should be counted
+        // as a road but a differnt way. like maybe a blue boarder outlining the road?") the road your blade lays on your lot was a flat brown slab
+        // every 2.5 m, at the height the ground was made at, never moved or taken away: dug or piled on, the slabs stood in the air or under the
+        // dirt. It's a blue line along each edge now, lying on the ground as it is, drawn again as the ground changes. It counts as before
+        /// <summary>(tests) false: the lot roads are brown slabs at the ground's first height (the way before).</summary>
+        public static bool BlueLotRoads = System.Environment.GetEnvironmentVariable("OLD_LOT_ROADS") != "1";
+        GameObject roadLines; Mesh roadMesh; float roadLinesAt = -9f; readonly List<float> roadYs = new(), roadYsNew = new();
+        /// <summary>(tests) the lot roads' blue lines: pieces drawn, and times drawn again.</summary>
+        public int RoadLinePieces { get; private set; }
+        public int RoadLineBuilds { get; private set; }
+        public Mesh RoadLineMesh => roadMesh;
+
+        void DrawLotRoads()
+        {
+            if (!BlueLotRoads || Time.time - roadLinesAt < 1f) return;
+            roadLinesAt = Time.time;
+            var cam = Camera.main;
+            Vector3 eye = cam != null ? cam.transform.position : Vector3.zero;
+            const float half = 2f, w = 0.14f, near = 260f;
+            roadYsNew.Clear();
+            var v = new List<Vector3>(); var t = new List<int>();
+            foreach (var l in Lots)
+            {
+                if (l.road.Count < 2) continue;
+                if (cam != null && !l.r.Overlaps(new Rect(eye.x - near, eye.z - near, near * 2f, near * 2f))) continue;
+                for (int i = 1; i < l.road.Count; i++)
+                {
+                    Vector3 a = l.road[i - 1], b = l.road[i];
+                    Vector3 d = b - a; d.y = 0f;
+                    if (d.sqrMagnitude < 0.01f || d.magnitude >= 8f) continue;
+                    Vector3 side = new Vector3(d.z, 0f, -d.x).normalized;
+                    int n = Mathf.Max(1, Mathf.CeilToInt(d.magnitude / 0.3f));
+                    foreach (float s in new[] { -half, half })
+                        for (int k = 0; k < n; k++)
+                        {
+                            Vector3 p0 = Vector3.Lerp(a, b, k / (float)n) + side * s, p1 = Vector3.Lerp(a, b, (k + 1) / (float)n) + side * s;
+                            // (on the highest of the ground under it, its two sides: over a dug edge it lies on the lip, not in the air or under it)
+                            float Y(Vector3 c) => Mathf.Max(LineGround(c.x, c.z), Mathf.Max(LineGround(c.x - side.x * w, c.z - side.z * w), LineGround(c.x + side.x * w, c.z + side.z * w)));
+                            float y0 = Y(p0), y1 = Y(p1);
+                            roadYsNew.Add(y0);
+                            p0.y = y0 + 0.06f; p1.y = y1 + 0.06f;
+                            int q = v.Count;
+                            v.Add(p0 - side * w); v.Add(p0 + side * w); v.Add(p1 - side * w); v.Add(p1 + side * w);
+                            t.Add(q); t.Add(q + 3); t.Add(q + 1); t.Add(q); t.Add(q + 2); t.Add(q + 3);
+                        }
+                }
+            }
+            // (drawn again only when the ground under it, or the road, has changed)
+            bool same = roadYsNew.Count == roadYs.Count && roadMesh != null;
+            for (int i = 0; same && i < roadYs.Count; i++) if (Mathf.Abs(roadYs[i] - roadYsNew[i]) > 0.01f) same = false;
+            if (same) return;
+            roadYs.Clear(); roadYs.AddRange(roadYsNew);
+            if (roadLines == null)
+            {
+                roadLines = new GameObject("Lot roads (outline)"); roadLines.transform.SetParent(transform, false);
+                roadMesh = new Mesh { name = "Lot roads (outline)", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
+                roadLines.AddComponent<MeshFilter>().sharedMesh = roadMesh;
+                var mr = roadLines.AddComponent<MeshRenderer>();
+                mr.sharedMaterial = ForestRoadLive.OutlineMaterial; mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            roadMesh.Clear(); roadMesh.SetVertices(v); roadMesh.SetTriangles(t, 0); roadMesh.RecalculateNormals(); roadMesh.RecalculateBounds();
+            RoadLinePieces = t.Count / 6; RoadLineBuilds++;
+        }
+
         void DrawRoad(Vector3 a, Vector3 b)
         {
+            if (BlueLotRoads) { roadLinesAt = -9f; return; }
             if ((b - a).sqrMagnitude < 0.01f) return;
             matRoad ??= M(new Color(0.42f, 0.33f, 0.24f));
             if (roadRoot == null) { roadRoot = new GameObject("Lot roads"); roadRoot.transform.SetParent(transform, false); }

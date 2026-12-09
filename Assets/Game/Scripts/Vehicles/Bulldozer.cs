@@ -58,6 +58,19 @@ namespace FPSBase.Vehicles
         public static bool WideCut = System.Environment.GetEnvironmentVariable("DOZER_OLD_BLADE") != "1";
         /// <summary>The cut's width over the width set when the machine's built (94 % of the drawn blade: 1.1 makes it 103 %).</summary>
         public const float CutWidthK = 1.1f, DozerGrip = 1.15f;
+        // (Dec 8 2026, "instead of haveing the dirt infront of blade indicator remove that and just give clods there own weight per clod and give
+        // the dozer a limit before it starts to slow down and struggle. but also increase that limit as right now it cant even push a full blade")
+        // what's in front of the blade is weighed, each clod by its own dirt (gravel and clay heavier than topsoil), and the dozer shoves it along
+        // without slowing up to a limit: 1.6 full blades of loose dirt (the 22 t: about 14 t). Past that, every tonne more holds it back hard
+        // (1.2 times its weight), and it slows and struggles. No fill bar: the panel says what it's pushing
+        /// <summary>(tests) false: the heap's whole weight holds it back from the first shovelful, and the fill bar shows (the way before).</summary>
+        public static bool ClodWeight = System.Environment.GetEnvironmentVariable("OLD_HEAP_BAR") != "1";
+        public const float FreePushK = 1.6f, OverDrag = 1.2f;
+        float heapMass;
+        /// <summary>What's in front of the blade weighs (kg).</summary>
+        public float HeapMass => heapMass;
+        /// <summary>What it pushes before it slows (kg).</summary>
+        public float FreePushKg => heapCapacity * FreePushK * 1600f;
         protected override float GripScale => WideCut ? DozerGrip : 1f;
 
         protected override void Awake()
@@ -329,6 +342,11 @@ namespace FPSBase.Vehicles
                     float reach = pushAhead + 0.1f + bladeWidth * 0.55f;
                     heapVolume = site.LooseVolumeAhead(edge, f, bladeWidth * 0.5f, reach, out heapGold, edge.y - 0.03f);
                     heapVolume += FPSBase.Mining.DirtGrains.VolumeAhead(edge, f, bladeWidth * 0.5f, reach, edge.y - 0.1f, out clodGold);
+                    // (what it weighs: the loose ground ahead by the heap's mix, the clods each by their own)
+                    float looseV = site.LooseVolumeAhead(edge, f, bladeWidth * 0.5f, reach, out _, edge.y - 0.03f);
+                    var mixNow = site.LooseLoad(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f);
+                    float perM3 = mixNow.volume > 1e-4f ? FPSBase.Mining.DirtGrains.LooseKg(mixNow) / mixNow.volume : 1500f;
+                    heapMass = looseV * perM3 + FPSBase.Mining.DirtGrains.MassAhead(edge, f, bladeWidth * 0.5f, reach, edge.y - 0.1f);
                 }
                 else
                 {
@@ -363,7 +381,8 @@ namespace FPSBase.Vehicles
                 // with the lever back, the heap still held it, a full blade's weight against the reverse taking hold
                 // (and since the heap's dirt stays in front of the blade, not slipping back under the tracks, a full blade is half as much dirt
                 // again: the heap rolls ahead of the blade more than it slides, 0.45 of its weight, so it pushes it as fast as it did the smaller one)
-                resistForce = v > -0.02f && !(WideCut && throttle < -0.05f) ? heapKg * 9.81f * HeapDrag * (WideCut ? 0.75f : 1f) + cutLoad : 0f;
+                float heapPush = ClodWeight ? Mathf.Max(0f, heapMass - FreePushKg) * 9.81f * OverDrag : heapKg * 9.81f * HeapDrag * (WideCut ? 0.75f : 1f);
+                resistForce = v > -0.02f && !(WideCut && throttle < -0.05f) ? heapPush + cutLoad : 0f;
             }
             else
             {
@@ -395,12 +414,13 @@ namespace FPSBase.Vehicles
             }
         }
 
-        public override float HudBar => Mathf.Clamp01(heapVolume / heapCapacity);
+        public override float HudBar => ClodWeight ? -1f : Mathf.Clamp01(heapVolume / heapCapacity);
         public override string HudBarLabel => $"Dirt in front of the blade: {heapVolume:0.0} / {heapCapacity:0.#} m³" + (pushRate > 0.05f ? "  —  pushing" : "");
         public override string HudBody => $"Fuel {fuel:0.0} / {fuelCapacity:0} L    Speed {Mathf.Abs(ForwardSpeed) * 3.6f:0.0} km/h\n" +
                                           $"Blade height {bladeHeight * 100f:+0;-0;0} cm  ({(bladeHeight < -0.02f ? "cutting" : bladeHeight < 0.08f ? "scraping" : "carried")})\n" +
                                           $"Blade tilt {(Mathf.Abs(bladeTilt) < 0.5f ? "level" : $"{Mathf.Abs(bladeTilt):0}° {(bladeTilt > 0f ? "left" : "right")} end down")} · angle {(Mathf.Abs(bladeAngle) < 0.5f ? "straight" : $"{Mathf.Abs(bladeAngle):0}° {(bladeAngle > 0f ? "right" : "left")}")}\n" +
-                                          $"Heap: {(heapVolume > 0.05f ? heapMix.Describe() : "none")} · {heapGold:0.0} g gold" +
+                                          (ClodWeight ? $"Pushing: {(heapMass > 50f ? $"{heapMass / 1000f:0.0} t of {heapMix.Describe()}" : "nothing")}{(heapMass > FreePushKg ? $" — over the {FreePushKg / 1000f:0} t it pushes easily" : "")} · {heapGold:0.0} g gold"
+                                                       : $"Heap: {(heapVolume > 0.05f ? heapMix.Describe() : "none")} · {heapGold:0.0} g gold") +
                                           (HasRipper ? "\nRipper " + (RipperDepth > 0.02f ? $"in the ground {RipperDepth * 100f:0} cm" + (ripRate > 0.01f ? " — ripping" : "") : "up") : "");
         public override string HudControls =>
             $"{N(GameAction.DriveForward)}/{N(GameAction.DriveBack)} forward / reverse · {N(GameAction.SteerLeft)}/{N(GameAction.SteerRight)} turn (tracks spin in place)\n" +

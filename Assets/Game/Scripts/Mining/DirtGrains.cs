@@ -334,6 +334,47 @@ namespace FPSBase.Mining
             return v;
         }
 
+        /// <summary>(Dec 8 2026, "give clods there own weight per clod") what the clods ahead of a blade weigh (kg), each by its own dirt: loose
+        /// topsoil 1450 kg a m³, sand 1600, clay 1700, gravel 1750, rock 2600. Same strip as VolumeAhead.</summary>
+        public static float MassAhead(Vector3 edge, Vector3 fwd, float halfW, float length, float minY)
+        {
+            if (inst == null) return 0f;
+            fwd.y = 0f; if (fwd.sqrMagnitude < 1e-6f) return 0f; fwd.Normalize();
+            float kg = 0f;
+            for (int i = 0; i < inst.count; i++)
+            {
+                ref Grain q = ref inst.g[i];
+                if (q.visual || q.p.y < minY) continue;
+                float rx = q.p.x - edge.x, rz = q.p.z - edge.z;
+                float lon = rx * fwd.x + rz * fwd.z, lat = rx * fwd.z - rz * fwd.x;
+                if (lon < -0.3f || lon > length || Mathf.Abs(lat) > halfW) continue;
+                kg += LooseKg(q.load);
+            }
+            return kg;
+        }
+        /// <summary>A load of loose dirt's weight (kg), by what it's made of.</summary>
+        public static float LooseKg(in MaterialLoad l)
+        {
+            float v = Mathf.Max(0f, l.volume), sa = Mathf.Clamp(l.sand, 0f, v), gr = Mathf.Clamp(l.gravel, 0f, v), cl = Mathf.Clamp(l.clay, 0f, v), ro = Mathf.Clamp(l.rock, 0f, v);
+            float top = Mathf.Max(0f, v - sa - gr - cl - ro);
+            return top * 1450f + sa * 1600f + cl * 1700f + gr * 1750f + ro * 2600f;
+        }
+
+        /// <summary>(tests) the biggest clod's size (m) and how many are over half a metre, and any not a number.</summary>
+        public static string ClodSizes()
+        {
+            if (inst == null) return "no clods";
+            float mx = 0f; int big = 0, bad = 0;
+            for (int i = 0; i < inst.count; i++)
+            {
+                ref Grain q = ref inst.g[i];
+                if (float.IsNaN(q.r) || float.IsNaN(q.p.x) || float.IsNaN(q.rot.x)) { bad++; continue; }
+                mx = Mathf.Max(mx, q.r); if (q.r > 0.5f) big++;
+                float qm = q.rot.x * q.rot.x + q.rot.y * q.rot.y + q.rot.z * q.rot.z + q.rot.w * q.rot.w; if (Mathf.Abs(qm - 1f) > 0.05f) bad++;
+            }
+            return $"{inst.count} clods, biggest {mx:0.00} m, {big} over half a metre, {bad} with a broken place or turn";
+        }
+
         /// <summary>(tests) every real clod: where it started (to tell them apart), where it is, how fast, and whether a blade has it.</summary>
         public static void TestSnapshot(List<(Vector3 born, Vector3 p, Vector3 v, bool pushed, int how)> into)
         {

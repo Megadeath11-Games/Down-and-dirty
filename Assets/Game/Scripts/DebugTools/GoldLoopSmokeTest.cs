@@ -398,6 +398,8 @@ namespace FPSBase.DebugTools
                         case "dozerfullold": Bulldozer.HeapDrag = 0.9f; FullBladeMin = 0f; yield return DozerFullBladeTests(); Bulldozer.HeapDrag = 0.6f; FullBladeMin = 0.6f; break;
                         case "dozerstuck": yield return DozerStuckTests(); break;
                         case "dozerdec8": yield return DozerDec8Tests(); break;
+                        case "dozerlimit": yield return DozerLimitTests(); break;
+                        case "lookdozer": yield return LookDozerTests(); break;
                         case "dozerrock": yield return DozerRockTests(); break;
                         case "ridgetrace": yield return RidgeTrace(); break;
                         case "towkey": yield return TowKeyTests(); break; // (Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens")
@@ -1431,6 +1433,110 @@ namespace FPSBase.DebugTools
         }
         public static float FullBladeMin = 0.55f;
 
+        // (Dec 8 2026, "give clods there own weight per clod and give the dozer a limit before it starts to slow down and struggle. but also
+        // increase that limit as right now it cant even push a full blade") each dozer into a row of loose dirt a full blade's worth, then three
+        // (Dec 8 2026, "what about this road? did you forget?": flat brown and grey sheets standing round the dozer on the player's save) a copy of
+        // the save (LOOK_SAVE) loaded, the 22 t dozer found, and everything drawn standing over the ground round it listed
+        IEnumerator LookDozerTests()
+        {
+            string path = System.Environment.GetEnvironmentVariable("LOOK_SAVE");
+            Check(!string.IsNullOrEmpty(path) && System.IO.File.Exists(path), $"the save copy is there ({path})");
+            if (string.IsNullOrEmpty(path) || !System.IO.File.Exists(path)) yield break;
+            string err = "never finished";
+            yield return SaveGame.Load(path, e => err = e);
+            SaveGame.CurrentName = null;
+            Check(err == null, $"loaded the copy ({err})");
+            if (err != null) yield break;
+            Bulldozer dz = null;
+            foreach (var v in FindObjectsByType<Bulldozer>(FindObjectsSortMode.None)) if (dz == null || v.displayName.Contains("22")) dz = v;
+            Check(dz != null, "a dozer in the save");
+            if (dz == null) yield break;
+            var pi = FindFirstObjectByType<PlayerInteractor>();
+            Vector3 c = dz.transform.position;
+            if (pi != null) pi.PlaceAt(c - dz.transform.right * 4f, 0f);
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            for (int i = 0; i < 400; i++) { if (cam != null) { cam.transform.position = c + Vector3.up * 12f - dz.transform.forward * 6f; cam.transform.LookAt(c); } yield return null; }
+            log.AppendLine($"INFO  the dozer {dz.displayName} at {c:0.0}; country pieces: {FPSBase.World.CountryGround.State}; forest road {FPSBase.World.WorldGen.ForestRoadDistance(c.x, c.z):0.0} m off; {DirtGrains.ClodSizes()}");
+            string Mats(Renderer r) { var l = new System.Collections.Generic.List<string>(); foreach (var m in r.sharedMaterials) l.Add(m != null ? m.name : "none"); return string.Join(",", l); }
+            var sb = new System.Text.StringBuilder(); int things = 0;
+            foreach (var mr in FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
+            {
+                if (!mr.enabled || !mr.gameObject.activeInHierarchy || mr.GetComponentInParent<VehicleBase>() != null) continue;
+                var b = mr.bounds; if (b.max.x < c.x - 16f || b.min.x > c.x + 16f || b.max.z < c.z - 16f || b.min.z > c.z + 16f) continue;
+                var mf = mr.GetComponent<MeshFilter>(); if (mf == null || mf.sharedMesh == null) continue;
+                if (!mf.sharedMesh.isReadable) { continue; }
+                var tr = mf.transform; int n = 0; float worst = 0f, worstBelow = 0f; int below = 0;
+                foreach (var v0 in mf.sharedMesh.vertices)
+                {
+                    Vector3 w = tr.TransformPoint(v0);
+                    if (new Vector2(w.x - c.x, w.z - c.z).sqrMagnitude > 14f * 14f) continue;
+                    var s = DigSite.At(w); if (s == null || !s.Contains(w)) continue;
+                    float d = w.y - s.SurfaceY(w);
+                    if (d > 0.4f) { n++; worst = Mathf.Max(worst, d); }
+                    if (d < -0.4f) { below++; worstBelow = Mathf.Min(worstBelow, d); }
+                }
+                if (n > 0 || below > 20) { things++; sb.Append($" || {mr.name} under {(tr.parent != null ? tr.parent.name : "-")} ({Mats(mr)}): {n} points up to {worst:0.00} m over the ground, {below} down to {worstBelow:0.00} under it"); }
+            }
+            log.AppendLine($"INFO  drawn round the dozer off the ground: {(things == 0 ? "nothing" : sb.ToString())}");
+            ScreenCapture.CaptureScreenshot("Screenshots/lookdozer.png");
+            yield return null; yield return null;
+        }
+
+        IEnumerator DozerLimitTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            int k = 0;
+            foreach (var l in dealer.listings)
+            {
+                if (l.hidden || l.prefab == null || l.prefab.GetComponent<Bulldozer>() == null) continue;
+                foreach (float blades in new[] { 1f, 5f })
+                {
+                    Vector3 st = new Vector3(-20f + (k % 3) * 20f, 0f, -160f + (k / 3) * 40f); k++;
+                    if (!site.Contains(st) || !site.Contains(st + Vector3.forward * 30f)) { log.AppendLine($"INFO  spot {st} is off the dig site"); continue; }
+                    st.y = site.SurfaceY(st);
+                    var dz = Instantiate(l.prefab, st + Vector3.up * 0.3f, Quaternion.identity).GetComponent<Bulldozer>();
+                    var rb = dz.GetComponent<Rigidbody>(); rb.isKinematic = false;
+                    for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+                    dz.fuel = dz.fuelCapacity;
+                    Check(dz.HudBar < 0f, $"{dz.displayName}: no fill bar for the blade");
+                    Vector3 fwd = dz.transform.forward; float C = dz.heapCapacity * blades;
+                    for (float d = 4f; d < 11f; d += 0.5f)
+                    {
+                        Vector3 p = dz.bladeEdge.position + fwd * d;
+                        site.Deposit(new Vector3(p.x, site.SurfaceY(p), p.z), MaterialLoad.Mix(C / 14f, 0f, 0f, 0f, 0f), dz.bladeWidth * 0.4f);
+                    }
+                    site.SettleNow();
+                    dz.SetBlade(0f);
+                    Vector3 p0 = dz.transform.position; float vFree = 0f, sumV = 0f, peakKg = 0f, sumO = 0f; int nV = 0, nO = 0;
+                    dz.TestDrive(1f);
+                    for (float t = 0f; t < 30f; t += Time.deltaTime)
+                    {
+                        float went = Vector3.Dot(dz.transform.position - p0, fwd), sp = dz.ForwardSpeed;
+                        if (went < 2.5f && t > 1f) vFree = Mathf.Max(vFree, sp);
+                        peakKg = Mathf.Max(peakKg, dz.HeapMass);
+                        if (went > 14f) { sumV += sp; nV++; }
+                        if (went > 6f && dz.HeapMass > dz.FreePushKg * 1.15f) { sumO += sp; nO++; }
+                        if (went > 22f) break;
+                        yield return null;
+                    }
+                    dz.TestDrive(0f);
+                    float vOver = nO > 0 ? sumO / nO : 0f;
+                    float vPush = nV > 0 ? sumV / nV : 0f, went2 = Vector3.Dot(dz.transform.position - p0, fwd);
+                    log.AppendLine($"INFO  {dz.displayName} into {blades:0} blade(s) of dirt ({C:0.0} m3): free {vFree * 3.6f:0.0} km/h, pushing it {vPush * 3.6f:0.0} km/h ({(vFree > 0f ? vPush / vFree : 0f):P0}); weighed up to {peakKg / 1000f:0.0} t, it pushes {dz.FreePushKg / 1000f:0.0} t easily; went {went2:0.0} m");
+                    if (blades < 2f) Check(nV > 0 && vPush > vFree * 0.8f, $"{dz.displayName}: a full blade goes along nearly at full speed ({vPush * 3.6f:0.0} of {vFree * 3.6f:0.0} km/h)");
+                    else
+                    {
+                        log.AppendLine($"INFO    over its limit by 15 % or more for {nO} frames, going {vOver * 3.6f:0.0} km/h then");
+                        Check(peakKg > dz.FreePushKg * 1.15f, $"{dz.displayName}: five blades is more than it pushes easily ({peakKg / 1000f:0.0} of {dz.FreePushKg / 1000f:0.0} t)");
+                        Check(nO > 0 && vOver < vFree * 0.85f, $"{dz.displayName}: over its limit it slows ({vOver * 3.6f:0.0} of {vFree * 3.6f:0.0} km/h)");
+                    }
+                    Destroy(dz.gameObject);
+                    yield return null;
+                }
+            }
+        }
+
         // (Dec 8 2026, "the blade on the dozer the 22 ton dosent cut at the edges ... it seems to get stuck still espically backing up ... the
         // dirt settles to quickly when dozing ... the dirt rebuilds right under my track ... maybe make the blade slightly wider. and give it
         // slightly more grip", "a weird speed glitch where i like speed up and flew like 20 meters forward")
@@ -1577,7 +1683,8 @@ namespace FPSBase.DebugTools
                     float went = Vector3.Dot(v.transform.position - p0, fwd);
                     string got = fl != null ? $", the bucket {fl.bucketLoad.volume:0.00} of {fl.bucketCapacity:0.00} m3" : $", {dz.HeapVolume:0.0} m3 in front of the blade";
                     log.AppendLine($"INFO  {v.displayName} into a heap{(loader ? (on ? "" : " (the pile not pushing back)") : "")}: {vFree:0.0} m/s up to it, down to {(inHeap ? vMin : vFree):0.0} m/s in it, pushing back up to {peak / w * 100f:0}% of its weight, went {went:0.0} m{got}");
-                    if (on)
+                    // (Dec 8 2026: a dozer pushes a heap its blade's size without slowing; the slowing past its limit is DozerLimitTests')
+                    if (on && !(dozer && Bulldozer.ClodWeight))
                     {
                         Check(inHeap && peak > w * (dozer ? 0.12f : 0.08f), $"{v.displayName}: the heap pushes back on the {(dozer ? "blade" : "bucket")} ({peak / w * 100f:0}% of its weight)");
                         // (a big dozer barely notices a small heap: it is enough that the heap pushes hard on its blade)
@@ -15841,6 +15948,31 @@ namespace FPSBase.DebugTools
             Check(y0 - y1 > 0.3f, $"the road can be dug ({y0 - y1:0.00} m down in its middle)");
             for (int i = 0; i < 40; i++) { Eye(at + Vector3.up * 8f); yield return null; }
             int dirt1 = FPSBase.World.ForestRoadLive.DirtNow, blue1 = FPSBase.World.ForestRoadLive.BlueNow;
+            // (Dec 8 2026, "what about this road? did you forget?": flat brown sheets standing over the dug ground) anything drawn over the hole
+            {
+                var sb = new System.Text.StringBuilder(); int over = 0;
+                foreach (var mf in FindObjectsByType<MeshFilter>(FindObjectsSortMode.None))
+                {
+                    var mr = mf.GetComponent<MeshRenderer>();
+                    if (mf.sharedMesh == null || mr == null || !mr.enabled || !mf.gameObject.activeInHierarchy) continue;
+                    if (mf.GetComponentInParent<VehicleBase>() != null) continue;
+                    var b = mr.bounds; if (b.max.x < at.x - 4f || b.min.x > at.x + 4f || b.max.z < at.z - 4f || b.min.z > at.z + 4f) continue;
+                    if (!mf.sharedMesh.isReadable) { sb.Append($"{mf.name} (not readable); "); continue; }
+                    var vs = mf.sharedMesh.vertices; int n = 0; float worst = 0f;
+                    var tr = mf.transform;
+                    foreach (var v0 in vs)
+                    {
+                        Vector3 w = tr.TransformPoint(v0);
+                        Vector3 d = w - at; float s = Vector3.Dot(d, dir), a = Vector3.Dot(d, new Vector3(dir.z, 0f, -dir.x));
+                        if (Mathf.Abs(s) > 2.5f || Mathf.Abs(a) > 1.6f) continue;
+                        float above = w.y - site.SurfaceY(w);
+                        if (above > 0.25f) { n++; worst = Mathf.Max(worst, above); }
+                    }
+                    if (n > 0) { over++; sb.Append($"{mf.name} under {(tr.parent != null ? tr.parent.name : "-")}: {n} points up to {worst:0.00} m over the dug ground; "); }
+                }
+                log.AppendLine($"INFO  drawn over the dug hole: {(over == 0 ? "nothing" : sb.ToString())}");
+                Check(over == 0, $"nothing drawn standing over the dug road ({over} things)");
+            }
             Check(FPSBase.World.ForestRoadLive.Changed(at), $"dug: the road there counts as changed ({FPSBase.World.ForestRoadLive.ChangedPoints} points)");
             Check(dirt1 < dirt0, $"the old dirt strip's gone there ({dirt0} -> {dirt1} strip pieces)");
             Check(blue1 > 0, $"and a blue line runs along each edge ({blue1} pieces)");
@@ -15861,6 +15993,47 @@ namespace FPSBase.DebugTools
                 for (int i = 0; i < 20; i++) yield return null;
             }
             for (int i = 0; i < 40; i++) yield return null;
+            // (Dec 8 2026) a road your blade lays on your lot: blue lines on the ground as it is, no brown slabs
+            {
+                var mk = FindFirstObjectByType<FPSBase.World.PropertyMarket>();
+                FPSBase.World.PropertyMarket.Lot lot = null; Vector3 lp = Vector3.zero;
+                if (mk != null)
+                    for (float dx = -40f; dx <= 40f && lot == null; dx += 2f)
+                        for (float dz = -40f; dz <= 40f && lot == null; dz += 2f)
+                        {
+                            var q = at + new Vector3(dx, 0f, dz);
+                            var l = mk.At(q);
+                            var s1 = FPSBase.World.CountryGround.SiteAt(q.x, q.z);
+                            if (l != null && !l.crown && s1 != null && s1.Contains(q) && s1.Contains(q + Vector3.right * 6f) && l.r.Contains(new Vector2(q.x + 6f, q.z))) { lot = l; lp = q; site = s1; }
+                        }
+                    log.AppendLine($"INFO  lots near the road: {(lot != null ? lot.name : "none")}; the lot at the road itself: {(mk.At(at) != null ? mk.At(at).name : "none")}");
+                Check(lot != null, "a lot beside the road, on the dig ground");
+                if (lot != null)
+                {
+                    ulong was = lot.owner; lot.owner = FPSBase.World.PropertyMarket.Me;
+                    int n0 = lot.road.Count;
+                    for (int i = 0; i < 4; i++) mk.AddRoad(lot, new Vector3(lp.x + i * 2f, FPSBase.World.WorldGen.GroundY(lp.x + i * 2f, lp.z), lp.z), false);
+                    for (int i = 0; i < 70; i++) yield return null;
+                    var slabs = GameObject.Find("Lot roads");
+                    int builds0 = mk.RoadLineBuilds;
+                    Check(slabs == null || slabs.transform.childCount == 0, $"no brown slabs for the lot's road ({(slabs != null ? slabs.transform.childCount : 0)})");
+                    Check(mk.RoadLinePieces > 0, $"the lot's road is drawn as blue lines ({mk.RoadLinePieces} pieces)");
+                    // dig under it: the lines go down with the ground
+                    Vector3 mid = lp + Vector3.right * 3f;
+                    for (float s = -1f; s <= 7f; s += 0.5f) for (float a2 = -3f; a2 <= 3f; a2 += 0.5f) { var q = lp + new Vector3(s, 0f, a2); q.y = site.SurfaceY(q) - 0.6f; site.Dig(q, 0.5f, 3f); }
+                    { float t0 = Time.time; while (Time.time - t0 < 2.5f) yield return null; } // (they're looked at once a second)
+                    float worst = 0f; int near = 0;
+                    var mv = mk.RoadLineMesh != null ? mk.RoadLineMesh.vertices : new Vector3[0];
+                    foreach (var p in mv)
+                    {
+                        if (p.x < lp.x - 0.5f || p.x > lp.x + 6.5f || Mathf.Abs(p.z - lp.z) > 3f) continue;
+                        near++; worst = Mathf.Max(worst, Mathf.Abs(p.y - 0.06f - site.SurfaceY(p)));
+                    }
+                    log.AppendLine($"INFO  lot road on {lot.name}: {mk.RoadLinePieces} blue pieces, drawn {mk.RoadLineBuilds - builds0} more times after digging; {near} of its points over the dug part, at most {worst:0.00} m off the ground");
+                    Check(near > 0 && worst < 0.25f, $"dug under, the lot road's blue lines lie on the ground as it is now ({worst:0.00} m off at most)");
+                    lot.road.RemoveRange(n0, lot.road.Count - n0); lot.owner = was;
+                }
+            }
             float back = Mathf.Abs(site.SurfaceY(at) - site.OriginalY(at));
             log.AppendLine($"INFO  filled back: the middle {back:0.00} m off how it was; {FPSBase.World.ForestRoadLive.DirtNow} strip pieces, {FPSBase.World.ForestRoadLive.BlueNow} blue");
             Check(!FPSBase.World.ForestRoadLive.Changed(at) || back > 0.1f, "filled back level: the dirt strip's back");

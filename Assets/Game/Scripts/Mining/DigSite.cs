@@ -1360,7 +1360,20 @@ namespace FPSBase.Mining
 
         /// <summary>How long a piece changed only by settling waits between redraws, `dd` m² from the eye: a few times a second close
         /// up, once a second across the yard, every few seconds far off.</summary>
-        static float SoftWait(float dd) => dd < 24f * 24f ? SoftRedraw : dd < 60f * 60f ? SoftRedraw * 3.3f : SoftRedraw * 8f;
+        static float SoftWait(float dd) => NearSoftFast && dd < NearSoftM * NearSoftM ? HardRedraw : dd < 24f * 24f ? SoftRedraw * (NearSoftFast ? 0.5f : 1f) : dd < 60f * 60f ? SoftRedraw * 3.3f : SoftRedraw * 8f;
+        // (Dec 8 2026, "fix the ground not updating immediately when digging") dirt settling or landing near you (a bucket's spill, clods coming to
+        // rest, a wall slumping into the cut) was drawn a third of a second late even right beside you: within 14 m it's drawn as fast as dug
+        // ground, out to 24 m twice as often as before
+        /// <summary>(tests) false: settling near you is drawn at most 3 times a second (the way before).</summary>
+        public static bool NearSoftFast = System.Environment.GetEnvironmentVariable("OLD_SOFT_REDRAW") != "1";
+        public const float NearSoftM = 14f;
+        /// <summary>(tests) the drawn piece of ground under `p` is waiting to be redrawn, for any reason (settling too); how long since it changed (s).</summary>
+        public bool TestPieceWaitingAny(Vector3 p, out float since)
+        {
+            int ci = Mathf.Clamp(Mathf.FloorToInt((p.x - origin.x) / cell) / chunkCells, 0, chunksX - 1), cj = Mathf.Clamp(Mathf.FloorToInt((p.z - origin.z) / cell) / chunkCells, 0, chunksZ - 1);
+            if (!chunkDirty[cj, ci]) { since = 0f; return false; }
+            since = Time.unscaledTime - chunkBuiltAt[cj, ci]; return true;
+        }
 
         // (Dec 2026, "it feels so bad when im digging and its lagging") what's changed for the physics, piece by piece: it was one box
         // round everything changed since the last frame, so a dozer's heap and some slumping across the ground from it were one box of

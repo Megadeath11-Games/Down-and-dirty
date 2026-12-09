@@ -487,7 +487,9 @@ namespace FPSBase.Vehicles
         /// <summary>How hard the clods push on the bucket, 0..1 of what the arm can break out (smoothed).</summary>
         public float GrainPush { get; private set; }
         /// <summary>(tests) false: what the bucket's back and sides scrape off becomes grains too (the old way), not shoved ground.</summary>
-        public static bool PushAsGround = true;
+        // (Dec 8 2026, "when swinging and spreading dirt with the bucket i noticed the dirt dosent turn into clods it just moves", "now that clods
+        // are optimized up the limit") what the back and sides scrape is clods too again
+        public static bool PushAsGround = System.Environment.GetEnvironmentVariable("OLD_SCRAPE_GROUND") == "1";
         /// <summary>(tests) dirt the mouth cut into grains, and dirt the rest of the steel scraped aside, m3.</summary>
         public float GrainScooped { get; private set; }
         public float GrainPushed { get; private set; }

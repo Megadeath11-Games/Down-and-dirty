@@ -16,10 +16,10 @@ namespace FPSBase.Mining
     /// </summary>
     public partial class DirtGrains : MonoBehaviour
     {
-        public const int MaxGrains = 7000;
+        public const int MaxGrains = 9000; // (Dec 8 2026, "now that clods are optimized up the limit": 7000)
         // the cut in front of a blade or bucket becomes clods up to this many about at once; past it, the cut drops
         // ahead the old way (each clod costs time every frame: 2000 of them took a third of a 60 fps frame)
-        const int BladeClodCap = 3000, SprayCap = 3300; // (twice what it was: once the HUD stopped wasting time, 1500 clods cost under 3 ms a frame)
+        const int BladeClodCap = 4500, SprayCap = 4800; // (Dec 8 2026: 3000, 3300) // (twice what it was: once the HUD stopped wasting time, 1500 clods cost under 3 ms a frame)
         const int MaxPerPour = 40;
         const float MaxStepDt = 1f / 30f;
 
@@ -47,6 +47,7 @@ namespace FPSBase.Mining
             public uint tid;      // (tests) its own number
             public Vector3 dp;    // where it's drawn (dpOn: set)
             public bool dpOn;
+            public bool topped;   // (Dec 8 2026) carried up over the top of a blade (the wave)
             public int castStep, castK; // (Dec 8 2026) the step its look for machines was batched in, and which one (+1; 0 = none)
         }
 
@@ -391,8 +392,22 @@ namespace FPSBase.Mining
         /// <summary>(tests) the snapshot gives where clods are, not where they're drawn.</summary>
         public static bool TestRawP;
         /// <summary>Shove every clod that's behind a blade face out in front of it, at the blade's speed.</summary>
+        /// <summary>(tests) false: what a blade cuts is helped up its face at a quarter to a half its speed (the way before).</summary>
+        public static bool WaveRoll = System.Environment.GetEnvironmentVariable("OLD_BLADE_ROLL") != "1";
+        /// <summary>(tests) clods carried up over a blade's top, and those that then came down in front of it.</summary>
+        public static int WaveTops, WaveOvers;
         void ApplyPushers(float dt)
         {
+            // (a clod that went over the top and has come down in front of the blade: once round the wave)
+            if (WaveRoll)
+                for (int i = 0; i < count; i++)
+                {
+                    ref Grain q = ref g[i];
+                    if (!q.topped) continue;
+                    bool ahead = false;
+                    foreach (var b in pushers) { Vector3 rel = q.p - b.edge; if (Vector3.Dot(rel, b.fwd) > q.r + 0.15f && q.v.y <= 0.05f) ahead = true; }
+                    if (ahead || pushers.Count == 0) { q.topped = false; if (ahead) WaveOvers++; }
+                }
             for (int k = recent.Count - 1; k >= 0; k--) { var o = recent[k]; o.life -= dt; if (o.life <= 0f) recent.RemoveAt(k); else recent[k] = o; }
             for (int k = pushers.Count - 1; k >= 0; k--)
             {
@@ -431,7 +446,24 @@ namespace FPSBase.Mining
                         float h1 = Mathf.Repeat(q.born.x * 37.13f + q.born.z * 91.71f + q.born.y * 53.37f, 1f), h2 = Mathf.Repeat(h1 * 7.31f + 0.37f, 1f);
                         float wantF = spd * (1f + 0.12f * h1);
                         if (vf < wantF) q.v += b.fwd * (wantF - vf);
-                        if (up < b.height * 0.8f) { float wantUp = spd * (0.25f + 0.35f * h2); if (q.v.y < wantUp) q.v.y = Mathf.MoveTowards(q.v.y, wantUp, 16f * dt); }
+                        // (Dec 8 2026, "the first dirt you cut should start to come up your blade and roll over the front of it infront of you and
+                        // repeat due to dirt pushing the old dirt up, like a ocean wave") a moldboard's curve carries what it cuts up its face faster than
+                        // the blade goes (up a quarter to a half its speed, gravity won and it slid along the bottom), throws it forward over the top lip,
+                        // and it falls in front, under the next to come up
+                        if (WaveRoll)
+                        {
+                            float hgt = Mathf.Max(0.3f, b.height);
+                            if (up < hgt * 0.75f) { float wantUp = Mathf.Max(0.5f, spd) * (1.1f + 0.5f * h2); if (q.v.y < wantUp) q.v.y = Mathf.MoveTowards(q.v.y, wantUp, 40f * dt); }
+                            else if (up < hgt * 1.05f)
+                            {
+                                // (the lip: thrown forward and a little up, so it curls over)
+                                float over = Mathf.Max(0.8f, spd) * 1.7f, v2 = Vector3.Dot(q.v, b.fwd);
+                                if (v2 < over) q.v += b.fwd * Mathf.Min(over - v2, 30f * dt);
+                                if (q.v.y < 0.4f) q.v.y = Mathf.MoveTowards(q.v.y, 0.4f, 20f * dt);
+                                if (!q.topped) { q.topped = true; WaveTops++; }
+                            }
+                        }
+                        else if (up < b.height * 0.8f) { float wantUp = spd * (0.25f + 0.35f * h2); if (q.v.y < wantUp) q.v.y = Mathf.MoveTowards(q.v.y, wantUp, 16f * dt); }
                         float vl = Vector3.Dot(q.v, b.right);
                         q.v += b.right * (((h1 - 0.5f) * 0.3f * spd - vl) * Mathf.Min(1f, 4f * dt));
                         if (up > b.height * 0.85f) { float over = Mathf.Max(0.6f, spd) * 1.35f, v2 = Vector3.Dot(q.v, b.fwd); if (v2 < over) q.v += b.fwd * Mathf.Min(over - v2, 8f * dt); }

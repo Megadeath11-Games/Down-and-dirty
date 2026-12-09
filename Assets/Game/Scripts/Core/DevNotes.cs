@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 123  ·  Dec 9, 2026", title = "Dirt rolls over the blade like a wave; the ground near you keeps up",
+                body =
+                "• Dozing: the dirt you cut now rides up the blade's face, curls over the top and falls in front of it, pushed up by the dirt coming up behind it, over and over like a wave (it used to mostly slide along the bottom)." + "\n" +
+                "• The ground near you is redrawn at once: dirt settling or landing within 14 m (a bucket's spill, clods coming to rest, a wall slumping in) waited up to a third of a second to show. Now about 0.02 s." + "\n" +
+                "• Spreading dirt with the bucket: what its back and sides scrape turns into clods again (it was moved as plain ground since the clods were cut back on Nov 28)." + "\n" +
+                "• More clods allowed now they're quicker: a dozer can have 4500 out (was 3000), 9000 in all (was 7000)." },
             new Post { date = "Update 122  ·  Dec 8, 2026", title = "Dozers push a full blade at full speed; your lot roads are blue lines",
                 body =
                 "• Dozers: the 'dirt in front of the blade' bar is gone. Each clod in front of the blade now counts its own weight (gravel and clay are heavier than topsoil and sand), and a dozer pushes freely up to a limit before it slows: about 1.6 full blades (small dozer 5.6 t, 22 t 14 t, 66.5 t 47 t). A full blade now goes at full speed (it went at about half before). Past the limit it slows hard and struggles (about 4-5 km/h at well over it). The machine's info panel says how many tonnes you're pushing." + "\n" +
@@ -1002,6 +1008,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Doze into a bank: the cut dirt rolls up and over the blade and falls in front of it, again and again",
+            "Dig or dump near you: the ground changes straight away, no lag",
+            "Swing the bucket along the ground to spread dirt: it pushes clods, not just smooth ground",
             "Doze a full blade with the 22 t: it keeps going at full speed; pile on two or three blades' worth and it slows and struggles",
             "Doze on your own lot: the road shows as blue lines on the ground (no brown slabs), and they follow when you dig or fill there",
             "22 t dozer: doze on flat ground for a few minutes: never stuck, backs straight off a full blade, the blade's ends cut, and no dirt building up under the tracks",

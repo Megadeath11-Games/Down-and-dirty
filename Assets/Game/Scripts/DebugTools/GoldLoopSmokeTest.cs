@@ -400,6 +400,8 @@ namespace FPSBase.DebugTools
                         case "dozerdec8": yield return DozerDec8Tests(); break;
                         case "dozerlimit": yield return DozerLimitTests(); break;
                         case "lookdozer": yield return LookDozerTests(); break;
+                        case "dozerwave": yield return DozerWaveTests(); break;
+                        case "nearredraw": yield return NearRedrawTests(); break;
                         case "dozerrock": yield return DozerRockTests(); break;
                         case "ridgetrace": yield return RidgeTrace(); break;
                         case "towkey": yield return TowKeyTests(); break; // (Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens")
@@ -1437,6 +1439,75 @@ namespace FPSBase.DebugTools
         // increase that limit as right now it cant even push a full blade") each dozer into a row of loose dirt a full blade's worth, then three
         // (Dec 8 2026, "what about this road? did you forget?": flat brown and grey sheets standing round the dozer on the player's save) a copy of
         // the save (LOOK_SAVE) loaded, the 22 t dozer found, and everything drawn standing over the ground round it listed
+        // (Dec 8 2026, "fix the ground not updating immediately when digging") a heap dropped beside you slumps: how long its ground waits to be drawn
+        IEnumerator NearRedrawTests()
+        {
+            var site = DigSite.Instance;
+            var cam = TuftRenderer.ActiveCamera();
+            foreach (bool fast in new[] { false, true })
+            foreach (float dist in new[] { 6f, 40f })
+            {
+                DigSite.NearSoftFast = fast;
+                Vector3 c = new Vector3(10f + dist * 0.2f, 0f, -120f + (dist > 10f ? 30f : 0f)); c.y = site.SurfaceY(c);
+                Vector3 eye = c + new Vector3(-dist, 4f, 0f);
+                for (int i = 0; i < 30; i++) { if (cam != null) cam.transform.position = eye; yield return null; }
+                // a tall narrow heap: it slumps for a while
+                for (int k = 0; k < 6; k++) site.Deposit(new Vector3(c.x, site.SurfaceY(c), c.z), MaterialLoad.Mix(0.6f, 0f, 0f, 0f, 0f), 0.3f);
+                float worst = 0f, sum = 0f; int n = 0;
+                float t0 = Time.realtimeSinceStartup;
+                while (Time.realtimeSinceStartup - t0 < 3f)
+                {
+                    if (cam != null) cam.transform.position = eye;
+                    for (float ox = -1.5f; ox <= 1.5f; ox += 0.75f)
+                        if (site.TestPieceWaitingAny(c + new Vector3(ox, 0f, 0f), out float since)) { worst = Mathf.Max(worst, since); sum += since; n++; }
+                    yield return null;
+                }
+                log.AppendLine($"INFO  {(fast ? "now" : "before")}: a slumping heap {dist:0} m from you: its ground waited up to {worst:0.00} s to be drawn (on average {(n > 0 ? sum / n : 0f):0.00} s when waiting)");
+                if (fast && dist < 10f) Check(worst < 0.2f, $"settling right beside you is drawn at once ({worst:0.00} s longest wait)");
+            }
+        }
+
+        // (Dec 8 2026, "the first dirt yoy cut should start to come up your blade and roll over the front of it infront of you and repeat due to dirt
+        // pushing the old dirt up, like a ocean wave") the 22 t cutting 15 cm into flat ground for 20 m: how many clods go up over the blade and
+        // come down in front of it, and the frames
+        IEnumerator DozerWaveTests()
+        {
+            var site = DigSite.Instance;
+            var dealer = FindFirstObjectByType<VehicleDealer>();
+            GameObject prefab = null;
+            foreach (var l in dealer.listings) if (!l.hidden && l.prefab != null && l.prefab.GetComponent<Bulldozer>() != null && l.prefab.name.Contains("22")) prefab = l.prefab;
+            Check(prefab != null, "the 22 t dozer");
+            if (prefab == null) yield break;
+            Vector3 st = new Vector3(-10f, 0f, -150f); st.y = site.SurfaceY(st);
+            var dz = Instantiate(prefab, st + Vector3.up * 0.3f, Quaternion.identity).GetComponent<Bulldozer>();
+            var rb = dz.GetComponent<Rigidbody>(); rb.isKinematic = false;
+            for (int i = 0; i < 80; i++) yield return new WaitForFixedUpdate();
+            dz.fuel = dz.fuelCapacity;
+            var cam = TuftRenderer.ActiveCamera();
+            int tops0 = DirtGrains.WaveTops, overs0 = DirtGrains.WaveOvers;
+            dz.SetBlade(-0.15f);
+            Vector3 p0 = dz.transform.position;
+            dz.TestDrive(0.8f);
+            var ft = new System.Collections.Generic.List<float>();
+            int maxClods = 0; var sb = new System.Text.StringBuilder(); float next = 0f;
+            for (float t = 0f; t < 25f; t += Time.deltaTime)
+            {
+                if (cam != null) cam.transform.position = dz.transform.position + Vector3.up * 6f - dz.transform.forward * 10f;
+                float went = Vector3.Dot(dz.transform.position - p0, Vector3.forward);
+                ft.Add(Time.unscaledDeltaTime * 1000f); maxClods = Mathf.Max(maxClods, DirtGrains.Live);
+                if (t >= next) { next += 2f; sb.Append($"[{t:0}s {went:0}m tops {DirtGrains.WaveTops - tops0} overs {DirtGrains.WaveOvers - overs0} clods {DirtGrains.Live}] "); }
+                if (went > 20f) break;
+                yield return null;
+            }
+            dz.TestDrive(0f);
+            ft.Sort();
+            int tops = DirtGrains.WaveTops - tops0, overs = DirtGrains.WaveOvers - overs0;
+            log.AppendLine($"INFO  wave: {tops} clods went up over the blade, {overs} came down in front of it; up to {maxClods} clods; frames median {ft[ft.Count / 2]:0.0} ms, 99% {ft[(int)(ft.Count * 0.99f)]:0.0} ms (in this test run)");
+            log.AppendLine("INFO    " + sb);
+            Check(tops > 50 && overs > tops * 0.4f, $"the cut dirt rides up the blade and rolls over in front of it ({tops} over the top, {overs} down in front)");
+            Destroy(dz.gameObject);
+        }
+
         IEnumerator LookDozerTests()
         {
             string path = System.Environment.GetEnvironmentVariable("LOOK_SAVE");

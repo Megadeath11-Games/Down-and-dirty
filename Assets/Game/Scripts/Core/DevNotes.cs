@@ -13,6 +13,9 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 125  ·  Dec 10, 2026", title = "Friends' games stop rebuilding ground you dug far away",
+                body =
+                "• Multiplayer: when the host digs far out in the country, that ground now stays loaded on a friend's game for a minute after the last change (was 15 s), so it isn't dropped and rebuilt with a stutter while the dirt is still settling." },
             new Post { date = "Update 124  ·  Dec 9, 2026", title = "Big dozer pushes run smoother",
                 body =
                 "• A 22 t dozer pushing a big pile (about 4,400 clods) now runs about 63 fps instead of 55, and its worst stutters dropped from up to 39 ms to about 24 ms." + "\n" +
@@ -1014,6 +1017,7 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Two players: the host digs far from the friend; the friend's game doesn't stutter rebuilding that ground afterwards",
             "Push a big pile with the 22 t dozer: it stays smooth, no stutter",
             "Dig and dump for a while: dirt still settles and clods still land like before",
             "Doze into a bank: the cut dirt rolls up and over the blade and falls in front of it, again and again",

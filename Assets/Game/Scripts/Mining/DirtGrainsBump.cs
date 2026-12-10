@@ -159,6 +159,36 @@ namespace FPSBase.Mining
         /// <summary>(tests) false: the clods bump each other with the plain C# version.</summary>
         public static bool BurstBump = true;
         /// <summary>
+        /// (Dec 9 2026, "continue optimizations ... espically ground drawing and big dozer pushes") true: the clods' bumping is worked out on
+        /// another core while the rest of the frame goes on (drawing them, the ground, the machines), and what it moved is put in at the start
+        /// of the next step, the next frame: the frame no longer waits for it (3-4 ms with the 4000 clods of a big push). Each clod gets the
+        /// change the bumping made to it, so one taken into a bucket or a truck meanwhile is simply left out. false: the frame waits (as before).
+        /// </summary>
+        public static bool BumpBehind = System.Environment.GetEnvironmentVariable("OLD_CLODS") != "1";
+        JobHandle bumpJob; bool bumpPending; int bumpN;
+        readonly uint[] bumpTid = new uint[MaxGrains];
+        readonly Vector3[] bumpP0 = new Vector3[MaxGrains], bumpV0 = new Vector3[MaxGrains];
+        /// <summary>(tests) ms the steps waited for the bumping still being worked out on another core.</summary>
+        public static double BumpWaitMs;
+
+        /// <summary>The bumping worked out since the last step, put in (each clod still there gets what it was moved by).</summary>
+        void BumpFinish()
+        {
+            if (!bumpPending) return;
+            bumpPending = false;
+            long w0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            bumpJob.Complete();
+            BumpWaitMs += (System.Diagnostics.Stopwatch.GetTimestamp() - w0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            int n = Mathf.Min(bumpN, count);
+            for (int i = 0; i < n; i++)
+            {
+                if (nbActive[i] == 0) continue;
+                ref Grain q = ref g[i];
+                if (q.tid == 0 || q.tid != bumpTid[i]) continue; // (gone since, another in its place)
+                q.p += nbP[i] - bumpP0[i]; q.v += nbV[i] - bumpV0[i]; q.onClod = nbOnClod[i] != 0;
+            }
+        }
+        /// <summary>
         /// How much of their overlap two clods are pushed apart by in one frame. (Dec 2026, "fix the issue with the vibrating clods")
         /// All of it at once, a heap the blade squeezes jumped: each clod pushed out its whole overlap, into the next, which pushed it back,
         /// 4 to 9 cm a frame as drawn. A share a frame and they ease apart over a few, and roll. (tests: 1 = as before)
@@ -189,6 +219,7 @@ namespace FPSBase.Mining
         void BumpFree()
         {
             if (!nbActive.IsCreated) return;
+            if (bumpPending) { bumpJob.Complete(); bumpPending = false; }
             nbActive.Dispose(); nbOnClod.Dispose(); nbR.Dispose(); nbSPx.Dispose(); nbSPy.Dispose(); nbSPz.Dispose(); nbSR.Dispose();
             nbP.Dispose(); nbV.Dispose(); nbSlotStart.Dispose(); nbGSlot.Dispose(); nbSIdx.Dispose(); nbSX.Dispose(); nbSY.Dispose(); nbSZ.Dispose();
             nbSK.Dispose(); nbBigs.Dispose();
@@ -197,7 +228,9 @@ namespace FPSBase.Mining
         /// <summary>CollideClods, Burst-compiled.</summary>
         void CollideClodsBurst()
         {
+            BumpFinish();
             BumpAlloc();
+            bool behind = BumpBehind;
             int live = 0;
             float sumR = 0f, maxR = 0f;
             for (int i = 0; i < count; i++)
@@ -209,6 +242,7 @@ namespace FPSBase.Mining
                 nbOnClod[i] = 0;
                 if (!on) continue;
                 nbP[i] = q.p; nbV[i] = q.v; nbR[i] = q.r;
+                if (behind) { bumpTid[i] = q.tid; bumpP0[i] = q.p; bumpV0[i] = q.v; }
                 live++; sumR += q.r;
                 if (q.r > maxR) maxR = q.r;
             }
@@ -221,6 +255,7 @@ namespace FPSBase.Mining
                 slotStart = nbSlotStart, gSlot = nbGSlot, sIdx = nbSIdx, sX = nbSX, sY = nbSY, sZ = nbSZ, sK = nbSK,
                 sPx = nbSPx, sPy = nbSPy, sPz = nbSPz, sR = nbSR, bigs = nbBigs,
             };
+            if (behind) { bumpJob = job.Schedule(); bumpPending = true; bumpN = count; JobHandle.ScheduleBatchedJobs(); return; }
             job.Run();
             for (int i = 0; i < count; i++)
             {

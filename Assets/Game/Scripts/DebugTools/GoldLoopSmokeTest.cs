@@ -1095,7 +1095,7 @@ namespace FPSBase.DebugTools
                 ft.Sort();
                 float secs = Time.realtimeSinceStartup - tStart;
                 double pf(double now, double was) => (now - was) / Mathf.Max(1, frames);
-                log.AppendLine($"INFO  dozer perf {d.displayName}: {frames / secs:0} fps, median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms, slowest {worst:0} ms, {slow} frames over 40 ms, up to {most} clods, heap up to {moved:0.0} m³, drove {Vector3.Distance(d.transform.position, st):0.0} m, tracks slipping up to {slipMax:0.00} m/s");
+                log.AppendLine($"INFO  dozer perf {d.displayName}: {frames / secs:0} fps, median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms, 99% under {ft[Mathf.Min(ft.Count - 1, (int)(ft.Count * 0.99f))]:0.0} ms, slowest {worst:0.0} ms, {slow} frames over 40 ms, up to {most} clods, heap up to {moved:0.0} m³, drove {Vector3.Distance(d.transform.position, st):0.0} m, tracks slipping up to {slipMax:0.00} m/s");
                 log.AppendLine($"INFO    per frame: clods {pf(DirtGrains.StepMs, g0):0.00} ms (pushers {pf(DirtGrains.PushersMs, gp0):0.00}, collide {pf(DirtGrains.CollideMs, gc0):0.00}), clod draw {pf(DirtGrains.DrawMs, gd0):0.00}, blade {pf(DigSite.PushMs, p0):0.00}, relax {pf(DigSite.RelaxMs, x0):0.00}, ground redraw {pf(DigSite.RebuildMs, r0):0.00}, upload {pf(DigSite.UploadMs, u0):0.00}, collider {pf(DigSite.ColliderMs, c0):0.00}, decor {pf(DigSite.DecorMs, dc0):0.00}");
                 // (a huge heap on fine ground used to take the slumping half a second a frame, and the clods bumping
                 // each other twice a frame once it was slow made it slower still)
@@ -18099,6 +18099,8 @@ namespace FPSBase.DebugTools
         /// terrian not updating even in single player. and 2 the dozer getting annoyingly easily stuck") every dozer, driven as a player does,
         /// makes passes into a small hill of unbroken ground, backing out between them, then drives over the worked ground with its blade up.
         /// Every frame: spikes round the blade, the physics ground against the dirt, the drawn ground waiting, and the machine stalling.</summary>
+        /// <summary>(tests) true: dozerhill reads the physics ground in the middle of the frame, before the frame's changes are sent to it (the way before).</summary>
+        static bool ColMidFrame => System.Environment.GetEnvironmentVariable("COL_MIDFRAME") == "1";
         IEnumerator DozerHillTests()
         {
             var site = DigSite.Instance;
@@ -18180,6 +18182,11 @@ namespace FPSBase.DebugTools
                         if (t >= nextCheck)
                         {
                             nextCheck = t + 0.1f;
+                            // (Dec 9 2026) the physics ground is read once the frame's changed heights have gone to it (the ground's LateUpdate):
+                            // read in the middle of the frame it was a frame behind every clod landing since the last one, up to 2 m in a sinking heap
+                            if (!ColMidFrame) DigSite.TestAfterFlush = s => { if (s != site) return; DigSite.TestAfterFlush = null; ColCheck(); };
+                            else ColCheck();
+                            void ColCheck() {
                             // the physics ground against the dirt, round the blade and under the machine (a point off by more than 12 cm
                             // for 3 checks running, 0.3 s, is ground that isn't being updated)
                             Vector3 e = d.bladeEdge.position; colNext.Clear();
@@ -18191,16 +18198,19 @@ namespace FPSBase.DebugTools
                                 if (float.IsNaN(cy) || Mathf.Abs(cy - sy) < 0.12f) continue;
                                 long key = ((long)Mathf.RoundToInt(q.x * 2f) << 32) ^ (uint)Mathf.RoundToInt(q.z * 2f);
                                 colRun.TryGetValue(key, out int n); colNext[key] = n + 1;
-                                if (n + 1 >= 3 && Mathf.Abs(cy - sy) > maxCol) { maxCol = Mathf.Abs(cy - sy); if (maxCol > worstCol) { worstCol = maxCol; worstColAt = $"{phase}, {(q - e).magnitude:0.0} m from the blade, physics {cy - sy:+0.00;-0.00} m off the dirt for {(n + 1) * 0.1f:0.0} s (dirt at {sy:0.00}, physics {cy:0.00}, its range {site.TestFloorY:0.00} to {site.TestCeiling:0.00}; piece waiting {(site.TestPieceWaiting(q, out float pw) ? pw.ToString("0.00") + " s" : "no")})"; } }
+                                if (n + 1 >= 3 && Mathf.Abs(cy - sy) > maxCol) { maxCol = Mathf.Abs(cy - sy); if (maxCol > worstCol) { worstCol = maxCol; worstColAt = $"{phase}, {(q - e).magnitude:0.0} m from the blade, physics {cy - sy:+0.00;-0.00} m off the dirt for {(n + 1) * 0.1f:0.0} s (dirt at {sy:0.00}, physics {cy:0.00}, its range {site.TestFloorY:0.00} to {site.TestCeiling:0.00}; piece waiting {(site.TestPieceWaiting(q, out float pw) ? pw.ToString("0.00") + " s" : "no")}; {site.TestColNote(q)})"; } }
                             }
                             (colRun, colNext) = (colNext, colRun);
+                            }
+                            { Vector3 e = d.bladeEdge.position;
                             foreach (var q in new[] { e, e + d.transform.forward * 2f, d.transform.position })
                                 if (site.Contains(q) && site.TestPieceWaiting(q, out float since) && since > maxWait) { maxWait = since; if (since > worstWait) { worstWait = since; worstWaitAt = $"{phase}, {(site.RedrawDue ? "redraw due" : "not due")}, frame {Time.unscaledDeltaTime * 1000f:0} ms, {DigSite.Rebuilds} redrawn so far, {DigSite.QuartersPutOff} quarters put off, {(q - TuftRenderer.ActiveCamera().transform.position).magnitude:0.0} m from the camera"; } }
+                            }
                         }
                         if (stopZ > -1e8f && (throttle > 0f ? d.bladeEdge.position.z > stopZ : d.transform.position.z < stopZ)) break;
                     }
                     // (no stop between: a driverless machine stopped in its own cut counts as buried and is held still, which a player's never is)
-                    watching = false; DigSite.WatchDrops = false;
+                    watching = false; DigSite.WatchDrops = false; DigSite.TestAfterFlush = null;
                     worstSpike = Mathf.Max(worstSpike, watchSpike); worstStall = Mathf.Max(worstStall, longest); totalStall += stuckSum;
                     float went = Vector3.Dot(d.transform.position - p0, Vector3.forward);
                     log.AppendLine($"INFO  DOZHILL {d.displayName} {phase}: went {went:+0.0;-0.0} m in {t:0.0} s, blade edge reached {Vector3.Dot(d.bladeEdge.position - hc, Vector3.forward):+0.0;-0.0} m from the hill's middle; " +
@@ -18345,7 +18355,7 @@ namespace FPSBase.DebugTools
                 log.AppendLine($"INFO  dozer pile {d.displayName}: a {pileVol:0.0} m3 pile pushed {pushed:0.0} m in {tPush:0.0} s{(stall ? ", then stalled" : "")}: {State()}");
                 ft.Sort();
                 double pf(double now, double was) => (now - was) / Mathf.Max(1, pushFrames);
-                log.AppendLine($"INFO    frames: {pushFrames / Mathf.Max(0.01f, secs):0} fps, median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms, slowest {worst:0} ms, {slow} over 40 ms, up to {most} clods; per frame: clods {pf(DirtGrains.StepMs, g0):0.00} ms (pushers {pf(DirtGrains.PushersMs, gp0):0.00}, collide {pf(DirtGrains.CollideMs, gc0):0.00}), clod draw {pf(DirtGrains.DrawMs, gd0):0.00}, blade {pf(DigSite.PushMs, p0):0.00}, relax {pf(DigSite.RelaxMs, x0):0.00}, ground redraw {pf(DigSite.RebuildMs, r0):0.00}, upload {pf(DigSite.UploadMs, u0):0.00}, collider {pf(DigSite.ColliderMs, c0):0.00}");
+                log.AppendLine($"INFO    frames: {pushFrames / Mathf.Max(0.01f, secs):0} fps, median {ft[ft.Count / 2]:0.0} ms, 95% under {ft[(int)(ft.Count * 0.95f)]:0.0} ms, 99% under {ft[Mathf.Min(ft.Count - 1, (int)(ft.Count * 0.99f))]:0.0} ms, slowest {worst:0.0} ms, {slow} over 40 ms, up to {most} clods; per frame: clods {pf(DirtGrains.StepMs, g0):0.00} ms (pushers {pf(DirtGrains.PushersMs, gp0):0.00}, collide {pf(DirtGrains.CollideMs, gc0):0.00}), clod draw {pf(DirtGrains.DrawMs, gd0):0.00}, blade {pf(DigSite.PushMs, p0):0.00}, relax {pf(DigSite.RelaxMs, x0):0.00}, ground redraw {pf(DigSite.RebuildMs, r0):0.00}, upload {pf(DigSite.UploadMs, u0):0.00}, collider {pf(DigSite.ColliderMs, c0):0.00}");
                 float turnsPerSec = (float)(turns / System.Math.Max(1e-3, clodSecs)), dvMean = (float)(dvSum / System.Math.Max(1, clodFrames)), relMean = (float)(relSum / System.Math.Max(1, clodFrames));
                 log.AppendLine($"INFO    the blade's clods against the blade: {clodFrames / Mathf.Max(1, pushFrames)} at a time; each one's up-and-down turns back {turnsPerSec:0.00} times a second, its speed changes {dvMean:0.000} m/s a frame, it moves at {relMean:0.00} m/s (up or down {upSum / System.Math.Max(1, clodFrames):0.00}, fastest {relMax:0.0})");
                 long jn = jitN[0] + jitN[1] + jitN[2] + jitN[3]; double jAll = (jit[0] + jit[1] + jit[2] + jit[3]) / System.Math.Max(1, jn);

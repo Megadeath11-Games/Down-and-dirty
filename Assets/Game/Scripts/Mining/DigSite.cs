@@ -618,6 +618,29 @@ namespace FPSBase.Mining
         }
 
         /// <summary>
+        /// (Dec 9 2026, "big dozer pushes") SurfaceY and SurfaceNormal together, from the 12 points round it read once: the same height and
+        /// slope (SurfaceNormal is four more SurfaceY's a cell either side, 40 look-ups in all; each of 4000 clods in a push asks both every step).
+        /// Near the field's edge it asks them the usual way.
+        /// </summary>
+        public float SurfaceYN(Vector3 world, out Vector3 normal)
+        {
+            float fx = (world.x - origin.x) / cell, fz = (world.z - origin.z) / cell;
+            if (!(fx >= 1f && fz >= 1f && fx < res - 2.001f && fz < res - 2.001f)) { normal = SurfaceNormal(world); return SurfaceY(world); }
+            int x = (int)fx, z = (int)fz;
+            float tx = fx - x, tz = fz - z;
+            var na = native; var lo = loose;
+            float a0 = na[z - 1, x] + lo[z - 1, x], a1 = na[z - 1, x + 1] + lo[z - 1, x + 1];
+            float b0 = na[z, x - 1] + lo[z, x - 1], b1 = na[z, x] + lo[z, x], b2 = na[z, x + 1] + lo[z, x + 1], b3 = na[z, x + 2] + lo[z, x + 2];
+            float c0 = na[z + 1, x - 1] + lo[z + 1, x - 1], c1 = na[z + 1, x] + lo[z + 1, x], c2 = na[z + 1, x + 1] + lo[z + 1, x + 1], c3 = na[z + 1, x + 2] + lo[z + 1, x + 2];
+            float d0 = na[z + 2, x] + lo[z + 2, x], d1 = na[z + 2, x + 1] + lo[z + 2, x + 1];
+            float y = Mathf.Lerp(Mathf.Lerp(b1, b2, tx), Mathf.Lerp(c1, c2, tx), tz);
+            float yE = Mathf.Lerp(Mathf.Lerp(b2, b3, tx), Mathf.Lerp(c2, c3, tx), tz), yW = Mathf.Lerp(Mathf.Lerp(b0, b1, tx), Mathf.Lerp(c0, c1, tx), tz);
+            float yN = Mathf.Lerp(Mathf.Lerp(c1, c2, tx), Mathf.Lerp(d0, d1, tx), tz), yS = Mathf.Lerp(Mathf.Lerp(a0, a1, tx), Mathf.Lerp(b1, b2, tx), tz);
+            normal = new Vector3(-(yE - yW), 2f * cell, -(yN - yS)).normalized;
+            return y;
+        }
+
+        /// <summary>
         /// (Dec 4 2026, "make sure dumping a large dump trucks is smooth") The surface at every point of a grid at once: the points
         /// (x0 + x * step, z0 + z * step), x under n, rows r0 to r1, into `into[z * n + x]`, marking `got`, for the ones this ground
         /// holds that aren't got yet. Only where the grid is this ground's own (the same squares, on its points): then each is read
@@ -1340,7 +1363,7 @@ namespace FPSBase.Mining
         }
 
         // redraw what changed: as many pieces as fit in a few milliseconds (a busy heap stays smooth), nearest first
-        void LateUpdate() { long t0 = Core.LagParts.T(); using (pmLods.Auto()) { UpdateLods(); FlatShadowsTick(); } using (pmFlush.Auto()) Flush(64, 2f); using (pmDecor.Auto()) CatchUpDecor(); Core.LagParts.SiteLateMs += Core.LagParts.Since(t0); }
+        void LateUpdate() { long t0 = Core.LagParts.T(); using (pmLods.Auto()) { UpdateLods(); FlatShadowsTick(); } using (pmFlush.Auto()) Flush(64, 2f); TestAfterFlush?.Invoke(this); using (pmDecor.Auto()) CatchUpDecor(); Core.LagParts.SiteLateMs += Core.LagParts.Since(t0); }
         static readonly Unity.Profiling.ProfilerMarker pmDry = new("DigSite.DryOut"), pmCrumbles = new("DigSite.Crumbles"), pmGrass = new("DigSite.Grass"), pmClumps = new("DigSite.Clumps"),
             pmLods = new("DigSite.Lods"), pmFlush = new("DigSite.Flush"), pmDecor = new("DigSite.Decor");
 
@@ -1382,6 +1405,16 @@ namespace FPSBase.Mining
         /// <summary>(tests) the highest the physics ground can stand, and the lowest (m).</summary>
         public float TestCeiling => baseY + sizeY; public float TestFloorY => baseY;
         /// <summary>(tests) the height of the physics ground (what machines stand on) at `p`; NaN off it.</summary>
+        /// <summary>(tests) called once a ground has sent its changed heights to the physics this frame (what the next physics step stands on).</summary>
+        public static System.Action<DigSite> TestAfterFlush;
+        public string TestColNote(Vector3 p)
+        {
+            int x = Mathf.Clamp(Mathf.RoundToInt((p.x - origin.x) / cell), 0, res - 1), z = Mathf.Clamp(Mathf.RoundToInt((p.z - origin.z) / cell), 0, res - 1);
+            int ci = Mathf.Clamp(x / chunkCells, 0, chunksX - 1), cj = Mathf.Clamp(z / chunkCells, 0, chunksZ - 1);
+            bool pend = cbx0 != null && cbx1[cj, ci] >= cbx0[cj, ci];
+            float held = data != null ? baseY + data.GetHeight(x, z) : float.NaN;
+            return $"square dirt {Surf(x, z):0.00}, heightmap holds {held:0.00}, physics marked waiting {pend}, box {dx0}..{dx1}";
+        }
         public float TestColliderY(Vector3 p)
         {
             var col = GetComponent<TerrainCollider>();

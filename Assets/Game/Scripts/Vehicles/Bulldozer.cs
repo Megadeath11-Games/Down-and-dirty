@@ -244,6 +244,9 @@ namespace FPSBase.Vehicles
 
         /// <summary>(tests) false: the load is everything in a circle round a point ahead of the blade, at any height, as before.</summary>
         public static bool LoadAhead = true;
+        /// <summary>(Dec 9 2026, "big dozer pushes") true: the loose dirt and the clods ahead of the blade are each looked over once for their
+        /// volume, gold and weight, and the heap's mix once (it was each twice, every frame under 66 fps). false: as before (OLD_CLODS=1).</summary>
+        public static bool OneLookAhead = System.Environment.GetEnvironmentVariable("OLD_CLODS") != "1";
         /// <summary>(tests) false: the cut's held to the unbroken ground ahead of the blade's middle (or each angled piece's own), as before.</summary>
         public static bool LowestAhead = true;
 
@@ -336,8 +339,18 @@ namespace FPSBase.Vehicles
                 // its edge. It was everything in a circle round a point ahead: the dirt under the machine's nose and beside the blade, and every
                 // clod near it at any height (3 m up or down), so the clods lying on a heap it had climbed read as a full blade, and with the
                 // blade lifted right over them they still held the machine back with their whole weight
-                float clodGold;
-                if (LoadAhead)
+                float clodGold; bool mixDone = false;
+                if (LoadAhead && OneLookAhead)
+                {
+                    float reach = pushAhead + 0.1f + bladeWidth * 0.55f;
+                    float looseV = site.LooseVolumeAhead(edge, f, bladeWidth * 0.5f, reach, out heapGold, edge.y - 0.03f);
+                    heapVolume = looseV;
+                    heapVolume += FPSBase.Mining.DirtGrains.VolumeMassAhead(edge, f, bladeWidth * 0.5f, reach, edge.y - 0.1f, out clodGold, out float clodKg);
+                    heapMix = site.LooseLoad(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f); mixDone = true;
+                    float perM3 = heapMix.volume > 1e-4f ? FPSBase.Mining.DirtGrains.LooseKg(heapMix) / heapMix.volume : 1500f;
+                    heapMass = looseV * perM3 + clodKg;
+                }
+                else if (LoadAhead)
                 {
                     float reach = pushAhead + 0.1f + bladeWidth * 0.55f;
                     heapVolume = site.LooseVolumeAhead(edge, f, bladeWidth * 0.5f, reach, out heapGold, edge.y - 0.03f);
@@ -355,7 +368,7 @@ namespace FPSBase.Vehicles
                 heapVolume += FPSBase.Mining.DirtGrains.VolumeNear(edge + f * (pushAhead * 0.5f + 0.3f), bladeWidth * 0.6f, out clodGold);
                 }
                 heapGold += clodGold;
-                heapMix = site.LooseLoad(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f);
+                if (!mixDone) heapMix = site.LooseLoad(edge + f * (pushAhead + 0.1f), bladeWidth * 0.55f);
             }
             // a big heap slows the machine down, and so does cutting unbroken ground
             float hardRate = hard / Mathf.Max(dt, 1e-4f);

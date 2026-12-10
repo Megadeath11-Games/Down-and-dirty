@@ -353,6 +353,24 @@ namespace FPSBase.Mining
             }
             return kg;
         }
+        /// <summary>(Dec 9 2026) VolumeAhead and MassAhead in one pass over the clods (the dozer asks both each frame while it pushes).</summary>
+        public static float VolumeMassAhead(Vector3 edge, Vector3 fwd, float halfW, float length, float minY, out float gold, out float kg)
+        {
+            gold = 0f; kg = 0f;
+            if (inst == null) return 0f;
+            fwd.y = 0f; if (fwd.sqrMagnitude < 1e-6f) return 0f; fwd.Normalize();
+            float v = 0f;
+            for (int i = 0; i < inst.count; i++)
+            {
+                ref Grain q = ref inst.g[i];
+                if (q.visual || q.p.y < minY) continue;
+                float rx = q.p.x - edge.x, rz = q.p.z - edge.z;
+                float lon = rx * fwd.x + rz * fwd.z, lat = rx * fwd.z - rz * fwd.x;
+                if (lon < -0.3f || lon > length || Mathf.Abs(lat) > halfW) continue;
+                v += q.load.volume; gold += q.load.goldGrams; kg += LooseKg(q.load);
+            }
+            return v;
+        }
         /// <summary>A load of loose dirt's weight (kg), by what it's made of.</summary>
         public static float LooseKg(in MaterialLoad l)
         {
@@ -928,8 +946,13 @@ namespace FPSBase.Mining
             if (nc > 0) RaycastCommand.ScheduleBatch(castCmds.GetSubArray(0, nc), castRes.GetSubArray(0, nc * CastHits), 32, CastHits).Complete();
         }
 
+        /// <summary>(Dec 9 2026, "big dozer pushes") true: a clod's dirt height and slope in one look (DigSite.SurfaceYN), its machines' looks ended
+        /// without asking Unity for each empty one's collider, and a clod lying still isn't turned by nothing. false: as before (OLD_CLODS=1).</summary>
+        public static bool QuickSurf = System.Environment.GetEnvironmentVariable("OLD_CLODS") != "1";
+
         void StepCore(float dt)
         {
+            BumpFinish(); // (the bumping worked out on another core since the last step)
             stepNo++;
             Vector3 grav = Physics.gravity * dt;
             RefreshReceivers();
@@ -1006,11 +1029,11 @@ namespace FPSBase.Mining
                     // ---- the dirt field
                     if (site != null && site.Contains(q.p) && !(q.lip && Time.time - q.rideT < 0.15f)) // (on a lip: the steel holds it)
                     {
-                        float s = site.SurfaceY(q.p);
+                        Vector3 qn = default; float s = QuickSurf ? site.SurfaceYN(q.p, out qn) : site.SurfaceY(q.p);
                         float sink = q.r * 0.55f; // clods settle into the dirt a little
                         if (q.p.y - sink < s)
                         {
-                            Vector3 n = site.SurfaceNormal(q.p);
+                            Vector3 n = QuickSurf ? qn : site.SurfaceNormal(q.p);
                             float lift = s + sink - q.p.y;
                             // (a bit of show dirt that ended up buried, under a heap dumped on it: it's gone, it doesn't
                             // shoot up out of the ground. A real clod lying still that a bucketful lands on is buried too: it
@@ -1083,7 +1106,8 @@ namespace FPSBase.Mining
                 // tumble while flying, roll while on the ground
                 float sp = onSomething ? q.v.magnitude / Mathf.Max(0.03f, q.r) * Mathf.Rad2Deg : q.spin;
                 if (onSomething && q.v.sqrMagnitude > 1e-4f) q.spinAxis = Vector3.Cross(Vector3.up, q.v).normalized;
-                q.rot = Quaternion.AngleAxis(sp * dt, q.spinAxis) * q.rot;
+                float turn = sp * dt;
+                if (!QuickSurf || turn > 0.02f || turn < -0.02f) q.rot = Quaternion.AngleAxis(turn, q.spinAxis) * q.rot;
             }
             long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
             if (pushers.Count > 0 || recent.Count > 0) ApplyPushers(dt);
@@ -1202,7 +1226,9 @@ namespace FPSBase.Mining
         bool CastLooked(ref Grain q, int k, out RaycastHit best, out IMaterialReceiver receiver)
         {
             int n = 0;
-            for (int j = 0; j < CastHits; j++) { var h = castRes[k * CastHits + j]; if (h.collider == null) break; hits[n++] = h; }
+#pragma warning disable 618, 612
+            for (int j = 0; j < CastHits; j++) { var h = castRes[k * CastHits + j]; if (QuickSurf ? h.colliderInstanceID == 0 : h.collider == null) break; hits[n++] = h; }
+#pragma warning restore 618, 612
             return Pick(ref q, n, out best, out receiver);
         }
 
@@ -1399,11 +1425,12 @@ namespace FPSBase.Mining
             if (count == 0 && nfriends.Count == 0) return;
             foreach (var l in lists) l.Clear();
             NetDrawGhosts(); // (a friend's clods, as they have them)
+            float ddt = Time.deltaTime;
             for (int i = 0; i < count; i++)
             {
                 ref Grain q = ref g[i];
                 Vector3 sc = new Vector3(q.r * 1.1f, q.r * 0.85f, q.r);
-                lists[q.cat].Add(Matrix4x4.TRS(DrawnAt(ref q, Time.deltaTime), q.rot, sc));
+                lists[q.cat].Add(Matrix4x4.TRS(DrawnAt(ref q, ddt), q.rot, sc));
             }
             var bounds = new Bounds(Vector3.zero, Vector3.one * 4000f);
             for (int c = 0; c < lists.Length; c++) DrawInstanced(c, lists[c], bounds, true);

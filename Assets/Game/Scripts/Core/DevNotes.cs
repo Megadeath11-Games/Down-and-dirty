@@ -13,6 +13,12 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 124  ·  Dec 9, 2026", title = "Big dozer pushes run smoother",
+                body =
+                "• A 22 t dozer pushing a big pile (about 4,400 clods) now runs about 63 fps instead of 55, and its worst stutters dropped from up to 39 ms to about 24 ms." + "\n" +
+                "• Clods now bump into each other on another CPU core, so the game doesn't wait for it, and each clod looks up the ground once a frame instead of five times." + "\n" +
+                "• The dozer weighs the dirt ahead of its blade once a frame instead of twice." + "\n" +
+                "• Dirt settling is cheaper: each square of ground settles about 2.8x quicker to work out, and sinking clods land in batches." },
             new Post { date = "Update 123  ·  Dec 9, 2026", title = "Dirt rolls over the blade like a wave; the ground near you keeps up",
                 body =
                 "• Dozing: the dirt you cut now rides up the blade's face, curls over the top and falls in front of it, pushed up by the dirt coming up behind it, over and over like a wave (it used to mostly slide along the bottom)." + "\n" +
@@ -1008,6 +1014,8 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Push a big pile with the 22 t dozer: it stays smooth, no stutter",
+            "Dig and dump for a while: dirt still settles and clods still land like before",
             "Doze into a bank: the cut dirt rolls up and over the blade and falls in front of it, again and again",
             "Dig or dump near you: the ground changes straight away, no lag",
             "Swing the bucket along the ground to spread dirt: it pushes clods, not just smooth ground",

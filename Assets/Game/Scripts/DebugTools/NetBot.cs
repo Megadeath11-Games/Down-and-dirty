@@ -1418,7 +1418,7 @@ namespace FPSBase.DebugTools
 
             // ---------------- the host digs out on the bank, steadily, for a while (and the friend, far off, keeps up)
             Vector3 L0 = A + side * (half + 9f) - dir * 8f;
-            int made0 = FPSBase.World.CountryGround.Made;
+            int made0 = FPSBase.World.CountryGround.Made; int madeLog0 = FPSBase.World.CountryGround.MadeLog.Count;
             float worstFrame = 0f;
             if (host)
             {
@@ -1496,6 +1496,7 @@ namespace FPSBase.DebugTools
                 for (float t = 0f; t < 20f; t += Time.deltaTime) { yield return StandAt(B, 0f); yield return null; }
                 int made2 = FPSBase.World.CountryGround.Made - made0;
                 Check(made2 == made, $"and they stay put a while after, not made again ({made2 - made} more)");
+                { var ml = FPSBase.World.CountryGround.MadeLog; Info($"pieces made and put to sleep here since the digging began (now {Time.time:0.0} s): {string.Join("; ", ml.GetRange(Mathf.Min(madeLog0, ml.Count), ml.Count - Mathf.Min(madeLog0, ml.Count)))}"); }
             }
             // (both read at the same moment: the host's walls cave in and its clods land a while after the digging)
             yield return Sync("grid-now");

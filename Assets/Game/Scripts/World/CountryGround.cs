@@ -304,6 +304,7 @@ namespace FPSBase.World
             if (stored != null) site.ReadCells(new BinaryReader(new MemoryStream(stored)), storedCount);
             RiverWater.GroundChanged(OwnRect(k)); // (the water there runs on this ground now)
             MakeMs += m.ms + sw.Elapsed.TotalMilliseconds; Made++;
+            { var cam = FPSBase.Mining.TuftRenderer.ActiveCamera(); MadeLog.Add($"{k} {(stored != null ? "woken" : "new")}{(netAsk ? " for a friend's ground" : "")} at {Time.time:0.0} s, {(cam != null ? Dist(k, cam.transform.position) : -1f):0} m off"); if (MadeLog.Count > 400) MadeLog.RemoveRange(0, 200); }
             if (landNow)
             {
                 sw.Restart();
@@ -319,9 +320,17 @@ namespace FPSBase.World
         /// <summary>(multiplayer) a piece about to sleep or go: its number and ground, to send what's changed there not sent yet.</summary>
         public static System.Action<int, DigSite> BeforeSleep;
 
+        /// <summary>(tests) each piece made or woken: where, why, when, how far from the camera; each one put to sleep.</summary>
+        public static readonly List<string> MadeLog = new();
+        /// <summary>(Dec 10 2026) how long a piece a friend's digging woke stays awake after their last change to it (s). At 15 s, a friend
+        /// digging far off who paused that long had the piece put to sleep and made whole again for their next change (a 40 ms frame here
+        /// each time; the country net test caught it with the host's ground still settling 30 s on). OLD_NETKEEP=1: 15 s, as before.</summary>
+        public static float NetKeepSecs = System.Environment.GetEnvironmentVariable("OLD_NETKEEP") == "1" ? 15f : 60f;
+        static bool netAsk;
         static void Sleep(Tile t)
         {
             if (t.site == null) return;
+            MadeLog.Add($"{t.key} asleep at {Time.time:0.0} s");
             BeforeSleep?.Invoke(NetIndex(t.key), t.site);
             ForestRoadLive.CheckSite(t.site); // (the road over it as it's left)
             if (!t.site.Worked)
@@ -606,8 +615,9 @@ namespace FPSBase.World
             if (n < NetBase) { var l = DigSite.Ordered(); return n >= 0 && n < l.Count ? l[n] : null; }
             n -= NetBase;
             var k = new Vector2Int(n / 4096 - 2048, n % 4096 - 2048);
-            var s = Ensure(k);
-            if (s != null && tiles.TryGetValue(k, out var t)) t.netUntil = Time.time + 15f;
+            netAsk = true; DigSite s;
+            try { s = Ensure(k); } finally { netAsk = false; }
+            if (s != null && tiles.TryGetValue(k, out var t)) t.netUntil = Time.time + NetKeepSecs;
             return s;
         }
 

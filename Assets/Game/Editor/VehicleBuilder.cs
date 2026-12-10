@@ -56,7 +56,7 @@ namespace FPSBase.EditorTools
 
         class VehiclePrefabs
         {
-            public GameObject mini, pickup, dumpTruck, hauler, miningHauler, mixer, water, lineTruck, dozer, loader, grader, bowser, tilt7, goose10, dump5, dump10, loader15, loader30;
+            public GameObject mini, pickup, dumpTruck, hauler, miningHauler, mixer, water, lineTruck, dozer, loader, grader, bowser, tilt7, goose10, dump5, dump10, loader15, loader30, jetboat, boatTrailer;
             public GameObject[] excavators, dozers, skids, semis;
             /// <summary>(Dec 2026) each skinned machine's prefab in every paint (by design), by its own prefab.</summary>
             public System.Collections.Generic.Dictionary<GameObject, GameObject[]> paints = new();
@@ -137,6 +137,9 @@ namespace FPSBase.EditorTools
             p.bowser = SavePrefab(BuildBowser(fm, tm));
             p.tilt7 = SkinSave(p, "tilt7", () => BuildSkinEquipTrailer(false, fm), () => BuildEquipTrailer(false, fm, tm));
             p.goose10 = SkinSave(p, "goose10", () => BuildSkinEquipTrailer(true, fm), () => BuildEquipTrailer(true, fm, tm));
+            // (Dec 10 2026) the river jetboat and its trailer
+            p.jetboat = SavePrefab(BuildJetboat(fm, tm));
+            p.boatTrailer = SavePrefab(BuildBoatTrailer(fm, tm));
             p.semis = new GameObject[SemiFleet.Length];
             for (int i = 0; i < SemiFleet.Length; i++) { var sm = SemiFleet[i]; string smk = SemiSkinKey(sm); p.semis[i] = SkinSave(p, smk, () => BuildSkinSemi(sm, fm, smk), () => BuildSemi(sm, fm, tm)); }
             return p;

@@ -67,8 +67,17 @@ namespace FPSBase.UI
                 if (axles > 0) s.Add(("Drive axles", $"{axles}"));
                 s.Add(("Top speed", $"{semi.driveSpeed * 3.6f:0} km/h"));
             }
+            else if (prefab.GetComponent<JetBoat>() is JetBoat jb)
+            {
+                s.Add(("Drive", "water jet: turning nozzle, reverse bucket"));
+                s.Add(("Top speed", $"about {jb.topSpeedKmh:0} km/h on the plane"));
+                s.Add(("Jet push", $"{jb.thrust / 1000f:0.#} kN"));
+                s.Add(("Draft", "about 25 cm at the keel (runs shallow rivers and creeks)"));
+                s.Add(("Seats", "2 bucket seats and a rear bench"));
+            }
             if (tr != null)
             {
+                if (prefab.GetComponent<BoatTrailer>() != null) s.Add(("Carries", "the jetboat: winch it on, launch it off the back"));
                 if (tr.payloadTons > 0f) s.Add(("Payload", $"{tr.payloadTons:0.#} t"));
                 if (tr.deckSize.sqrMagnitude > 0.01f && tr.payloadTons > 0f) s.Add(("Deck", $"{tr.deckSize.y:0.#} m long, {tr.deckSize.x:0.##} m wide"));
                 s.Add(("Hitch", tr.coupler switch { HitchType.Pintle => "pintle hook / bumper pull", HitchType.Gooseneck => "gooseneck ball (pickup bed)", _ => tr.coupler.ToString() }));

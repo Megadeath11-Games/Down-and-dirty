@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 126  ·  Dec 10, 2026", title = "Jetboats on the rivers, and a trailer to haul them",
+                body =
+                "• New in the dealer's Transport & fuel: the Jetboat 5.7 m ($52,000). A welded-aluminium river jetboat: red topsides with a white stripe, two consoles with wrap windscreens, gauges, a GPS screen and a wheel that turns, bucket seats, a rear bench, the engine box, bow rail, nav lights, and the jet out the back with a nozzle that swings as you steer and a reverse bucket that drops when you back up." + "\n" +
+                "• It really floats on the rivers' water: it sits about 25 cm deep, rocks and leans, gets on the plane at speed (about 60 km/h top) and the current carries it. Steer with the jet (it needs throttle to turn), S drops the reverse bucket. Left with nobody in it, it's tied off where it is." + "\n" +
+                "• The Jetboat Trailer ($6,500): galvanised single-axle trailer with carpeted bunks, keel rollers, guide-ons, fenders, lights and a winch post with a bow stop. Tow it with the pickup's pintle hook. Back it into the river and from its menu winch the boat on (it's pulled up to the bow stop and strapped down) or launch it off the back. A boat parked right behind it on dry ground can be winched on too." },
             new Post { date = "Update 125  ·  Dec 10, 2026", title = "Friends' games stop rebuilding ground you dug far away",
                 body =
                 "• Multiplayer: when the host digs far out in the country, that ground now stays loaded on a friend's game for a minute after the last change (was 15 s), so it isn't dropped and rebuilt with a stutter while the dirt is still settling." },
@@ -1017,6 +1022,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Buy the jetboat and its trailer: tow the trailer to a river with the pickup, back it in, winch the boat on and launch it",
+            "Drive the jetboat up a river: it gets on the plane, turns with the jet, backs up on the bucket and doesn't sink or flip",
+            "Get out of the jetboat in the river: it stays tied off where you left it",
             "Two players: the host digs far from the friend; the friend's game doesn't stutter rebuilding that ground afterwards",
             "Push a big pile with the 22 t dozer: it stays smooth, no stutter",
             "Dig and dump for a while: dirt still settles and clods still land like before",

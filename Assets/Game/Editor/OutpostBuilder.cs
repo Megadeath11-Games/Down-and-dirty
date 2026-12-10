@@ -285,6 +285,13 @@ namespace FPSBase.EditorTools
             // (Dec 2026) every machine in its other two paints: hidden listings on the end that the paint buttons pick (a save keeps a
             // machine by its place in the list: a machine added later goes after these, and gets its paints after it in turn)
             dealer.listings = WithPaints(dealer.listings, prefabs);
+            // (Dec 10 2026) the jetboat and its trailer, after the paints (a save keeps a machine by its place in this list)
+            var more = new System.Collections.Generic.List<VehicleDealer.Listing>(dealer.listings)
+            {
+                L("Transport & fuel", "Jetboat 5.7 m", 52000f, prefabs.jetboat, false, "Welded-aluminium river jetboat: a V-bottom hull that floats about 25 cm deep, a big-block driving a water jet (no propeller to hit rocks), about 60 km/h on the plane. Steer by turning the jet's nozzle (it needs throttle to turn), reverse bucket to back up. Runs the rivers and creeks; tied off where you leave it. Two bucket seats, a rear bench, 150 L tank. Haul it on the jetboat trailer."),
+                L("Transport & fuel", "Jetboat Trailer", 6500f, prefabs.boatTrailer, false, "Galvanised single-axle bumper-pull boat trailer for the pickup's pintle hook: carpeted bunks, keel rollers, winch post with a bow stop and strap. Back it into the river and winch the jetboat on or launch it from its menu (a boat parked right behind it on dry ground can be winched on too)."),
+            };
+            dealer.listings = more.ToArray();
         }
 
         static VehicleDealer.Listing[] WithPaints(VehicleDealer.Listing[] list, VehiclePrefabs prefabs)

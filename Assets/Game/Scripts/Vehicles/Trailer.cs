@@ -848,7 +848,7 @@ namespace FPSBase.Vehicles
                 if (rel.sqrMagnitude > 0.16f) continue;
                 if (!CanCarry(v))
                 {
-                    if (warnedTooBig.Add(v)) GameUI.Toast($"The {displayName} isn't built for the {v.displayName}: it's rated for the skid steers and the 5 t excavator");
+                    if (warnedTooBig.Add(v)) GameUI.Toast(GetComponent<BoatTrailer>() != null ? $"The {displayName} only carries the jetboat" : v is JetBoat ? $"The {displayName} isn't built for a boat: the jetboat goes on its own trailer" : $"The {displayName} isn't built for the {v.displayName}: it's rated for the skid steers and the 5 t excavator");
                     continue;
                 }
                 Chain(v, vrb);
@@ -877,6 +877,13 @@ namespace FPSBase.Vehicles
                 b.ChainTo(on);
                 UpdateMass();
             }
+        }
+
+        /// <summary>(Dec 2026) Chain `v` down where it sits now (the boat trailer's winch: the boat's pulled into its place first).</summary>
+        public void LoadCargo(VehicleBase v)
+        {
+            var vrb = v != null ? v.GetComponent<Rigidbody>() : null;
+            if (vrb != null && !Carries(v)) Chain(v, vrb);
         }
 
         void Chain(VehicleBase v, Rigidbody vrb)
@@ -1154,6 +1161,8 @@ namespace FPSBase.Vehicles
             }
             var tk = Tank;
             if (tk != null) list.Add(FuelPump.FillOption(tk, tk.transform.position));
+            var bt = GetComponent<BoatTrailer>();
+            if (bt != null) bt.AddOptions(list);
         }
 
         /// <summary>Trailers hitched to `v` (or riding on its fifth wheel) add their choices to its menu.</summary>

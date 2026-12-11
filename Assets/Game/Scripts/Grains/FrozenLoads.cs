@@ -30,6 +30,13 @@ namespace FPSBase.Grains
         public static void Clear(Object owner) { if (owner != null) all.Remove(owner); }
         public static bool Has(Object owner) => owner != null && all.ContainsKey(owner);
         public static int Count(Object owner) => owner != null && all.TryGetValue(owner, out var e) ? e.pts.Count : 0;
+        /// <summary>(tests) the middles of `owner`'s clods in the world, where they're drawn now.</summary>
+        public static void Points(Object owner, List<Vector3> into)
+        {
+            if (owner == null || !all.TryGetValue(owner, out var e) || e.follow == null) return;
+            float drop = GrainSim.DrawDropM;
+            foreach (var pt in e.pts) into.Add(e.follow.TransformPoint(pt.l) + Vector3.up * drop);
+        }
 
         internal static void Draw()
         {

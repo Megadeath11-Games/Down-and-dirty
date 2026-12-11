@@ -135,6 +135,9 @@ namespace FPSBase.Vehicles
         /// <summary>(tests) false: the box keeps its grains till its middle is 2 m from the window's edge (the way before).</summary>
         public static bool BedEdgeClear = System.Environment.GetEnvironmentVariable("OLD_BED_EDGE") != "1";
 
+        /// <summary>(tests, OLD_FROZEN_AT=1: false) the frozen load's clods placed against the box as it is now, not as the grains last had it.</summary>
+        public static bool FrozenFromSolved = System.Environment.GetEnvironmentVariable("OLD_FROZEN_AT") != "1";
+
         /// <summary>How steep (degrees) a dump box has to be before its load breaks loose and slides out.</summary>
         public static float BreakLoose = 30f;
 
@@ -153,6 +156,7 @@ namespace FPSBase.Vehicles
             gBed.KeepBankedPts = true; FrozenLoads.Clear(this); frozenVol = -1f;
             gBed.follow = bedVolume.transform; gBed.followPos = bedVolume.center; gBed.followRot = Quaternion.Euler(180f, 0f, 0f);
             gBed.owner = this; gBed.hasOwner = true; gBed.carry = true; gBed.hold = true; gBed.shed = false; gBed.friction = 0.35f;
+            gBed.settle = true;   // (Dec 10 2026: the load settles into a mound of clods, not a sticky cloud: see GrainTool.settle)
             BedPose(out var p, out var q);
             gBed.Set(p, q);
             BedBoxes(p, q);
@@ -194,8 +198,17 @@ namespace FPSBase.Vehicles
                 // riding in the box, not the old striped heap, until they're grains again or the load changes
                 if (n > 0 && gBed.BankedPts.Count > 0 && bedPivot != null && FrozenShow)
                 {
-                    var pts = new List<FrozenLoads.Pt>(gBed.BankedPts.Count); var turn = Matrix4x4.Rotate(Quaternion.Inverse(bedPivot.rotation));
-                    foreach (var b in gBed.BankedPts) pts.Add(new FrozenLoads.Pt { l = bedPivot.InverseTransformPoint(b.p), soil = b.soil, look = turn * GrainSim.LookOf(b.slot) });
+                    // (Dec 10 2026) each clod's place taken in the box as the grains last had it (the tool's pose they were solved against), then
+                    // put in the box as it is now: taken straight from the world against the box now, the box had moved on since the grains'
+                    // last step (at 30 km/h, 17 cm a step), and the whole heap was frozen that much back in it
+                    var turn = Matrix4x4.Rotate(Quaternion.Inverse(bedPivot.rotation));
+                    BedPose(out var nowP, out var nowQ); Quaternion solvedInv = Quaternion.Inverse(gBed.rot);
+                    var pts = new List<FrozenLoads.Pt>(gBed.BankedPts.Count);
+                    foreach (var b in gBed.BankedPts)
+                    {
+                        Vector3 w = FrozenFromSolved ? nowP + nowQ * (solvedInv * (b.p - gBed.pos)) : b.p;
+                        pts.Add(new FrozenLoads.Pt { l = bedPivot.InverseTransformPoint(w), soil = b.soil, look = turn * GrainSim.LookOf(b.slot) });
+                    }
                     FrozenLoads.Set(this, bedPivot, pts); frozenVol = load.volume;
                 }
                 gBed.BankedPts.Clear();

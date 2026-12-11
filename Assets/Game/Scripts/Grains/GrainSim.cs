@@ -28,6 +28,12 @@ namespace FPSBase.Grains {
     internal Vector3 tiltRef;
     /// <summary>(agent exc3) Dirt next to this tool but outside its cavity box and the heap above the rim has no cohesion, so what clings to the outside of a lifted bucket falls (the tool's own load keeps its cohesion).</summary>
     public bool shed;
+    /// <summary>(Dec 10 2026, "the dirt in the bed of the truck doesn't settle ... settle to a mound that gravity pulls it down to and then freeze")
+    /// A box that's hauled in (a truck's dump box): dirt in it, and over it as it comes down into it, has no cohesion, so it settles into a mound
+    /// of clods resting on each other at the soil's own slope, none hanging off another or the box's sides (clay's stickiness is more than
+    /// its weight). With it the box's carry takes its change of speed whole, not a blend toward its speed, and holds the heap over its rim
+    /// too (see GrainSolver.compute, SETTLE).</summary>
+    public bool settle;
     /// <summary>(exc5) A curved container: the cavity box's upper (+y) face is a parabolic roof, y <= lid.x + lid.y z + lid.z z^2 in the tool frame, so the carry assist, hold, shed and load count do not reach the steel's outside under the belly. Off = the plain box.</summary>
     public bool hasLid; public Vector4 lid;
     /// <summary>(Dec 2026) With hasLid: the roof is a table, not the curve. LidN depths (the tool's frame, +y: the floor of a drawn bucket,
@@ -222,6 +228,8 @@ namespace FPSBase.Grains {
     public static float CorrMaxSpeed = 1.5f, ContactDamp = 0f, CapCum = 1f, PlateRule = 1f, SteelWins = 0f, GroundWins = 0f;
     /// <summary>(tests) 0: a grain inside a box of steel is pushed out through that box's nearest face even into the box beside it (the old way: it stayed in the steel).</summary>
     public static float DeepExit = 1f;
+    /// <summary>(Dec 10 2026) false (tests, BED_STICKY=1): a hauled box's load keeps its cohesion, the way before (see GrainTool.settle).</summary>
+    public static bool SettleBeds = System.Environment.GetEnvironmentVariable("BED_STICKY") != "1";
     public static int SleepContacts = 1;
     public static bool SettleEnabled = true, ManualStepping = false;
     /// <summary>Per material (topsoil, clay, sand, gravel): static friction, dynamic friction, restitution, cohesion (m/s2).</summary>
@@ -975,7 +983,7 @@ namespace FPSBase.Grains {
         ti[t] = new TI {
           capMin = new Vector4(tool.capMin.x, tool.capMin.y, tool.capMin.z, tool.friction),
           capMax = new Vector4(tool.capMax.x, tool.capMax.y, tool.capMax.z, tool.heapAbove),
-          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.hasLid && tool.lidTab != null && tool.lidTab.Length >= GrainTool.LidN ? 1024f : 0f) + (stir ? 2048f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f) + (on && tool.resist ? 512f : 0f)),
+          misc = new Vector4(start, on ? tool.boxes.Count : 0, reach, ((on && tool.carry) ? 1f : 0f) + (on && tool.hold ? 4f : 0f) + (on && tool.shed ? 8f : 0f) + (on && tool.hasLid ? 16f : 0f) + (on && tool.hasLid && tool.lidTab != null && tool.lidTab.Length >= GrainTool.LidN ? 1024f : 0f) + (stir ? 2048f : 0f) + (on && tool.noSupport ? 32f : 0f) + (on && tool.letGo ? 64f : 0f) + (on && tool.packed ? 128f : 0f) + (on && tool.mound ? 256f : 0f) + (on && tool.resist ? 512f : 0f) + (on && tool.settle && SettleBeds ? 4096f : 0f)),
           lid = new Vector4(tool.lid.x, tool.lid.y, tool.lid.z, tool.mound ? tool.rimY : tool.lid.w),
           soft = new Vector4(on && tool.resist ? Mathf.Max(0f, tool.resistAcc) : 0f, t, 0f, 0f)
         };

@@ -161,6 +161,7 @@ namespace FPSBase.DebugTools
                         case "grains": yield return GrainDigTests(false); break;
                         case "carryleak": yield return GrainDigTests(false, "Compact Excavator 5 t", 0); yield return GrainDigTests(false, "Excavator 20 t", 1); yield return GrainDigTests(false, "Heavy Excavator 50 t", 2); break;
                         case "graintruck": yield return GrainDigTests(true); break;
+                        case "bedheap": yield return BedHeapTests(); break; // (Dec 10 2026, "the dirt in the bed of the truck doesn't settle")
                         case "grainhopper": yield return GrainHopperTests(); break;
                         case "grainpush": yield return GrainPushTests(); break;
                         case "grainbeds": yield return GrainBedTests(); break;

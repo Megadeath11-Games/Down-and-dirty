@@ -66,6 +66,10 @@ float CohOf(uint m, uint s) { return mat0[m].w + cohWet[m] * ((float)((s >> DAMP
 
 struct ToolPose { float4 p0; float4 p1; float4 q0; float4 q1; };
 struct ToolInfo { float4 capMin; float4 capMax; float4 misc; float4 lid; float4 soft; float4 pp; float4 pq; };   // soft.x: RESIST's force (m/s2); pp, pq: where the tool was at the start of the last substep of the step before (RESIST: how its speed changed)   // cavity box capMin..capMax (the carry assist works inside it); capMax.w = how far the load count reaches out of the mouth (the heap above the rim: the mouth is the -y side); misc: boxStart, boxCount, reach, carry flag
+// (Dec 10 2026) the bottom (in the tool frame: the -y side, the mouth) of the room a container holds its load in: a hauled box (SETTLE,
+// flag 4096) holds the heap over its rim too, its heap allowance and a metre more (a heap a metre over the rim of a pickup's box was
+// left standing in the world as the truck moved off, then slid about the box)
+float3 HoldLo(ToolInfo ti) { float3 lo = ti.capMin.xyz; if ((((uint)(ti.misc.w + 0.5)) & 4096u) != 0u) lo.y -= ti.capMax.w + 1.0; return lo; }
 struct BoxL { float4 c; float4 h; float4 q; };
 
 // ---------------------------------------------------------------- buffers (read-only twins are SRVs of the same memory)
@@ -278,7 +282,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       // until the container lets go (carry off), something touches it, or the owner clears the flag (the reference's "held" grains). Runs every substep, also in tick mode.
       if ((flw & 5u) == 5u && (flw & 512u) == 0u && !held && (!NeedSup(tiw) || (st & ST_SUP) != 0u) && !LetGo(p, tw)) {   // (RESIST: nothing rides asleep; a sleeper in it is woken below as the steel moves, at the steel's speed)
         float3 lw = qrot(qinv(tpw.q0), p - tpw.p0.xyz);
-        if (all(lw >= tiw.capMin.xyz) && all(lw <= tiw.capMax.xyz) && LidOK(tiw, lw, 0.0)) {
+        if (all(lw >= HoldLo(tiw)) && all(lw <= tiw.capMax.xyz) && LidOK(tiw, lw, 0.0)) {
           heldBy = tw;      // (counted after the loop, see there) the load count the readback reports (asleep grains are not in the Velocity pass). (bank2) counted in the LAST substep with the Velocity count: at substep 0 a held grain that a neighbour woke later in the step was counted twice
           p = tpw.p1.xyz + qrot(tpw.q1, lw); held = true; continue;
         }
@@ -338,7 +342,7 @@ void Predict(uint3 id : SV_DispatchThreadID) {
       ToolPose tpz = toolPoses[subIdx * MAXT + tz]; ToolInfo tiz = tools[tz];
       if (tiz.misc.y < 0.5 || (!IsSoft(tiz) && (((uint)(tiz.misc.w + 0.5)) & 5u) != 5u) || LetGo(p, tz)) continue;
       float3 lz = qrot(qinv(tpz.q0), p - tpz.p0.xyz);
-      if (IsSoft(tiz) ? (tiz.soft.x > 0.0 ? SoftBox(tiz, lz, 3.0 * rad) || SoftD(tiz, lz) < 3.0 * rad : InCavity(p, tpz, tiz, 2.0 * rad)) : (all(lz >= tiz.capMin.xyz) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
+      if (IsSoft(tiz) ? (tiz.soft.x > 0.0 ? SoftBox(tiz, lz, 3.0 * rad) || SoftD(tiz, lz) < 3.0 * rad : InCavity(p, tpz, tiz, 2.0 * rad)) : (all(lz >= HoldLo(tiz)) && all(lz <= tiz.capMax.xyz) && LidOK(tiz, lz, 0.0))) { v = ((tpz.p1.xyz + qrot(tpz.q1, lz)) - p) * invDt; break; }
     }
   }
   float3 vfree = v + float3(0, -grav, 0) * dt;
@@ -392,9 +396,24 @@ void Predict(uint3 id : SV_DispatchThreadID) {
     if (ti.misc.y < 0.5 || ((uint)(ti.misc.w + 0.5) & 1u) == 0u || ((st & ST_SUP) == 0u && NeedSup(ti))) continue;
     if (LetGo(p, ta)) break;
     float3 l = qrot(qinv(tp.q0), p - tp.p0.xyz);
-    if (!(all(l >= ti.capMin.xyz) && all(l <= ti.capMax.xyz)) || !LidOK(ti, l, 0.0)) continue;
+    if (!(all(l >= HoldLo(ti)) && all(l <= ti.capMax.xyz)) || !LidOK(ti, l, 0.0)) continue;
     float3 t1 = tp.p1.xyz + qrot(tp.q1, l);
     float3 vt = (t1 - p) * invDt;
+    // SETTLE (flag 4096, Dec 10 2026, "it should remain clods but settle to a mound that gravity pulls it down to and then freeze. with minimal
+    // slosh"): a hauled box's load is not blended toward the box's speed (65% of a clod's own motion taken away each substep: a heap dropped
+    // into a parked truck froze as it landed, a lump standing a metre high, and only slumped and slid about once the truck drove). It takes
+    // the box's change of speed instead, whole (the truck's starts, stops, turns and bumps, so it barely sloshes), and its own way down the
+    // heap is its own: it settles into a mound and sleeps, and asleep it's held
+    if ((((uint)(ti.misc.w + 0.5)) & 4096u) != 0u) {
+      if (woke) break;
+      float3 pb = ti.pp.xyz; float4 qb = ti.pq;
+      if (subIdx > 0u) { ToolPose tb = toolPoses[(subIdx - 1u) * MAXT + ta]; pb = tb.p0.xyz; qb = tb.q0; }
+      float3 dvt = vt - (p - (pb + qrot(qb, l))) * invDt;
+      if (dot(dvt, dvt) > 36.0) break;   // (a truck set down somewhere else is not a push)
+      vn = vfree + dvt; pr = p + vn * dt;
+      AccTool(ta, -grainMass * (vn - vfree), pr - tp.p1.xyz, 0u);
+      break;
+    }
     float rel = length(v - vt);
     float share = saturate((carrySpeed - rel) / (carrySpeed * 0.5)) * carryShare;
     if (share > 0.0) {
@@ -407,12 +426,18 @@ void Predict(uint3 id : SV_DispatchThreadID) {
     // SHED (tool flag 8): dirt next to the tool but outside its cavity box and the heap above the rim does not stick to anything (cohesion off), so what hangs on the outside of a lifted bucket falls
     bool nc = false;
     for (uint tn = 0; tn < toolCount; tn++) {
-      ToolInfo tin = tools[tn]; if (tin.misc.y < 0.5 || (((uint)(tin.misc.w + 0.5)) & 8u) == 0u) continue;
+      ToolInfo tin = tools[tn]; uint fln = (uint)(tin.misc.w + 0.5); if (tin.misc.y < 0.5 || (fln & (8u | 4096u)) == 0u) continue;
       ToolPose tpn = toolPoses[subIdx * MAXT + tn];
-      float3 dn = p - tpn.p0.xyz; if (dot(dn, dn) > tin.misc.z * tin.misc.z) continue;
+      // (SETTLE, flag 4096: a hauled box's zone reaches a metre and a half higher, for the heap and the dirt coming down into it)
+      float upx = (fln & 4096u) != 0u ? 1.5 : 0.0;
+      float3 dn = p - tpn.p0.xyz; if (dot(dn, dn) > (tin.misc.z + upx) * (tin.misc.z + upx)) continue;
       float3 ln = qrot(qinv(tpn.q0), dn); float m = 2.0 * rad;
-      bool inz = ln.x >= tin.capMin.x - m && ln.x <= tin.capMax.x + m && ln.y >= tin.capMin.y - tin.capMax.w - m && ln.y <= tin.capMax.y + m && ln.z >= tin.capMin.z - m && ln.z <= tin.capMax.z + m && LidOK(tin, ln, m);
-      if (!inz || (((uint)(tin.misc.w + 0.5)) & 1u) == 0u) nc = true;
+      bool inz = ln.x >= tin.capMin.x - m && ln.x <= tin.capMax.x + m && ln.y >= tin.capMin.y - tin.capMax.w - m - upx && ln.y <= tin.capMax.y + m && ln.z >= tin.capMin.z - m && ln.z <= tin.capMax.z + m && LidOK(tin, ln, m);
+      if ((fln & 8u) != 0u && (!inz || (fln & 1u) == 0u)) nc = true;
+      // SETTLE (Dec 10 2026, "it should remain clods but settle to a mound that gravity pulls it down to and then freeze"): dirt in a hauled
+      // box, or coming down into it, does not stick: the clods settle onto each other into a mound at the soil's own slope, none left hanging
+      // off another or off the sides (clay's pull is more than its weight)
+      if ((fln & 4096u) != 0u && inz) nc = true;
     }
     if (((st & ST_NOCOH) != 0u) != nc) { st = nc ? (st | ST_NOCOH) : (st & ~ST_NOCOH); stateW[i] = st; }
   }
@@ -816,7 +841,7 @@ void Velocity(uint3 id : SV_DispatchThreadID) {
         if (!nearHold && OverflowNear != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
         continue;
       }
-      if (all(lh >= tih.capMin.xyz) && all(lh <= tih.capMax.xyz) && LidOK(tih, lh, 0.0)) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inHold = !LetGo(x, th); holdPacked = (((uint)(tih.misc.w + 0.5)) & 128u) != 0u; break; }
+      if (all(lh >= HoldLo(tih)) && all(lh <= tih.capMax.xyz) && LidOK(tih, lh, 0.0)) { vHold = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; inHold = !LetGo(x, th); holdPacked = (((uint)(tih.misc.w + 0.5)) & 128u) != 0u; break; }
       if (!nearHold && OverflowNear != 0u && (((uint)(tih.misc.w + 0.5)) & 128u) != 0u && InCavity(x, tph, tih, 3.0 * rad) && !LetGo(x, th)) { vNear = ((tph.p1.xyz + qrot(tph.q1, lh)) - (tph.p0.xyz + qrot(tph.q0, lh))) * invDt; nearHold = true; }
     }
     if (inHold) nearHold = false;

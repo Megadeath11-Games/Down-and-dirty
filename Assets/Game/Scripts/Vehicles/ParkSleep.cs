@@ -35,6 +35,7 @@ namespace FPSBase.Vehicles
         readonly System.Func<Vector3, float> probe;
         float still, lookAt, mass, tolerance = GroundMoved;
         Vector3 sleptAt;
+        float lastStep = -1f;
         /// <summary>Asked just before it goes to sleep: true, not now (a boat with its hull caught in the bank stays awake).</summary>
         public System.Func<bool> Veto;
         bool sleeping;
@@ -59,6 +60,11 @@ namespace FPSBase.Vehicles
         /// </summary>
         public bool Step(bool free, bool grounded, float dt)
         {
+            // (not looked at for a while: it was a friend's, on a trailer, held still by hand, someone was in it. Whatever it was
+            // doing then, it starts again awake: a boat handed back from a friend's game floats again at once)
+            float now = Time.time;
+            if (now - lastStep > 0.25f && sleeping) { if (rb != null) rb.WakeUp(); Used++; Wake(ref WokeUsed); }
+            lastStep = now;
             free = free && On && rb != null && !rb.isKinematic && !v.Occupied && !v.NetRemote && !v.AutoDriven && !v.NetAuto && !v.RidingTrailer;
             if (sleeping)
             {

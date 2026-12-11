@@ -167,10 +167,12 @@ namespace FPSBase.Mining
         static float Behind(float x, float z, out Vector2 f)
         {
             f = default;
+            if (keeps.Count == 0) return 0f;
+            int frame = Time.frameCount; // (asked once, not once a blade piece: this runs for every square a sinking clod's dirt goes over)
             for (int i = 0; i < keeps.Count; i++)
             {
                 var k = keeps[i];
-                if (Time.frameCount - k.frame > 2) continue;
+                if (frame - k.frame > 2) continue;
                 Vector2 d = new Vector2(x, z) - k.edge;
                 float along = Vector2.Dot(d, k.f), lat = Mathf.Abs(d.x * k.f.y - d.y * k.f.x);
                 if (along < 0.1f && along > -k.back && lat < k.half) { f = k.f; return 0.1f - along; }

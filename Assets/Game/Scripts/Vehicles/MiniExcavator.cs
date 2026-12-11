@@ -1306,6 +1306,9 @@ namespace FPSBase.Vehicles
             bucketLoadVisual.localPosition = loadBasePos + Vector3.up * loadBaseScale.y * (h - 1f) * 0.5f;
         }
 
+        ParkSleep rest; bool restLooked;
+        /// <summary>Asleep where it was left (see ParkSleep).</summary>
+        public bool ParkedAsleep => rest != null && rest.Sleeping;
         void FixedUpdate() { long t0 = Core.LagParts.T(); FixedUpdateCore(); Core.LagParts.ExcavMs += Core.LagParts.Since(t0); }
         void FixedUpdateCore()
         {
@@ -1316,6 +1319,9 @@ namespace FPSBase.Vehicles
             GrainFixed(Time.fixedDeltaTime);
             long q2 = Core.LagParts.T(); Core.LagParts.ExcavGrainMs += Core.LagParts.Since(q1);
             if (rb.isKinematic) { Overload = 0f; return; }
+            // (Dec 10 2026) parked with nobody in it and still: asleep, nothing to work out (see ParkSleep)
+            if (!restLooked) { restLooked = true; rest = ParkSleep.For(this, rb, suspension); }
+            if (rest != null && rest.Step(!testInputs.HasValue && !gMode && Mathf.Abs(trackInput) < 0.01f && Mathf.Abs(turnInput) < 0.01f, suspension.Contacts == 0 || suspension.Touching > 0, Time.fixedDeltaTime)) { Overload = 0f; return; }
             ArmWeightStep();
             suspension.Step();
             long q3 = Core.LagParts.T(); Core.LagParts.ExcavTrackMs += Core.LagParts.Since(q2);

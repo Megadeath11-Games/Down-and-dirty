@@ -622,7 +622,18 @@ namespace FPSBase.Vehicles
         }
 
         // nobody in the cab: the box stays where it was left and keeps emptying
-        protected override void IdleUpdate(float dt) { DumpStep(dt); ApplyDrive(testThrottle, testSteer, Mathf.Abs(testThrottle) < 0.01f && !testCoast); }
+        protected override void IdleUpdate(float dt)
+        {
+            DumpStep(dt);
+            // (Dec 10 2026) parked with nobody in it, its box down and still: asleep, its wheels left as they are (see ParkSleep)
+            if (!restLooked) { restLooked = true; rest = ParkSleep.For(this, rb, wheels); }
+            if (rest != null && rest.Step(Mathf.Abs(testThrottle) < 0.01f && Mathf.Abs(testSteer) < 0.01f && !testCoast && tilt < 0.01f, AnyWheelDown(), dt)) return;
+            ApplyDrive(testThrottle, testSteer, Mathf.Abs(testThrottle) < 0.01f && !testCoast);
+        }
+        ParkSleep rest; bool restLooked;
+        /// <summary>Asleep where it was left (see ParkSleep).</summary>
+        public bool ParkedAsleep => rest != null && rest.Sleeping;
+        bool AnyWheelDown() { foreach (var w in wheels) if (w != null && w.isGrounded) return true; return false; }
         float testThrottle, testSteer;
         public override bool AutoDriven => !Occupied && (Mathf.Abs(testThrottle) > 0.01f || Mathf.Abs(testSteer) > 0.01f);
         /// <summary>Tests: steer with nobody in the cab (-1 left … 1 right).</summary>

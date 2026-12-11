@@ -14,7 +14,7 @@ namespace FPSBase.DebugTools
     /// card for each, the slowest frames, and (a development build) Unity's own recording to read back in the editor.
     /// Run in the built game: -smoke report.txt with SMOKE_ONLY=vrperf.
     /// </summary>
-    public static class VrPerf
+    public static partial class VrPerf
     {
         static readonly FrameTiming[] ft = new FrameTiming[1];
 
@@ -270,6 +270,7 @@ namespace FPSBase.DebugTools
         public static IEnumerator Run(StringBuilder log, string reportPath)
         {
             if (System.Environment.GetEnvironmentVariable("VRPERF_ONLY") == "save") { yield return RunSave(log, reportPath); yield break; }
+            if (System.Environment.GetEnvironmentVariable("VRPERF_ONLY") == "fleet") { yield return RunFleet(log, reportPath); yield break; }
             if (!World.WorldGen.Generated)
             {
                 var ms = World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;

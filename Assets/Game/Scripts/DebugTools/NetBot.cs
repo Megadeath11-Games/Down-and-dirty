@@ -154,6 +154,7 @@ namespace FPSBase.DebugTools
             Info($"{role} starting (frame {Time.frameCount}), {crew} players, connection: {LanLink.SimInfo}");
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "joinperf") { yield return NetBotJoin.Run(role, dir, crew); yield break; } // (a friend's join timed: NetBotJoin.cs)
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "vrperf") { yield return VrPerf.RunNet(role, dir, crew); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "fleetnet") { yield return VrPerf.RunFleetNet(role, dir, crew); yield break; } // (a player's own world hosted, timed: VrPerf.FleetNet.cs)
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "trio") { yield return TrioScript(); yield break; } // (three players: NetBotTrio.cs)
             if (role == "join2") { yield return Observer(); yield break; }
             yield return Frames(120);

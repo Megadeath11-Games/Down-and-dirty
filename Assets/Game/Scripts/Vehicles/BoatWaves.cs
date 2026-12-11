@@ -134,6 +134,7 @@ namespace FPSBase.Vehicles
         static Material[] mats;
         static readonly float[] Alpha = { 0.42f, 0.28f, 0.16f, 0.07f };
         const int Buckets = 4;
+        static readonly int[] Sides = { -1, 1 }; // (one array, not a new one for every section of every wake every frame)
         static readonly float[] Lat = { -0.45f, 0f, 0.45f }; // (across one crest, in its widths: the white line along its top)
         readonly List<Vector3> verts = new();
         readonly List<int>[] tris = { new(), new(), new(), new() };
@@ -189,7 +190,7 @@ namespace FPSBase.Vehicles
                     float age = Mathf.Max(0f, now - s.t);
                     float amp = Amp(s.v) * Mathf.Exp(-age / 2f) * Mathf.Clamp01(age * 4f + 0.25f);
                     float c = HalfBeam + Spread * s.v * age, w = 0.45f + 0.22f * age;
-                    foreach (int sg in new[] { -1, 1 })
+                    foreach (int sg in Sides)
                         for (int j = 0; j < Lat.Length; j++)
                         {
                             float d = sg * (c + Lat[j] * w);

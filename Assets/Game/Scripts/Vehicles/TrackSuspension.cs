@@ -330,7 +330,7 @@ namespace FPSBase.Vehicles
                 // body of their own (Mining/RockShell.cs), so they weren't the machine's own steel here: curled back over the front
                 // wheels they were "ground" to stand on, the springs lifted the machine onto its own bucket, and the bucket went up with it
                 if (h.collider.gameObject.layer == RockShell.ShellLayer) continue;
-                if (ignorePiles && h.collider.GetComponent<DirtPile>() != null) continue;
+                if (ignorePiles && h.collider.TryGetComponent<DirtPile>(out _)) continue;
                 if (ignore != null && ignore(h.collider)) continue;
                 if (h.distance < bd) { bd = h.distance; best = h; }
             }

@@ -17,11 +17,15 @@ namespace FPSBase.Vehicles
         public float hLinkLength, dogboneLength;
 
         void LateUpdate() => Apply();
+        Vector3 lastE = new Vector3(float.NaN, 0f, 0f);
 
         public void Apply()
         {
             if (stick == null || bucketEar == null || hLink == null || dogbone == null) return;
             Vector3 e = stick.InverseTransformPoint(bucketEar.position);
+            // (Dec 10 2026) the bucket's ear where it was last frame: nothing to move (see HydraulicCylinder)
+            if (HydraulicCylinder.Same && e == lastE) return;
+            lastE = e;
             var h = new Vector2(hLink.localPosition.z, hLink.localPosition.y);
             var d = new Vector2(e.z, e.y);
             Vector2 j = CircleIntersect(h, hLinkLength, d, dogboneLength);

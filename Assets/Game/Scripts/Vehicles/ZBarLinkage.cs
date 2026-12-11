@@ -21,10 +21,15 @@ namespace FPSBase.Vehicles
         public Vector2 ear;              // push rod pin on the bucket, in the bucket's frame (z, y)
 
         void LateUpdate() => Solve();
+        Quaternion lastR; bool solved;
 
         public void Solve()
         {
             if (bucketPivot == null || bellcrank == null || pushrod == null) return;
+            // (Dec 10 2026) the bucket turned as it was last frame: nothing to move (see HydraulicCylinder)
+            var br = bucketPivot.localRotation;
+            if (HydraulicCylinder.Same && solved && br.x == lastR.x && br.y == lastR.y && br.z == lastR.z && br.w == lastR.w) return;
+            lastR = br; solved = true;
             float ex = bucketPivot.localEulerAngles.x; if (ex > 180f) ex -= 360f;
             float b = -ex * Mathf.Deg2Rad; // (+ = the bucket's front tipped up)
             Vector2 pinD = new Vector2(tip.x + ear.x * Mathf.Cos(b) - ear.y * Mathf.Sin(b), tip.y + ear.x * Mathf.Sin(b) + ear.y * Mathf.Cos(b));

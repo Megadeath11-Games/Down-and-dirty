@@ -194,8 +194,14 @@ namespace FPSBase.Vehicles
             if (mat == null || cube == null) return;
             var cam = FPSBase.Mining.TuftRenderer.ActiveCamera();
             if (cam != null && (cam.transform.position - transform.position).sqrMagnitude > drawDistance * drawDistance) return;
-            plates.Clear(); ribs.Clear();
             Matrix4x4 l2w = transform.localToWorldMatrix;
+            // (Dec 10 2026) standing still, the belts not run on: the same shoes as last frame, drawn again without working them out
+            if (lastOffs == null || lastOffs.Length != belts.Length) lastOffs = new float[belts.Length];
+            bool same = HydraulicCylinder.Same && plates.Count > 0 && l2w == lastL2w;
+            for (int i = 0; i < belts.Length; i++) { if (belts[i].offset != lastOffs[i]) same = false; lastOffs[i] = belts[i].offset; }
+            if (same) { Render(lastMaxZ); return; }
+            lastL2w = l2w;
+            plates.Clear(); ribs.Clear();
             float maxZ = 0f;
             foreach (var b in belts)
             {
@@ -223,6 +229,13 @@ namespace FPSBase.Vehicles
                 }
             }
             if (plates.Count == 0) return;
+            lastMaxZ = maxZ;
+            Render(maxZ);
+        }
+        Matrix4x4 lastL2w; float[] lastOffs; float lastMaxZ;
+
+        void Render(float maxZ)
+        {
             var bounds = new Bounds(transform.position, Vector3.one * (maxZ * 2f + 4f));
             var rp = new RenderParams(mat)
             {

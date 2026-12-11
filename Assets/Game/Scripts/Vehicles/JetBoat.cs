@@ -181,6 +181,9 @@ namespace FPSBase.Vehicles
             top = 0f; return false;
         }
 
+        ParkSleep rest;
+        /// <summary>Asleep where it was left (see ParkSleep).</summary>
+        public bool ParkedAsleep => rest != null && rest.Sleeping;
         void FixedUpdate()
         {
             stepNo++;
@@ -192,6 +195,16 @@ namespace FPSBase.Vehicles
                 if (VehicleSpot.Floor(keel).y - keel.y > 0.25f) KeepOutOfGround();
             }
             if (rb == null || rb.isKinematic || NetRemote || RidingTrailer || pts == null) { afloat = false; return; }
+            // (Dec 10 2026) tied off with nobody in it and still on still water: asleep, the hull's 56 points not floated each step
+            // (it wakes when the water under it rises or falls 2 cm, a wake comes by, or anything touches it; see ParkSleep)
+            if (rest == null)
+            {
+                Vector3 mn = new Vector3(1e9f, 1e9f, 1e9f), mx = -mn;
+                foreach (var q in pts) { mn = Vector3.Min(mn, q.at); mx = Vector3.Max(mx, q.at); }
+                rest = ParkSleep.ForHull(this, rb, mn, mx, w => WaterTop(w, out float tp) ? tp + BoatWaves.Height(w, this) : -99f, 0.02f);
+                rest.Veto = () => wetShare < 0.5f || InGround() > 0.02f; // (only floating free: not aground, not caught in a bank)
+            }
+            if (rest.Step(!Occupied && !testing && RopeTo == null && Mathf.Abs(throttle) < 0.01f, afloat, Time.fixedDeltaTime)) return;
             var t = transform;
             float dt = Time.fixedDeltaTime;
             float g = Physics.gravity.magnitude;
@@ -264,6 +277,7 @@ namespace FPSBase.Vehicles
         }
 
         float sprayAt;
+        static readonly int[] Sides = { -1, 1 };
         protected override void Update()
         {
             base.Update();
@@ -283,7 +297,7 @@ namespace FPSBase.Vehicles
             if (v > 3f && v < 12f)
             {
                 float hump = Mathf.Sin(Mathf.InverseLerp(3f, 12f, v) * Mathf.PI);
-                foreach (int sd in new[] { -1, 1 })
+                foreach (int sd in Sides)
                 {
                     Vector3 bow = t.TransformPoint(new Vector3(sd * 0.75f, 0.2f, 0.9f));
                     WaterSplash.Instance.Spray(new Vector3(bow.x, top, bow.z), t.right * sd * (1.5f + v * 0.25f) + fwd * v * 0.3f, Mathf.RoundToInt(hump * 3f), 0.8f + hump * 1.6f, 0.3f, 0.8f);

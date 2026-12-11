@@ -50,6 +50,9 @@ namespace FPSBase.Vehicles
         Collider[] myColliders, tools;
         readonly HashSet<int> ignoredPiles = new();
         float testThrottle;
+        ParkSleep rest; bool restLooked;
+        /// <summary>Asleep where it was left (see ParkSleep).</summary>
+        public bool ParkedAsleep => rest != null && rest.Sleeping;
 
         /// <summary>Automated tests: drive without a player in the seat.</summary>
         public void TestDrive(float throttleInput) => testThrottle = throttleInput;
@@ -126,6 +129,9 @@ namespace FPSBase.Vehicles
             IgnorePileCollisions();
             if (!Occupied) { throttle = testThrottle; steer = testSteer; }
             if (rb.isKinematic) return;
+            // (Dec 10 2026) parked with nobody in it and still: asleep, nothing to work out (see ParkSleep)
+            if (!restLooked) { restLooked = true; rest = ParkSleep.For(this, rb, suspension); }
+            if (rest != null && rest.Step(Mathf.Abs(throttle) < 0.01f && Mathf.Abs(steer) < 0.01f, suspension.Contacts == 0 || suspension.Touching > 0, Time.fixedDeltaTime)) return;
             suspension.Step();
             GroundPushBack();
             bool grounded = suspension.Contacts > 0 ? suspension.Touching > 0
@@ -190,7 +196,7 @@ namespace FPSBase.Vehicles
             foreach (var h in Physics.RaycastAll(p + Vector3.up * 3f, Vector3.down, 12f, ~0, QueryTriggerInteraction.Ignore))
             {
                 if (h.collider.transform.IsChildOf(transform)) continue;
-                if (!includePiles && h.collider.GetComponent<DirtPile>() != null) continue;
+                if (!includePiles && h.collider.TryGetComponent<DirtPile>(out _)) continue;
                 if (h.point.y > best) best = h.point.y;
             }
             return best;

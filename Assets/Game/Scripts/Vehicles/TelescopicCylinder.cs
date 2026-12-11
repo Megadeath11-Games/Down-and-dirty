@@ -15,11 +15,15 @@ namespace FPSBase.Vehicles
         public float stageLength = 1f;
 
         void LateUpdate() => Apply();
+        Vector3 lastA = new Vector3(float.NaN, 0f, 0f), lastB;
 
         public void Apply()
         {
             if (a == null || b == null || stages == null || stages.Length == 0) return;
             Vector3 pa = a.position, pb = b.position, d = pb - pa;
+            // (Dec 10 2026) the pins where they were last frame: nothing to move (see HydraulicCylinder)
+            if (HydraulicCylinder.Same && pa == lastA && pb == lastB) return;
+            lastA = pa; lastB = pb;
             float len = d.magnitude;
             if (len < 1e-5f) return;
             Vector3 side = transform.parent != null ? transform.parent.right : Vector3.right;

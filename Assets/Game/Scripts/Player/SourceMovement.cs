@@ -414,6 +414,14 @@ namespace FPSBase.Player
             }
         }
 
+        /// <summary>(Dec 10 2026) shoved by a blast: `dv` m/s added to how you're moving (up off your feet if it lifts you).</summary>
+        public void Shove(Vector3 dv)
+        {
+            if (State == MoveState.Mantle) return;
+            velocity += dv;
+            if (dv.y > 0.5f) { Grounded = false; State = MoveState.Air; jumpedThisFrame = true; }
+        }
+
         public void Teleport(Vector3 position)
         {
             cc.enabled = false;

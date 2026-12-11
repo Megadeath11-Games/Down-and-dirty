@@ -269,6 +269,7 @@ namespace FPSBase.Mining
             if (primary && !countryTile) RoadHard();
             if (countryTile) { WakeParts[1] += Core.LagParts.Since(wk0); wk0 = Core.LagParts.T(); }
             if (countryTile) SetUpCountryTile();
+            ApplyBlasted(); // (Dec 10 2026: where charges went off, the hard standing stays broken)
             if (countryTile) { WakeParts[2] += Core.LagParts.Since(wk0); wk0 = Core.LagParts.T(); }
 
             GenerateGeology();

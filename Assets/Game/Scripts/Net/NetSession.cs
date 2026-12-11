@@ -130,6 +130,7 @@ namespace FPSBase.Net
             UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneReloaded;
             AssignSceneIds();
             HookNature();
+            HookBombs(); // (Dec 10 2026: sticky charges)
             VehicleBase.NetEntered = v => { if (InSession) SendClaim(v, true); };
             VehicleBase.NetExited = v => { if (InSession) SendClaim(v, false); };
             VehicleBase.NetForwardLoad = ForwardLoad;
@@ -798,6 +799,7 @@ namespace FPSBase.Net
                 case MsgGroundSums: ReadGroundSums(from, r); break;
                 case MsgGroundFix: ReadGroundFix(from, r); break;
                 case MsgResendAsk: ReadResendAsk(r); break;
+                case MsgBomb: ReadBomb(r); break;
                 case MsgBye: break;
             }
         }
@@ -1256,7 +1258,7 @@ namespace FPSBase.Net
             w.Write(inVehicle);
             // (Dec 2026) what's in their hands: the metal detector
             if (localDetector == null) localDetector = localPlayer.GetComponent<FPSBase.Player.MetalDetector>();
-            w.Write((byte)(localDetector != null && localDetector.Out ? 1 : 0));
+            w.Write((byte)((localDetector != null && localDetector.Out ? 1 : 0) | BombHands()));
             Send(w, false, null);
         }
 
@@ -1270,7 +1272,9 @@ namespace FPSBase.Net
             }
             a.pos = ReadV3(r); a.yaw = r.ReadSingle(); a.speed = r.ReadSingle(); a.crouch = r.ReadSingle(); a.grounded = r.ReadBoolean();
             a.vehicle = r.ReadInt32();
-            a.detector = (r.ReadByte() & 1) != 0;
+            byte hands = r.ReadByte();
+            a.detector = (hands & 1) != 0;
+            ReadBombHands(a, hands); // (Dec 10 2026: a sticky charge in their hand)
         }
 
         Avatar MakeAvatar(string who)
@@ -1314,6 +1318,7 @@ namespace FPSBase.Net
                 bool holds = a.detector && v == null;
                 if (holds && a.held == null) a.held = FPSBase.Player.MetalDetector.BuildHeld(a.root.transform);
                 if (a.held != null && a.held.activeSelf != holds) a.held.SetActive(holds);
+                ShowHeldBomb(a, v == null);
                 if (v != null)
                 {
                     var eye = v.CabEye;
@@ -1548,6 +1553,7 @@ namespace FPSBase.Net
             SendSitesTo(to); // and the houses being built
             SendNatureTo(to); // and the rocks and trees
             SendLots(to); // and the land: who owns which lot, the roads on it
+            SendBlastsTo(to); // and where sticky charges went off (the hard ground broken there)
         }
 
         // ------------------------------------------------------------------ helpers

@@ -56,6 +56,8 @@ namespace FPSBase.Core
         Lights,
         // (Dec 2026) the excavator's quick hitch: let the bucket on it go / couple the bucket it's lined up over
         SwapBucket,
+        // (Dec 10 2026) the sticky charge: take it out / put it away, and throw it (hold to throw further)
+        BombToggle, BombThrow,
     }
 
     /// <summary>Controller inputs (Xbox names; a PlayStation pad is the same places: A = Cross, B = Circle, X = Square, Y = Triangle).</summary>
@@ -175,6 +177,8 @@ namespace FPSBase.Core
 
             new(GameAction.Chat, "Multiplayer", "Text chat (in a machine that uses this key, Enter opens it)", Key.T),
             new(GameAction.Lights, General, "Machine lights on / off", Key.N),
+            new(GameAction.BombToggle, "Sticky charge (on foot)", "Take out / put away a sticky charge", Key.Y),
+            new(GameAction.BombThrow, "Sticky charge (on foot)", "Throw it (hold to throw further; left mouse works too)", Key.R),
         };
 
         /// <summary>The chat box is open: the game's controls are all off while you type.</summary>
@@ -203,6 +207,7 @@ namespace FPSBase.Core
             [GameAction.MoveForward] = Pad.LUp, [GameAction.MoveBack] = Pad.LDown, [GameAction.MoveLeft] = Pad.LLeft, [GameAction.MoveRight] = Pad.LRight,
             [GameAction.Jump] = Pad.A, [GameAction.Crouch] = Pad.B, [GameAction.Sprint] = Pad.L3,
             [GameAction.DetectorToggle] = Pad.DUp, [GameAction.HandDig] = Pad.RT, [GameAction.DetectorDiscriminate] = Pad.DRight,
+            [GameAction.BombToggle] = Pad.Y, [GameAction.BombThrow] = Pad.RT,
             // driving: triggers for gas / brake-reverse, left stick steers
             [GameAction.DriveForward] = Pad.RT, [GameAction.DriveBack] = Pad.LT, [GameAction.SteerLeft] = Pad.LLeft, [GameAction.SteerRight] = Pad.LRight,
             [GameAction.Handbrake] = Pad.A,

@@ -199,6 +199,7 @@ namespace FPSBase.Core
                     WriteCountryRocks(w); Lap("rocks"); // (the country's rocks that have been moved, loosened or taken)
                     WriteDrivers(w); Lap("drivers"); // (the drivers hired for the dump trucks)
                     FPSBase.Vehicles.LooseBucket.SaveWrite(w); Lap("buckets"); // (excavator buckets lying off their machines; older saves end before it)
+                    FPSBase.World.Blast.SaveWrite(w); Lap("blasts"); // (Dec 10 2026: where charges went off, their rocks, the charges you carry; older saves end before it)
                 }
                 var blocks = later; later = null;
                 byte[] main = mainStream.GetBuffer(); int mainLen = (int)mainStream.Length;
@@ -739,6 +740,7 @@ namespace FPSBase.Core
                 ReadCountryRocks(r);
                 ReadDrivers(r, machines);
                 FPSBase.Vehicles.LooseBucket.SaveRead(r); // (excavator buckets lying off their machines)
+                FPSBase.World.Blast.SaveRead(r); // (where charges went off, their rocks, the charges you carry)
             }
             catch (Exception e) { error = "The save is damaged: " + e.Message; }
 

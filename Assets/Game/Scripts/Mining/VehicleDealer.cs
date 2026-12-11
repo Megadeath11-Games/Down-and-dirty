@@ -110,6 +110,8 @@ namespace FPSBase.Mining
                 if (GUI.Button(new Rect(area.x, y, tabW, 40), label, on ? FPSBase.UI.ShopTheme.TabOn : FPSBase.UI.ShopTheme.Tab)) { tab = c + 1; gridScroll = Vector2.zero; }
                 y += 46;
             }
+            // (Dec 10 2026) sticky charges for blasting rock
+            FPSBase.Player.StickyBomb.DrawShop(new Rect(area.x, area.yMax - 64 - 120, tabW, 110));
             GUI.Label(new Rect(area.x, area.yMax - 64, tabW, 64),
                 "Hover over a machine for its specs, click to keep it selected. Big machines are delivered to the heavy-equipment yard.", FPSBase.UI.ShopTheme.DimStyle);
 

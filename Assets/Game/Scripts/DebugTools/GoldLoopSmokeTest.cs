@@ -454,6 +454,7 @@ namespace FPSBase.DebugTools
                         case "soil": yield return SoilTests(); break;
                         case "washfuel": yield return WashFuelTests(); break;
                         case "fasttravel": yield return FastTravelTests(); break;
+                        case "blast": yield return BlastTests(); break; // (Dec 10 2026, "a sticky bomb of sorts to throw onto the wall to explode the stone into rocks")
                         case "fasttravelold": FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; FPSBase.Core.MoveJobs.Spread = false; yield return FastTravelTests(); FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; break;
                         case "slosh": yield return SloshTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;

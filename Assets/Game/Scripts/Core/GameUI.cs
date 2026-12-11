@@ -53,7 +53,7 @@ namespace FPSBase.Core
         string[] KeyGroupsNow()
         {
             var v = ActiveVehicle as FPSBase.Vehicles.VehicleBase;
-            if (ActiveVehicle == null) return new[] { "On foot", "Metal detector (on foot)", "Setting out a house" };
+            if (ActiveVehicle == null) return new[] { "On foot", "Metal detector (on foot)", "Setting out a house", "Sticky charge (on foot)" };
             return v switch
             {
                 FPSBase.Vehicles.Bulldozer => new[] { "Bulldozer", "Driving" },
@@ -871,6 +871,9 @@ namespace FPSBase.Core
             H("Metal detector (on foot)");
             P($"{K(GameAction.DetectorToggle)} takes it out. Walk slowly over the dirt field: HIGH tone = gold, middle = coins/relics, low grunt = junk iron. {K(GameAction.DetectorDiscriminate)} ignores iron.");
             P($"Stand where it's loudest and press {K(GameAction.HandDig)} to dig with the shovel until the find pops out. Nuggets go to your gold, coins and relics pay cash. Bigger finds ring deeper.");
+            H("Sticky charges (blasting rock)");
+            P($"Buy sticky charges at the equipment dealer (left side of the shop). {K(GameAction.BombToggle)} takes one out; aim and hold {K(GameAction.BombThrow)} (or the left mouse button) to wind up, let go to throw. It sticks where it lands (a rock face, the ground, a machine), beeps and blinks for four seconds and goes off. Stand well back: the blast knocks you and machines about.");
+            P("The blast breaks a crater out of the stone: loose rocks to push with a dozer or pick up with a bucket or thumb, and broken rock on the ground. Hard ground it breaks can be dug from then on. Crown land can't be blasted. In VR, the charge is in your right hand: squeeze the grip, swing and let go to throw it.");
             H("Machines");
             P($"{K(GameAction.Phone)} opens your phone: people in the town over the hill (east, follow the road from the heavy yard) text you jobs, a gravel driveway or a trench (how long, deep and wide, and where on their lot), with what they'll pay. Accept one and it's marked out (a light blue box shows how wide and deep to dig), pinned on the map, an orange beacon stands over the house, and the text tells you which way to turn coming into town. Don't hit their house, mailbox, fences or trees: they take a share off the bill for damage. Buy gravel at the landscape supply at the north end of West Ave (back a truck under the bin), dump it on the drive, spread it with a skid steer, then Finish on the phone to get paid.");
             P("Playing with friends, everyone gets the same customers. Accept a job Just me (all the pay is yours) or Share with crew (anyone can do it and finish it, and the pay is split between everyone).");

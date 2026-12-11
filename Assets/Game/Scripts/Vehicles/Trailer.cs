@@ -976,16 +976,92 @@ namespace FPSBase.Vehicles
         /// level behind it, whatever the ground: with the ground rising behind, or a hitch lower than the coupler sits level, its
         /// wheels and frame started in the dirt and the physics flung it off, flipping.
         /// </summary>
-        void SitOnGround(Vector3 pivot)
+        void SitOnGround(Vector3 pivot, Transform tractor)
+        {
+            // (Dec 10 2026, "the trailer gets stuck in hills") and rolled to the ground across it too: on a side slope it was
+            // set down level, its low side's wheels half a metre in the hill, and it was thrown about or dug in. A few goes,
+            // as each tips the other's wheels a little.
+            if (!VehicleBase.RigFit) { PitchToGround(pivot, null); return; }
+            for (int i = 0; i < 3; i++) { PitchToGround(pivot, tractor); RollToGround(pivot, tractor); }
+            PitchToGround(pivot, tractor);
+        }
+
+        /// <summary>
+        /// (tests, and finding a spot for a moved truck) how wrong it sits: its wheels at rest down in the ground or hanging
+        /// clear of it (m, past a little), its body in the ground, and leaning over more than 15 degrees (a tall bowser set
+        /// down across the side of a hump tipped over as it settled). 0 = on its wheels, free to roll.
+        /// </summary>
+        public float GroundMisfit()
+        {
+            float lean = Mathf.Abs(Mathf.Asin(Mathf.Clamp(Vector3.Dot(transform.right, Vector3.up), -1f, 1f)) * Mathf.Rad2Deg);
+            float bad = Mathf.Max(0f, lean - 15f) * 0.05f;
+            if (wheels != null)
+                foreach (var w in wheels)
+                {
+                    if (w == null) continue;
+                    Vector3 top = w.transform.TransformPoint(w.center);
+                    Vector3 b = top - w.transform.up * (w.suspensionDistance * w.suspensionSpring.targetPosition + w.radius);
+                    float d = b.y - VehicleSpot.Floor(b).y;
+                    if (d < -0.06f) bad += -0.06f - d; else if (d > 0.2f) bad += d - 0.2f; // (a wheel 8 cm in kicked it about on its spring)
+                }
+            return bad + 0.02f * VehicleSpot.BodyInGround(transform);
+        }
+
+        void PitchToGround(Vector3 pivot, Transform tractor)
         {
             if (!WheelRest(out var b)) return;
             float want = VehicleSpot.Floor(b).y + 0.03f;
             Vector3 v = b - pivot; float L = v.magnitude;
             Vector3 hz = Vector3.ProjectOnPlane(v, Vector3.up);
             if (L < 0.5f || hz.sqrMagnitude < 0.04f) return;
-            float s = Mathf.Clamp((want - pivot.y) / L, -0.45f, 0.45f); // (27 degrees at most either way)
+            // (no more than the hitch lets it pitch on the truck, which lies along the ground too now, and 40 degrees at most:
+            // it was 27 either way, and with the ground falling away behind a truck facing up a steep hill that left its wheels
+            // in the air)
+            float lo = VehicleBase.RigFit ? -40f : -26.7f, hi = -lo;
+            if (tractor != null)
+            {
+                float tp = Mathf.Asin(Mathf.Clamp(-tractor.forward.y, -1f, 1f)) * Mathf.Rad2Deg; // (the truck's back end, up or down)
+                lo = Mathf.Max(lo, tp - 27f); hi = Mathf.Min(hi, tp + 27f);
+            }
+            float s = Mathf.Clamp((want - pivot.y) / L, Mathf.Sin(lo * Mathf.Deg2Rad), Mathf.Sin(hi * Mathf.Deg2Rad));
             Vector3 v1 = hz.normalized * (L * Mathf.Sqrt(1f - s * s)) + Vector3.up * (L * s);
             var q = Quaternion.FromToRotation(v, v1);
+            transform.SetPositionAndRotation(pivot + q * (transform.position - pivot), q * transform.rotation);
+        }
+
+        /// <summary>Roll it about the line from the hitch to its wheels so the wheels each side meet the ground (within the hitch's twist of the truck).</summary>
+        void RollToGround(Vector3 pivot, Transform tractor)
+        {
+            if (wheels == null) return;
+            Vector3 L = Vector3.zero, R = Vector3.zero; int nl = 0, nr = 0;
+            foreach (var w in wheels)
+            {
+                if (w == null) continue;
+                Vector3 top = w.transform.TransformPoint(w.center);
+                Vector3 b = top - w.transform.up * (w.suspensionDistance * w.suspensionSpring.targetPosition + w.radius);
+                float x = transform.InverseTransformPoint(b).x;
+                if (x < -0.2f) { L += b; nl++; } else if (x > 0.2f) { R += b; nr++; }
+            }
+            if (nl == 0 || nr == 0) return;
+            L /= nl; R /= nr;
+            Vector3 across = R - L; float wd = across.magnitude;
+            Vector3 axis = (L + R) * 0.5f - pivot;
+            if (wd < 0.5f || axis.sqrMagnitude < 0.25f) return;
+            axis.Normalize();
+            float roll = Mathf.Asin(Mathf.Clamp((VehicleSpot.Floor(R).y - VehicleSpot.Floor(L).y) / wd, -0.5f, 0.5f)) * Mathf.Rad2Deg;
+            if (tractor != null && Hitched != null)
+            {
+                // (no more twist on the truck than the hitch lets it have, or the joint snaps it round)
+                float lim = (Hitched.type == HitchType.FifthWheel ? 8f : Hitched.type == HitchType.Gooseneck ? 12f : 25f) * 0.8f;
+                float tr = Mathf.Asin(Mathf.Clamp(Vector3.Dot(tractor.right, Vector3.up), -1f, 1f)) * Mathf.Rad2Deg;
+                roll = Mathf.Clamp(roll, tr - lim, tr + lim);
+            }
+            Vector3 hz = Vector3.ProjectOnPlane(across, Vector3.up);
+            if (hz.sqrMagnitude < 0.01f) return;
+            float s = Mathf.Sin(roll * Mathf.Deg2Rad);
+            Vector3 want = hz.normalized * Mathf.Sqrt(1f - s * s) + Vector3.up * s;
+            float a = Vector3.SignedAngle(Vector3.ProjectOnPlane(across, axis), Vector3.ProjectOnPlane(want, axis), axis);
+            var q = Quaternion.AngleAxis(a, axis);
             transform.SetPositionAndRotation(pivot + q * (transform.position - pivot), q * transform.rotation);
         }
 
@@ -999,10 +1075,11 @@ namespace FPSBase.Vehicles
                 if (t.Hitched != null && t.couplerPoint != null)
                 {
                     // upright and straight behind the truck, its coupler on the hitch (whatever state it was in)
-                    t.transform.rotation = Quaternion.Euler(0f, v.transform.eulerAngles.y, 0f);
+                    Vector3 vf = Vector3.ProjectOnPlane(v.transform.forward, Vector3.up);
+                    t.transform.rotation = vf.sqrMagnitude > 1e-4f ? Quaternion.LookRotation(vf) : Quaternion.Euler(0f, v.transform.eulerAngles.y, 0f);
                     t.transform.position += t.Hitched.transform.position - t.couplerPoint.position;
                     // on its wheels on the ground behind, tipped about the hitch (never down in it)
-                    if (SetDownGently) { t.SitOnGround(t.Hitched.transform.position); t.transform.position += t.Hitched.transform.position - t.couplerPoint.position; }
+                    if (SetDownGently) { t.SitOnGround(t.Hitched.transform.position, v.transform); t.transform.position += t.Hitched.transform.position - t.couplerPoint.position; }
                 }
                 t.rb.position = t.transform.position; t.rb.rotation = t.transform.rotation;
                 if (!t.rb.isKinematic) { t.rb.linearVelocity = Vector3.zero; t.rb.angularVelocity = Vector3.zero; }

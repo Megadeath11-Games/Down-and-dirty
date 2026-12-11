@@ -83,6 +83,7 @@ namespace FPSBase.DebugTools
                     string part = part0.Trim(); string vary = "";
                     int at = part.IndexOf('@'); if (at > 0) { vary = part.Substring(at + 1); part = part.Substring(0, at); }
                     float shellT = MiniExcavator.GrainShellT; int bands = MiniExcavator.GrainCheekBands; bool each = MiniExcavator.GrainTeethEach;
+                    VehicleBase.RigFit = true; // (hill0 is for its own part only)
                     foreach (var v in vary.Split('+'))
                     {
                         if (v == "shell16") MiniExcavator.GrainShellT = 0.16f;
@@ -106,6 +107,7 @@ namespace FPSBase.DebugTools
                         else if (v.StartsWith("heap")) StuckHeap = float.Parse(v.Substring(4), System.Globalization.CultureInfo.InvariantCulture);
                         else if (v.StartsWith("curlp")) MiniExcavator.CurlPace = float.Parse(v.Substring(5), System.Globalization.CultureInfo.InvariantCulture);
                         else if (v == "fly0") Trailer.SetDownGently = false;
+                        else if (v == "hill0") VehicleBase.RigFit = false;
                         else if (v.StartsWith("only=")) HitboxOnly = v.Substring(5).Replace("_", " ");
                         else if (v == "fit0") FPSBase.Vehicles.HullFit.Off = true;
                         else if (v == "steady0") FPSBase.Vehicles.SteadyBalance.Use = false; // (before: Unity works a machine's balance out again whenever its arm moves)
@@ -409,6 +411,7 @@ namespace FPSBase.DebugTools
                         case "towkey": yield return TowKeyTests(); break; // (Dec 6 2026, "my friends have to open the tow menu multiple times before it actaully opens")
                         case "bellyslide": yield return BellySlideTests(); break; // (Dec 6 2026, "the bulldozer gets stuck very easily", "the grader also gets stuck to easlily") // (Dec 6 2026, "the bulldozer gets stuck very easily and like if u hold w when ur stuck it slowly rocks frowardsa nd back")
                         case "trailerfly": yield return TrailerFlyTests(); break;
+                        case "trailerhills": yield return TrailerHillTests(); break;
                         case "freebucket": yield return FreeBucketTests(); break;
                         case "armweight": yield return ArmWeightTests(); break;
                         case "jack": yield return JackTests(); break;
@@ -6164,7 +6167,7 @@ namespace FPSBase.DebugTools
             // nearest clear spot for it was 22 m off; before the tow found real ground it was set down on the canopy roof)
             Vector3 along = Vector3.ProjectOnPlane(pk.transform.forward, pump.transform.forward); along.y = 0f; along.Normalize();
             bool towed = pk.TowTo(pump.transform.position + pump.transform.forward * 6f + along * 2.5f, null);
-            log.AppendLine($"INFO  towed to the pump: truck {Vector3.Distance(pk.transform.position, pump.transform.position):0.0} m, bowser tank {Vector3.Distance(bw.Tank.transform.position, pump.transform.position):0.0} m from it");
+            log.AppendLine($"INFO  towed to the pump: truck {Vector3.Distance(pk.transform.position, pump.transform.position):0.0} m, bowser tank {Vector3.Distance(bw.Tank.transform.position, pump.transform.position):0.0} m from it (spots tried {VehicleSpot.LastTries}, the first {VehicleSpot.FirstMisfit:0.00} off)");
             for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
             gap = Vector3.Distance(pintle.transform.position, bw.couplerPoint.position);
             Check(towed && gap < 0.4f && bw.Hitched == pintle, $"towing the pickup brings its hitched bowser along (ring {gap:0.00} m from the hook)");

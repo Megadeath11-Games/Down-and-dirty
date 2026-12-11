@@ -42,6 +42,7 @@ namespace FPSBase.Vehicles
                 var h = hits[i];
                 if (h == null || h is TerrainCollider) continue;
                 if (ignore != null && h.transform.IsChildOf(ignore)) continue;
+                if (Skipped(h.transform)) continue;
                 if (h.GetComponentInParent<DirtPile>() != null) continue;
                 if (h is CharacterController) continue;
                 return false; // another machine, a rock, a building, a fence...
@@ -92,29 +93,89 @@ namespace FPSBase.Vehicles
         /// <summary>Is `g` on top of something (a roof) rather than the ground?</summary>
         static bool Raised(Vector3 g) => Floor(g).y < g.y - 1.5f;
 
-        /// <summary>The clear spot nearest `near` (searching rings outward), on the ground. Falls back to `near`.</summary>
-        public static Vector3 FindFree(Vector3 near, float yaw, Bounds lb, Transform ignore, float maxRadius = 40f)
+        static System.Collections.Generic.IList<Transform> alsoIgnore;
+        /// <summary>(tests) the last FindFree with a misfit: how many spots it tried, and how wrong the first clear one was.</summary>
+        public static int LastTries; public static float FirstMisfit;
+        static bool Skipped(Transform t)
         {
-            Vector3 g = Floor(near);
-            // level ground first (set down on a hillside, a truck and its trailer came to rest at different angles);
-            // only if there's none near enough, any ground that isn't too steep
-            for (int pass = 0; pass < 2; pass++)
+            if (alsoIgnore == null) return false;
+            foreach (var a in alsoIgnore) if (a != null && t.IsChildOf(a)) return true;
+            return false;
+        }
+
+        /// <summary>The clear spot nearest `near` (searching rings outward), on the ground. Falls back to `near`.</summary>
+        public static Vector3 FindFree(Vector3 near, float yaw, Bounds lb, Transform ignore, float maxRadius = 40f) => FindFree(near, yaw, lb, ignore, maxRadius, null, null);
+
+        /// <summary>
+        /// As above, also passing over `others` (a truck's own trailers), and if `misfit` is given only where it says the
+        /// machine sits right (0): a truck and trailer set down there (Dec 10 2026, "the trailer gets stuck in hills") can
+        /// land with the trailer straddling a hump, wheels in the air, or a wheel in a bank. If no spot near enough is
+        /// right, the least wrong one.
+        /// </summary>
+        public static Vector3 FindFree(Vector3 near, float yaw, Bounds lb, Transform ignore, float maxRadius,
+            System.Collections.Generic.IList<Transform> others, System.Func<Vector3, float> misfit)
+        {
+            alsoIgnore = others;
+            int tries = 0;
+            try
             {
-                bool flat = pass == 0;
-                if (IsClear(g, yaw, lb, ignore, 0.4f, flat)) return g;
-                float step = Mathf.Max(1.5f, Mathf.Min(lb.size.x, lb.size.z) * 0.6f);
-                for (float rad = step; rad <= maxRadius; rad += step)
+                Vector3 g = Floor(near);
+                Vector3 best = g; float bestBad = float.MaxValue; FirstMisfit = -1f;
+                bool Good(Vector3 p, bool flat)
                 {
-                    int count = Mathf.Max(8, Mathf.CeilToInt(2f * Mathf.PI * rad / step));
-                    for (int i = 0; i < count; i++)
+                    if (!IsClear(p, yaw, lb, ignore, 0.4f, flat)) return false;
+                    if (misfit == null) return true;
+                    if (tries >= 250) return false; // (enough looking: the best so far)
+                    tries++;
+                    float bad = misfit(p);
+                    if (tries == 1) FirstMisfit = bad;
+                    if (bad < bestBad) { bestBad = bad; best = p; }
+                    return bad <= 0f;
+                }
+                // level ground first (set down on a hillside, a truck and its trailer came to rest at different angles);
+                // only if there's none near enough, any ground that isn't too steep
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    bool flat = pass == 0;
+                    if (Good(g, flat)) return g;
+                    float step = Mathf.Max(1.5f, Mathf.Min(lb.size.x, lb.size.z) * 0.6f);
+                    for (float rad = step; rad <= maxRadius; rad += step)
                     {
-                        float a = i / (float)count * Mathf.PI * 2f;
-                        Vector3 p = Floor(near + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * rad);
-                        if (IsClear(p, yaw, lb, ignore, 0.4f, flat)) return p;
+                        int count = Mathf.Max(8, Mathf.CeilToInt(2f * Mathf.PI * rad / step));
+                        for (int i = 0; i < count; i++)
+                        {
+                            float a = i / (float)count * Mathf.PI * 2f;
+                            Vector3 p = Floor(near + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * rad);
+                            if (Good(p, flat)) return p;
+                        }
                     }
                 }
+                return bestBad < float.MaxValue ? best : g;
             }
-            return g;
+            finally { alsoIgnore = null; LastTries = tries; }
+        }
+
+        /// <summary>
+        /// How many points of the ground under `root`'s body (not its wheels) are in it: a grid under each of its colliders,
+        /// a few cm up from the ground, that's inside one. A trailer bellied on a hump, a deck end in a bank.
+        /// </summary>
+        public static int BodyInGround(Transform root, float above = 0.04f)
+        {
+            int n = 0;
+            foreach (var c in root.GetComponentsInChildren<Collider>())
+            {
+                if (c is WheelCollider || c.isTrigger || !c.enabled) continue;
+                if (c is MeshCollider mc && !mc.convex) continue;
+                var bb = c.bounds;
+                for (int ix = 0; ix <= 3; ix++)
+                    for (int iz = 0; iz <= 3; iz++)
+                    {
+                        Vector3 g = Floor(new Vector3(Mathf.Lerp(bb.min.x, bb.max.x, ix / 3f), bb.max.y, Mathf.Lerp(bb.min.z, bb.max.z, iz / 3f))) + Vector3.up * above;
+                        if (g.y < bb.min.y || g.y > bb.max.y) continue;
+                        if ((c.ClosestPoint(g) - g).sqrMagnitude < 1e-6f) n++;
+                    }
+            }
+            return n;
         }
     }
 }

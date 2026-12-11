@@ -13,6 +13,11 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 128  ·  Dec 10, 2026", title = "Repositioning a truck and trailer on a hill works",
+                body =
+                "• Fixed: Reposition (or a tow) on a hill could leave the pickup's trailer stuck: the truck was set down dead level, so on a slope its nose or tail was in the ground, and the trailer was only tipped up and down behind it, never side to side, so on a side slope one side's wheels were in the hill. Facing up a steep hill the trailer couldn't tip down far enough and was left with its wheels in the air." + "\n" +
+                "• Now the truck is set down lying along the ground, and the trailer is tipped and rolled to the ground behind it so every wheel meets the ground and nothing else of it is in it. On bumpy country ground it looks for the nearest spot where the whole rig fits, instead of leaving the trailer hung up on a hump." + "\n" +
+                "• Checked on hillsides up to 24 degrees with the ground rising behind the truck, falling away behind it, across it and at a slant, and on rolling ground, with the tilt-deck, the fuel bowser and the gooseneck: each time the trailer was set down on its wheels and rolled along behind the truck (or ahead of it backing down, facing up a steep hill). Not fixed yet: on the roughest bumps the pickup itself can be set down in a hollow it can't climb out of, trailer or no trailer." },
             new Post { date = "Update 127  ·  Dec 10, 2026", title = "Jetboats in multiplayer, wakes, and a bow rope for launching and loading",
                 body =
                 "• The jetboat in multiplayer: a friend sees your boat float where it is on your game, sees it go when you drive it (its nozzle turning, its wake behind it), and sees it tied, winched on, strapped down and floated off as you do it. Either of you can tie or untie a friend's boat from a trailer." + "\n" +
@@ -1030,6 +1035,9 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Hook a trailer on the pickup, park across a steep hillside and Reposition it: the truck and trailer sit along the slope on their wheels and you can drive off",
+            "Reposition the pickup and trailer facing up a steep hill: the trailer's wheels are on the ground behind it, not in the air or in the hill",
+            "Reposition the pickup and trailer on bumpy country ground: the trailer isn't left hung up on a hump and rolls when you pull away",
             "Launch the jetboat off a trailer backed down a steep bank: it floats off, it doesn't fall through the ground",
             "Doze back and forth over your lot road: one pair of blue lines, not one per pass",
             "With a friend: one of you drives the jetboat on a river. The other sees it move, its nozzle turn and its wake",

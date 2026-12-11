@@ -460,9 +460,52 @@ namespace FPSBase.Vehicles
             if (Occupied) return;
             TakeOver();
             float yaw = Heading();
-            Vector3 at = VehicleSpot.FindFree(transform.position, yaw, WithTrailers(), transform, 25f);
-            Place(at, yaw);
+            Place(FindRigSpot(transform.position, yaw, 25f), yaw);
             GameUI.Toast($"{displayName} repositioned");
+        }
+
+        /// <summary>
+        /// Clear ground near `near` for it and its hooked trailers. With a trailer on, each spot is tried (the rig set
+        /// down there) and kept only if the trailer's wheels meet the ground and nothing of either is in it (Dec 10 2026,
+        /// "the trailer gets stuck in hills": on rolling ground it was set down straddling a hump, its wheels in the air).
+        /// </summary>
+        Vector3 FindRigSpot(Vector3 near, float yaw, float radius)
+        {
+            var hooked = Trailer.Hooked(this);
+            if (hooked.Count == 0 || !RigFit) return VehicleSpot.FindFree(near, yaw, WithTrailers(), transform, radius);
+            var others = new List<Transform>();
+            foreach (var (t, _, _) in hooked) if (t != null) others.Add(t.transform);
+            if (body == null) body = GetComponent<Rigidbody>();
+            Vector3 p0 = transform.position; Quaternion r0 = transform.rotation;
+            var back = new List<(Trailer t, Vector3 p, Quaternion r)>();
+            foreach (var (t, _, _) in hooked) if (t != null) back.Add((t, t.transform.position, t.transform.rotation));
+            float Misfit(Vector3 at)
+            {
+                Pose(at, yaw, hooked);
+                Physics.SyncTransforms();
+                float bad = 0.02f * VehicleSpot.BodyInGround(transform);
+                foreach (var (t, _, _) in hooked) if (t != null) bad += t.GroundMisfit();
+                return bad;
+            }
+            Vector3 spot = VehicleSpot.FindFree(near, yaw, WithTrailers(), transform, radius, others, Misfit);
+            // (back where they were: Place moves them for real)
+            transform.SetPositionAndRotation(p0, r0);
+            if (body != null) { body.position = p0; body.rotation = r0; }
+            foreach (var (t, p, r) in back) { t.transform.SetPositionAndRotation(p, r); t.Body.position = p; t.Body.rotation = r; }
+            Physics.SyncTransforms();
+            return spot;
+        }
+
+        /// <summary>(tests: variant hill0) off: a moved machine is set down dead level and its trailer only tipped up or down behind it, the old way.</summary>
+        public static bool RigFit = true;
+
+        /// <summary>Set it (and its trailers behind it) down at `ground` facing `yaw`, along the ground and out of it.</summary>
+        void Pose(Vector3 ground, float yaw, List<(Trailer t, Vector3 p, Quaternion r)> hooked)
+        {
+            transform.SetPositionAndRotation(ground + Vector3.up * 0.6f, RigFit ? AlongGround(ground, yaw) : Quaternion.Euler(0f, yaw, 0f));
+            if (RigFit) LiftClear();
+            if (body != null) { body.position = transform.position; body.rotation = transform.rotation; }
+            Trailer.Follow(this, hooked);
         }
 
         /// <summary>Its footprint, and a hooked trailer's straight out behind it (it's set down there with it).</summary>
@@ -497,8 +540,7 @@ namespace FPSBase.Vehicles
             TakeOver();
             float yaw = Heading();
             // (its hooked trailer too: it's set down straight out behind the truck, so that has to be clear ground as well)
-            Vector3 at = VehicleSpot.FindFree(dest, yaw, WithTrailers(), transform, 40f);
-            Place(at, yaw);
+            Place(FindRigSpot(dest, yaw, 40f), yaw);
             if (player != null)
             {
                 // you climb out of the tow truck beside it
@@ -529,14 +571,47 @@ namespace FPSBase.Vehicles
             if (Buried) Unbury();
             Trailer.ReleaseCargo(this);
             var hooked = Trailer.Hooked(this);
-            transform.SetPositionAndRotation(ground + Vector3.up * 0.6f, Quaternion.Euler(0f, yaw, 0f));
-            if (body != null)
-            {
-                body.position = transform.position; body.rotation = transform.rotation;
-                if (!body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
-            }
-            Trailer.Follow(this, hooked);
+            Pose(ground, yaw, hooked);
+            if (body != null && !body.isKinematic) { body.linearVelocity = Vector3.zero; body.angularVelocity = Vector3.zero; }
             Physics.SyncTransforms();
+        }
+
+        /// <summary>
+        /// (Dec 10 2026, "the trailer gets stuck in hills") Facing `yaw`, tipped to lie along the ground under its footprint
+        /// (30 degrees at most). It was set down dead level: on a hillside its nose or tail went into the slope, it couldn't
+        /// drive off, and its trailer was set down off a hitch the wrong height for the ground behind.
+        /// </summary>
+        Quaternion AlongGround(Vector3 at, float yaw)
+        {
+            var lb = LocalBounds;
+            var flat = Quaternion.Euler(0f, yaw, 0f);
+            Vector3 f = flat * Vector3.forward, r = flat * Vector3.right;
+            Vector3 c = at + flat * new Vector3(lb.center.x, 0f, lb.center.z);
+            float hz = Mathf.Max(0.5f, lb.extents.z * 0.8f), hx = Mathf.Max(0.5f, lb.extents.x * 0.8f);
+            float yf = VehicleSpot.Floor(c + f * hz).y, yb = VehicleSpot.Floor(c - f * hz).y;
+            float yr = VehicleSpot.Floor(c + r * hx).y, yl = VehicleSpot.Floor(c - r * hx).y;
+            Vector3 n = Vector3.Cross(f * (2f * hz) + Vector3.up * (yf - yb), r * (2f * hx) + Vector3.up * (yr - yl)).normalized;
+            if (n.y < 0.1f) return flat;
+            if (Vector3.Angle(n, Vector3.up) > 30f) n = Vector3.RotateTowards(Vector3.up, n, 30f * Mathf.Deg2Rad, 0f);
+            return Quaternion.LookRotation(Vector3.ProjectOnPlane(f, n).normalized, n);
+        }
+
+        /// <summary>
+        /// Set on its wheels: the lowest of them, hanging at rest on its spring, just clear of the ground, none down in it (on a
+        /// hump, or the ground rising under one end). (Its LocalBounds won't do for this: measured while it stood tipped, they reach well below its wheels.)
+        /// </summary>
+        void LiftClear()
+        {
+            // and down onto them: it was dropped from 60 cm up, and a trailer behind it was jolted about as it landed
+            float need = float.MinValue;
+            foreach (var w in GetComponentsInChildren<WheelCollider>())
+            {
+                if (!w.enabled) continue;
+                Vector3 top = w.transform.TransformPoint(w.center);
+                Vector3 b = top - w.transform.up * (w.suspensionDistance * w.suspensionSpring.targetPosition + w.radius);
+                need = Mathf.Max(need, VehicleSpot.Floor(b).y + 0.05f - b.y);
+            }
+            if (need > float.MinValue) transform.position += Vector3.up * Mathf.Max(need, -0.6f);
         }
 
         /// <summary>Tipped over or stuck: lift the machine a little and set it back on its tracks/wheels.</summary>

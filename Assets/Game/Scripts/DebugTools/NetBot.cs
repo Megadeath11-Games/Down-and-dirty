@@ -176,6 +176,7 @@ namespace FPSBase.DebugTools
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "grainbed") { yield return GrainBedScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "pile") { yield return PileScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "tow") { yield return TowScript(); yield break; }
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "boat") { yield return BoatScript(); yield break; } // (the jetboat: NetBotBoat.cs)
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while
             Vector3 p1 = new Vector3(40f, 0f, -170f);

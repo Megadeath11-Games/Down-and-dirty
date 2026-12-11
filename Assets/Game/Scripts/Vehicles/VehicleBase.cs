@@ -511,6 +511,9 @@ namespace FPSBase.Vehicles
             return true;
         }
 
+        /// <summary>(Dec 2026) A friend's game ran it last: this game runs it from now (the jetboat's bow rope tied or untied from a trailer).</summary>
+        public void NetTakeOver() => TakeOver();
+
         /// <summary>A friend's game ran it last: this game takes it over before moving it, so it sticks.</summary>
         void TakeOver()
         {

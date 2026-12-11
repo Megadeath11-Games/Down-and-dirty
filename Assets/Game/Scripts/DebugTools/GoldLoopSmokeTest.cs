@@ -1562,9 +1562,18 @@ namespace FPSBase.DebugTools
             yield return BoatShot(boat.transform, new Vector3(1.1f, 1.7f, -1.1f), new Vector3(0.5f, 1.0f, 0.6f), "helm");
 
             // up the river (with the flow or against it, steering along the river's line)
-            float vmax = 0f, plan = 0f, wetMin = 1f; var ft = new System.Collections.Generic.List<float>();
+            float vmax = 0f, plan = 0f, wetMin = 1f, waveMax = 0f; int wakeTris = 0; bool wakeShot = false; var ft = new System.Collections.Generic.List<float>();
             for (float s = 0f; s < 16f; s += Time.deltaTime)
             {
+                // (Dec 10 2026, "make waves") its wake: the waves running off behind it
+                if (s > 4f)
+                {
+                    Vector3 bf = Vector3.ProjectOnPlane(boat.transform.forward, Vector3.up).normalized, bs = Vector3.Cross(Vector3.up, bf);
+                    Vector3 behind = boat.transform.position - bf * 9f;
+                    for (float o = -9f; o <= 9f; o += 0.25f) waveMax = Mathf.Max(waveMax, BoatWaves.Height(behind + bs * o));
+                    wakeTris = Mathf.Max(wakeTris, BoatWaves.TrianglesDrawn);
+                }
+                if (s > 6f && !wakeShot) { wakeShot = true; yield return BoatShot(boat.transform, new Vector3(5f, 7f, -4f), new Vector3(0f, 0f, -12f), "wake"); }
                 // the river's line ahead of the boat
                 int near = pj; float nd = 1e9f;
                 for (int j = Mathf.Max(0, pj - 30); j < Mathf.Min(path.Count, pj + 120); j++) { float dd = (path[j] - boat.transform.position).sqrMagnitude; if (dd < nd) { nd = dd; near = j; } }
@@ -1583,6 +1592,9 @@ namespace FPSBase.DebugTools
             Check(vmax < 80f, $"and not silly fast ({vmax:0} km/h)");
             Check(plan > 0.7f, $"it climbs onto the plane ({plan:0.00})");
             Check(wetMin > 0.01f && boat.Afloat, "it stays on the water the whole way");
+            log.AppendLine($"INFO  wake: {BoatWaves.SamplesFor(boat)} points of it laid down, up to {wakeTris} triangles drawn, crest 9 m behind up to {waveMax * 100f:0} cm");
+            Check(waveMax > 0.03f && waveMax < 0.4f, $"it leaves a wake: waves off the stern ({waveMax * 100f:0} cm tall 9 m behind)");
+            Check(wakeTris > 40, $"and they're drawn on the water ({wakeTris} triangles)");
             // the jet turns it (back in the deep water where it started, the bank wherever the run ended well out of the way)
             boat.TestDrive(0f, 0f);
             brb.position = deep + Vector3.up * 0.3f; brb.rotation = Quaternion.LookRotation(dir); boat.transform.SetPositionAndRotation(brb.position, brb.rotation);
@@ -1605,7 +1617,7 @@ namespace FPSBase.DebugTools
             Check(back < -0.5f, $"the reverse bucket backs it up ({back:0.00} m/s)");
             boat.TestStop();
 
-            // the trailer on dry ground beside the river, the boat put down just behind it: winched on
+            // the trailer on dry ground beside the river, the boat strapped on it
             Vector3 land = at; bool dry = false;
             foreach (float maxSlope in new[] { 0.12f, 0.25f, 0.4f })
                 for (int jj = 0; jj < 80 && !dry; jj++)
@@ -1630,30 +1642,22 @@ namespace FPSBase.DebugTools
             for (int i = 0; i < 20; i++) { FPSBase.World.CountryGround.Step(land); yield return null; }
             if (Physics.Raycast(land + Vector3.up * 20f, Vector3.down, out var hit, 60f, ~0, QueryTriggerInteraction.Ignore)) land.y = hit.point.y;
             var trl = Instantiate(trlPf, land + Vector3.up * 0.5f, Quaternion.LookRotation(dir)).GetComponent<BoatTrailer>();
+            boat.transform.position += Vector3.up * 200f; brb.position = boat.transform.position; brb.isKinematic = true;
             for (float s = 0f; s < 3f; s += Time.deltaTime) { Cam(trl.transform); yield return null; }
-            boat.transform.SetPositionAndRotation(trl.transform.position - trl.transform.forward * 6.2f + Vector3.up * 0.6f, trl.transform.rotation * Quaternion.Euler(0f, 20f, 0f));
-            brb.position = boat.transform.position; brb.rotation = boat.transform.rotation; brb.linearVelocity = Vector3.zero; brb.angularVelocity = Vector3.zero;
-            for (float s = 0f; s < 3f; s += Time.deltaTime) { Cam(trl.transform); yield return null; }
-            {
-                // the empty trailer, the boat moved out of the way for a moment
-                var keep = boat.transform.position; brb.isKinematic = true; boat.transform.position += Vector3.up * 200f;
-                yield return BoatShot(trl.transform, new Vector3(4.8f, 2.6f, -5.5f), new Vector3(0f, 0.5f, 0.2f), "trailer_empty");
-                boat.transform.position = keep; brb.position = keep; brb.isKinematic = false;
-            }
-            var nb = trl.NearBoat(out float nd0);
-            log.AppendLine($"INFO  the boat on the ground {nd0:0.0} m behind the trailer (afloat {boat.Afloat}, up {boat.transform.up.y:0.00})");
-            Check(!boat.Afloat, "the boat's on dry ground behind it, not in the water");
-            Check(nb == boat, $"the trailer sees the boat behind it to winch on ({nd0:0.0} m)");
-            Check(trl.StartWinch(boat), "winching starts");
-            for (float s = 0f; s < 14f && trl.Busy; s += Time.deltaTime) { Cam(trl.transform); yield return null; }
+            yield return BoatShot(trl.transform, new Vector3(4.8f, 2.6f, -5.5f), new Vector3(0f, 0.5f, 0.2f), "trailer_empty");
+            // (how high it stands over the ground on its wheels: pulled out up the bank later)
+            float stand = trl.transform.position.y - FPSBase.World.WorldGen.GroundY(trl.transform.position.x, trl.transform.position.z);
+            brb.isKinematic = false;
+            trl.Strap(boat);
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
             float off = Vector3.Distance(boat.transform.position, trl.boatSeat.position);
             Check(trl.Boat == boat && boat.RidingTrailer, "the boat's strapped down on the trailer");
             Check(off < 0.05f, $"sitting in its place on the bunks ({off:0.000} m off)");
             Check(trl.strap != null && trl.strap.activeInHierarchy, "the strap's on, winch to bow eye");
+            for (int i = 0; i < 30; i++) yield return new WaitForFixedUpdate();
+            Check(boat.RidingTrailer, "on dry ground it stays strapped on (the water isn't lifting it)");
             yield return BoatShot(trl.transform, new Vector3(5.5f, 2.4f, 5.5f), new Vector3(0f, 0.9f, 0f), "trailer_front34");
             yield return BoatShot(trl.transform, new Vector3(-4.5f, 1.8f, -6.5f), new Vector3(0f, 0.8f, -0.5f), "trailer_rear34");
-            yield return BoatShot(trl.transform, new Vector3(1.4f, 1.9f, 5.6f), new Vector3(0f, 1.1f, 2.6f), "trailer_winch");
             // pulled along: it rides with the trailer
             var trb = trl.GetComponent<Rigidbody>();
             trb.isKinematic = true;
@@ -1663,29 +1667,179 @@ namespace FPSBase.DebugTools
             off = Vector3.Distance(boat.transform.position, trl.boatSeat.position);
             Check(off < 0.05f, $"moved with the trailer, it stays on it ({off:0.000} m off)");
 
-            // backed into the river (held there): launched, it floats off; then winched back on out of the water
-            Vector3 ramp = deep - dir * 0f;
-            JetBoat.WaterTop(ramp, out float wt);
+            // (Dec 10 2026) backed into the river (held there): the water lifts it off its bunks, out on its short bow rope
+            JetBoat.WaterTop(deep, out float wt);
             // (backed down to the water from the bank on the +across side: its tongue up the bank, the back of the bunks out in the river)
             Quaternion facing = Quaternion.LookRotation(across);
-            Vector3 trlAt = ramp + across * 2.4f; trlAt.y = wt - 0.95f;
+            // (backed in far enough that the whole boat's over water deep enough to float it: not grounded on the bank)
+            float backIn = 2.4f;
+            for (float o = 2.4f; o > -9f; o -= 0.25f)
+            {
+                bool ok = true;
+                for (float z = -3.6f; z <= 3.3f && ok; z += 0.3f)
+                    ok = FPSBase.World.RiverWater.DepthAt(deep + across * (o + z), out float dz, out _) && dz > 0.6f;
+                if (ok) { backIn = o; break; }
+            }
+            Vector3 trlAt = deep + across * backIn; trlAt.y = wt - 1.4f;
+            log.AppendLine($"INFO  trailer backed in {2.4f - backIn:0.0} m further than the bank edge spot (deep under the whole boat: {backIn < 2.4f})");
             trl.transform.SetPositionAndRotation(trlAt, facing * Quaternion.Euler(-8f, 0f, 0f));
             trb.position = trl.transform.position; trb.rotation = trl.transform.rotation;
             for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
             Check(trl.SternWet(out float sd), $"backed in, the back of the bunks is under water ({sd:0.00} m)");
-            Check(trl.StartLaunch(boat), "launching starts");
-            for (float s = 0f; s < 8f; s += Time.deltaTime) { Cam(trl.transform); yield return null; }
+            float t0 = Time.time;
+            while (boat.RidingTrailer && Time.time - t0 < 6f) { Cam(trl.transform); yield return null; }
+            Check(!boat.RidingTrailer && boat.RopeTo == trl, $"deep enough, the boat floats up off its bunks by itself, on its bow rope ({Time.time - t0:0.0} s)");
+            Check(trl.strap != null && !trl.strap.activeInHierarchy, "the strap's off");
+            int floatMax = 0; bool ropeShot = false;
+            for (float s = 0f; s < 10f; s += Time.deltaTime)
+            {
+                if (boat.Rope != null) floatMax = Mathf.Max(floatMax, boat.Rope.Floating);
+                if ((int)(s / 2f) != (int)((s - Time.deltaTime) / 2f)) log.AppendLine($"INFO    {s:0}s {trl.Debug(boat)}; rope {RopeLow(boat)}");
+                if (s > 2.5f && !ropeShot) { ropeShot = true; yield return BoatShot(trl.transform, new Vector3(3.5f, 3.2f, -3.5f), new Vector3(0f, 0.6f, -2.5f), "rope"); }
+                Cam(trl.transform); yield return null;
+            }
+            float ropeD = Vector3.Distance(trl.RopeAnchor(boat), boat.BowEye);
             float away = Vector3.Distance(boat.transform.position, trl.boatSeat.position);
-            log.AppendLine($"INFO  launched: {away:0.0} m off the trailer, afloat {boat.Afloat}, keel {boat.KeelDepth:0.00} m under, up {boat.transform.up.y:0.000}");
-            Check(!boat.RidingTrailer && trl.Boat == null, "launched, it's off the trailer");
-            Check(boat.Afloat && away > 3.5f, $"and floating clear of it ({away:0.0} m)");
-            Check(boat.transform.up.y > 0.97f, "upright");
-            var nb2 = trl.NearBoat(out float nd2);
-            Check(nb2 == boat && trl.StartWinch(boat), $"winched back on out of the water ({nd2:0.0} m)");
-            for (float s = 0f; s < 14f && trl.Busy; s += Time.deltaTime) { Cam(trl.transform); yield return null; }
+            log.AppendLine($"INFO  floated off: {away:0.0} m off its place, bow {ropeD:0.00} m from the winch post on {boat.RopeLength:0.00} m of rope (pulling {boat.RopeTension:0} N), afloat {boat.Afloat}, up {boat.transform.up.y:0.000}, up to {floatMax} points of the rope floating");
+            Check(boat.Afloat && boat.transform.up.y > 0.97f, "floating, upright");
+            Check(away > 1.2f, $"it's drifted back off its place ({away:0.0} m)");
+            Check(ropeD < boat.RopeLength + 0.35f, $"its short rope keeps it near the trailer ({ropeD:0.0} m on {boat.RopeLength:0.0} m of rope)");
+            Check(boat.Rope != null && boat.Rope.Shown && floatMax >= 3, $"the rope's there, floating on the water when it's slack ({floatMax} points)");
+            // untied: it's free
+            trl.Untie(boat);
+            Check(boat.RopeTo == null, "untied from the trailer's menu");
+            for (float s = 0f; s < 3f; s += Time.deltaTime) { boat.TestDrive(-0.7f, 0f); if ((int)(s / 1f) != (int)((s - Time.deltaTime) / 1f)) log.AppendLine($"INFO    backing off {s:0}s {trl.Debug(boat)}"); Cam(boat.transform); yield return null; }
+            boat.TestStop();
+            for (float s = 0f; s < 2f; s += Time.deltaTime) { Cam(boat.transform); yield return null; }
+            ropeD = Vector3.Distance(trl.RopeAnchor(boat), boat.BowEye);
+            Check(ropeD > 5f, $"untied, it goes off free ({ropeD:0.0} m from the trailer)");
+
+            // loading: brought up behind the trailer, the rope tied on, the winch takes it in; pulled out, it rides up the bunks
+            Vector3 sf = Vector3.ProjectOnPlane(trl.boatSeat.forward, Vector3.up).normalized;
+            Vector3 bp = trl.boatSeat.position - sf * 7.5f; bp.y = wt + 0.25f;
+            brb.isKinematic = true;
+            boat.transform.SetPositionAndRotation(bp, Quaternion.LookRotation(sf) * Quaternion.Euler(0f, 12f, 0f));
+            brb.position = boat.transform.position; brb.rotation = boat.transform.rotation;
+            brb.isKinematic = false; brb.linearVelocity = Vector3.zero; brb.angularVelocity = Vector3.zero;
+            for (float s = 0f; s < 3f; s += Time.deltaTime) { Cam(trl.transform); yield return null; }
+            var nb = trl.NearBoat(out float nd0);
+            Check(nb == boat, $"the trailer sees the boat's bow behind it ({nd0:0.0} m)");
+            Check(trl.StartWinch(boat) && boat.RopeTo == trl && boat.RopeReel, "the bow rope's tied on and the winch reels it in");
+            float len0 = boat.RopeLength; bool loadShot = false;
+            float wound = 0f;
+            for (float s = 0f; s < 30f && Vector3.Distance(trl.RopeAnchor(boat), boat.BowEye) > 0.8f; s += Time.deltaTime)
+            {
+                wound = s;
+                if ((int)(s / 2f) != (int)((s - Time.deltaTime) / 2f)) log.AppendLine($"INFO    winching {s:0}s {trl.Debug(boat)}");
+                if (s > 6f && !loadShot) { loadShot = true; yield return BoatShot(trl.transform, new Vector3(-3.8f, 2.6f, -6f), new Vector3(0f, 0.5f, -1.5f), "loading"); }
+                Cam(trl.transform); yield return null;
+            }
+            ropeD = Vector3.Distance(trl.RopeAnchor(boat), boat.BowEye);
+            Vector3 sl = trl.boatSeat.InverseTransformPoint(boat.transform.position);
+            log.AppendLine($"INFO  winched in {wound:0} s: rope {len0:0.0} -> {boat.RopeLength:0.00} m, bow {ropeD:0.00} m from the post, {sl.x:0.00} across / {sl.y:0.00} up / {sl.z:0.00} along off its place, afloat {boat.Afloat}, lifted {boat.FloatShare():0.00} by the water");
+            Check(ropeD < 1.2f, $"the winch draws it up over the bunks, centred ({ropeD:0.0} m from the post, {sl.x:0.00} m across)");
+            Check(!boat.RidingTrailer, "not strapped yet: it's still floating over the bunks");
+            // pulled out up the bank
+            Vector3 p0 = trl.transform.position, outDir = Vector3.ProjectOnPlane(trl.transform.forward, Vector3.up).normalized;
+            float pull = 0f;
+            for (float s = 0f; s < 30f && !boat.RidingTrailer; s += Time.fixedDeltaTime)
+            {
+                float k = Mathf.Clamp01(s / 12f);
+                Vector3 q = p0 + outDir * 13f * Mathf.SmoothStep(0f, 1f, k);
+                float gy = FPSBase.World.WorldGen.GroundY(q.x, q.z) + stand;
+                q.y = Mathf.Lerp(p0.y, Mathf.Max(gy, p0.y), Mathf.Clamp01(s / 4f));
+                q.y = Mathf.Max(q.y, gy);
+                Vector3 f2 = q + outDir * 2f, b2 = q - outDir * 2f;
+                float pitch = Mathf.Atan2(FPSBase.World.WorldGen.GroundY(f2.x, f2.z) - FPSBase.World.WorldGen.GroundY(b2.x, b2.z), 4f) * Mathf.Rad2Deg;
+                trb.MovePosition(q);
+                trb.MoveRotation(Quaternion.LookRotation(outDir) * Quaternion.Euler(-Mathf.Lerp(8f, pitch, Mathf.Clamp01(s / 4f)), 0f, 0f));
+                if ((int)(s / 0.5f) != (int)((s - Time.fixedDeltaTime) / 0.5f)) Cam(trl.transform);
+                if ((int)(s / 2f) != (int)((s - Time.fixedDeltaTime) / 2f)) log.AppendLine($"INFO    pulling {s:0}s {trl.Debug(boat)}");
+                pull = s;
+                yield return new WaitForFixedUpdate();
+            }
             for (int i = 0; i < 10; i++) yield return new WaitForFixedUpdate();
-            Check(trl.Boat == boat && Vector3.Distance(boat.transform.position, trl.boatSeat.position) < 0.05f, "back on its trailer, strapped down");
+            off = Vector3.Distance(boat.transform.position, trl.boatSeat.position);
+            sl = trl.boatSeat.InverseTransformPoint(boat.transform.position);
+            log.AppendLine($"INFO  pulled out {Vector3.Distance(p0, trl.transform.position):0.0} m in {pull:0.0} s: strapped {boat.RidingTrailer}, {off:0.000} m off its place ({sl.x:0.00}/{sl.y:0.00}/{sl.z:0.00}), rope {boat.RopeLength:0.00} m, lifted {boat.FloatShare():0.00}");
+            Check(boat.RidingTrailer && trl.Boat == boat && off < 0.05f, $"pulled out of the water, it rides up onto the bunks to the bow stop and is strapped down ({pull:0.0} s)");
+            Check(trl.strap != null && trl.strap.activeInHierarchy && boat.RopeTo == null, "the strap's back on, the rope's away");
+            yield return BoatShot(trl.transform, new Vector3(4.5f, 2.2f, -5.5f), new Vector3(0f, 0.7f, -0.5f), "loaded");
+
+            // (Dec 10 2026, "when launching my boat from this angle it just went through the map and disappeared") backed hard down a
+            // steep bank into the river, the back of the trailer down in the bank: let off, the boat never ends up in the ground
+            {
+                Vector3 steep = Vector3.zero, outward = across; float bestSlope = -1f;
+                for (int j2 = Mathf.Max(1, pj - 60); j2 < Mathf.Min(path.Count - 1, pj + 60); j2 += 2)
+                {
+                    Vector3 c = path[j2], dd = path[j2 + 1] - path[j2 - 1]; dd.y = 0f; dd.Normalize();
+                    Vector3 ac = Vector3.Cross(Vector3.up, dd);
+                    foreach (int sgn in new[] { 1, -1 })
+                        for (float r = 2f; r < 25f; r += 0.5f)
+                        {
+                            Vector3 q = c + ac * (r * sgn);
+                            if (FPSBase.World.WorldGen.WaterEdge(q.x, q.z) < 0.5f) continue;
+                            float sl2 = FPSBase.World.WorldGen.Slope(q.x, q.z);
+                            if (sl2 > bestSlope) { bestSlope = sl2; steep = q; outward = ac * sgn; }
+                            break;
+                        }
+                }
+                for (int i = 0; i < 20; i++) { FPSBase.World.CountryGround.Step(steep); yield return null; }
+                FPSBase.World.RiverWater.Place(steep);
+                FPSBase.World.RiverWater.Run(20f);
+                float gy = VehicleSpot.Floor(steep + Vector3.up * 2f).y;
+                float pitchB = Mathf.Clamp(Mathf.Atan(bestSlope) * Mathf.Rad2Deg, 12f, 30f);
+                // tongue up the bank, the back of it down into the river and the bank
+                var q0 = Quaternion.LookRotation(outward) * Quaternion.Euler(-pitchB, 0f, 0f);
+                Vector3 tp = steep - outward * 1.5f; tp.y = gy - 0.6f;
+                trb.isKinematic = true;
+                trl.transform.SetPositionAndRotation(tp, q0); trb.position = tp; trb.rotation = q0;
+                for (int i = 0; i < 3; i++) yield return new WaitForFixedUpdate();
+                trl.Strap(boat);
+                for (int i = 0; i < 5; i++) yield return new WaitForFixedUpdate();
+                int rescues0 = JetBoat.GroundRescues;
+                float inGround0 = boat.InGround();
+                if (boat.RidingTrailer) trl.TestLetOff(boat);
+                float worstUnder = 0f, far = 0f;
+                for (float s = 0f; s < 10f; s += Time.deltaTime)
+                {
+                    if (s > 0.5f)
+                    {
+                        Vector3 keel = boat.transform.TransformPoint(new Vector3(0f, 0f, -0.4f));
+                        worstUnder = Mathf.Max(worstUnder, VehicleSpot.Floor(keel).y - keel.y);
+                    }
+                    far = Mathf.Max(far, Vector3.Distance(boat.transform.position, tp));
+                    Cam(trl.transform); yield return null;
+                }
+                yield return BoatShot(trl.transform, new Vector3(4.5f, 3f, -5f), new Vector3(0f, 0f, -2f), "steep_bank");
+                log.AppendLine($"INFO  steep bank {bestSlope:0.00} ({pitchB:0}° down it): hull {inGround0:0.00} m in the ground strapped on, lifted out {JetBoat.GroundRescues - rescues0} times, keel at worst {worstUnder:0.00} m under the ground after, went up to {far:0.0} m off, ends {boat.InGround():0.00} m in it, afloat {boat.Afloat}, up {boat.transform.up.y:0.00}");
+                Check(far < 20f && worstUnder < 0.3f && boat.InGround() < 0.15f, $"let off a trailer backed hard down a steep bank, the boat doesn't go through the ground ({worstUnder:0.00} m under at worst, {far:0} m off)");
+                // and one caught down in the bank (set there): lifted out, not dropped through
+                {
+                    Vector3 bankAt = steep + outward * 2f; bankAt.y = VehicleSpot.Floor(bankAt + Vector3.up * 2f).y - 0.5f;
+                    if (boat.RopeTo != null) boat.Untie();
+                    brb.isKinematic = true;
+                    boat.transform.SetPositionAndRotation(bankAt, Quaternion.LookRotation(Vector3.ProjectOnPlane(outward, Vector3.up)));
+                    brb.position = bankAt; brb.rotation = boat.transform.rotation; brb.isKinematic = false; brb.linearVelocity = Vector3.zero;
+                    float in0 = boat.InGround(); int r0 = JetBoat.GroundRescues; float lowest = 0f;
+                    for (float s = 0f; s < 3f; s += Time.deltaTime)
+                    {
+                        lowest = Mathf.Min(lowest, boat.transform.position.y - bankAt.y);
+                        yield return null;
+                    }
+                    log.AppendLine($"INFO  set 0.5 m down in the bank: {in0:0.00} m in the ground, lifted out {JetBoat.GroundRescues - r0} times, {boat.InGround():0.00} m in it after, lowest {lowest:0.00} m from where it was put");
+                    Check(boat.InGround() < 0.15f && lowest > -1f, $"a boat caught down in the ground is lifted out of it, not dropped through ({in0:0.00} m in -> {boat.InGround():0.00})");
+                }
+            }
             Destroy(boat.gameObject); Destroy(trl.gameObject);
+        }
+
+        static string RopeLow(JetBoat b)
+        {
+            if (b.Rope == null || !b.Rope.Shown) return "none";
+            float low = 99f;
+            for (int i = 1; i < 17; i++) { var q = b.Rope.Point(i); if (JetBoat.WaterTop(q, out float t)) low = Mathf.Min(low, q.y - t); }
+            return $"{b.Rope.Floating} floating, lowest {low:0.00} m over the water";
         }
 
         IEnumerator DozerWaveTests()
@@ -16320,6 +16474,24 @@ namespace FPSBase.DebugTools
                     }
                     log.AppendLine($"INFO  lot road on {lot.name}: {mk.RoadLinePieces} blue pieces, drawn {mk.RoadLineBuilds - builds0} more times after digging; {near} of its points over the dug part, at most {worst:0.00} m off the ground");
                     Check(near > 0 && worst < 0.25f, $"dug under, the lot road's blue lines lie on the ground as it is now ({worst:0.00} m off at most)");
+                    // (Dec 10 2026, "the blue lines also should only be drawen once per road not per pass on the road")
+                    {
+                        float GY(float x, float z) => FPSBase.World.WorldGen.GroundY(x, z);
+                        int c0 = lot.road.Count, pieces0 = mk.RoadLinePieces, laid = 0;
+                        for (float x = 6f; x >= 0f; x -= 1f) if (mk.LayRoad(lot, new Vector3(lp.x + x, GY(lp.x + x, lp.z + 0.8f), lp.z + 0.8f))) laid++; // back along it, 0.8 m over
+                        { float t0 = Time.time; while (Time.time - t0 < 1.5f) yield return null; }
+                        Check(laid == 0 && lot.road.Count == c0 && mk.RoadLinePieces == pieces0, $"a second pass back along the road lays no more road: it's drawn once ({laid} laid, {mk.RoadLinePieces} pieces vs {pieces0})");
+                        bool fresh = mk.LayRoad(lot, new Vector3(lp.x, GY(lp.x, lp.z + 6f), lp.z + 6f));
+                        Check(fresh && lot.road.Count == c0 + 2, $"coming off it onto new ground lays new road, not joined back across ({lot.road.Count - c0} points: a gap and the new one)");
+                        lot.road.RemoveRange(c0, lot.road.Count - c0); lot.roadOff = false;
+                        // an old save's road with a pass laid over it again: drawn once
+                        { float t0 = Time.time; while (Time.time - t0 < 1.5f) yield return null; }
+                        int p1 = mk.RoadLinePieces;
+                        for (int i = 3; i >= 0; i--) mk.AddRoad(lot, new Vector3(lp.x + i * 2f, GY(lp.x + i * 2f, lp.z + 1f), lp.z + 1f), false);
+                        { float t0 = Time.time; while (Time.time - t0 < 1.5f) yield return null; }
+                        log.AppendLine($"INFO  lot road drawn: {p1} pieces, {mk.RoadLinePieces} with an old second pass over it in the list");
+                        Check(mk.RoadLinePieces <= p1 + 14, $"an old save's second pass over the same road isn't drawn again ({p1} -> {mk.RoadLinePieces} pieces)");
+                    }
                     lot.road.RemoveRange(n0, lot.road.Count - n0); lot.owner = was;
                 }
             }

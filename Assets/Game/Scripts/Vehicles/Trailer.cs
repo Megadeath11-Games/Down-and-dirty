@@ -828,8 +828,10 @@ namespace FPSBase.Vehicles
         }
 
         static readonly Collider[] hits = new Collider[64];
+        BoatTrailer boatTrl;
         void ScanDeck()
         {
+            if (boatTrl == null) boatTrl = GetComponent<BoatTrailer>();
             // every game chains the machines it runs itself, whoever runs the trailer (a friend sitting in the truck)
             if (tilt > 0.5f) return; // machines get chained once the deck is level
             Vector3 half = new Vector3(deckSize.x * 0.5f, 1.4f, deckSize.y * 0.5f);
@@ -839,6 +841,7 @@ namespace FPSBase.Vehicles
             {
                 var v = hits[i] != null ? hits[i].GetComponentInParent<VehicleBase>() : null;
                 if (v == null || v == tractor || v.Occupied || v.NetRemote || Carries(v) || v.transform.parent != null) continue;
+                if (v is JetBoat && boatTrl != null) continue; // (the boat trailer straps its boat itself: floated off, it stays off)
                 var vrb = v.GetComponent<Rigidbody>();
                 if (vrb == null || vrb.isKinematic) continue;
                 // sitting on the deck (its middle over it) and stopped on it

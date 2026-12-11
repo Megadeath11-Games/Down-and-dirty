@@ -30,6 +30,8 @@ namespace FPSBase.World
             public readonly List<Vector3> road = new();
             public float roadLen;
             public bool roadLinked, power, house;
+            /// <summary>(not kept) the blade's on road that's already there: nothing's laid till it comes off it.</summary>
+            public bool roadOff;
             public GameObject sign, stakes;
             public bool Road => roadLen >= RoadNeeded && roadLinked;
             public float Area => r.width * r.height;
@@ -430,8 +432,7 @@ namespace FPSBase.World
                     var l = At(edge);
                     if (l == null || l.owner != Me) continue;
                     var p = new Vector3(edge.x, WorldGen.GroundY(edge.x, edge.z), edge.z);
-                    if (l.road.Count > 0 && Vector3.Distance(l.road[l.road.Count - 1], p) < 2.5f) continue;
-                    AddRoad(l, p, true);
+                    LayRoad(l, p);
                 }
             }
             if ((houseTimer -= Time.deltaTime) <= 0f)
@@ -450,9 +451,22 @@ namespace FPSBase.World
             }
         }
 
+        /// <summary>Your blade's down and going at `p` on your lot: lays road there (true: some was laid).</summary>
+        public bool LayRoad(Lot l, Vector3 p)
+        {
+            if (l.road.Count > 0 && Vector3.Distance(l.road[l.road.Count - 1], p) < 2.5f) return false;
+            // (Dec 10 2026, "the blue lines also should only be drawen once per road not per pass on the road") going over road
+            // that's already there lays nothing more; coming off it, the new road starts fresh (not joined back to where it left off)
+            if (OnRoad(l, p, true)) { l.roadOff = true; return false; }
+            if (l.roadOff) { l.roadOff = false; AddRoad(l, new Vector3(p.x, BreakY, p.z), true); }
+            AddRoad(l, p, true);
+            return true;
+        }
+
         /// <summary>A piece of road laid on a lot (by your dozer or grader's blade, or from a save or a friend).</summary>
         public void AddRoad(Lot l, Vector3 p, bool mine)
         {
+            if (IsBreak(p)) { l.road.Add(p); return; } // (a gap: the road picks up again after it)
             bool had = l.Road;
             Vector3 prev = l.road.Count > 0 ? l.road[l.road.Count - 1] : p;
             l.road.Add(p);
@@ -552,6 +566,7 @@ namespace FPSBase.World
         public int RoadLinePieces { get; private set; }
         public int RoadLineBuilds { get; private set; }
         public Mesh RoadLineMesh => roadMesh;
+        readonly List<int> drawn = new();
 
         void DrawLotRoads()
         {
@@ -566,11 +581,18 @@ namespace FPSBase.World
             {
                 if (l.road.Count < 2) continue;
                 if (cam != null && !l.r.Overlaps(new Rect(eye.x - near, eye.z - near, near * 2f, near * 2f))) continue;
+                drawn.Clear();
                 for (int i = 1; i < l.road.Count; i++)
                 {
                     Vector3 a = l.road[i - 1], b = l.road[i];
+                    if (IsBreak(a) || IsBreak(b)) continue;
                     Vector3 d = b - a; d.y = 0f;
                     if (d.sqrMagnitude < 0.01f || d.magnitude >= 8f) continue;
+                    // (once per road: a piece over road already drawn, laid on another pass over it, isn't drawn again)
+                    Vector3 mid = (a + b) * 0.5f; bool again = false;
+                    foreach (int j in drawn) if (j != i - 1 && FlatDist(mid, l.road[j - 1], l.road[j]) < 2f) { again = true; break; }
+                    if (again) continue;
+                    drawn.Add(i);
                     Vector3 side = new Vector3(d.z, 0f, -d.x).normalized;
                     int n = Mathf.Max(1, Mathf.CeilToInt(d.magnitude / 0.3f));
                     foreach (float s in new[] { -half, half })
@@ -603,6 +625,30 @@ namespace FPSBase.World
             }
             roadMesh.Clear(); roadMesh.SetVertices(v); roadMesh.SetTriangles(t, 0); roadMesh.RecalculateNormals(); roadMesh.RecalculateBounds();
             RoadLinePieces = t.Count / 6; RoadLineBuilds++;
+        }
+
+        /// <summary>A lot road's points: one at this height is a gap between two runs of road (kept in the save and sent to friends).</summary>
+        const float BreakY = -10000f;
+        static bool IsBreak(Vector3 p) => p.y < BreakY * 0.5f;
+
+        /// <summary>A spot is on the lot's road already: within 2 m of a piece of it (but the newest piece, the one the blade's laying).</summary>
+        static bool OnRoad(Lot l, Vector3 p, bool notNewest)
+        {
+            int last = l.road.Count - (notNewest ? 1 : 0);
+            for (int i = 1; i < last; i++)
+            {
+                Vector3 a = l.road[i - 1], b = l.road[i];
+                if (IsBreak(a) || IsBreak(b)) continue;
+                if (FlatDist(p, a, b) < 2f) return true;
+            }
+            return false;
+        }
+
+        static float FlatDist(Vector3 p, Vector3 a, Vector3 b)
+        {
+            Vector2 P = new(p.x, p.z), A = new(a.x, a.z), B = new(b.x, b.z), d = B - A;
+            float t = d.sqrMagnitude > 1e-6f ? Mathf.Clamp01(Vector2.Dot(P - A, d) / d.sqrMagnitude) : 0f;
+            return Vector2.Distance(P, A + d * t);
         }
 
         void DrawRoad(Vector3 a, Vector3 b)

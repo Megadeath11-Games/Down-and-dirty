@@ -77,7 +77,7 @@ namespace FPSBase.UI
             }
             if (tr != null)
             {
-                if (prefab.GetComponent<BoatTrailer>() != null) s.Add(("Carries", "the jetboat: winch it on, launch it off the back"));
+                if (prefab.GetComponent<BoatTrailer>() != null) s.Add(("Carries", "the jetboat: floats off on its bow rope, winched back on"));
                 if (tr.payloadTons > 0f) s.Add(("Payload", $"{tr.payloadTons:0.#} t"));
                 if (tr.deckSize.sqrMagnitude > 0.01f && tr.payloadTons > 0f) s.Add(("Deck", $"{tr.deckSize.y:0.#} m long, {tr.deckSize.x:0.##} m wide"));
                 s.Add(("Hitch", tr.coupler switch { HitchType.Pintle => "pintle hook / bumper pull", HitchType.Gooseneck => "gooseneck ball (pickup bed)", _ => tr.coupler.ToString() }));

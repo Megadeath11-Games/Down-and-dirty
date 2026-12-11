@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 127  ·  Dec 10, 2026", title = "Jetboats in multiplayer, wakes, and a bow rope for launching and loading",
+                body =
+                "• The jetboat in multiplayer: a friend sees your boat float where it is on your game, sees it go when you drive it (its nozzle turning, its wake behind it), and sees it tied, winched on, strapped down and floated off as you do it. Either of you can tie or untie a friend's boat from a trailer." + "\n" +
+                "• Wakes: a moving jetboat leaves two waves running off its stern in a vee with a white wash down the middle, biggest just before it gets on the plane, drifting off with the current and dying away. They're real waves: crossing one (a friend's, or your own turning back) lifts and rocks the boat. Spray comes off the jet and the bow." + "\n" +
+                "• Launching: back the trailer into the river and once the water's deep enough, the boat floats up off its bunks by itself and drifts back on a short yellow bow rope tied to the winch post. The rope floats on the water and swings with the current. Untie it from the trailer's menu and the boat's free." + "\n" +
+                "• Loading: bring the boat up behind the backed-in trailer, get out and tie its bow rope on from the trailer's menu. The winch takes the slack in and draws it over the bunks; pull the trailer out of the water and the boat settles onto the bunks (they centre it), rides up to the bow stop and is strapped down." + "\n" +
+                "• Fixed: launching off a trailer backed down a steep bank could drop the boat through the map. The boat can't end up in the ground any more: if its hull's caught in the bank it's lifted out." + "\n" +
+                "• Your lot road's blue lines are drawn once per road: driving the blade over road that's already there lays no more, and old saves' repeated passes are drawn once." },
             new Post { date = "Update 126  ·  Dec 10, 2026", title = "Jetboats on the rivers, and a trailer to haul them",
                 body =
                 "• New in the dealer's Transport & fuel: the Jetboat 5.7 m ($52,000). A welded-aluminium river jetboat: red topsides with a white stripe, two consoles with wrap windscreens, gauges, a GPS screen and a wheel that turns, bucket seats, a rear bench, the engine box, bow rail, nav lights, and the jet out the back with a nozzle that swings as you steer and a reverse bucket that drops when you back up." + "\n" +
@@ -1022,6 +1030,12 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Launch the jetboat off a trailer backed down a steep bank: it floats off, it doesn't fall through the ground",
+            "Doze back and forth over your lot road: one pair of blue lines, not one per pass",
+            "With a friend: one of you drives the jetboat on a river. The other sees it move, its nozzle turn and its wake",
+            "Drive the jetboat across its own wake (or a friend's): the waves rock it",
+            "Back the trailer with the boat on into a river: the boat floats off on its bow rope and the rope floats on the water. Untie it from the trailer's menu",
+            "Bring the boat up behind the backed-in trailer, tie the bow rope on from the menu and pull out: the boat rides up the bunks and is strapped down",
             "Buy the jetboat and its trailer: tow the trailer to a river with the pickup, back it in, winch the boat on and launch it",
             "Drive the jetboat up a river: it gets on the plane, turns with the jet, backs up on the bucket and doesn't sink or flip",
             "Get out of the jetboat in the river: it stays tied off where you left it",

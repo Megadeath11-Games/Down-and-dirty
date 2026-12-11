@@ -70,15 +70,90 @@ namespace FPSBase.Vehicles
 
         public bool Afloat => afloat;
         public float WetShare => wetShare;
+        public bool JetWet => jetWet;
+        // (tests) what its hull's touching (other than the trailer it's on: those are let through)
+        readonly HashSet<string> touching = new(); int touchStep;
+        public string Touching => touchStep >= stepNo - 2 && touching.Count > 0 ? string.Join(",", touching) : "nothing";
+        int stepNo;
+        void OnCollisionStay(Collision c) { if (touchStep != stepNo) { touching.Clear(); touchStep = stepNo; } touching.Add(c.collider.name); }
         public float Planing => planing;
         public float SpeedKmh => speedKmh;
         public float NozzleAngle => nozzleAngle;
         /// <summary>(tests) how deep the keel is at the middle of the boat (m under the water's top, less than 0 out of it).</summary>
         public float KeelDepth { get; private set; }
+        public Rigidbody Body => rb != null ? rb : (rb = GetComponent<Rigidbody>());
+
+        // ------------------------------------------------------------------ (Dec 10 2026) the bow rope, tied to a trailer's winch post
+
+        /// <summary>The trailer its bow rope's tied to (null: not tied).</summary>
+        public BoatTrailer RopeTo { get; private set; }
+        /// <summary>How much rope's out (m): the boat can float this far from the winch post.</summary>
+        public float RopeLength { get; set; }
+        /// <summary>The winch is reeling it in.</summary>
+        public bool RopeReel { get; private set; }
+        /// <summary>How hard the rope's pulling (N; on the game that runs the boat).</summary>
+        public float RopeTension { get; set; }
+        public void Tie(BoatTrailer t, float length, bool reel) { RopeTo = t; RopeLength = length; RopeReel = reel; if (rope == null) rope = gameObject.AddComponent<BoatRope>(); }
+        public void Untie() { RopeTo = null; RopeReel = false; RopeTension = 0f; }
+        BoatRope rope;
+        public BoatRope Rope => rope;
+
+        Transform bowEye;
+        /// <summary>The bow eye (where the rope and the winch strap hook on), on the boat and in the world.</summary>
+        public Vector3 BowEyeLocal => bowEye != null ? transform.InverseTransformPoint(bowEye.position) : new Vector3(0f, 0.9f, 2.79f);
+        public Vector3 BowEye => bowEye != null ? bowEye.position : transform.TransformPoint(new Vector3(0f, 0.9f, 2.79f));
+
+        /// <summary>(Dec 10 2026, "when launching my boat from this angle it just went through the map and disappeared") How far the
+        /// hull's bottom is down in the ground at its worst (m, 0 = out of it).</summary>
+        public float InGround()
+        {
+            float worst = 0f;
+            foreach (float z in new[] { -2.6f, -1.2f, 0.4f, 1.9f })
+                foreach (float x in new[] { -0.75f, 0f, 0.75f })
+                {
+                    Vector3 w = transform.TransformPoint(new Vector3(x, BottomY(x, z), z));
+                    worst = Mathf.Max(worst, VehicleSpot.Floor(w).y - w.y);
+                }
+            return worst;
+        }
+
+        /// <summary>Its hull caught down in the ground (let off a trailer backed into a steep bank, set down in a bad place): lifted
+        /// straight up out of it, so it can't fall through the map. True if it was.</summary>
+        public bool KeepOutOfGround()
+        {
+            var b = Body;
+            if (b == null || b.isKinematic) return false;
+            float d = InGround();
+            if (d < 0.08f) return false;
+            Vector3 up = Vector3.up * (d + 0.05f);
+            transform.position += up; b.position = transform.position;
+            var v = b.linearVelocity; if (v.y < 0f) v.y = 0f; b.linearVelocity = v;
+            GroundRescues++;
+            return true;
+        }
+        /// <summary>(tests) how many times a boat's been lifted out of the ground.</summary>
+        public static int GroundRescues;
+        float groundCheckAt;
+
+        /// <summary>How much of its weight the water it's in would hold up where it is now (1 = it floats; worked out with it held still: on the bunks).</summary>
+        public float FloatShare()
+        {
+            if (pts == null || Body == null) return 0f;
+            float lift = 0f;
+            foreach (var p in pts)
+            {
+                Vector3 w = transform.TransformPoint(p.at);
+                if (!WaterTop(w, out float top)) continue;
+                float d = Mathf.Min(top - w.y, p.height);
+                if (d > 0f) lift += Rho * p.area * d;
+            }
+            return lift / Mathf.Max(1f, Body.mass);
+        }
 
         void Awake()
         {
             rb = GetComponent<Rigidbody>();
+            foreach (var c in GetComponentsInChildren<Transform>(true)) if (c.name == "Bow Eye") { bowEye = c; break; }
             const int nz = 14, nx = 4;
             var list = new List<Pt>();
             float dz = Length / nz;
@@ -108,19 +183,28 @@ namespace FPSBase.Vehicles
 
         void FixedUpdate()
         {
+            stepNo++;
+            // (every so often: not down in the ground, or fallen through it)
+            if (Time.time >= groundCheckAt && rb != null && !rb.isKinematic && !NetRemote && !RidingTrailer)
+            {
+                groundCheckAt = Time.time + 0.2f;
+                Vector3 keel = transform.TransformPoint(new Vector3(0f, 0f, -0.4f));
+                if (VehicleSpot.Floor(keel).y - keel.y > 0.25f) KeepOutOfGround();
+            }
             if (rb == null || rb.isKinematic || NetRemote || RidingTrailer || pts == null) { afloat = false; return; }
             var t = transform;
             float dt = Time.fixedDeltaTime;
             float g = Physics.gravity.magnitude;
             float wet = 0f; int nWet = 0;
             Vector3 flowSum = Vector3.zero;
-            bool held = !Occupied && !testing;
+            bool held = !Occupied && !testing && RopeTo == null; // (on its rope it swings on the current at the end of it)
             float midDepth = -1f;
             for (int i = 0; i < pts.Length; i++)
             {
                 var p = pts[i];
                 Vector3 w = t.TransformPoint(p.at);
                 if (!WaterTop(w, out float top)) continue;
+                top += BoatWaves.Height(w, this); // (the wakes about: a friend's, or its own come back across)
                 float d = Mathf.Min(top - w.y, p.height);
                 if (Mathf.Abs(p.at.z) < 0.25f && Mathf.Abs(p.at.x) < 0.3f) midDepth = Mathf.Max(midDepth, top - w.y);
                 if (d <= 0f) continue;
@@ -178,6 +262,37 @@ namespace FPSBase.Vehicles
                 rb.AddForceAtPosition(dir.normalized * push, nz, ForceMode.Force);
             }
         }
+
+        float sprayAt;
+        protected override void Update()
+        {
+            base.Update();
+            if (!ReferenceEquals(RopeTo, null) && (RopeTo == null || !RopeTo.isActiveAndEnabled)) Untie(); // (the trailer's gone: sold)
+            BoatWaves.Track(this);
+            // spray: the jet's rooster tail at speed, off the bow climbing over the hump
+            if (Time.time < sprayAt || WaterSplash.Instance == null || RidingTrailer) return;
+            sprayAt = Time.time + 0.06f;
+            var t = transform;
+            Vector3 fwd = t.forward;
+            float v = wakeSpeed.Update(t.position, Time.time);
+            Vector3 jet = nozzle != null ? nozzle.position : t.TransformPoint(new Vector3(0f, 0.18f, -3.0f));
+            if (!WaterTop(jet, out float top) || jet.y > top + 0.5f) return;
+            bool going = Mathf.Abs(NetRemote ? NetSpeed : speedKmh / 3.6f) > 1f || Mathf.Abs(throttle) > 0.15f;
+            if (going && throttle > 0.15f)
+                WaterSplash.Instance.Spray(new Vector3(jet.x, top, jet.z) - fwd * 0.3f, -fwd * (1.5f + throttle * 3f + v * 0.2f), Mathf.RoundToInt(1 + throttle * 3f), 1.2f + throttle * 2.2f, 0.25f, 0.7f);
+            if (v > 3f && v < 12f)
+            {
+                float hump = Mathf.Sin(Mathf.InverseLerp(3f, 12f, v) * Mathf.PI);
+                foreach (int sd in new[] { -1, 1 })
+                {
+                    Vector3 bow = t.TransformPoint(new Vector3(sd * 0.75f, 0.2f, 0.9f));
+                    WaterSplash.Instance.Spray(new Vector3(bow.x, top, bow.z), t.right * sd * (1.5f + v * 0.25f) + fwd * v * 0.3f, Mathf.RoundToInt(hump * 3f), 0.8f + hump * 1.6f, 0.3f, 0.8f);
+                }
+            }
+        }
+        // (how fast it's really going, on any game: from where it's got to)
+        struct Speedo { Vector3 p; float t, v; bool has; public float Update(Vector3 at, float now) { if (has && now > t + 1e-3f) { Vector3 d = at - p; d.y = 0f; v = Mathf.Lerp(v, d.magnitude / (now - t), 0.5f); } p = at; t = now; has = true; return v; } }
+        Speedo wakeSpeed;
 
         // ------------------------------------------------------------------ driving
 
@@ -237,12 +352,18 @@ namespace FPSBase.Vehicles
         {
             base.NetWrite(w);
             w.Write(throttle); w.Write(steer);
+            // (Dec 10 2026) its bow rope: which trailer it's tied to, how much is out, the winch reeling it
+            w.Write(RopeTo != null ? RopeTo.Trailer.NetKey : 0); w.Write(RopeLength); w.Write(RopeReel);
         }
 
         public override void NetRead(System.IO.BinaryReader r)
         {
             base.NetRead(r);
             throttle = r.ReadSingle(); steer = r.ReadSingle();
+            int key = r.ReadInt32(); float len = r.ReadSingle(); bool reel = r.ReadBoolean();
+            BoatTrailer to = null;
+            if (key != 0) foreach (var bt in BoatTrailer.All) if (bt != null && bt.Trailer.NetKey == key) { to = bt; break; }
+            if (to != null) Tie(to, len, reel); else Untie();
         }
 
         protected override void NetShow(float dt)
@@ -260,13 +381,14 @@ namespace FPSBase.Vehicles
             get
             {
                 string where = RidingTrailer ? "on its trailer" : !afloat ? "aground (out of the water)" : !jetWet ? "the jet's grate is out of the water" : planing > 0.8f ? "on the plane" : planing > 0.2f ? "climbing onto the plane" : "in the water";
-                return $"{Mathf.Abs(speedKmh):0} km/h  ·  {where}\n" + (throttle < -0.02f ? "Reverse bucket down" : $"Throttle {Mathf.Max(0f, throttle) * 100f:0}%") + $"\nFuel {fuel:0.0} / {fuelCapacity:0} L";
+                string rope = RopeTo != null ? (RopeReel ? $"\nBow rope on the trailer's winch: {RopeLength:0.0} m out, reeling in" : $"\nBow rope tied to the trailer ({RopeLength:0.0} m): untie it from the trailer's menu") : "";
+                return $"{Mathf.Abs(speedKmh):0} km/h  ·  {where}{rope}\n" + (throttle < -0.02f ? "Reverse bucket down" : $"Throttle {Mathf.Max(0f, throttle) * 100f:0}%") + $"\nFuel {fuel:0.0} / {fuelCapacity:0} L";
             }
         }
 
         static string N(GameAction a) => Controls.N(a);
         public override string HudControls =>
             $"{N(GameAction.DriveForward)} throttle · {N(GameAction.DriveBack)} reverse bucket · {N(GameAction.SteerLeft)}/{N(GameAction.SteerRight)} steer the jet (needs throttle to turn)\n" +
-            "Load it on its trailer: back the trailer into the river, get out and winch it on from the trailer's menu";
+            "Load it: back the trailer into the river, bring the boat up behind it, get out and tie the bow rope on from the trailer's menu, then pull the trailer out";
     }
 }

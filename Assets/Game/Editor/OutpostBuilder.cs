@@ -289,7 +289,7 @@ namespace FPSBase.EditorTools
             var more = new System.Collections.Generic.List<VehicleDealer.Listing>(dealer.listings)
             {
                 L("Transport & fuel", "Jetboat 5.7 m", 52000f, prefabs.jetboat, false, "Welded-aluminium river jetboat: a V-bottom hull that floats about 25 cm deep, a big-block driving a water jet (no propeller to hit rocks), about 60 km/h on the plane. Steer by turning the jet's nozzle (it needs throttle to turn), reverse bucket to back up. Runs the rivers and creeks; tied off where you leave it. Two bucket seats, a rear bench, 150 L tank. Haul it on the jetboat trailer."),
-                L("Transport & fuel", "Jetboat Trailer", 6500f, prefabs.boatTrailer, false, "Galvanised single-axle bumper-pull boat trailer for the pickup's pintle hook: carpeted bunks, keel rollers, winch post with a bow stop and strap. Back it into the river and winch the jetboat on or launch it from its menu (a boat parked right behind it on dry ground can be winched on too)."),
+                L("Transport & fuel", "Jetboat Trailer", 6500f, prefabs.boatTrailer, false, "Galvanised single-axle bumper-pull boat trailer for the pickup's pintle hook: carpeted bunks, keel rollers, winch post with a bow stop and strap. Back it into the river and the jetboat floats off on its short bow rope (untie it from the menu); to load, tie the rope on, pull out of the water and the winch draws it up the bunks."),
             };
             dealer.listings = more.ToArray();
         }

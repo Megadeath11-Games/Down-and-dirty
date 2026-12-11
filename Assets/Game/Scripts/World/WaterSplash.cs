@@ -89,6 +89,8 @@ namespace FPSBase.World
             foreach (var v in VehicleBase.All)
             {
                 if (v == null || (v.transform.position - eye).sqrMagnitude > Reach * Reach) continue;
+                // (a jetboat under way makes its own wake and spray (BoatWaves): its hull isn't throwing rings off as well)
+                if (v is JetBoat jb && Mathf.Abs(jb.NetRemote ? jb.NetSpeed : jb.SpeedKmh / 3.6f) > 1.5f) continue;
                 if (!parts.TryGetValue(v, out var pr) || now - pr.at > 5f)
                 {
                     pr = (SplashParts(v), v.GetComponent<Rigidbody>(), now);
@@ -242,7 +244,8 @@ namespace FPSBase.World
             RingsMade++;
         }
 
-        void Spray(Vector3 p, Vector3 push, int n, float up, float spread, float size = 1f)
+        /// <summary>Drops thrown up off the water (also the jetboat's spray).</summary>
+        public void Spray(Vector3 p, Vector3 push, int n, float up, float spread, float size = 1f)
         {
             // (thrown up off water that's running: it carries on the way the water goes)
             push += RiverWater.FlowAt(p) * 0.8f;

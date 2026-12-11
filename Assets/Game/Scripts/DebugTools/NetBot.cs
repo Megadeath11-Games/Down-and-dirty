@@ -178,6 +178,7 @@ namespace FPSBase.DebugTools
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "pile") { yield return PileScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "tow") { yield return TowScript(); yield break; }
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "boat") { yield return BoatScript(); yield break; } // (the jetboat: NetBotBoat.cs)
+            if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "seats") { yield return SeatsScript(); yield break; } // (two seats in the trucks: NetBotSeats.cs)
             if (Environment.GetEnvironmentVariable("NETBOT_SCRIPT") == "blast") { yield return BlastScript(); yield break; } // (sticky charges: NetBotBlast.cs)
             MakePad();
             // ---------------- before anyone joins: the host has been playing a while

@@ -133,6 +133,13 @@ namespace FPSBase.Net
             HookBombs(); // (Dec 10 2026: sticky charges)
             VehicleBase.NetEntered = v => { if (InSession) SendClaim(v, true); };
             VehicleBase.NetExited = v => { if (InSession) SendClaim(v, false); };
+            // (Dec 10 2026) who of the others rides in a truck's passenger seat
+            PassengerSeat.NetRider = v =>
+            {
+                if (!InSession || v == null || v.NetId == 0) return null;
+                foreach (var a in avatars.Values) if (a.passenger && a.vehicle == v.NetId && a.root != null) return a.name;
+                return null;
+            };
             VehicleBase.NetForwardLoad = ForwardLoad;
             DirtPile.NetChanged = p => { if (InSession && p != null) dirtyPiles[p.NetId] = (p.transform.position, p.load); };
             WashPlant.NetForwardLoad = (p, l) =>
@@ -1216,8 +1223,17 @@ namespace FPSBase.Net
             public Vector3 pos, shown; public float yaw, shownYaw, speed, crouch; public bool grounded = true;
             public int vehicle; public string name;
             public bool detector; public GameObject held;
+            /// <summary>(Dec 10 2026) riding in `vehicle`'s passenger seat, not driving it.</summary>
+            public bool passenger;
         }
         FPSBase.Player.MetalDetector localDetector;
+        /// <summary>(tests) each other player: the machine they're in (0: on foot), as passenger, where they are, how they're shown.</summary>
+        public string AvatarsInfo()
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var a in avatars.Values) sb.Append($"{a.name}: vehicle {a.vehicle} passenger {a.passenger} pos {a.pos} rig {(a.rig != null ? a.rig.pose + " under " + a.rig.transform.parent?.name : "none")}; ");
+            return sb.ToString();
+        }
         /// <summary>(tests) the other players shown holding a metal detector.</summary>
         public int DetectorsShown { get { int n = 0; foreach (var a in avatars.Values) if (a.held != null && a.held.activeSelf) n++; return n; } }
         readonly Dictionary<ulong, Avatar> avatars = new();
@@ -1249,6 +1265,9 @@ namespace FPSBase.Net
             var w = Begin(MsgPlayer);
             int inVehicle = 0;
             foreach (var v in VehicleBase.All) if (v.Occupied) inVehicle = v.NetId;
+            // (Dec 10 2026) or riding in a truck's passenger seat
+            var riding = inVehicle == 0 ? PassengerSeat.Mine : null;
+            if (riding != null && riding.Vehicle != null) inVehicle = riding.Vehicle.NetId; else riding = null;
             var t = localPlayer.transform;
             WriteV3(w, t.position); w.Write(t.eulerAngles.y);
             var body = localPlayer.GetComponent<FPSBase.Player.PlayerBody>();
@@ -1258,7 +1277,7 @@ namespace FPSBase.Net
             w.Write(inVehicle);
             // (Dec 2026) what's in their hands: the metal detector
             if (localDetector == null) localDetector = localPlayer.GetComponent<FPSBase.Player.MetalDetector>();
-            w.Write((byte)((localDetector != null && localDetector.Out ? 1 : 0) | BombHands()));
+            w.Write((byte)((localDetector != null && localDetector.Out ? 1 : 0) | (riding != null ? 2 : 0) | BombHands()));
             Send(w, false, null);
         }
 
@@ -1274,6 +1293,7 @@ namespace FPSBase.Net
             a.vehicle = r.ReadInt32();
             byte hands = r.ReadByte();
             a.detector = (hands & 1) != 0;
+            a.passenger = (hands & 2) != 0; // (Dec 10 2026: in the passenger seat)
             ReadBombHands(a, hands); // (Dec 10 2026: a sticky charge in their hand)
         }
 
@@ -1321,11 +1341,12 @@ namespace FPSBase.Net
                 ShowHeldBomb(a, v == null);
                 if (v != null)
                 {
-                    var eye = v.CabEye;
+                    // (a passenger sits in the right-hand seat, hands in their lap)
+                    var eye = a.passenger && PassengerSeat.EyeOf(v) is Transform pe ? pe : v.CabEye;
                     if (rig.pose != FPSBase.Player.MannequinRig.Pose.Sit || rig.seat != eye)
                     {
                         rig.transform.SetParent(eye != null && eye.parent != null ? eye.parent : v.transform, true);
-                        rig.pose = FPSBase.Player.MannequinRig.Pose.Sit; rig.seat = eye; rig.controls = v.Controls3D;
+                        rig.pose = FPSBase.Player.MannequinRig.Pose.Sit; rig.seat = eye; rig.controls = a.passenger ? null : v.Controls3D;
                         rig.speed = 0f; rig.crouch = 0f; rig.grounded = true;
                     }
                     a.shown = a.pos;

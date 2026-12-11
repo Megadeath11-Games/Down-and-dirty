@@ -99,6 +99,10 @@ namespace FPSBase.Player
             for (int i = 0; i < bones.Count && i < src.bind.Count; i++) { bind[i] = src.bind[i]; bones[i].localRotation = bind[i]; }
             hipsBind = src.hipsBind;
             if (hips != null) hips.localPosition = hipsBind;
+            // (Dec 10 2026) copied from a player sat in a cab in first person: its neck was folded away, and the copy kept it so (headless)
+            var hb = neck != null ? neck : head;
+            if (hb != null && src.neckShrunk) hb.localScale = src.neckScale;
+            neckShrunk = false;
             firstPerson = () => false;
             hidden = true; // makes Visibility() switch the renderers back on next frame
         }
@@ -165,8 +169,10 @@ namespace FPSBase.Player
                     Rot(lLo, R, 8f); Rot(rLo, R, 8f);       // knees soft, riding the platform
                     Rot(spine, R, 8f);                      // leaning into the hip pad
                 }
-                Rot(lArm, R, -38f); Rot(rArm, R, -38f); // hands forward onto the controls
-                Rot(lFore, R, -48f); Rot(rFore, R, -48f);
+                // hands forward onto the controls (a passenger's, with none, rest in the lap)
+                float armF = controls != null ? -38f : -16f, foreF = controls != null ? -48f : -62f;
+                Rot(lArm, R, armF); Rot(rArm, R, armF);
+                Rot(lFore, R, foreF); Rot(rFore, R, foreF);
                 Rot(head, R, 6f + Mathf.Sin(idleT * 0.7f) * 2f);
                 if (seat != null && head != null)
                 {

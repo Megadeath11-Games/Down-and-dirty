@@ -388,6 +388,7 @@ namespace FPSBase.Vehicles
                 label = friend ? $"{NetDriverName} is driving it" : $"Get in   (fuel {fuel:0}/{fuelCapacity:0} L)",
                 enabled = !friend, note = friend ? "a friend is in it" : null, run = Interact,
             });
+            PassengerSeat.AddOption(this, list); // (Dec 10 2026: the trucks' right-hand seat)
             var tank = FuelTank.Near(this);
             if (tank != null)
             {

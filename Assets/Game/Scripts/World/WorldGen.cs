@@ -774,7 +774,10 @@ namespace FPSBase.World
         }
 
         /// <summary>(tests) false: the banks left as the channels were cut (the way before Dec 10 2026).</summary>
-        public static bool BankGuard = System.Environment.GetEnvironmentVariable("BANKGUARD") != "0"; // (Dec 11 2026: on; BANKGUARD=0 for the old banks)
+        // (Dec 11 2026: still off, BANKGUARD=1 to try it. It took most of the flooding away, but where it raised a low bank it left the
+        // ground at the water's edge at the waterline: a trailer backed in there sat too shallow for the boat to float off, and a dam's
+        // water backed up less. Starting the running water at its real level (RunStart) is on)
+        public static bool BankGuard = System.Environment.GetEnvironmentVariable("BANKGUARD") == "1";
         /// <summary>(tests) false: the running water round you starts at the drawn water's level, not as the river really runs.</summary>
         public static bool RunStart = System.Environment.GetEnvironmentVariable("RUNSTART") != "0"; // (on, as BankGuard)
         static readonly Dictionary<List<Vector3>, float[]> runTopOf = new();

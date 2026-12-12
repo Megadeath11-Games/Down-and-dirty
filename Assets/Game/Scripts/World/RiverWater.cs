@@ -566,7 +566,9 @@ namespace FPSBase.World
         }
 
         /// <summary>(tests) false: a river's fed its whole flow again wherever its middle line comes back into the window (the way before Dec 10 2026).</summary>
-        public static bool OnlyRealExits = System.Environment.GetEnvironmentVariable("REALEXITS") != "0"; // (on, as WorldGen.BankGuard)
+        // (Dec 11 2026: off. With it on, a river's channel poking out past the window's edge let its water run out there and it wasn't fed
+        // again where it came back: the river below read dry, its far-off water wasn't drawn and a boat there sat on the bed)
+        public static bool OnlyRealExits = System.Environment.GetEnvironmentVariable("REALEXITS") == "1";
 
         void FindInlets()
         {

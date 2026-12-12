@@ -251,9 +251,15 @@ namespace FPSBase.Vehicles
                 bucketIn = Controls.Axis(GameAction.ExBucketDump, GameAction.ExBucketCurl);
                 trackInput = Controls.Axis(GameAction.TracksForward, GameAction.TracksBack);
                 turnInput = Controls.Axis(GameAction.TracksRight, GameAction.TracksLeft);
-                // controller: while a trigger drives the tracks, the left stick steers them (instead of swinging)
+                // (Dec 11 2026) each track on its own (controller: LT / RT forward, LB / RB back): both the same way go straight, one
+                // alone pivots round the other, opposite ways spins on the spot
+                float lTrack = Controls.Axis(GameAction.LeftTrackForward, GameAction.LeftTrackBack), rTrack = Controls.Axis(GameAction.RightTrackForward, GameAction.RightTrackBack);
+                trackInput = Mathf.Clamp(trackInput + (lTrack + rTrack) * 0.5f, -1f, 1f);
+                turnInput = Mathf.Clamp(turnInput + (lTrack - rTrack) * 0.5f, -1f, 1f);
+                // controller (the triggers set back to drive both tracks): while a trigger drives the tracks, the left stick steers them
                 var gp = Gamepad.current;
-                if (gp != null && !(GameUI.Instance != null && GameUI.Instance.BlocksGameplay) && Mathf.Max(gp.leftTrigger.ReadValue(), gp.rightTrigger.ReadValue()) > 0.1f)
+                bool triggersDrive = Controls.PadOf(GameAction.TracksForward) == Pad.RT || Controls.PadOf(GameAction.TracksForward) == Pad.LT;
+                if (triggersDrive && gp != null && !(GameUI.Instance != null && GameUI.Instance.BlocksGameplay) && Mathf.Max(gp.leftTrigger.ReadValue(), gp.rightTrigger.ReadValue()) > 0.1f)
                 {
                     float sx = gp.leftStick.ReadValue().x;
                     turnInput = Mathf.Clamp(turnInput + sx, -1f, 1f);
@@ -1673,7 +1679,9 @@ namespace FPSBase.Vehicles
             : $"Bucket {bucketLoad.volume * 1000f:0} L";   // (no "full": the bucket's full when it's heaped and spilling over)
 
         public override string HudControls => GameSettings.ExcavatorControls == ExcavatorControlMode.Realistic
-            ? $"Tracks: {N(GameAction.TracksForward)}/{N(GameAction.TracksBack)}/{N(GameAction.TracksLeft)}/{N(GameAction.TracksRight)}\n" +
+            ? (Controls.UsingPad && Controls.PadOf(GameAction.LeftTrackForward) != Pad.None
+                ? $"Tracks: {N(GameAction.LeftTrackForward)}/{N(GameAction.RightTrackForward)} left/right forward, {N(GameAction.LeftTrackBack)}/{N(GameAction.RightTrackBack)} left/right back\n"
+                : $"Tracks: {N(GameAction.TracksForward)}/{N(GameAction.TracksBack)}/{N(GameAction.TracksLeft)}/{N(GameAction.TracksRight)}\n") +
               $"{N(GameAction.StickOut)}/{N(GameAction.StickIn)} stick out/in · {N(GameAction.SwingLeft)}/{N(GameAction.SwingRight)} swing\n" +
               $"{N(GameAction.BoomDown)}/{N(GameAction.BoomUp)} boom down/up · {N(GameAction.ExBucketCurl)}/{N(GameAction.ExBucketDump)} bucket curl/dump{(Controls.UsingPad ? "" : " (or numpad 8/5, 4/6)")}\n" +
               $"Dig: tip in the ground + curl or pull stick in · Dump: open bucket\n{N(GameAction.CabView)} cab view · {N(GameAction.Interact)} get out" + HitchHint + ChainKeys()

@@ -256,6 +256,19 @@ namespace FPSBase.Mining
             return lowest;
         }
 
+        /// <summary>(tests) false: a wall steeper than its dirt stands caves in however the land was made (OLD_WALLS=1, the way before Dec 11 2026).</summary>
+        // (Dec 11 2026, "when digging into the creek wall with the excavator sometimes the dirt would get effected like a far way back from the
+        // bucket ... that i never touched") a creek's banks are made steeper than their dirt stands, and stood only because nothing looked at
+        // them; digging beside one had its squares looked at, and the whole bank caved in square after square, back along it and away from the
+        // bucket. The land's own shape stands; only what digging makes steeper than it falls
+        public static bool OwnShape = System.Environment.GetEnvironmentVariable("OLD_WALLS") != "1";
+        /// <summary>How far this square stood over the lowest one beside it as the land was made.</summary>
+        float LandStep(int x, int z)
+        {
+            if (x < 1 || z < 1 || x > res - 2 || z > res - 2) return 0f;
+            float lo = Mathf.Min(Mathf.Min(orig[z, x + 1], orig[z, x - 1]), Mathf.Min(orig[z + 1, x], orig[z - 1, x]));
+            return orig[z, x] - lo;
+        }
         /// <summary>Called for every cell the slump solver looks at: is its native wall too steep to stand?</summary>
         void CheckWall(int x, int z)
         {
@@ -267,6 +280,7 @@ namespace FPSBase.Mining
             if (d <= cell * 1.15f) return; // under ~49°: everything stands
             float step = WallStep(x, z, out float a, out float b);
             if (d <= step) return;
+            if (OwnShape && d <= LandStep(x, z) + 0.03f) return; // (no steeper than the land was made: it stands)
             crumbleSet.Add(i);
             crumbles.Add(new Crumble { cell = i, due = Time.time + Random.Range(a, b) });
         }
@@ -298,6 +312,13 @@ namespace FPSBase.Mining
             float step = WallStep(x, z, out _, out _);
             if (d <= step) return;
             float t = Mathf.Min((d - step) * 0.6f + 0.12f, native[z, x] - Floor(x, z));
+            if (OwnShape)
+            {
+                // (a bank the land was made steeper than this dirt stands: only what digging made steeper than that falls, and a bit less
+                // each square back, so it dies out a few squares in instead of eating back along the whole bank)
+                float land = LandStep(x, z);
+                if (land > step) { if (d <= land + 0.03f) return; t = Mathf.Min((d - land) * 0.6f, native[z, x] - Floor(x, z)); }
+            }
             if (t <= 0.01f) return;
             var m = Remove(x, z, loose[z, x] + t, native[z, x] - t);
             if (m.IsEmpty) return;

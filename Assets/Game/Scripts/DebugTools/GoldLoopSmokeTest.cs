@@ -371,7 +371,8 @@ namespace FPSBase.DebugTools
                         case "trackstuck": yield return TrackStuckTests(); break;
                         case "dozerpile": yield return DozerPileTests(); break;
                         case "saveswap": yield return SaveSwapTests(); break; // (GoldLoopSmokeTest.SaveSwap.cs)
-                        case "dozerbank": yield return DozerBankTests(); break; // (GoldLoopSmokeTest.DozerBank.cs)
+                        case "dozerbank": yield return DozerBankTests(); break;
+                        case "creekwall": yield return CreekWallTests(); break; // (GoldLoopSmokeTest.CreekWall.cs) // (GoldLoopSmokeTest.DozerBank.cs)
                         case "dozerhill": Bulldozer.TestAsDriven = true; yield return DozerHillTests(); Bulldozer.TestAsDriven = false; break;
                         case "dozerpileold": Bulldozer.HeapDrag = 0.9f; yield return DozerPileTests(); Bulldozer.HeapDrag = 0.6f; break;
                         case "dozerpiled": Bulldozer.TestAsDriven = true; yield return DozerPileTests(); Bulldozer.TestAsDriven = false; break;

@@ -58,6 +58,8 @@ namespace FPSBase.Core
         SwapBucket,
         // (Dec 10 2026) the sticky charge: take it out / put it away, and throw it (hold to throw further)
         BombToggle, BombThrow,
+        // (Dec 11 2026) each excavator track on its own (the controller's triggers and bumpers)
+        LeftTrackForward, LeftTrackBack, RightTrackForward, RightTrackBack,
     }
 
     /// <summary>Controller inputs (Xbox names; a PlayStation pad is the same places: A = Cross, B = Circle, X = Square, Y = Triangle).</summary>
@@ -134,6 +136,10 @@ namespace FPSBase.Core
             new(GameAction.TracksBack, "Excavator (Realistic)", "Tracks back", Key.DownArrow),
             new(GameAction.TracksLeft, "Excavator (Realistic)", "Tracks turn left", Key.LeftArrow),
             new(GameAction.TracksRight, "Excavator (Realistic)", "Tracks turn right", Key.RightArrow),
+            new(GameAction.LeftTrackForward, "Excavator (Realistic)", "Left track forward", Key.None),
+            new(GameAction.LeftTrackBack, "Excavator (Realistic)", "Left track back", Key.None),
+            new(GameAction.RightTrackForward, "Excavator (Realistic)", "Right track forward", Key.None),
+            new(GameAction.RightTrackBack, "Excavator (Realistic)", "Right track back", Key.None),
             new(GameAction.ExBladeUp, "Excavator blade", "Front blade / thumb up", Key.E),
             new(GameAction.ExBladeDown, "Excavator blade", "Front blade / thumb down", Key.Q),
             new(GameAction.Hook, "Excavator chain", "Bucket chain: let it down / hook a block / let go", Key.H),
@@ -217,11 +223,13 @@ namespace FPSBase.Core
             [GameAction.BladeAngleLeft] = Pad.LB, [GameAction.BladeAngleRight] = Pad.RB, [GameAction.RipperUp] = Pad.Y, [GameAction.RipperDown] = Pad.B,
             // loader / skid steer: right stick = arms (pull back raises) and bucket (left curls, right dumps)
             [GameAction.ArmsUp] = Pad.RDown, [GameAction.ArmsDown] = Pad.RUp, [GameAction.BucketCurl] = Pad.RLeft, [GameAction.BucketDump] = Pad.RRight,
-            // excavator (ISO): left stick = swing + stick, right stick = boom + bucket; triggers drive, D-pad turns
+            // excavator (ISO): left stick = swing + stick, right stick = boom + bucket; (Dec 11 2026, "left and right trigger controls the tracks
+            // forwards and the left and right bumpers controls the left and right tracks backwards, change the thumb control to the left and right
+            // on d pad") each track on its own: LT / RT forward, LB / RB back; the thumb (and a front blade) on the D-pad's left and right
             [GameAction.SwingLeft] = Pad.LLeft, [GameAction.SwingRight] = Pad.LRight, [GameAction.StickOut] = Pad.LUp, [GameAction.StickIn] = Pad.LDown,
             [GameAction.BoomUp] = Pad.RDown, [GameAction.BoomDown] = Pad.RUp, [GameAction.ExBucketCurl] = Pad.RLeft, [GameAction.ExBucketDump] = Pad.RRight,
-            [GameAction.TracksForward] = Pad.RT, [GameAction.TracksBack] = Pad.LT, [GameAction.TracksLeft] = Pad.DLeft, [GameAction.TracksRight] = Pad.DRight,
-            [GameAction.ExBladeUp] = Pad.RB, [GameAction.ExBladeDown] = Pad.LB, [GameAction.SwapBucket] = Pad.Y,
+            [GameAction.LeftTrackForward] = Pad.LT, [GameAction.RightTrackForward] = Pad.RT, [GameAction.LeftTrackBack] = Pad.LB, [GameAction.RightTrackBack] = Pad.RB,
+            [GameAction.ExBladeUp] = Pad.DRight, [GameAction.ExBladeDown] = Pad.DLeft, [GameAction.SwapBucket] = Pad.Y,
             // grader: right stick = blade lift and cross slope, bumpers turn the circle, D-pad side-shifts / pitches
             [GameAction.GraderBladeUp] = Pad.RDown, [GameAction.GraderBladeDown] = Pad.RUp, [GameAction.GraderTiltLeft] = Pad.RLeft, [GameAction.GraderTiltRight] = Pad.RRight,
             [GameAction.GraderCircleLeft] = Pad.LB, [GameAction.GraderCircleRight] = Pad.RB, [GameAction.GraderShiftLeft] = Pad.DLeft, [GameAction.GraderShiftRight] = Pad.DRight,

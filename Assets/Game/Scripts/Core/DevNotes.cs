@@ -13,6 +13,14 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 129  ·  Dec 12, 2026", title = "Smoother frames, no more poles of dirt when dozing, and each excavator track on its own trigger",
+                body =
+                "• Smoother with a big worked map and lots of machines. The dug ground's redraw is now shared across your processor's cores, the settling dirt no longer goes through its whole waiting list every frame to move a few squares, playing alone skips the bookkeeping only friends need, finding which piece of ground a rock or a bucket is on is instant instead of a search through 140 pieces, the loose rocks do much less work, and the river never makes a frame wait for its water. On a copy of your save, timed the same way before and after: walking about 15 ms a frame down to 11, digging 35 to 31, driving the pickup 13 to 11." + "\n" +
+                "• Fixed: thin poles of dirt metres tall, with clods riding up them, when dozing dirt over an edge (the 66.5 t at a river bank). Squares standing up steep now settle first instead of waiting behind thousands that had a centimetre to go: the worst spike while dozing in the test went from about 1.3 m to under half a metre." + "\n" +
+                "• Excavator controller, new default: the left and right triggers drive the left and right tracks forward, the left and right bumpers drive them back (both triggers: straight ahead; one: pivot; one trigger and the other bumper: spin on the spot). The thumb (and a front blade) is on the D-pad's left and right. You can change them in Controls." + "\n" +
+                "• Digging into a creek's bank no longer caves the bank in far back from the bucket: the land's own slopes stand, and only what your digging makes steeper falls in, less and less further back." + "\n" +
+                "• Dozers and other machines no longer roll back down a hill when they stall climbing it (they hold where they are; only a slope steeper than about 40 degrees still slides)." + "\n" +
+                "• Fixed: a dozer parked beside freshly pushed dirt could end up stuck \"buried\" and unable to drive out." },
             new Post { date = "Update 128  ·  Dec 11, 2026", title = "Sharper jetboat turns, a sticky charge, two seats and smoother play",
                 body =
                 "• The jetboat turns much more sharply at speed: flat out, hard over on the wheel swings it round about three times as fast as before (around 55 degrees in a second at 55 km/h), leaning into the turn. It still needs throttle to turn." + "\n" +
@@ -1048,6 +1056,13 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Doze and dig on your big save: the frame rate is higher than in Update 128",
+            "Doze dirt over a river bank or cliff edge with the 66.5 t: no tall poles of dirt with clods riding up them",
+            "Get in an excavator with a controller: LT and RT drive the left and right tracks forward, LB and RB drive them back",
+            "In the excavator with a controller, the D-pad's left and right work the thumb",
+            "Dig into a creek's bank with the excavator: the ground further back from the bucket stays as it was",
+            "Climb a steep pile with a dozer until it stalls: it holds, it doesn't roll back. Let go of the lever on the slope: it stays",
+            "Park a dozer, push dirt up against its tracks with another machine, get in and drive out",
             "Drive the jetboat flat out and turn hard: it swings round quickly and stays upright",
             "Buy sticky charges at the equipment dealer, throw one on a grey stone face (Y, then hold R) and stand back: it blasts out loose rocks you can push or grab",
             "Get in the passenger seat of a pickup or dump truck from the look-at menu; with a friend driving, they see you sitting there",

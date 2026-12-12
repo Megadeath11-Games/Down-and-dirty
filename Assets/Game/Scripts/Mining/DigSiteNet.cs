@@ -12,6 +12,11 @@ namespace FPSBase.Mining
     public partial class DigSite
     {
         readonly HashSet<int> netChanged = new();   // changed since the last send
+        /// <summary>(tests) false: the squares are noted for friends even playing alone (OLD_SOLO_NET=1, the way before Dec 12 2026).</summary>
+        public static bool SoloSkip = System.Environment.GetEnvironmentVariable("OLD_SOLO_NET") != "1";
+        static int netFrame = -1; static bool netNow;
+        /// <summary>In a game with friends (looked at once a frame).</summary>
+        static bool InNet { get { if (UnityEngine.Time.frameCount != netFrame) { netFrame = UnityEngine.Time.frameCount; netNow = FPSBase.Net.NetSession.InSession; } return netNow; } }
         readonly HashSet<int> everChanged = new();  // changed since the game started (sent to a player who joins)
         bool applyingNet;
         /// <summary>(tests) country squares changed by this game itself.</summary>
@@ -34,7 +39,7 @@ namespace FPSBase.Mining
         /// <summary>(tests) false: the strip round a country piece is always left to the next piece (the way before).</summary>
         public static bool EdgeSettle = true;
         /// <summary>(tests) squares waiting for a friend's hold to end; squares held.</summary>
-        public string TestHoldNote => $"{heldWait.Count} waiting, {netHeld.Count} held, {next.Count} queued; updated {TestUpdates} times, on {isActiveAndEnabled}, time {UnityEngine.Time.time:0.00}";
+        public string TestHoldNote => $"{heldWait.Count} waiting, {netHeld.Count} held, {Pending} queued; updated {TestUpdates} times, on {isActiveAndEnabled}, time {UnityEngine.Time.time:0.00}";
         [System.NonSerialized] public int TestUpdates;
         float heldWaitAt;
         /// <summary>Off for now: looking again at a friend's squares once the hold's over put the two games out of step (a square
@@ -78,7 +83,7 @@ namespace FPSBase.Mining
             if (!CellOf(p, out int x, out int z)) return $"{name}: not here";
             int i = z * res + x;
             var sb = new System.Text.StringBuilder();
-            sb.Append($"{name} cell {x},{z}: owns {Owns(x, z)}, settles here {Owns(x, z) || !NeighbourSettles(x, z)}, awake {isActiveAndEnabled}, queued {next.Contains(i)} ({next.Count} in queue), sliding {(sliding != null && sliding[i])}, loose {loose[z, x]:0.00}, native {native[z, x]:0.00}, packed {packed[z, x]:0.00}, wet {WetAt(x, z):0.00}, step {MaxStepAt(x, z):0.00} (cell {cell:0.000}), held by friend {NetHeld(i)}, block {solid.ContainsKey(i)}; over the squares round it:");
+            sb.Append($"{name} cell {x},{z}: owns {Owns(x, z)}, settles here {Owns(x, z) || !NeighbourSettles(x, z)}, awake {isActiveAndEnabled}, queued {next.Contains(i) || active.IndexOf(i, System.Math.Min(activePos, active.Count)) >= 0} ({Pending} in queue), sliding {(sliding != null && sliding[i])}, loose {loose[z, x]:0.00}, native {native[z, x]:0.00}, packed {packed[z, x]:0.00}, wet {WetAt(x, z):0.00}, step {MaxStepAt(x, z):0.00} (cell {cell:0.000}), held by friend {NetHeld(i)}, block {solid.ContainsKey(i)}; over the squares round it:");
             float s = native[z, x] + loose[z, x];
             for (int k = 0; k < 8; k++) { int ax = x + nx8[k], az = z + nz8[k]; sb.Append($" {s - Held(ax, az):0.00}{(solid.ContainsKey(az * res + ax) ? "*" : "")}"); }
             return sb.ToString();
@@ -361,13 +366,17 @@ namespace FPSBase.Mining
         void NetMark(int x, int z)
         {
             if (applyingNet || orig == null) return;
+            using var _n = pmNet.Auto();
             if (countryTile) CountryMarks++;
             int i = z * res + x;
-            TouchBlock(i, true);
+            // (Dec 12 2026) playing alone, nobody to send it to or hold it from: a thousand squares a frame each went into four tables of
+            // when it changed and a set of squares to send, a millisecond a frame dozing (a friend who joins is sent everything changed)
+            bool net = !SoloSkip || InNet;
+            if (net) TouchBlock(i, true);
             if (friendLast.Count > 0) friendLast.Remove(i);
             scratchTouched?.Add(i); // (changed by this game's own machines during a scratch)
             everChanged.Add(i);
-            netChanged.Add(i);
+            if (net) netChanged.Add(i);
             if (NetWhyOn && (++netWhyN % 500) == 0) NetWhySample();
             // a country piece: the strips it shares with the pieces round it are kept the same in both
             if (countryTile && !edgeSyncing && (x <= 33 || z <= 33 || x >= res - 34 || z >= res - 34)) FPSBase.World.CountryGround.SyncCell(this, x, z);

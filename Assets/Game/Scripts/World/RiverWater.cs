@@ -254,6 +254,11 @@ namespace FPSBase.World
         // the frame never waits for more than the part-step being done: asked to stop, the steps left are owed to the next frame
         // (the water runs a little slow rather than the frame)
         volatile bool stopAsk;
+        /// <summary>(tests) false: a frame waits for the water's steps to finish (OLD_WATER_WAIT=1, the way before Dec 12 2026).</summary>
+        public static bool NoWait = System.Environment.GetEnvironmentVariable("OLD_WATER_WAIT") != "1";
+        /// <summary>(tests) frames the water's work was left for the next one, its steps still running.</summary>
+        public static int WaitsSkipped;
+        int skippedRun;
         int owedSteps, owedSub; float owedDt;
         /// <summary>(tests) false: the frame waits for all of the water's steps, however long.</summary>
         public static bool CutShort = true;
@@ -308,6 +313,11 @@ namespace FPSBase.World
             var all = System.Diagnostics.Stopwatch.StartNew();
             long tp = FPSBase.Core.LagParts.T();
             // (the last frame's steps, run alongside it on another core, done before anything here reads the water)
+            // (Dec 12 2026, "the frames should stay at bare minimum 60fps") its steps not done on the other core yet: they're asked to stop and the
+            // water's left as it is this frame, not waited for (18 to 60 ms frames, waiting for a long step); it carries on next frame
+            // (two frames at most: past that it's waited for, so the water never stands still on the screen or stops following you)
+            if (NoWait && stepping != null && !stepping.IsCompleted && skippedRun < 2) { stopAsk = true; WaitsSkipped++; skippedRun++; return; }
+            skippedRun = 0;
             mStep.Begin(); Join(); mStep.End();
             Part(0, ref tp);
             ApplyRemote(); // (a friend's water)
@@ -1002,7 +1012,8 @@ namespace FPSBase.World
 
         // ------------------------------------------------------------------ flecks on the top: which way it runs
 
-        const int MaxFlecks = 600;
+        // (Dec 12 2026: 300, was 600; each one's water looked up every frame, 0.6 ms of it)
+        const int MaxFlecks = 300;
         readonly Vector3[] fp = new Vector3[MaxFlecks]; readonly float[] fl = new float[MaxFlecks]; int nFlecks;
         readonly Matrix4x4[] fm = new Matrix4x4[MaxFlecks];
         readonly System.Random frng = new System.Random(7);

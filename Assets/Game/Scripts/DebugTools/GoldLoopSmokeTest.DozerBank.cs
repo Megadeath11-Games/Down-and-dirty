@@ -127,6 +127,7 @@ namespace FPSBase.DebugTools
             foreach (var (lbl, wp) in new[] { ("worst while dozing", duringP), ("worst left", worstAt) })
                 foreach (var ds in FindObjectsByType<DigSite>(FindObjectsSortMode.None))
                     if (ds.Contains(wp)) log.AppendLine($"INFO  DOZBANK {lbl} now: {ds.CellNote(wp)}");
+            log.AppendLine($"INFO  DOZBANK settle order: {(DigSite.SpikesFirst ? "steep squares first" : "as queued")}, {DigSite.SpikesFronted} squares put first");
             log.AppendLine($"INFO  DOZBANK spikes: worst while dozing {during:0.00} m over the highest ground beside it ({duringAt}); after 6 s settling {worst:0.00} m ({worstWhen}; {worstPiece}); clods up over the blade's top: {clodsOver}, highest {clodOver:0.00} m over it (blade {bladeTop:0.00} m tall)");
             if (cam != null)
             {

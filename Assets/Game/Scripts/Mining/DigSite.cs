@@ -23,9 +23,32 @@ namespace FPSBase.Mining
         /// <summary>The ground that covers this point (falls back to the main one, so callers can still check Contains).</summary>
         public static DigSite At(Vector3 world)
         {
+            // (Dec 12 2026) looked up straight from the country's grid of pieces, then the few grounds that aren't country pieces (the claim, the
+            // town's): it went through all of them, 140 on a worked map, for every rock every step and every point of a bucket or a blade.
+            // Where a country piece isn't whole there (none made yet, or asleep) it looks through them all as before
+            if (FastAt)
+            {
+                var c = FPSBase.World.CountryGround.SiteAt(world.x, world.z);
+                if (c != null)
+                {
+                    if (plainCount != All.Count || Time.frameCount - plainFrame > 30) { plain.Clear(); foreach (var s in All) if (s != null && !s.countryTile) plain.Add(s); plainCount = All.Count; plainFrame = Time.frameCount; }
+                    bool inC = c.data != null && c.Contains(world);
+                    for (int i = 0; i < plain.Count; i++)
+                    {
+                        var s = plain[i];
+                        if (s == null || s.data == null || !s.Contains(world)) continue;
+                        // (both hold it: whichever comes first among all of them, as before)
+                        return inC && All.IndexOf(c) < All.IndexOf(s) ? c : s;
+                    }
+                    if (inC) return c;
+                }
+            }
             for (int i = 0; i < All.Count; i++) { var s = All[i]; if (s != null && s.data != null && s.Contains(world)) return s; }
             return Instance;
         }
+        /// <summary>(tests) false: At looks through every ground in turn (OLD_SITE_AT=1, the way before Dec 12 2026).</summary>
+        public static bool FastAt = System.Environment.GetEnvironmentVariable("OLD_SITE_AT") != "1";
+        static readonly List<DigSite> plain = new(); static int plainCount = -1, plainFrame;
 
         /// <summary>The grounds in the same order on every game (by where they lie): 0 is the main one.</summary>
         public static List<DigSite> Ordered()
@@ -1238,8 +1261,8 @@ namespace FPSBase.Mining
             if (heldWait.Count > 0) HeldWaitTick();
             relaxStop = maxMs >= float.MaxValue ? long.MaxValue : t0 + (long)(maxMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
             if (++relaxPass == int.MaxValue) { if (relaxMarkAt != null) System.Array.Clear(relaxMarkAt, 0, relaxMarkAt.Length); relaxPass = 1; }
-            softMark = true;
-            try { RelaxCore(budget); }
+            softMark = true; spikePass = false;
+            try { using (pmRelax.Auto()) RelaxCore(budget); }
             finally { softMark = false; RelaxMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; }
         }
 
@@ -1252,11 +1275,21 @@ namespace FPSBase.Mining
 
         void RelaxCore(int budget)
         {
-            while (budget > 0 && next.Count > 0)
+            // (Dec 12 2026) the round it was part way through is carried on next frame where it left off: putting the rest of it back on the
+            // queue every frame went through all of a big dozer's 20,000 waiting squares to look at a hundred. The new squares that stand up
+            // steep still go first: every fourth frame they're taken out of the queue and put next in the round
+            bool spikeFrame = SpikesFirst && !spikePass && ((Time.frameCount + (GetInstanceID() & 3)) & 3) == 0;
+            if (KeepPlace && spikeFrame && activePos < active.Count && next.Count > 0) { spikePass = true; using (pmSpk.Auto()) SpikesFromNext(); }
+            while (budget > 0 && (next.Count > 0 || (KeepPlace && activePos < active.Count)))
             {
-                active.Clear(); active.AddRange(next);
-                next.Clear(); QueuedClear();
-                int processed = 0;
+                if (!KeepPlace || activePos >= active.Count)
+                {
+                    active.Clear(); active.AddRange(next);
+                    next.Clear(); QueuedClear(); activePos = 0;
+                    // (every fourth frame: looking down the whole queue took 2 ms a frame with a big dozer's 20,000 squares waiting)
+                    if (spikeFrame && !spikePass && active.Count > 1500) { spikePass = true; using (pmSpk.Auto()) SpikesToFront(); }
+                }
+                int processed = activePos;
                 for (; processed < active.Count && budget > 0; processed++, budget--)
                 {
                     if ((budget & 127) == 0 && relaxStop != long.MaxValue && System.Diagnostics.Stopwatch.GetTimestamp() > relaxStop) { budget = 0; break; } // (out of time: the rest waits)
@@ -1264,7 +1297,7 @@ namespace FPSBase.Mining
                     int x = i % res, z = i / res;
                     if (netHeld.Count > 0 && NetHeld(i)) { HeldWait(i); continue; } // (a friend's game is settling it: looked at again once it's ours)
                     RelaxLooks++;
-                    CheckWall(x, z);
+                    using (pmWall.Auto()) CheckWall(x, z);
                     float l = loose[z, x];
                     if (l <= 1e-5f) continue;
                     float s = native[z, x] + l;
@@ -1321,6 +1354,9 @@ namespace FPSBase.Mining
                 // (Dec 11 2026, "still when dozing i keep getting spikes": at the front of it. Behind the squares this round had just set
                 // sliding, a dozer kept the front of the queue full with fresh ones by its blade and those at the back were put back again
                 // every frame: a column of dirt 3 m over everything round it stood queued, and never looked at, as long as it was pushing)
+                activePos = processed;
+                if (KeepPlace) continue;
+                using var _lf = pmLeft.Auto();
                 if (FairSettle && processed < active.Count && next.Count > 0)
                 {
                     leftover.Clear();
@@ -1332,11 +1368,67 @@ namespace FPSBase.Mining
                     int i = active[processed];
                     if (QueuedAdd(i)) next.Add(i);
                 }
+                activePos = active.Count;
             }
+        }
+        /// <summary>(tests) false: what a round ran out of time for goes back on the queue every frame (OLD_QUEUE=1, the way before Dec 12 2026).</summary>
+        public static bool KeepPlace = System.Environment.GetEnvironmentVariable("OLD_QUEUE") != "1";
+        int activePos;
+        /// <summary>Squares still to settle: the queue and what's left of the round under way.</summary>
+        int Pending => next.Count + Mathf.Max(0, active.Count - activePos);
+        bool IsSpike(int i)
+        {
+            int x = i % res, z = i / res;
+            if (x < 1 || z < 1 || x > res - 2 || z > res - 2 || loose[z, x] <= 0.05f) return false;
+            float s = native[z, x] + loose[z, x];
+            float a = native[z, x + 1] + loose[z, x + 1], b = native[z, x - 1] + loose[z, x - 1], c = native[z + 1, x] + loose[z + 1, x], d = native[z - 1, x] + loose[z - 1, x];
+            return s - Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d)) > 0.5f;
+        }
+        /// <summary>The squares in the queue standing steep: taken out of it and settled next in the round under way.</summary>
+        void SpikesFromNext()
+        {
+            spikeTmp.Clear();
+            int w = 0;
+            for (int k = 0; k < next.Count; k++) { int i = next[k]; if (IsSpike(i)) spikeTmp.Add(i); else next[w++] = i; }
+            if (spikeTmp.Count == 0) return;
+            next.RemoveRange(w, next.Count - w);
+            active.InsertRange(activePos, spikeTmp);
+            // (no longer marked queued: settled a share at a time, it must be able to queue itself again for the rest)
+            foreach (int i in spikeTmp) { if (queuedAt != null && i < queuedAt.Length) queuedAt[i] = 0; queued.Remove(i); }
+            SpikesFronted += spikeTmp.Count;
         }
 
         /// <summary>True while dirt is still sliding somewhere.</summary>
-        public bool Settling => next.Count > 0;
+        public bool Settling => Pending > 0;
+        /// <summary>(tests) false: a long queue is settled in the order it came (OLD_SPIKE_ORDER=1, the way before Dec 11 2026).</summary>
+        public static bool SpikesFirst = System.Environment.GetEnvironmentVariable("OLD_SPIKE_ORDER") != "1";
+        /// <summary>(tests) squares put to the front of the queue for standing up steep.</summary>
+        public static long SpikesFronted;
+        bool spikePass;
+        readonly List<int> spikeTmp = new();
+        // (Dec 11 2026, "still getting clod spikes" (a picture: thin poles of dirt metres tall at a cliff's edge with the 66.5 t dozing over it))
+        // while a big dozer pushes, 5,000 to 13,000 squares wait to settle and only a few thousand get a turn a frame; a pole of loose dirt
+        // 3.5 m over every square round it waited its turn behind thousands that had a centimetre to go. Once a frame, with the queue that
+        // long, the squares standing more than half a metre over the lowest one beside them go first
+        void SpikesToFront()
+        {
+            spikeTmp.Clear();
+            int w = 0;
+            for (int k = 0; k < active.Count; k++)
+            {
+                int i = active[k], x = i % res, z = i / res;
+                if (x < 1 || z < 1 || x > res - 2 || z > res - 2 || loose[z, x] <= 0.05f) { active[w++] = i; continue; }
+                float s = native[z, x] + loose[z, x];
+                // (the bare ground round it, not a block's top on it: a dictionary looked in four times for each of 20,000 squares)
+                float a = native[z, x + 1] + loose[z, x + 1], b = native[z, x - 1] + loose[z, x - 1], c = native[z + 1, x] + loose[z + 1, x], d = native[z - 1, x] + loose[z - 1, x];
+                float lo = Mathf.Min(Mathf.Min(a, b), Mathf.Min(c, d));
+                if (s - lo > 0.5f) spikeTmp.Add(i); else active[w++] = i;
+            }
+            if (spikeTmp.Count == 0) return;
+            active.RemoveRange(w, active.Count - w);
+            active.InsertRange(0, spikeTmp);
+            SpikesFronted += spikeTmp.Count;
+        }
         /// <summary>(tests) false: squares the settling ran out of time for went to the back of the queue (the way before).</summary>
         public static bool FairSettle = System.Environment.GetEnvironmentVariable("OLD_SETTLE_ORDER") != "1";
         readonly List<int> leftover = new();
@@ -1345,14 +1437,16 @@ namespace FPSBase.Mining
 
         /// <summary>Goes up whenever a height here changes (the forest roads over it look again: World/ForestRoadLive).</summary>
         [System.NonSerialized] public int HeightEdits;
+        static readonly Unity.Profiling.ProfilerMarker pmSpk = new("DigSite.SpikesToFront"), pmLeft = new("DigSite.Leftovers"), pmRelax = new("DigSite.RelaxCore"), pmMark = new("DigSite.MarkHeights"), pmWall = new("DigSite.CheckWall"), pmNet = new("DigSite.NetMark"), pmGG = new("DigSite.GrainCell");
         void MarkHeights(int x, int z)
         {
+            using var _m = pmMark.Auto();
             HeightEdits++;
             if (x < dx0) dx0 = x; if (x > dx1) dx1 = x;
             if (z < dz0) dz0 = z; if (z > dz1) dz1 = z;
             ColMark(x, z);
             MarkChunks(x, z);
-            FPSBase.Grains.GrainGround.CellChanged(this, origin.x + x * cell, origin.z + z * cell); // (grain dirt: the grains re-read the ground here)
+            using (pmGG.Auto()) FPSBase.Grains.GrainGround.CellChanged(this, origin.x + x * cell, origin.z + z * cell); // (grain dirt: the grains re-read the ground here)
         }
 
         void MarkChunks(int x, int z)
@@ -1380,6 +1474,41 @@ namespace FPSBase.Mining
                 }
         }
 
+        /// <summary>(tests) false: every piece of ground settles and has its physics redone at full rate wherever it is (NEAR_ONLY=0, the way before Dec 11 2026).</summary>
+        // (off: on the save's timing runs it only put the settling off, a whole digging's dirt still settling minutes later in the next machine; NEAR_ONLY=1 to try it)
+        public static bool NearOnly = System.Environment.GetEnvironmentVariable("NEAR_ONLY") == "1";
+        /// <summary>(tests) settling turns skipped on ground with nothing near, and physics redos put off.</summary>
+        public static long FarSkips, FarColSkips;
+        static int agentFrame = -1;
+        static readonly List<Vector3> agents = new();
+        /// <summary>What can move dirt this frame: where you're looking from, and every machine someone's in or that's moving.</summary>
+        static void Agents()
+        {
+            if (agentFrame == Time.frameCount) return;
+            agentFrame = Time.frameCount; agents.Clear();
+            var cam = TuftRenderer.ActiveCamera();
+            if (cam != null) agents.Add(cam.transform.position);
+            foreach (var v in FPSBase.Vehicles.VehicleBase.All)
+            {
+                if (v == null) continue;
+                var rb = v.GetComponent<Rigidbody>();
+                if (v.Occupied || (rb != null && !rb.isKinematic && rb.linearVelocity.sqrMagnitude > 0.01f)) agents.Add(v.transform.position);
+            }
+            if (cam == null && agents.Count == 0) agents.Add(new Vector3(0f, 0f, 0f));
+        }
+        Rect AreaRect => countryTile ? ownRect : new Rect(origin.x, origin.z, (res - 1) * cell, (res - 1) * cell);
+        /// <summary>Is anything that can move dirt within `reach` m of this rectangle (x/z)?</summary>
+        static bool NearAgent(Rect r, float reach)
+        {
+            Agents();
+            foreach (var a in agents)
+            {
+                float dx = Mathf.Max(0f, Mathf.Max(r.xMin - a.x, a.x - r.xMax)), dz = Mathf.Max(0f, Mathf.Max(r.yMin - a.z, a.z - r.yMax));
+                if (dx * dx + dz * dz < reach * reach) return true;
+            }
+            return false;
+        }
+
         void Update()
         {
             long t0 = Core.LagParts.T();
@@ -1388,7 +1517,11 @@ namespace FPSBase.Mining
             // (Dec 2026, "I need more frames") the settling shares one bit of the frame between all the dig grounds: the mine, the town
             // and each piece of the landscape took 4 ms each (12-16 ms a frame after a load, with dirt settling on all of them)
             if (Time.frameCount != slumpFrame) { slumpFrame = Time.frameCount; slumpSitesLast = slumpSites; slumpSites = 0; }
-            if (next.Count > 0)
+            // (Dec 11 2026, "only actually check simulated dirt when its within range of something that can effect it") a piece of ground
+            // with nothing near it that can move its dirt (you, a machine at work) settles one frame in eight: its dirt still comes to rest,
+            // just slower, and the frame's settling time goes to the ground round you and the machines
+            if (Pending > 0 && NearOnly && !NearAgent(AreaRect, 60f) && ((Time.frameCount + (GetInstanceID() & 7)) & 7) != 0) { FarSkips++; }
+            else if (Pending > 0)
             {
                 slumpSites++;
                 bool quiet = Quiet;
@@ -1524,6 +1657,7 @@ namespace FPSBase.Mining
 
         void ColUpload(int x0, int z0, int x1, int z1)
         {
+            using var _cu = pmCol.Auto();
             int w = x1 - x0 + 1, h = z1 - z0 + 1;
             if (w <= 0 || h <= 0) return;
             long key = ((long)h << 20) | (long)w;
@@ -1571,6 +1705,9 @@ namespace FPSBase.Mining
                             if (!allNow && !cbHard[j, i] && pcx * pcx + pcz * pcz > NearHeightsM * NearHeightsM)
                             {
                                 if (nowC - cbAt[j, i] < 0.12f || softColPts > 24000) { colWaiting = true; continue; }
+                                // (Dec 11 2026) nothing near enough to drive or roll on it: the physics heights wait (up to 3 s) until something is
+                                float pwx = origin.x + (i + 0.5f) * chunkCells * cell, pwz = origin.z + (j + 0.5f) * chunkCells * cell;
+                                if (NearOnly && nowC - cbAt[j, i] < 3f && !NearAgent(new Rect(pwx - 12f, pwz - 12f, 24f, 24f), 30f)) { colWaiting = true; FarColSkips++; continue; }
                                 softColPts += w * h;
                             }
                             int x0 = Mathf.Min(cbx0[j, i], res - w), z0 = Mathf.Min(cbz0[j, i], res - h);
@@ -1746,10 +1883,18 @@ namespace FPSBase.Mining
         }
 
         // (Dec 2026, "I need more frames") the facets go into kept arrays, not lists: 50 000 corners a frame, each added to three lists
-        Vector3[] vA = new Vector3[8192], nA = new Vector3[8192]; int vN;
-        readonly int[][] tA = new int[12][]; readonly int[] tN = new int[12];
-        int[] catBuf = new int[0], scoreBuf = new int[0];
-        Vector3[] vBuf = new Vector3[0];
+        // (Dec 11 2026) each thread its own: a big piece is drawn in bands on several cores at once (see BuildPiece)
+        [System.ThreadStatic] static Vector3[] vA, nA; [System.ThreadStatic] static int vN;
+        [System.ThreadStatic] static int[][] tA; [System.ThreadStatic] static int[] tN;
+        [System.ThreadStatic] static int[] catBuf, scoreBuf;
+        [System.ThreadStatic] static Vector3[] vBuf;
+        [System.ThreadStatic] static List<Vector3> clipA, clipB;
+        static void EnsureBufs()
+        {
+            if (vA != null) return;
+            vA = new Vector3[8192]; nA = new Vector3[8192]; tA = new int[12][]; tN = new int[12];
+            catBuf = new int[0]; scoreBuf = new int[0]; vBuf = new Vector3[0]; clipA = new List<Vector3>(8); clipB = new List<Vector3>(8);
+        }
         int[,] chunkLod;
         bool[,] chunkLodStale; // only wants drawing finer or coarser (nothing changed): done with spare time
         float lodTimer;
@@ -1839,8 +1984,10 @@ namespace FPSBase.Mining
         public static (DigSite site, int ci, int cj) LastRebuild; public static Vector3 LastMovePos; public static DigSite LastMoveSite;
         static readonly System.Diagnostics.Stopwatch statWatch = new();
 
+        static readonly Unity.Profiling.ProfilerMarker pmRebuild = new("DigSite.RebuildChunk"), pmCol = new("DigSite.ColUpload");
         void RebuildChunk(int ci, int cj, Vector3 eye)
         {
+            using var _rb = pmRebuild.Auto();
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             try { RebuildChunkCore(ci, cj, eye); ChunkBuilt(ci, cj); }
             finally { RebuildMs += (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; Rebuilds++; MyRebuilds++; LastRebuild = (this, ci, cj); }
@@ -1939,19 +2086,16 @@ namespace FPSBase.Mining
             DecorMs += (te - tt) * fq;
         }
 
-        /// <summary>Draw the ground from square `xa`..`xb`, `za`..`zb`, every `st` squares, into `mesh`.</summary>
-        void BuildPiece(Mesh mesh, int xa, int xb, int za, int zb, int st, out float minY, out float maxY)
+        /// <summary>The points of rows `p0`..`p1` of a piece and the facets between them (with its skirts), into this thread's buffers.</summary>
+        void BuildBand(int xa, int xb, int za, int zb, int st, int nxp, int nzp, int p0, int p1, bool anyHidden, bool e0, bool e1, bool e2, bool e3, out float minY, out float maxY, out float maxD)
         {
             vN = 0;
             for (int k = 0; k < tN.Length; k++) tN[k] = 0;
-            // the points this piece uses, each looked at once (not once for every facet it's a corner of)
-            int nxp = (xb - xa + st - 1) / st + 1, nzp = (zb - za + st - 1) / st + 1;
             int np = nxp * nzp;
             if (vBuf.Length < np) { vBuf = new Vector3[np]; catBuf = new int[np]; scoreBuf = new int[np]; }
             minY = float.MaxValue; maxY = float.MinValue;
             int half = st / 2;
-            long tp0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            for (int pz = 0; pz < nzp; pz++)
+            for (int pz = p0; pz <= p1; pz++)
                 for (int px = 0; px < nxp; px++)
                 {
                     int x = Mathf.Min(xa + px * st, xb), z = Mathf.Min(za + pz * st, zb);
@@ -1976,16 +2120,8 @@ namespace FPSBase.Mining
                                 if (s2 > scoreBuf[k]) { scoreBuf[k] = s2; catBuf[k] = c2; }
                             }
                 }
-            long tp1 = System.Diagnostics.Stopwatch.GetTimestamp(); PointsMs += (tp1 - tp0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; PiecePoints += np;
-            float maxD = 0f; // (the most a square's corners differ in height across it: how steep it gets)
-            // (most pieces have nothing hidden under a building: looked at once, not five times a square)
-            bool anyHidden = false;
-            if (hidden != null)
-            {
-                int hx0 = Mathf.Max(0, xa - st), hx1 = Mathf.Min(res - 2, xb + st), hz0 = Mathf.Max(0, za - st), hz1 = Mathf.Min(res - 2, zb + st);
-                for (int hz = hz0; hz <= hz1 && !anyHidden; hz++) for (int hx = hx0; hx <= hx1; hx++) if (hidden[hz, hx]) { anyHidden = true; break; }
-            }
-            for (int pz = 0; pz < nzp - 1; pz++)
+            maxD = 0f; // (the most a square's corners differ in height across it: how steep it gets)
+            for (int pz = p0; pz < p1; pz++)
                 for (int px = 0; px < nxp - 1; px++)
                 {
                     int ka = pz * nxp + px, kb = ka + 1, kc = ka + nxp, kd = kc + 1;
@@ -2010,23 +2146,94 @@ namespace FPSBase.Mining
                 }
             // a coarse piece gets a short skirt round its edge, so no gap shows against a finer neighbour; and (Nov 28 2026, "fix the
             // gap between areas") every piece on the field's outer edge gets one there, so no crack shows where it meets the hills
-            bool e0 = st > 1 || za == 0 && !countryTile, e1 = st > 1 || zb >= res - 1 && !countryTile, e2 = st > 1 || xa == 0 && !countryTile, e3 = st > 1 || xb >= res - 1 && !countryTile;
-            if (e0 || e1 || e2 || e3)
+            if (e0 && p0 == 0) for (int px = 0; px < nxp - 1; px++) if (!SqHidden(xa + px * st, za, st)) Skirt(px, px + 1);
+            if (e1 && p1 == nzp - 1) for (int px = 0; px < nxp - 1; px++) if (!SqHidden(xa + px * st, za + (nzp - 2) * st, st)) Skirt((nzp - 1) * nxp + px + 1, (nzp - 1) * nxp + px);
+            for (int pz = p0; pz < p1; pz++)
             {
-                for (int px = 0; px < nxp - 1; px++)
-                {
-                    if (e0 && !SqHidden(xa + px * st, za, st)) Skirt(px, px + 1);
-                    if (e1 && !SqHidden(xa + px * st, za + (nzp - 2) * st, st)) Skirt((nzp - 1) * nxp + px + 1, (nzp - 1) * nxp + px);
-                }
-                for (int pz = 0; pz < nzp - 1; pz++)
-                {
-                    if (e2 && !SqHidden(xa, za + pz * st, st)) Skirt((pz + 1) * nxp, pz * nxp);
-                    if (e3 && !SqHidden(xa + (nxp - 2) * st, za + pz * st, st)) Skirt(pz * nxp + nxp - 1, (pz + 1) * nxp + nxp - 1);
-                }
-                minY -= 2f;
+                if (e2 && !SqHidden(xa, za + pz * st, st)) Skirt((pz + 1) * nxp, pz * nxp);
+                if (e3 && !SqHidden(xa + (nxp - 2) * st, za + pz * st, st)) Skirt(pz * nxp + nxp - 1, (pz + 1) * nxp + nxp - 1);
             }
+        }
+
+        /// <summary>Draw the ground from square `xa`..`xb`, `za`..`zb`, every `st` squares, into `mesh`.</summary>
+        /// <summary>(tests) false: a piece's facets are all worked out on the main thread, one row after another (PIECE_THREADS=0, the way before Dec 11 2026).</summary>
+        public static bool ParallelPieces = System.Environment.GetEnvironmentVariable("PIECE_THREADS") != "0";
+        /// <summary>(tests) pieces drawn in bands on several cores, and how many bands in all.</summary>
+        public static long ParallelBuilt, ParallelBands;
+        class BandOut { public Vector3[] v = new Vector3[0], n = new Vector3[0]; public int vn; public int[][] t = new int[12][]; public int[] tn = new int[12]; public float lo, hi, md; }
+        static readonly BandOut[] bandOut = { new(), new(), new(), new(), new(), new(), new(), new() };
+        void BuildPiece(Mesh mesh, int xa, int xb, int za, int zb, int st, out float minY, out float maxY)
+        {
+            EnsureBufs();
+            // the points this piece uses, each looked at once (not once for every facet it's a corner of)
+            int nxp = (xb - xa + st - 1) / st + 1, nzp = (zb - za + st - 1) / st + 1;
+            int np = nxp * nzp;
+            // (most pieces have nothing hidden under a building: looked at once, not five times a square)
+            bool anyHidden = false;
+            if (hidden != null)
+            {
+                int hx0 = Mathf.Max(0, xa - st), hx1 = Mathf.Min(res - 2, xb + st), hz0 = Mathf.Max(0, za - st), hz1 = Mathf.Min(res - 2, zb + st);
+                for (int hz = hz0; hz <= hz1 && !anyHidden; hz++) for (int hx = hx0; hx <= hx1; hx++) if (hidden[hz, hx]) { anyHidden = true; break; }
+            }
+            bool e0 = st > 1 || za == 0 && !countryTile, e1 = st > 1 || zb >= res - 1 && !countryTile, e2 = st > 1 || xa == 0 && !countryTile, e3 = st > 1 || xb >= res - 1 && !countryTile;
+            long tp0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            float maxD;
+            // (Dec 11 2026, "the frames should stay at bare minimum 60fps") a big piece (a quarter of fine ground is 4,000 squares, 3 ms of
+            // the frame on one core) is worked out in bands of rows at once on the other cores, each into its own buffers, then put together;
+            // what it draws is exactly the same
+            int bands = ParallelPieces && Application.isPlaying && np >= 2000 ? Mathf.Clamp((nzp - 1) / 10, 2, Mathf.Min(bandOut.Length, System.Environment.ProcessorCount)) : 1;
+            if (bands > 1)
+            {
+                try
+                {
+                    System.Threading.Tasks.Parallel.For(0, bands, b =>
+                    {
+                        int p0 = b * (nzp - 1) / bands, p1 = (b + 1) * (nzp - 1) / bands;
+                        EnsureBufs();
+                        BuildBand(xa, xb, za, zb, st, nxp, nzp, p0, p1, anyHidden, e0, e1, e2, e3, out float lo, out float hi, out float md);
+                        var o = bandOut[b];
+                        if (o.v.Length < vN) { o.v = new Vector3[vN * 2]; o.n = new Vector3[vN * 2]; }
+                        System.Array.Copy(vA, o.v, vN); System.Array.Copy(nA, o.n, vN); o.vn = vN;
+                        for (int k = 0; k < tN.Length; k++)
+                        {
+                            o.tn[k] = tN[k];
+                            if (tN[k] == 0) continue;
+                            if (o.t[k] == null || o.t[k].Length < tN[k]) o.t[k] = new int[tN[k] * 2];
+                            System.Array.Copy(tA[k], o.t[k], tN[k]);
+                        }
+                        o.lo = lo; o.hi = hi; o.md = md;
+                    });
+                }
+                catch (System.Exception ex) { Debug.LogWarning("ground piece in bands: " + ex.Message); bands = 1; }
+            }
+            if (bands > 1)
+            {
+                ParallelBuilt++; ParallelBands += bands;
+                vN = 0; for (int k = 0; k < tN.Length; k++) tN[k] = 0;
+                minY = float.MaxValue; maxY = float.MinValue; maxD = 0f;
+                for (int b = 0; b < bands; b++)
+                {
+                    var o = bandOut[b];
+                    int off = vN;
+                    if (vA.Length < off + o.vn) { int sz = Mathf.Max(vA.Length * 2, off + o.vn); System.Array.Resize(ref vA, sz); System.Array.Resize(ref nA, sz); }
+                    System.Array.Copy(o.v, 0, vA, off, o.vn); System.Array.Copy(o.n, 0, nA, off, o.vn); vN = off + o.vn;
+                    for (int k = 0; k < tN.Length; k++)
+                    {
+                        int c = o.tn[k]; if (c == 0) continue;
+                        var t = tA[k]; int tn = tN[k];
+                        if (t == null || tn + c > t.Length) { System.Array.Resize(ref tA[k], Mathf.Max(t == null ? 2048 : t.Length * 2, tn + c)); t = tA[k]; }
+                        var src = o.t[k];
+                        for (int q = 0; q < c; q++) t[tn + q] = src[q] + off;
+                        tN[k] = tn + c;
+                    }
+                    if (o.lo < minY) minY = o.lo; if (o.hi > maxY) maxY = o.hi; if (o.md > maxD) maxD = o.md;
+                }
+            }
+            else BuildBand(xa, xb, za, zb, st, nxp, nzp, 0, nzp - 1, anyHidden, e0, e1, e2, e3, out minY, out maxY, out maxD);
+            if (e0 || e1 || e2 || e3) minY -= 2f;
+            long tp1 = System.Diagnostics.Stopwatch.GetTimestamp(); PointsMs += (tp1 - tp0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; PiecePoints += np;
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-            TrisMs += (t0 - tp1) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; PieceVerts += vN;
+            PieceVerts += vN;
             mesh.Clear();
             mesh.SetVertices(vA, 0, vN);
             mesh.SetNormals(nA, 0, vN);
@@ -2134,7 +2341,6 @@ namespace FPSBase.Mining
         }
 
         const float LayerStep = 0.1f;
-        static readonly List<Vector3> clipA = new(8), clipB = new(8);
 
         /// <summary>
         /// A steep facet of dug ground (the side of a cut) drawn in the colours of the layers it cuts through: it is

@@ -419,6 +419,8 @@ namespace FPSBase.DebugTools
                         case "bellyslide": yield return BellySlideTests(); break; // (Dec 6 2026, "the bulldozer gets stuck very easily", "the grader also gets stuck to easlily") // (Dec 6 2026, "the bulldozer gets stuck very easily and like if u hold w when ur stuck it slowly rocks frowardsa nd back")
                         case "trailerfly": yield return TrailerFlyTests(); break;
                         case "trailerhills": yield return TrailerHillTests(); break;
+                        case "rollback": yield return RollBackTests(); break; // (Dec 11 2026: stalled machines hold on a climb: GoldLoopSmokeTest.RollBack.cs)
+                        case "clodtower": yield return ClodTowerTests(); break; // (Dec 11 2026: clods stacked into a column by the blade: GoldLoopSmokeTest.ClodTower.cs)
                         case "twoseats": yield return TwoSeatTests(); break; // (Dec 10 2026, "make the trucks and dump trucks have two seats")
                         case "blast": yield return BlastTests(); break; // (Dec 10 2026, "a sticky bomb of sorts to throw onto the wall to explode the stone into rocks")
                         case "freebucket": yield return FreeBucketTests(); break;

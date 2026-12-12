@@ -31,6 +31,11 @@ namespace FPSBase.Vehicles
         readonly VehicleBase v;
         readonly Rigidbody rb;
         readonly Vector3[] corners = new Vector3[4];
+        // (Dec 11 2026) the dig ground's height over the footprint and a metre round it (6 x 4 points): dirt heaped against its sides
+        // changed none of the corners, it slept on, and the bury check found it buried in when it woke (the 22 t couldn't drive out)
+        readonly Vector3[] around = new Vector3[24];
+        readonly float[] aroundY = new float[24];
+        Mining.DigSite aroundSite;
         readonly float[] dist = new float[4];
         readonly System.Func<Vector3, float> probe;
         float still, lookAt, mass, tolerance = GroundMoved;
@@ -52,6 +57,8 @@ namespace FPSBase.Vehicles
             float y = footMin.y;
             corners[0] = new Vector3(footMin.x, y, footMin.z); corners[1] = new Vector3(footMax.x, y, footMin.z);
             corners[2] = new Vector3(footMin.x, y, footMax.z); corners[3] = new Vector3(footMax.x, y, footMax.z);
+            for (int a = 0; a < 6; a++) for (int b = 0; b < 4; b++)
+                around[a * 4 + b] = new Vector3(Mathf.Lerp(footMin.x - 1.2f, footMax.x + 1.2f, b / 3f), y, Mathf.Lerp(footMin.z - 1.2f, footMax.z + 1.2f, a / 5f));
         }
 
         /// <summary>
@@ -79,6 +86,7 @@ namespace FPSBase.Vehicles
                     lookAt = Time.time + LookEvery;
                     for (int i = 0; i < 4; i++)
                         if (Mathf.Abs(Look(i) - dist[i]) > tolerance) { rb.WakeUp(); Ground++; Wake(ref WokeGround); return false; }
+                    if (probe == null && AroundChanged()) { rb.WakeUp(); Ground++; Wake(ref WokeGround); return false; }
                 }
                 return true;
             }
@@ -89,6 +97,7 @@ namespace FPSBase.Vehicles
             if (Veto != null && Veto()) { still = 0f; return false; }
             // (asleep: where the ground is under its four corners now, to see if it's changed)
             for (int i = 0; i < 4; i++) dist[i] = Look(i);
+            if (probe == null) AroundRead();
             mass = rb.mass; sleptAt = rb.position;
             rb.linearVelocity = Vector3.zero; rb.angularVelocity = Vector3.zero;
             rb.Sleep();
@@ -136,6 +145,31 @@ namespace FPSBase.Vehicles
         {
             sleeping = false; still = 0f; why++; Asleep--;
         }
+
+        void AroundRead()
+        {
+            aroundSite = Mining.DigSite.At(v.transform.position);
+            if (aroundSite == null) return;
+            for (int i = 0; i < around.Length; i++)
+            {
+                Vector3 p = v.transform.TransformPoint(around[i]);
+                aroundY[i] = aroundSite.Contains(p) ? aroundSite.SurfaceY(p) : float.NaN;
+            }
+        }
+
+        bool AroundChanged()
+        {
+            if (aroundSite == null || !AroundOn) return false;
+            for (int i = 0; i < around.Length; i++)
+            {
+                if (float.IsNaN(aroundY[i])) continue;
+                Vector3 p = v.transform.TransformPoint(around[i]);
+                if (!aroundSite.Contains(p) || Mathf.Abs(aroundSite.SurfaceY(p) - aroundY[i]) > tolerance) return true;
+            }
+            return false;
+        }
+        /// <summary>(tests) false: only the four corners are looked at while it sleeps (as in Update 128).</summary>
+        public static bool AroundOn = System.Environment.GetEnvironmentVariable("SLEEP_CORNERS_ONLY") != "1";
 
         /// <summary>How far down from just above a corner to the first thing under it that isn't the machine (or 99: nothing); or the probe's.</summary>
         float Look(int i)

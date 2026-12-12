@@ -312,7 +312,9 @@ namespace FPSBase.Vehicles
             if (a < 1e-3f) return;
             // (with real pull, holding it on the slope is the tracks' grip too: no more than the ground gives)
             float hf = RealPull.On ? Mathf.Min(holdFriction, HoldMu) : holdFriction;
-            float hold = Mathf.Min(1f, hf * Mathf.Abs(Vector3.Dot(g, n)) / a) * Grip;
+            // (Dec 11 2026) as hard as the weight on the tracks grips, as the pull does: by how many rollers touched, it halved as the nose
+            // came up over a heap and a stalled dozer rolled back down
+            float hold = Mathf.Min(1f, hf * Mathf.Abs(Vector3.Dot(g, n)) / a) * (RealPull.NoRollBack ? Mathf.Lerp(0.75f, 1f, Mathf.Clamp01(Grip)) : Grip);
             rb.AddForce(-along * hold, ForceMode.Acceleration);
             HoldForce = hold * a * rb.mass;
         }

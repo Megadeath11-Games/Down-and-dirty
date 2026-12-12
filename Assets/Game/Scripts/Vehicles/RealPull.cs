@@ -42,6 +42,11 @@ namespace FPSBase.Vehicles
         /// <summary>(tests) false: the hold on a slope comes off the grip going downhill too (the way before).</summary>
         public static bool DownhillFree = System.Environment.GetEnvironmentVariable("DOWNHILLFREE") != "0";
         public struct Step { public float pull, cap, mu, rolling, resist; public bool limited, slipping; }
+        /// <summary>(tests) false: a stalled machine rolls back down a climb (the way before Dec 11 2026; OLD_ROLLBACK=1). And how often one was held.</summary>
+        public static bool NoRollBack = System.Environment.GetEnvironmentVariable("OLD_ROLLBACK") != "1";
+        public static long RolledBackHeld;
+        /// <summary>The steepest climb (degrees, along the way it faces) a stalled machine is held on.</summary>
+        public static float HoldSteepest = 40f;
 
         /// <summary>
         /// The velocity the machine actually gets this step, given the one its drive wants (`want`, from the tracks'
@@ -92,7 +97,24 @@ namespace FPSBase.Vehicles
             // (held back by the ground's grip, not the engine: the tracks spin)
             s.slipping = s.limited && driving && traction < engine;
             s.pull = applied * m / dt + (vl - vl2) * m / dt * Mathf.Sign(vl); // (what it's pushing with, drag included)
-            return v + lat + fwd * (vl2 - vl + applied);
+            float newL = vl2 + applied;
+            // (Dec 11 2026, "stop dozers and machines from free rolling down hills. if it stalls trying to climb it should not start to roll
+            // backwards") the drive holds the tracks or wheels: asked forward (or to stop) and stalled on a climb, it stays where it is, as long
+            // as the ground's standing grip can hold it on that slope; only a slope steeper than the ground grips lets it slide back. The same
+            // backing up a hill. (What gravity adds over the step that the slope hold doesn't take is given back up the slope first)
+            if (NoRollBack)
+            {
+                float gAlong = Vector3.Dot(Physics.gravity, fwd) * Mathf.Max(0.1f, gravityScale);
+                // (held on any climb up to HoldSteepest along the way it faces: the drive and the grousers hold it there, past what the
+                // slope hold alone takes; steeper than that it slides back, as the ground goes from under it)
+                bool canHold = Mathf.Abs(Vector3.Dot(Vector3.up, fwd)) <= Mathf.Sin(HoldSteepest * Mathf.Deg2Rad);
+                float left = Mathf.Max(0f, Mathf.Abs(gAlong) - holding / m) * dt; // (what the slope hold leaves of gravity this step)
+                // facing up the hill, asked forward or to stop, going backwards: held (the step's gravity given back first)
+                if (canHold && gAlong < 0f && wantL >= -0.01f && newL < 0f) { RolledBackHeld++; newL = left; }
+                // facing down it, asked back or to stop, going forwards: held
+                else if (canHold && gAlong > 0f && wantL <= 0.01f && newL > 0f) { RolledBackHeld++; newL = -left; }
+            }
+            return v + lat + fwd * (newL - vl);
         }
     }
 }

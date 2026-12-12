@@ -381,14 +381,19 @@ namespace FPSBase.Mining
 
         /// <summary>The cells as <see cref="WriteCell"/> writes them, the same bytes, straight into an array (for the saves:
         /// through a writer one number at a time a big worked ground took most of a tenth of a second, the game stood still).</summary>
-        public int WriteCells(List<int> cells, ref byte[] buf)
+        public int WriteCells(List<int> cells, ref byte[] buf) => WriteCells(cells, 0, cells.Count, ref buf);
+
+        /// <summary>(Dec 11 2026) `count` of them from `from` on: the friends' ground updates go this way too (through a writer, this
+        /// Mono's made garbage for every number: 5,000 allocations a frame hosting a friend's dozer).</summary>
+        public int WriteCells(List<int> cells, int from, int count, ref byte[] buf)
         {
-            int need = cells.Count * NetCellBytes;
+            int need = count * NetCellBytes;
             if (buf == null || buf.Length < need) buf = new byte[need];
             var b = new System.Span<byte>(buf);
             int o = 0;
-            foreach (int i in cells)
+            for (int k = from; k < from + count; k++)
             {
+                int i = cells[k];
                 int x = i % res, z = i / res;
                 System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b.Slice(o), i); o += 4;
                 F(b, ref o, native[z, x]); F(b, ref o, loose[z, x]); F(b, ref o, looseGold[z, x]);

@@ -475,9 +475,31 @@ namespace FPSBase.Net
             MsgJobs = 14, MsgJobAction = 15, MsgJobPay = 16, MsgPiles = 17, MsgTrailerDeck = 18;
         const int ChReliable = 0, ChFast = 1;
 
+        /// <summary>
+        /// (Dec 11 2026) A writer whose floats and doubles go out through one kept buffer: this Mono's own made a new little array for
+        /// every one of them (timed hosting a friend: thousands a frame, the dug ground's six floats a square). The same bytes.
+        /// </summary>
+        public sealed class NetWriter : BinaryWriter
+        {
+            readonly byte[] b8 = new byte[8];
+            public NetWriter(Stream s) : base(s) { }
+            public override void Write(float value)
+            {
+                if (OldFloats) { base.Write(value); return; }
+                System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(b8, BitConverter.SingleToInt32Bits(value)); OutStream.Write(b8, 0, 4);
+            }
+            public override void Write(double value)
+            {
+                if (OldFloats) { base.Write(value); return; }
+                System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(b8, BitConverter.DoubleToInt64Bits(value)); OutStream.Write(b8, 0, 8);
+            }
+            /// <summary>(tests, A/B) true: Mono's own (NET_OLD_CELLS=1).</summary>
+            public static bool OldFloats = System.Environment.GetEnvironmentVariable("NET_OLD_CELLS") == "1";
+        }
+
         static BinaryWriter Begin(byte type)
         {
-            var w = new BinaryWriter(new MemoryStream(256));
+            var w = new NetWriter(new MemoryStream(256));
             w.Write(type);
             return w;
         }
@@ -721,10 +743,18 @@ namespace FPSBase.Net
         /// <summary>(tests: a friend's join timed) how long the messages of each kind took to handle, and how many.</summary>
         public static readonly double[] MsgMs = new double[64]; public static readonly int[] MsgN = new int[64];
 
+        static readonly Unity.Profiling.ProfilerMarker pmPlants = new("Net.Plants"), pmReceive = new("Net.Receive"), pmBacklog = new("Net.Backlog"),
+            pmPlayer = new("Net.Player"), pmTrailerOwn = new("Net.TrailerOwn"), pmVehicles = new("Net.Vehicles"), pmTerrain = new("Net.Terrain"),
+            pmBlocks = new("Net.Blocks"), pmAttach = new("Net.Attach"), pmSites = new("Net.Sites"), pmNature = new("Net.Nature"), pmWater = new("Net.Water"),
+            pmGrains = new("Net.Grains"), pmGroundCheck = new("Net.GroundCheck"), pmOwnDue = new("Net.OwnDue"), pmShow = new("Net.ShowRemotes");
+        static readonly Unity.Profiling.ProfilerMarker[] pmMsg = MsgMarkers();
+        static Unity.Profiling.ProfilerMarker[] MsgMarkers() { var a = new Unity.Profiling.ProfilerMarker[64]; for (int i = 0; i < a.Length; i++) a[i] = new Unity.Profiling.ProfilerMarker("Net.Msg" + i); return a; }
+
         void Handle(CSteamID from, BinaryReader r)
         {
             long h0 = System.Diagnostics.Stopwatch.GetTimestamp();
             byte type = r.ReadByte();
+            using var pmm = pmMsg[type & 63].Auto();
             try { HandleType(type, from, r); }
             finally { MsgMs[type & 63] += (System.Diagnostics.Stopwatch.GetTimestamp() - h0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency; MsgN[type & 63]++; }
         }
@@ -824,28 +854,29 @@ namespace FPSBase.Net
             if (!InSession) foreach (var t in Trailer.All) if (t != null && t.NetRemote) { t.NetHeldBy = 0; t.NetMine = true; t.NetSetRemote(false); }
             if (lan == null && !LanMode) SteamAPI.RunCallbacks(); else LanPump();
             if (!InSession) return;
-            if (IsHost && (plantTimer -= Time.unscaledDeltaTime) <= 0f) { plantTimer = 0.25f; SendPlants(null); }
-            Receive();
-            FlushBacklog();
+            // (Dec 11 2026) each part of the frame's network work by name in Unity's profiler (what made the hosting garbage)
+            if (IsHost && (plantTimer -= Time.unscaledDeltaTime) <= 0f) { plantTimer = 0.25f; using (pmPlants.Auto()) SendPlants(null); }
+            using (pmReceive.Auto()) Receive();
+            using (pmBacklog.Auto()) FlushBacklog();
             float dt = Time.unscaledDeltaTime;
-            if ((playerTimer -= dt) <= 0f) { playerTimer = 1f / 15f; SendPlayer(); }
+            if ((playerTimer -= dt) <= 0f) { playerTimer = 1f / 15f; using (pmPlayer.Auto()) SendPlayer(); }
             // (Dec 2026, "everything in the game should be the exact same in multiplayer": the half-second turn for the machines and
             // trailers standing still was only taken if it fell on the very frame the fifteen-a-second send did, one time in four or
             // so, and at a steady frame rate sometimes not for many seconds: dirt loaded into a friend's parked truck, or a parked
             // machine shoved aside, showed up late on the other game. Now it waits for the next send)
             if ((slowTimer -= dt) <= 0f) { slowTimer = 0.5f; slowDue = true; }
-            TrailerOwnership();
-            if ((vehicleTimer -= dt) <= 0f) { vehicleTimer = 1f / 15f; SendVehicles(slowDue); SendTrailers(slowDue, null); slowDue = false; }
-            if ((terrainTimer -= dt) <= 0f) { terrainTimer = 0.12f; SendTerrain(); SendPiles(null, false); }
-            BlocksTick(dt);
-            AttachTick(dt); // (excavator buckets lying off their machines: NetAttach.cs)
-            SitesTick(dt);
-            NatureTick(dt);
-            WaterTick(dt);
-            GrainsTick(dt);
-            GroundCheckTick(dt);
-            OwnDueTick();
-            ShowRemotes(Time.deltaTime);
+            using (pmTrailerOwn.Auto()) TrailerOwnership();
+            if ((vehicleTimer -= dt) <= 0f) { vehicleTimer = 1f / 15f; using (pmVehicles.Auto()) { SendVehicles(slowDue); SendTrailers(slowDue, null); } slowDue = false; }
+            if ((terrainTimer -= dt) <= 0f) { terrainTimer = 0.12f; using (pmTerrain.Auto()) { SendTerrain(); SendPiles(null, false); } }
+            using (pmBlocks.Auto()) BlocksTick(dt);
+            using (pmAttach.Auto()) AttachTick(dt); // (excavator buckets lying off their machines: NetAttach.cs)
+            using (pmSites.Auto()) SitesTick(dt);
+            using (pmNature.Auto()) NatureTick(dt);
+            using (pmWater.Auto()) WaterTick(dt);
+            using (pmGrains.Auto()) GrainsTick(dt);
+            using (pmGroundCheck.Auto()) GroundCheckTick(dt);
+            using (pmOwnDue.Auto()) OwnDueTick();
+            using (pmShow.Auto()) ShowRemotes(Time.deltaTime);
         }
 
         // ------------------------------------------------------------------ machines
@@ -1148,6 +1179,7 @@ namespace FPSBase.Net
             SetTarget(id, p, q, false);
         }
 
+        static readonly MemoryStream vehMs = new(); static readonly BinaryWriter vehW = new NetWriter(vehMs);
         void SendVehicles(bool slowTick)
         {
             var w = Begin(MsgVehicles);
@@ -1165,8 +1197,8 @@ namespace FPSBase.Net
                 w.Write((byte)((v.Occupied ? 1 : 0) | (v.RidingTrailer ? 2 : 0) | (v.AutoDriven ? 4 : 0)));
                 WriteV3(w, v.transform.position); WriteQ(w, v.transform.rotation);
                 w.Write(rb != null && !rb.isKinematic ? Vector3.Dot(rb.linearVelocity, v.transform.forward) : 0f);
-                var ms = new MemoryStream(); var bw = new BinaryWriter(ms);
-                v.NetWrite(bw);
+                var ms = vehMs; ms.SetLength(0); // (one kept for every machine's own bytes, not a new stream and writer each, 15 times a second)
+                v.NetWrite(vehW); vehW.Flush();
                 w.Write((ushort)ms.Length); w.Write(ms.GetBuffer(), 0, (int)ms.Length);
                 n++;
             }
@@ -1370,6 +1402,11 @@ namespace FPSBase.Net
         // ------------------------------------------------------------------ ground
 
         /// <summary>For the tests: time spent sending / reading the ground, and how much went.</summary>
+        public static long TerrainMsgs, TerrainMsgCells;
+        /// <summary>(tests, A/B) true: the dug ground's cells written through a writer, as before Dec 11 2026 (NET_OLD_CELLS=1).</summary>
+        public static bool OldCellWrite = System.Environment.GetEnvironmentVariable("NET_OLD_CELLS") == "1";
+        static byte[] cellBuf; static readonly MemoryStream packedCells = new();
+        static readonly Unity.Profiling.ProfilerMarker pmTOrdered = new("Net.T.Ordered"), pmTTake = new("Net.T.Take"), pmTTiles = new("Net.T.Tiles"), pmTWrite = new("Net.T.Write"), pmTDeflate = new("Net.T.Deflate");
         public static double TerrainSendMs, TerrainReadMs; public static long TerrainSentBytes, TerrainSentCells, TerrainReadCells;
 
         /// <summary>(tests) times the ground waited for a full link.</summary>
@@ -1382,17 +1419,17 @@ namespace FPSBase.Net
             // each other in the queue; what's queued goes first
             if (Dec6Sync && LinkBusy()) { TerrainHeldBack++; return; }
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            var sites = DigSite.Ordered();
+            List<DigSite> sites; using (pmTOrdered.Auto()) sites = DigSite.Ordered();
             for (int k = 0; k < sites.Count; k++)
             {
-                var cells = sites[k].TakeChangedCells(false);
+                List<int> cells; using (pmTTake.Auto()) cells = sites[k].TakeChangedCells(false);
                 if (cells.Count > 0) SendCells(k, sites[k], cells, null);
             }
             // and the country dig ground round us (each piece by where it is)
-            FPSBase.World.CountryGround.AliveTiles(countryList);
+            using (pmTTiles.Auto()) FPSBase.World.CountryGround.AliveTiles(countryList);
             foreach (var (n, s) in countryList)
             {
-                var cells = s.TakeChangedCells(false);
+                List<int> cells; using (pmTTake.Auto()) cells = s.TakeChangedCells(false);
                 if (cells.Count > 0) SendCells(n, s, cells, null);
             }
             TerrainSendMs += sw.Elapsed.TotalMilliseconds;
@@ -1409,11 +1446,23 @@ namespace FPSBase.Net
             for (int s = 0; s < cells.Count; s += per)
             {
                 int n = Mathf.Min(per, cells.Count - s);
-                var raw = new MemoryStream(n * DigSite.NetCellBytes);
-                var rw = new BinaryWriter(raw);
-                for (int i = 0; i < n; i++) site.WriteCell(rw, cells[s + i]);
-                var packed = new MemoryStream();
-                using (var z = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, true)) z.Write(raw.GetBuffer(), 0, (int)raw.Length);
+                // (Dec 11 2026) the cells written straight into one kept array, the same bytes (WriteCell through a writer made garbage for
+                // every number: 5,000 allocations a frame on a host whose friend drove a dozer), and packed into one kept stream
+                int rawLen;
+                using (pmTWrite.Auto())
+                {
+                    if (OldCellWrite)
+                    {
+                        var raw = new MemoryStream(n * DigSite.NetCellBytes); var rw = new BinaryWriter(raw);
+                        for (int i = 0; i < n; i++) site.WriteCell(rw, cells[s + i]);
+                        rawLen = (int)raw.Length; cellBuf = raw.GetBuffer();
+                    }
+                    else rawLen = site.WriteCells(cells, s, n, ref cellBuf);
+                }
+                var packed = packedCells; packed.SetLength(0);
+                using (pmTDeflate.Auto())
+                using (var z = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, true)) z.Write(cellBuf, 0, rawLen);
+                TerrainMsgs++; TerrainMsgCells += n;
                 TerrainSentBytes += packed.Length; TerrainSentCells += n;
                 var w = Begin(MsgTerrain);
                 w.Write(k); w.Write(n); w.Write((int)packed.Length); w.Write(packed.GetBuffer(), 0, (int)packed.Length);

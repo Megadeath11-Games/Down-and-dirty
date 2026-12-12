@@ -98,7 +98,9 @@ namespace FPSBase.DebugTools
                 for (int i = 0; i < 300; i++) { dig(); yield return null; }
                 int remote = 0, driven = 0; foreach (var v in VehicleBase.All) if (v != null && v.NetRemote) { remote++; if (v.NetRemoteDriven) driven++; }
                 log.AppendLine($"INFO  the host sees {remote} machines a friend runs, {driven} being driven");
+                long tm0 = Net.NetSession.TerrainMsgs, tc0 = Net.NetSession.TerrainMsgCells; int tf0 = Time.frameCount;
                 yield return Spot(log, reportPath, $"hosting, the friend driving a dozer: digging with the {ex.displayName}", n++, frames, dig);
+                log.AppendLine($"INFO    dug ground sent: {Net.NetSession.TerrainMsgs - tm0} messages, {Net.NetSession.TerrainMsgCells - tc0} squares in {Time.frameCount - tf0} frames; {Mining.DigSite.All.Count} dig grounds");
                 Controls.TestHeld.Clear();
                 log.AppendLine("PASS  measured");
                 Quit();

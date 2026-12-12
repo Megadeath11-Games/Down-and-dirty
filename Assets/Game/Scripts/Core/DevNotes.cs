@@ -13,9 +13,8 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
-            new Post { date = "Update 128  ·  Dec 11, 2026", title = "Rivers stay in their banks, sharper jetboat turns, a sticky charge, two seats and smoother play",
+            new Post { date = "Update 128  ·  Dec 11, 2026", title = "Sharper jetboat turns, a sticky charge, two seats and smoother play",
                 body =
-                "• Fixed: rivers and creeks flooding out over their banks as you came close. In places the land beside a river was lower than its water, and the water near you started a little too high and surged over the banks. Every river's and creek's banks are now built up a little above its water, a gentle bank you can drive and back a trailer over, not a wall, and the water near you starts at the level it really runs at. On the test maps the water outside the banks went from 12,000–19,000 square metres to about 500, mostly shallow puddles where creeks start." + "\n" +
                 "• The jetboat turns much more sharply at speed: flat out, hard over on the wheel swings it round about three times as fast as before (around 55 degrees in a second at 55 km/h), leaning into the turn. It still needs throttle to turn." + "\n" +
                 "• Sticky charge: buy them at the equipment dealer (left side of the shop). Y takes one out; aim and hold R (or the left mouse button) and let go to throw. It sticks where it lands, beeps for four seconds and blasts the grey stone into loose rocks you can push with a dozer or grab with a bucket or thumb. Stand well back. Crown land can't be blasted. Works with friends and is saved." + "\n" +
                 "• The pickups, dump trucks and semis have a passenger seat: get in it from the look-at menu. A friend driving sees you sitting there. Works in VR." + "\n" +
@@ -1049,8 +1048,6 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
-            "Make a new map and walk or drive up to a river and a creek: the water stays in its channel, it doesn't spill out over the banks as you get close",
-            "Back the boat trailer down a river bank on a new map and launch and load the jetboat: the trailer goes in and comes out over the bank",
             "Drive the jetboat flat out and turn hard: it swings round quickly and stays upright",
             "Buy sticky charges at the equipment dealer, throw one on a grey stone face (Y, then hold R) and stand back: it blasts out loose rocks you can push or grab",
             "Get in the passenger seat of a pickup or dump truck from the look-at menu; with a friend driving, they see you sitting there",

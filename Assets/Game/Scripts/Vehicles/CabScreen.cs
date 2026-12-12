@@ -582,6 +582,17 @@ namespace FPSBase.Vehicles
 
         /// <summary>How many times a second the rear camera and the 360 view are each drawn.</summary>
         public static float CamRate = 12f;
+        /// <summary>(Dec 12 2026, the frame rate wanted at 60 and over) true: under 60 frames a second each cab camera's picture is drawn
+        /// SlowRate times a second, not CamRate (each is a whole drawing of the world, 3-6 ms of the frame). Off unless CAB_SLOW=1 (the
+        /// player hasn't said yet whether a choppier cab screen is worth it).</summary>
+        public static bool SlowWhenBusy = System.Environment.GetEnvironmentVariable("CAB_SLOW") == "1";
+        public static float SlowRate = 6f;
+        static float smoothDt = 1f / 60f; static int smoothFrame = -1;
+        static float CamRateNow()
+        {
+            if (smoothFrame != Time.frameCount) { smoothFrame = Time.frameCount; smoothDt = Mathf.Lerp(smoothDt, Mathf.Min(Time.unscaledDeltaTime, 0.2f), 0.05f); }
+            return SlowWhenBusy && smoothDt > 1f / 60f ? Mathf.Min(SlowRate, CamRate) : CamRate;
+        }
         /// <summary>(tests) true: the cab's camera pictures draw shadows (the old way).</summary>
         public static bool CamShadows = false;
         /// <summary>(tests) false: drawn whether or not the screen is in your view (the way before).</summary>
@@ -620,15 +631,16 @@ namespace FPSBase.Vehicles
             // frame was 30-50 a second each), one camera a frame between every cab screen there is, and none while the screen itself
             // isn't in your view
             bool camSeen = power && !open && ScreenSeen(); float camNow = Time.unscaledTime;
+            float rate = CamRateNow();
             // (the one that's waited longest goes first: at a low frame rate the rear camera took every frame and the 360 view never came)
             bool topFirst = topCam != null && CabTuning.TopView && vc != null && vc.CabView && topDue < rearDue;
-            if (showRear && rearCam != null && camSeen && camNow >= rearDue && !topFirst && camFrame != Time.frameCount) { camFrame = Time.frameCount; rearDue = camNow + 1f / CamRate; rearCam.Render(); RearFrames++; }
+            if (showRear && rearCam != null && camSeen && camNow >= rearDue && !topFirst && camFrame != Time.frameCount) { camFrame = Time.frameCount; rearDue = camNow + 1f / rate; rearCam.Render(); RearFrames++; }
             rear.enabled = showRear;
             if (topCam != null)
             {
                 // (an excavator) the 360 view on the left, the rear camera beside it, each its own shape (the rear's picture trimmed at the sides)
                 bool showTop = power && !open && CabTuning.TopView && vc != null && vc.CabView;
-                if (showTop && camSeen && camNow >= topDue && camFrame != Time.frameCount) { camFrame = Time.frameCount; topDue = camNow + 1f / CamRate; topCam.Render(); TopFrames++; }
+                if (showTop && camSeen && camNow >= topDue && camFrame != Time.frameCount) { camFrame = Time.frameCount; topDue = camNow + 1f / rate; topCam.Render(); TopFrames++; }
                 top.enabled = showTop;
                 float rx = showTop ? TopW : 0f;
                 Place(top.rectTransform, showRear ? 0f : (W - TopW) * 0.5f, 0f, TopW, H);

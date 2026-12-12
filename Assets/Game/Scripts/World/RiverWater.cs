@@ -186,7 +186,7 @@ namespace FPSBase.World
         static float Natural(float x, float z, float ground)
         {
             if (WorldGen.WaterEdge(x, z) > 2.5f) return 0f;
-            float l = WorldGen.WaterLevel(x, z);
+            float l = WorldGen.RunLevel(x, z);
             return l > ground ? l - ground : 0f;
         }
 
@@ -565,6 +565,9 @@ namespace FPSBase.World
             }
         }
 
+        /// <summary>(tests) false: a river's fed its whole flow again wherever its middle line comes back into the window (the way before Dec 10 2026).</summary>
+        public static bool OnlyRealExits = System.Environment.GetEnvironmentVariable("REALEXITS") != "0"; // (on, as WorldGen.BankGuard)
+
         void FindInlets()
         {
             inlets.Clear(); outlets.Clear();
@@ -579,10 +582,23 @@ namespace FPSBase.World
             for (int r = 0; r < rivers.Count; r++)
             {
                 var path = rivers[r].path;
-                bool inPrev = false; int lastOut = -1;
+                bool inPrev = false, left = true; int lastOut = -1;
+                // (Dec 10 2026, "spots where the banks are not high enough and it floods when you get close") a river winding just past the
+                // window's edge and back: its middle line went out, but its channel and its water never left the window. It was fed its
+                // whole flow again where it came back in, so it ran twice the river (a metre deeper) and over its banks. Fed again only
+                // where it really went out (further than its own width past the edge) and came back
+                float clear = OnlyRealExits ? rivers[r].halfWidth + 4f : 0f;
                 for (int j = 0; j < path.Count; j++)
                 {
                     bool inNow = Inside(path[j]);
+                    if (!inNow && !left)
+                    {
+                        var pp = path[j];
+                        bool inRect = pp.x >= x0 && pp.z >= z0 && pp.x <= x1 && pp.z <= z1;
+                        if (inRect || pp.x < x0 - clear || pp.z < z0 - clear || pp.x > x1 + clear || pp.z > z1 + clear) left = true; // (in the window but a piece not read in yet: no water there either)
+                    }
+                    if (inNow && !inPrev && !left) { inPrev = inNow; continue; }
+                    if (inNow) left = false;
                     if (inNow && !inPrev)
                     {
                         // comes in here (or starts here: a creek's spring)

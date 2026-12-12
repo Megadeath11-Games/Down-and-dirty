@@ -51,6 +51,8 @@ namespace FPSBase.Vehicles
         [Tooltip("The reverse bucket throws this much of the push forward.")]
         public float reverseShare = 0.42f;
         public float topSpeedKmh = 62f;
+        /// <summary>(tests) false: turning damped as before Dec 11 2026 (hard to turn at speed).</summary>
+        public static bool SharpTurn = System.Environment.GetEnvironmentVariable("OLD_BOAT_TURN") != "1";
         [Tooltip("The nozzle (turns left and right), the reverse bucket (drops over it) and the steering wheel.")]
         public Transform nozzle, reverseBucket, steeringWheel;
         [Tooltip("Where the pump's grate is (under the hull, near the back): the jet only pushes when it's under water.")]
@@ -250,8 +252,12 @@ namespace FPSBase.Vehicles
             drag.y = 0f;
             rb.AddForceAtPosition(drag, t.TransformPoint(new Vector3(0f, 0.35f, -0.2f)), ForceMode.Force);
             // turning and rolling are damped by the hull in the water
+            // (Dec 11 2026, "make turning at higher speed easier on the jet boat": the turn was damped more and more the faster it went,
+            // 1400 more for every m/s, so flat out the nozzle swung it at under 20°/s, a wide lazy arc down the whole river. Up on the
+            // plane only a strip of the hull's in the water: damped a little more with speed, not seven times as much)
             Vector3 lw = t.InverseTransformDirection(rb.angularVelocity);
-            rb.AddRelativeTorque(new Vector3(-lw.x * 900f, -lw.y * (3200f + 1400f * spd), -lw.z * 700f) * k, ForceMode.Force);
+            float yawDamp = SharpTurn ? 3200f + Mathf.Lerp(700f, 380f, planing) * spd : 3200f + 1400f * spd;
+            rb.AddRelativeTorque(new Vector3(-lw.x * 900f, -lw.y * yawDamp, -lw.z * 700f) * k, ForceMode.Force);
             // climbing onto the plane: the bow comes up over the hump, then the hull lifts and lies flat
             float hump = Mathf.Sin(Mathf.PI * planing) * Mathf.Clamp01(fwd / 4f);
             rb.AddRelativeTorque(new Vector3(-2600f * hump, 0f, 0f), ForceMode.Force);
@@ -328,7 +334,7 @@ namespace FPSBase.Vehicles
         {
             if (fuel <= 0f) th = 0f;
             throttle = Mathf.MoveTowards(throttle, th, dt * 1.6f);
-            steer = Mathf.MoveTowards(steer, st, dt * 3f);
+            steer = Mathf.MoveTowards(steer, st, dt * (SharpTurn ? 4f : 3f));
             nozzleAngle = steer * nozzleMax;
             bucket = Mathf.MoveTowards(bucket, throttle < -0.02f ? 1f : 0f, dt * 2.5f);
             wheelAngle = steer * 220f;

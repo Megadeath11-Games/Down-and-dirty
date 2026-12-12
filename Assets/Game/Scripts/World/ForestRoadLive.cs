@@ -29,7 +29,7 @@ namespace FPSBase.World
         static float[][] edgeY;
         const int Sub = 4;
         static readonly float[] across = { -2.2f, -1.1f, 0f, 1.1f, 2.2f };
-        class Piece { public GameObject go; public MeshFilter mf; public MeshRenderer mr; public bool due; public int blue, dirt; public readonly List<Vector2Int> segs = new(); }
+        class Piece { public GameObject go; public MeshFilter mf; public MeshRenderer mr; public bool due; public int blue, dirt, draped; public readonly List<Vector2Int> segs = new(); }
         static readonly Dictionary<Vector2Int, Piece> blocks = new();
         static readonly Dictionary<Vector2Int, List<Vector2Int>> byTile = new();
         static readonly Dictionary<DigSite, int> seen = new();
@@ -53,6 +53,8 @@ namespace FPSBase.World
                 _ = OutlineMaterial;
             }
             roads = list;
+            // (a lot changing hands: the roads on it are drawn again, blue lines or not)
+            PropertyMarket.Changed -= LotsChanged; PropertyMarket.Changed += LotsChanged;
             changed = new bool[list.Count][]; overWater = new bool[list.Count][]; edgeY = new float[list.Count][];
             var root = new GameObject("Forest roads");
             root.transform.SetParent(parent, false);
@@ -154,6 +156,26 @@ namespace FPSBase.World
             foreach (var v in pts) if (Check(v.x, v.y)) Due(v.x, v.y);
         }
 
+        static void LotsChanged()
+        {
+            if (roads == null) return;
+            foreach (var b in blocks.Values)
+                foreach (var sg in b.segs)
+                    if (changed[sg.x][sg.y] || changed[sg.x][sg.y + 1]) { b.due = true; break; }
+        }
+
+        /// <summary>(Dec 10 2026, "the dirt roads turn to the blue lined roads like my property on property i dont own, and on roads that are
+        /// public") The blue lines are for a road on your own land; anywhere else (a public road, a lot that isn't yours) a dug road's dirt
+        /// strip lies on the ground as it is now, and where it's been dug out or piled on deep, it's just gone.</summary>
+        static bool MineAt(Vector3 p)
+        {
+            var mk = PropertyMarket.Instance;
+            var l = mk != null ? mk.At(p) : null;
+            return l != null && !l.crown && l.owner != 0 && l.owner == PropertyMarket.Me;
+        }
+        /// <summary>(tests) dug road pieces drawn lying on the ground (not yours: no blue lines).</summary>
+        public static int DrapedNow { get { int n = 0; foreach (var b in blocks.Values) n += b.draped; return n; } }
+
         static void Due(int r, int i)
         {
             var rd = roads[r];
@@ -183,7 +205,7 @@ namespace FPSBase.World
         static void Build(Piece b)
         {
             b.due = false;
-            var v = new List<Vector3>(); var dirt = new List<int>(); var gravel = new List<int>(); var blue = new List<int>();
+            var v = new List<Vector3>(); var dirt = new List<int>(); var gravel = new List<int>(); var blue = new List<int>(); int draped = 0;
             void Quad(List<int> t, Vector3 a0, Vector3 a1, Vector3 b0, Vector3 b1)
             {
                 int i = v.Count; v.Add(a0); v.Add(a1); v.Add(b0); v.Add(b1);
@@ -203,6 +225,35 @@ namespace FPSBase.World
                     Quad(dirt, p + up - sp * h, p + up + sp * h, q + up - sq * h, q + up + sq * h);
                     foreach (float lat in new[] { -0.9f, 0.9f })
                         Quad(gravel, p + up2 + sp * (lat - 0.28f), p + up2 + sp * (lat + 0.28f), q + up2 + sq * (lat - 0.28f), q + up2 + sq * (lat + 0.28f));
+                    continue;
+                }
+                if (!MineAt((p + q) * 0.5f))
+                {
+                    // not your land: the strip on the ground as it is (gone where it's dug out or piled on deep)
+                    float h = WorldGen.ForestRoadHalf - 0.3f;
+                    float[] lats = { -h, -h * 0.5f, 0f, h * 0.5f, h };
+                    for (int k = 0; k < Sub; k++)
+                    {
+                        float t0 = k / (float)Sub, t1 = (k + 1) / (float)Sub;
+                        Vector3 c0 = Vector3.Lerp(p, q, t0), c1 = Vector3.Lerp(p, q, t1);
+                        Vector3 s0 = Vector3.Lerp(sp, sq, t0).normalized, s1 = Vector3.Lerp(sp, sq, t1).normalized;
+                        float off = 0f; int nOff = 0;
+                        Vector3 On(Vector3 c, Vector3 s, float lat, float up)
+                        {
+                            Vector3 at = c + s * lat;
+                            float now = Ground(at.x, at.z, false), was = Ground(at.x, at.z, true);
+                            if (float.IsNaN(now)) now = c.y;
+                            if (!float.IsNaN(was)) { off += Mathf.Abs(now - was); nOff++; }
+                            at.y = now + up; return at;
+                        }
+                        var row0 = new Vector3[lats.Length]; var row1 = new Vector3[lats.Length];
+                        for (int j = 0; j < lats.Length; j++) { row0[j] = On(c0, s0, lats[j], 0.07f); row1[j] = On(c1, s1, lats[j], 0.07f); }
+                        if (nOff > 0 && off / nOff > 0.5f) continue; // (dug out or piled on deep: no road on it)
+                        for (int j = 0; j + 1 < lats.Length; j++) Quad(dirt, row0[j], row0[j + 1], row1[j], row1[j + 1]);
+                        foreach (float lat in new[] { -0.9f, 0.9f })
+                            Quad(gravel, On(c0, s0, lat - 0.28f, 0.105f), On(c0, s0, lat + 0.28f, 0.105f), On(c1, s1, lat - 0.28f, 0.105f), On(c1, s1, lat + 0.28f, 0.105f));
+                        draped++;
+                    }
                     continue;
                 }
                 // the blue lines along its edges, on the ground as it is
@@ -249,7 +300,7 @@ namespace FPSBase.World
             b.mr.sharedMaterials = mats.ToArray();
             b.mr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             b.mr.enabled = subs.Count > 0;
-            b.blue = blue.Count / 6; b.dirt = dirt.Count / 6;
+            b.blue = blue.Count / 6; b.dirt = dirt.Count / 6; b.draped = draped;
             Rebuilds++;
         }
 

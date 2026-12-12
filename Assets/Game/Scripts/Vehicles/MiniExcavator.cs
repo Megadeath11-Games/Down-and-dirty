@@ -111,7 +111,11 @@ namespace FPSBase.Vehicles
                 cc.takeOut = v => bucketLoad.Take(v);
                 cc.enterAt = () => scoopedAt;
                 // the marker shows where the load lands once the bucket opens, not where the teeth are now
-                DumpMarker.Attach(gameObject, bucketTip, Mathf.Max(0.35f, digRadius * 1.3f)).sourceAt = () => DumpAim;
+                var dmk = DumpMarker.Attach(gameObject, bucketTip, Mathf.Max(0.35f, digRadius * 1.3f));
+                dmk.sourceAt = () => DumpAim;
+                // (Dec 10 2026, "the drawn indicator in 3rd person is way off") its line runs from the bucket down to where the load lands, not
+                // straight down from a spot out in the air past the bucket (where it's carried as it falls)
+                dmk.lineFrom = () => gMode ? PourLip : DumpAim;
                 // the builder knows which way the bucket opens; otherwise find it from the bucket's shape
                 if (bucketMouth.sqrMagnitude > 0.01f) cc.SetMouth(bucketMouth.normalized);
                 else cc.AutoMouth(bucketLoadVisual.GetComponentsInChildren<Renderer>(true));

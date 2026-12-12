@@ -155,7 +155,8 @@ namespace FPSBase.Core
         public static bool MotionBlur { get => GetI("set.motionBlur", 0) == 1; set => SetI("set.motionBlur", value ? 1 : 0); }
         /// <summary>The 3D world drawn at fewer pixels by itself when the graphics card can't keep up (AutoRes).</summary>
         public static bool AutoResolution { get => GetI("set.autoRes", 0) == 1; set => SetI("set.autoRes", value ? 1 : 0); }
-        public static bool ShowTestList { get => showTestList ??= GetI("set.showTestList", 1) == 1; set { showTestList = value; SetI("set.showTestList", value ? 1 : 0); } }
+        // (Dec 10 2026, "make the what to test list default to off") off unless you switch it on in the settings (a new key: off for everyone once)
+        public static bool ShowTestList { get => showTestList ??= GetI("set.showTestList2", 0) == 1; set { showTestList = value; SetI("set.showTestList2", value ? 1 : 0); } }
         static bool? showTestList;
         public static bool ShowFps { get => showFps ??= GetI("set.showFps", 0) == 1; set { showFps = value; SetI("set.showFps", value ? 1 : 0); } }
         static bool? showFps;

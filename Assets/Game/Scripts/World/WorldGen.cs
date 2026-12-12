@@ -80,6 +80,7 @@ namespace FPSBase.World
         public struct River { public List<Vector3> path; public float halfWidth, depth, flow; public bool creek; }
         public static int CreekCount { get { int n = 0; foreach (var r in Rivers) if (r.creek) n++; return n; } }
         static float[,] waterLevel, waterHalf; // the water's top at the nearest river or creek, and its half width
+        static float[,] runLevel; // the water's top there as it really runs (see RunTops)
         public static readonly List<River> Rivers = new();
         public static readonly List<Vector2> BridgeSpans = new(); // z from..to
 
@@ -108,6 +109,15 @@ namespace FPSBase.World
             float fx = Mathf.Clamp((x - X0) / Cell, 0f, ResX - 1.001f), fz = Mathf.Clamp((z - Z0) / Cell, 0f, ResZ - 1.001f);
             int ix = Mathf.RoundToInt(fx), iz = Mathf.RoundToInt(fz);
             return riverD[iz, ix] > 60f ? -1e6f : waterLevel[iz, ix];
+        }
+        /// <summary>The top of the nearest river's or creek's water as it really runs: a little lower than WaterLevel just above a fall
+        /// (it speeds up over the lip), a little higher where its bed is nearly level (very low with none near).</summary>
+        public static float RunLevel(float x, float z)
+        {
+            if (waterLevel == null) return -1e6f;
+            if (runLevel == null || !RunStart) return WaterLevel(x, z);
+            int ix = Mathf.RoundToInt(Mathf.Clamp((x - X0) / Cell, 0f, ResX - 1.001f)), iz = Mathf.RoundToInt(Mathf.Clamp((z - Z0) / Cell, 0f, ResZ - 1.001f));
+            return riverD[iz, ix] > 60f ? -1e6f : runLevel[iz, ix];
         }
         /// <summary>How far to the nearest river's middle (a big number with no river near).</summary>
         public static float RiverDistance(float x, float z)
@@ -263,7 +273,7 @@ namespace FPSBase.World
                 CarveHighway();
                 Took("highway"); Doing = "Running the rivers and creeks"; yield return 0.48f;
                 PlanRivers(s, rng, prot);
-                waterLevel = new float[ResZ, ResX]; waterHalf = new float[ResZ, ResX];
+                waterLevel = new float[ResZ, ResX]; waterHalf = new float[ResZ, ResX]; runLevel = new float[ResZ, ResX]; runTopOf.Clear();
                 CarveRivers(prot, Rivers, false);
                 // (Nov 28 2026, "add small creeks coming down the mountains in the valleys or hills") creeks: from high up, down the
                 // valleys the way water would run, into a river or out to a pond where the land hollows
@@ -282,6 +292,7 @@ namespace FPSBase.World
                 RaiseEdgeRing(prot);
                 Took("edge"); Doing = "Cutting the forest roads"; yield return 0.68f;
                 PlanForestRoads(PropertyMarket.PlannedLots, PropertyMarket.PlannedCrown);
+                GuardBanks(); // (last: no bank lower than the water beside it)
                 Took("forest roads"); Doing = "Shaping the ground"; yield return 0.85f;
 
                 // into the terrains (on a big map the seven more round them made first, or kept from the last big map)
@@ -661,10 +672,16 @@ namespace FPSBase.World
             var bedAt = new float[ResZ, ResX];
             var halfAt = new float[ResZ, ResX];
             var depthAt = new float[ResZ, ResX];
+            var runAt = new float[ResZ, ResX];
             for (int z = 0; z < ResZ; z++) for (int x = 0; x < ResX; x++) dN[z, x] = 1e6f;
             foreach (var rv in list)
-                foreach (var p in rv.path)
+            {
+                var path0 = rv.path; var end = path0[path0.Count - 1];
+                var run = RunTops(rv, WaterEdge(end.x, end.z) < 2f ? RunLevel(end.x, end.z) : -1e6f); // (a creek running into a river: backed up to the river's water; not one ending in a hollow near one)
+                runTopOf[rv.path] = run;
+                for (int j = 0; j < path0.Count; j++)
                 {
+                    var p = path0[j];
                     float reach = rv.halfWidth + (creek ? 14f : 30f);
                     int xa = Mathf.Max(0, Mathf.FloorToInt((p.x - reach - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((p.x + reach - X0) / Cell));
                     int za = Mathf.Max(0, Mathf.FloorToInt((p.z - reach - Z0) / Cell)), zb = Mathf.Min(ResZ - 1, Mathf.CeilToInt((p.z + reach - Z0) / Cell));
@@ -673,15 +690,16 @@ namespace FPSBase.World
                         {
                             float dx = X0 + x * Cell - p.x, dz = Z0 + z * Cell - p.z, d = Mathf.Sqrt(dx * dx + dz * dz);
                             if (d >= dN[z, x]) continue;
-                            dN[z, x] = d; bedAt[z, x] = p.y; halfAt[z, x] = rv.halfWidth; depthAt[z, x] = rv.depth;
+                            dN[z, x] = d; bedAt[z, x] = p.y; halfAt[z, x] = rv.halfWidth; depthAt[z, x] = rv.depth; runAt[z, x] = run[j];
                         }
                 }
+            }
             for (int z = 0; z < ResZ; z++)
                 for (int x = 0; x < ResX; x++)
                 {
                     float d = dN[z, x];
                     if (d > far) continue;
-                    if (d < riverD[z, x]) { riverD[z, x] = d; waterLevel[z, x] = bedAt[z, x] + depthAt[z, x]; waterHalf[z, x] = halfAt[z, x]; }
+                    if (d < riverD[z, x]) { riverD[z, x] = d; waterLevel[z, x] = bedAt[z, x] + depthAt[z, x]; waterHalf[z, x] = halfAt[z, x]; runLevel[z, x] = runAt[z, x]; }
                     if (prot[z, x] > 0.5f) continue;
                     float h = height[z, x], bed = bedAt[z, x], half = halfAt[z, x];
                     // (the highway's embankment stays where it isn't on a bridge: the banks aren't cut away under the road)
@@ -753,6 +771,180 @@ namespace FPSBase.World
                 list.Add(new River { path = path, halfWidth = half, depth = depth, flow = CreekSpeed * depth * 2f * half, creek = true });
             }
             return list;
+        }
+
+        /// <summary>(tests) false: the banks left as the channels were cut (the way before Dec 10 2026).</summary>
+        public static bool BankGuard = System.Environment.GetEnvironmentVariable("BANKGUARD") != "0"; // (Dec 11 2026: on; BANKGUARD=0 for the old banks)
+        /// <summary>(tests) false: the running water round you starts at the drawn water's level, not as the river really runs.</summary>
+        public static bool RunStart = System.Environment.GetEnvironmentVariable("RUNSTART") != "0"; // (on, as BankGuard)
+        static readonly Dictionary<List<Vector3>, float[]> runTopOf = new();
+
+        /// <summary>(Dec 10 2026, "spots where the banks are not high enough and it floods when you get close") A river's or creek's
+        /// water's top all along it as the running water round you will settle to (the same friction it runs with: g Sf = Cf v² / h),
+        /// worked up from its end. Its bed comes down in steps: long nearly level runs, then a fall. Drawn, the water's its own depth
+        /// over the bed everywhere; running, it speeds up and runs shallow for a long way above each fall. The running water was started
+        /// at the drawn level, and all that extra water above the fall poured down over it at once and stood a metre over the run
+        /// below and out over its banks. Started at this level it's already as it runs.</summary>
+        static float[] RunTops(River rv, float endTop)
+        {
+            const float g = 9.81f, cf = 0.05f;
+            var path = rv.path; int n = path.Count;
+            var top = new float[n];
+            float q = rv.flow / Mathf.Max(0.5f, 2f * rv.halfWidth);
+            float hc = Mathf.Pow(q * q / g, 1f / 3f);
+            float E(float z, float hh) => z + hh + q * q / (2f * g * hh * hh);
+            float Sf(float hh) => cf * q * q / (g * hh * hh * hh);
+            float h = Mathf.Max(rv.depth, endTop - path[n - 1].y, hc);
+            top[n - 1] = path[n - 1].y + h;
+            for (int j = n - 2; j >= 0; j--)
+            {
+                float z0 = path[j].y, z1 = path[j + 1].y;
+                float dx = Vector2.Distance(new Vector2(path[j].x, path[j].z), new Vector2(path[j + 1].x, path[j + 1].z));
+                float rhs = E(z1, h) + 0.5f * dx * Sf(h);
+                float F(float hh) => E(z0, hh) - 0.5f * dx * Sf(hh) - rhs;
+                if (F(hc) >= 0f) h = hc; // (over a fall: it runs over the lip at its critical depth)
+                else
+                {
+                    float lo = hc, hi = hc + 1f;
+                    for (int k = 0; k < 40 && F(hi) < 0f; k++) hi += 2f;
+                    for (int k = 0; k < 30; k++) { float m = 0.5f * (lo + hi); if (F(m) < 0f) lo = m; else hi = m; }
+                    h = 0.5f * (lo + hi);
+                }
+                top[j] = z0 + h;
+            }
+            return top;
+        }
+        /// <summary>(tests) how many heights the banks were raised at on the last map, and by how much at most.</summary>
+        public static int BankRaised; public static float BankRaisedMax; public static Vector2 BankRaisedAt;
+        /// <summary>(tests: BANK_WHY="x,z") why the heights there were or weren't raised.</summary>
+        public static string BankWhy = "";
+        const float MaxBankRaise = 6f, BackRun = 3f; // (a bank's back: 3 m out for every metre down)
+
+        /// <summary>(Dec 10 2026, "when loading in the rivers there are spots where the banks are not high enough and it floods when you get
+        /// close") Every river's and creek's banks made higher than its water. The channels are cut into the land as it was, and where a
+        /// river runs along a hillside, or out over a flat, the land beside it was lower than its water's top: far off the water's drawn
+        /// in its channel and looks fine, but the running water round you poured out over the low bank and across the grass. And where a
+        /// creek's bed is nearly level its water runs deeper than its own depth (slow water piles up) and topped its banks. So, last, after
+        /// the lots and the roads: from a little past the water's edge out a few metres the ground's at least the water's top as it'll run
+        /// there and a hand more (a bank), falling back to the land beyond. Never in any water's channel (where creeks and rivers meet),
+        /// on the highway or a forest road (a ford's a ford), or on the start area and town.</summary>
+        static void GuardBanks()
+        {
+            BankRaised = 0; BankRaisedMax = 0f;
+            if (!BankGuard || Rivers.Count == 0) return;
+            var floor = new float[ResZ, ResX];
+            var wet = new bool[ResZ, ResX];
+            for (int z = 0; z < ResZ; z++) for (int x = 0; x < ResX; x++) floor[z, x] = -1e6f;
+            var nd = new float[ResZ, ResX]; var ntop = new float[ResZ, ResX]; var stamp = new int[ResZ, ResX];
+            var cells = new List<int>();
+            // each one's water as it'll run: its own depth, or deeper where its bed's nearly level (the running water's friction:
+            // g h S = Cf v², so h = (q / (width sqrt(g S / Cf)))^(2/3)); and never under the water it runs into (backed up from there)
+            var tops = new List<float[]>();
+            for (int r = 0; r < Rivers.Count; r++)
+            {
+                var rv = Rivers[r]; var path = rv.path; int n = path.Count;
+                var top = new float[n];
+                float q = rv.flow / Mathf.Max(0.5f, 2f * rv.halfWidth);
+                for (int j = 0; j < n; j++)
+                {
+                    int a = Mathf.Max(0, j - 3), b = Mathf.Min(n - 1, j + 3);
+                    float run = 0f; for (int k = a; k < b; k++) run += Vector2.Distance(new Vector2(path[k].x, path[k].z), new Vector2(path[k + 1].x, path[k + 1].z));
+                    float slope = run > 0.1f ? Mathf.Max(0.0015f, (path[a].y - path[b].y) / run) : 0.0015f;
+                    float h = Mathf.Pow(q / Mathf.Sqrt(9.81f * slope / 0.05f), 2f / 3f);
+                    top[j] = path[j].y + Mathf.Max(rv.depth, h);
+                    if (runTopOf.TryGetValue(path, out var runTop)) top[j] = Mathf.Max(top[j], runTop[j]);
+                }
+                tops.Add(top);
+            }
+            for (int r = 0; r < Rivers.Count; r++)
+            {
+                var end = Rivers[r].path[Rivers[r].path.Count - 1];
+                // (the water it runs into: that one's top at its nearest point to the end, if the end's in or by it)
+                float into = -1e6f, best = float.MaxValue;
+                for (int o = 0; o < Rivers.Count; o++)
+                {
+                    if (o == r) continue;
+                    var op = Rivers[o].path; float reach = Rivers[o].halfWidth + 2f;
+                    for (int j = 0; j < op.Count; j++)
+                    {
+                        float dx = op[j].x - end.x, dz = op[j].z - end.z, d2 = dx * dx + dz * dz;
+                        if (d2 <= reach * reach && d2 < best) { best = d2; into = tops[o][j]; }
+                    }
+                }
+                var top = tops[r];
+                for (int j = top.Length - 1; j >= 0 && top[j] < into; j--) top[j] = into;
+            }
+            // the channels: every river's and creek's water and a little past it
+            foreach (var rv in Rivers)
+            {
+                float keep = rv.halfWidth + (rv.creek ? 0.25f : 0.5f);
+                foreach (var p in rv.path)
+                {
+                    int xa = Mathf.Max(0, Mathf.FloorToInt((p.x - keep - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((p.x + keep - X0) / Cell));
+                    int za = Mathf.Max(0, Mathf.FloorToInt((p.z - keep - Z0) / Cell)), zb = Mathf.Min(ResZ - 1, Mathf.CeilToInt((p.z + keep - Z0) / Cell));
+                    for (int z = za; z <= zb; z++)
+                        for (int x = xa; x <= xb; x++)
+                        {
+                            float dx = X0 + x * Cell - p.x, dz = Z0 + z * Cell - p.z;
+                            if (dx * dx + dz * dz <= keep * keep) wet[z, x] = true;
+                        }
+                }
+            }
+            // each one's bank: from its channel's edge, at the water's top and a hand over for a few metres, then down at 1 in 2 to the land
+            const float crest = 4f;
+            for (int r = 0; r < Rivers.Count; r++)
+            {
+                var rv = Rivers[r]; var top = tops[r];
+                // (Dec 11 2026: a gentle bank, not a dyke: up from the water over 5 m on a river, down its back at 1 in 3. Steep as dirt
+                // stands, a boat being pulled out on its trailer caught its stern on the lip, and it was a wall to drive over)
+                float keep = rv.halfWidth + (rv.creek ? 0.25f : 0.5f), free = rv.creek ? 0.5f : 1.4f, ramp = rv.creek ? 2.5f : 5f, reach = keep + ramp + crest + BackRun * MaxBankRaise;
+                cells.Clear();
+                for (int j = 0; j < rv.path.Count; j++)
+                {
+                    var p = rv.path[j];
+                    int xa = Mathf.Max(0, Mathf.FloorToInt((p.x - reach - X0) / Cell)), xb = Mathf.Min(ResX - 1, Mathf.CeilToInt((p.x + reach - X0) / Cell));
+                    int za = Mathf.Max(0, Mathf.FloorToInt((p.z - reach - Z0) / Cell)), zb = Mathf.Min(ResZ - 1, Mathf.CeilToInt((p.z + reach - Z0) / Cell));
+                    for (int z = za; z <= zb; z++)
+                        for (int x = xa; x <= xb; x++)
+                        {
+                            float dx = X0 + x * Cell - p.x, dz = Z0 + z * Cell - p.z, d = Mathf.Sqrt(dx * dx + dz * dz);
+                            if (d > reach) continue;
+                            if (stamp[z, x] != r + 1) { stamp[z, x] = r + 1; nd[z, x] = d; ntop[z, x] = top[j] + free; cells.Add(z * ResX + x); }
+                            else if (d < nd[z, x]) { nd[z, x] = d; ntop[z, x] = top[j] + free; }
+                        }
+                }
+                foreach (int c in cells)
+                {
+                    int z = c / ResX, x = c % ResX;
+                    float d = nd[z, x];
+                    if (d < keep) continue;
+                    float inner = d - keep;
+                    // (up from the water's edge at the water's top over a couple of metres, like a bank, not a wall straight up out of
+                    // the water; then the top; then its outside face as steep as dirt stands: the top holds the water)
+                    float f = inner < ramp ? ntop[z, x] - free + free * inner / ramp : ntop[z, x] - Mathf.Max(0f, inner - ramp - crest) / BackRun;
+                    if (f > floor[z, x]) floor[z, x] = f;
+                }
+            }
+            Vector2 probe = new Vector2(1e9f, 1e9f); BankWhy = "";
+            { var pw = System.Environment.GetEnvironmentVariable("BANK_WHY"); if (!string.IsNullOrEmpty(pw)) { var ps = pw.Split(','); probe = new Vector2(float.Parse(ps[0]), float.Parse(ps[1])); } }
+            for (int z = 0; z < ResZ; z++)
+                for (int x = 0; x < ResX; x++)
+                {
+                    float f = floor[z, x];
+                    if (Mathf.Abs(X0 + x * Cell - probe.x) < 1.2f && Mathf.Abs(Z0 + z * Cell - probe.y) < 1.2f)
+                    {
+                        float px = X0 + x * Cell, pz = Z0 + z * Cell;
+                        BankWhy += $"[{px:0.0},{pz:0.0} h {height[z, x]:0.00} floor {f:0.00} wet {wet[z, x]} prot {Protected(px, pz):0.00} field {OutsideRect(new Vector2(px, pz), Field):0.0} hw {Mathf.Abs(px - HighwayX(pz)) - CorridorHalf:0.0} road {OnForestRoad(px, pz, 1f)}] ";
+                    }
+                    if (wet[z, x] || f <= height[z, x]) continue;
+                    if (f - height[z, x] > MaxBankRaise) continue; // (a creek along a cliff's edge: no wall built up from the bottom)
+                    float wx = X0 + x * Cell, wz = Z0 + z * Cell;
+                    if (Protected(wx, wz) > 0.5f || OutsideRect(new Vector2(wx, wz), Field) < 2f) continue;
+                    if (Mathf.Abs(wx - HighwayX(wz)) < CorridorHalf + 2f && wz >= Z0 && wz <= Z0 + H) continue;
+                    if (OnForestRoad(wx, wz, 1f)) continue;
+                    if (f - height[z, x] > BankRaisedMax) { BankRaisedMax = f - height[z, x]; BankRaisedAt = new Vector2(wx, wz); }
+                    height[z, x] = f; BankRaised++;
+                }
         }
 
         static void FindBridges()
@@ -1270,7 +1462,7 @@ namespace FPSBase.World
         public static void Forget()
         {
             RiverWater.Clear();
-            waterLevel = waterHalf = null;
+            waterLevel = waterHalf = runLevel = null;
             foreach (var g in natureAdded) if (g != null) Object.Destroy(g);
             natureAdded.Clear();
             DropTiles();

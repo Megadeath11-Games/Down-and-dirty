@@ -381,6 +381,7 @@ namespace FPSBase.Vehicles
             Vector3 tipLocal = Vector3.Scale(bucketPivot.localScale, bucketPivot.InverseTransformPoint(bucketTip.position));
             Vector3 tip = bucketPivot.parent.TransformPoint(bucketPivot.localPosition + Quaternion.Euler(-a, 0f, 0f) * tipLocal);
             Vector3 at = Vector3.Lerp(bucketPivot.position, tip, GrainPourLip);
+            if (!fromCurled) PourLip = at;
             // it comes off the teeth already moving, the bucket still opening outwards, and carries on that way as it falls: three
             // quarters of a metre further out from the machine, out of a 20 t's bucket four metres up
             float reach = (tip - bucketPivot.position).magnitude;
@@ -391,14 +392,20 @@ namespace FPSBase.Vehicles
                 int n = Physics.RaycastNonAlloc(at, Vector3.down, pourHits, 14f, ~0, QueryTriggerInteraction.Ignore);
                 for (int i = 0; i < n; i++) { var h = pourHits[i]; if (h.collider.transform.IsChildOf(transform)) continue; if (h.point.y > floor) floor = h.point.y; }
                 if (floor == float.MinValue) { var s = DigSite.At(at); floor = s != null ? s.SurfaceY(at) : at.y; }
-                float drop = Mathf.Max(0f, at.y - floor);
+                // (Dec 10 2026, "the drawn indicator in 3rd person is way off") only as far out as it goes falling into a truck's bed: tipped from
+                // high over a hole the marker went on out with the drop, 1.8 m past where the load really came down from 7 m up
+                float drop = Mathf.Min(Mathf.Max(0f, at.y - floor), GrainPourDropMax);
                 at += along.normalized * ((FreeBucket ? GrainPourThrowFree : GrainPourThrow) * Mathf.Sqrt(Mathf.Max(0.1f, reach)) * Mathf.Sqrt(2f * drop / 9.81f));
             }
             return at;
         }
         static readonly RaycastHit[] pourHits = new RaycastHit[24];
+        /// <summary>(Dec 10 2026) Where the load leaves the bucket's lip (before it's carried on out as it falls): the dump marker's line starts here.</summary>
+        public Vector3 PourLip { get; private set; }
         /// <summary>How fast the load is going forward as it leaves the teeth, m/s for a bucket a metre from pin to teeth (it goes with the square root of that); 0: no throw.</summary>
         public static float GrainPourThrow = 0.9f;
+        /// <summary>(Dec 10 2026) The most of the fall that carries the load out (m): from higher it comes down no further out.</summary>
+        public static float GrainPourDropMax = 2.5f;
         /// <summary>(Dec 2026) The same with nothing holding the load in: it slides off the floor sooner and faster, and came down 0.6 m past the marker (half of it over the far side of a truck's bed).</summary>
         /// (Dec 8 2026) Since the bucket's room counts full when it's full and the back plate goes up to the hinge (Updates 116-117) the load
         /// leaves faster again: it came down 0.5-0.75 m past the marker, a quarter of it over the far side of a truck parked by it. Now the main

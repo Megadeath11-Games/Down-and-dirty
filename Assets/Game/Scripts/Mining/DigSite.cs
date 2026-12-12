@@ -850,13 +850,37 @@ namespace FPSBase.Mining
 
         /// <summary>(tests) on: every bit of dirt put on the ground is added up by what put it there (AddsBy, m3).</summary>
         public static bool TraceAdds; public static readonly System.Collections.Generic.Dictionary<string, float> AddsBy = new();
+        // (tests) dirt taken up and put straight back in the same square (a ripper loosening the ground): not counted as put down
+        static bool addInPlace;
+        // (tests, while WatchDrops) the last few lots of dirt put into each square: frame, metres, by what
+        readonly System.Collections.Generic.Dictionary<int, System.Collections.Generic.List<(int f, float d, string who)>> cellAdds = new();
+        /// <summary>(tests) the last few lots of dirt put into the square at `p` while WatchDrops was on, newest last.</summary>
+        public string AddsAt(Vector3 p)
+        {
+            if (!CellOf(p, out int x, out int z) || !cellAdds.TryGetValue(z * res + x, out var l)) return "nothing";
+            var sb = new System.Text.StringBuilder();
+            foreach (var a in l) sb.Append($" [{Time.frameCount - a.f} frames ago {a.d:0.00} m by {a.who}]");
+            return sb.Append($" (owned {Owns(x, z)}, loose {loose[z, x]:0.00} m)").ToString();
+        }
         void AddLoose(int x, int z, MaterialLoad l)
         {
             x = Mathf.Clamp(x, 1, res - 2); z = Mathf.Clamp(z, 1, res - 2);
             OffBlock(ref x, ref z); // (landing on a block: it slides off beside it)
             float v = l.volume - l.rock; // boulders never go into the loose dirt
             if (v <= 0f) return;
-            if (TraceAdds)
+            if (WatchDrops && !addInPlace)
+            {
+                var st = new System.Diagnostics.StackTrace(1, false); string k = ""; int got = 0;
+                for (int i = 0; i < st.FrameCount && got < 3; i++)
+                {
+                    var mm = st.GetFrame(i).GetMethod(); if (mm == null || mm.Name == "Deposit" || mm.Name == "AddLoose") continue;
+                    k += (got > 0 ? " < " : "") + mm.DeclaringType?.Name + "." + mm.Name; got++;
+                }
+                int ck = z * res + x;
+                if (!cellAdds.TryGetValue(ck, out var cl)) cellAdds[ck] = cl = new System.Collections.Generic.List<(int, float, string)>();
+                cl.Add((Time.frameCount, v / cellArea, k)); if (cl.Count > 8) cl.RemoveAt(0);
+            }
+            if (TraceAdds && !addInPlace)
             {
                 var st = new System.Diagnostics.StackTrace(1, false); string k = ""; int got = 0;
                 for (int i = 0; i < st.FrameCount && got < 2; i++)
@@ -868,8 +892,8 @@ namespace FPSBase.Mining
             }
             float was = loose[z, x];
             loose[z, x] += v / cellArea;
-            if (WatchDrops && v / cellArea > BigDrop) { BigDrop = v / cellArea; BigDropWho = new System.Diagnostics.StackTrace(1, false).ToString().Replace(System.Environment.NewLine, " < "); }
-            if (WatchDrops)
+            if (WatchDrops && !addInPlace && v / cellArea > BigDrop) { BigDrop = v / cellArea; BigDropWho = new System.Diagnostics.StackTrace(1, false).ToString().Replace(System.Environment.NewLine, " < "); }
+            if (WatchDrops && !addInPlace)
             {
                 if (frameAddsAt != Time.frameCount) { frameAdds.Clear(); frameAddsAt = Time.frameCount; }
                 int key = z * res + x; frameAdds.TryGetValue(key, out var fa); fa.d += v / cellArea; fa.n++; frameAdds[key] = fa;
@@ -1137,7 +1161,9 @@ namespace FPSBase.Mining
                     if (t <= 0.01f) continue;
                     var m = Remove(x, z, loose[z, x] + t, target); // all loose on top + the broken native layer
                     broken += t * cellArea;
+                    addInPlace = true;
                     AddLoose(x, z, m);                            // ...goes straight back as loose dirt
+                    addInPlace = false;
                 }
             Boulder.Loosen(tip, radius + 0.7f);
             if (broken > 0f) AfterGroundMoved(tip, radius + 0.5f, tip);
@@ -1292,6 +1318,15 @@ namespace FPSBase.Mining
                     RelaxMark(x, z);
                 }
                 // anything we ran out of budget for goes back on the queue
+                // (Dec 11 2026, "still when dozing i keep getting spikes": at the front of it. Behind the squares this round had just set
+                // sliding, a dozer kept the front of the queue full with fresh ones by its blade and those at the back were put back again
+                // every frame: a column of dirt 3 m over everything round it stood queued, and never looked at, as long as it was pushing)
+                if (FairSettle && processed < active.Count && next.Count > 0)
+                {
+                    leftover.Clear();
+                    for (; processed < active.Count; processed++) { int i = active[processed]; if (QueuedAdd(i)) leftover.Add(i); }
+                    next.InsertRange(0, leftover);
+                }
                 for (; processed < active.Count; processed++)
                 {
                     int i = active[processed];
@@ -1302,6 +1337,9 @@ namespace FPSBase.Mining
 
         /// <summary>True while dirt is still sliding somewhere.</summary>
         public bool Settling => next.Count > 0;
+        /// <summary>(tests) false: squares the settling ran out of time for went to the back of the queue (the way before).</summary>
+        public static bool FairSettle = System.Environment.GetEnvironmentVariable("OLD_SETTLE_ORDER") != "1";
+        readonly List<int> leftover = new();
 
         // ------------------------------------------------------------------ change tracking + rendering
 

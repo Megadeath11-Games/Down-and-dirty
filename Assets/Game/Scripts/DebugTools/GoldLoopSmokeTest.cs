@@ -164,6 +164,8 @@ namespace FPSBase.DebugTools
                         case "carryleak": yield return GrainDigTests(false, "Compact Excavator 5 t", 0); yield return GrainDigTests(false, "Excavator 20 t", 1); yield return GrainDigTests(false, "Heavy Excavator 50 t", 2); break;
                         case "graintruck": yield return GrainDigTests(true); break;
                         case "bedheap": yield return BedHeapTests(); break; // (Dec 10 2026, "the dirt in the bed of the truck doesn't settle")
+                        case "pourpit": yield return GrainDigTests(false, "Excavator 20 t", 1, true); break;
+                        case "graintruckold": { float was = MiniExcavator.GrainPourDropMax; MiniExcavator.GrainPourDropMax = 99f; yield return GrainDigTests(true); MiniExcavator.GrainPourDropMax = was; } break; // (the marker as before Dec 10 2026)
                         case "grainhopper": yield return GrainHopperTests(); break;
                         case "grainpush": yield return GrainPushTests(); break;
                         case "grainbeds": yield return GrainBedTests(); break;
@@ -343,10 +345,13 @@ namespace FPSBase.DebugTools
                         case "country": yield return CountryTests(); break;
                         case "sharedflush": yield return SharedFlushTests(); break;
                         case "rivers": yield return RiverTests(); break;
+                        case "riverbanks": yield return RiverBankTests(); break; // (Dec 10 2026, "spots where the banks are not high enough and it floods when you get close")
                         case "friendwater": yield return FriendWaterTests(); break;
                         case "usermap": yield return UserMapTests(); break;
                         case "countrydig": yield return CountryDigTests(); break;
                         case "roaddig": yield return RoadDigTests(); break;
+                        case "bridgeroad": yield return BridgeRoadTests(); break;
+                        case "pingbeacon": yield return PingBeaconTests(); break;
                         case "land": yield return LandTests(); break;
                         case "waterfx": yield return WaterFxTests(); break;
                         case "perf": yield return PerfTests(); break;
@@ -365,6 +370,8 @@ namespace FPSBase.DebugTools
                         case "fitperfs": FitPerfStill = true; yield return FitPerfTests(); FitPerfStill = false; break;
                         case "trackstuck": yield return TrackStuckTests(); break;
                         case "dozerpile": yield return DozerPileTests(); break;
+                        case "saveswap": yield return SaveSwapTests(); break; // (GoldLoopSmokeTest.SaveSwap.cs)
+                        case "dozerbank": yield return DozerBankTests(); break; // (GoldLoopSmokeTest.DozerBank.cs)
                         case "dozerhill": Bulldozer.TestAsDriven = true; yield return DozerHillTests(); Bulldozer.TestAsDriven = false; break;
                         case "dozerpileold": Bulldozer.HeapDrag = 0.9f; yield return DozerPileTests(); Bulldozer.HeapDrag = 0.6f; break;
                         case "dozerpiled": Bulldozer.TestAsDriven = true; yield return DozerPileTests(); Bulldozer.TestAsDriven = false; break;
@@ -413,6 +420,7 @@ namespace FPSBase.DebugTools
                         case "trailerfly": yield return TrailerFlyTests(); break;
                         case "trailerhills": yield return TrailerHillTests(); break;
                         case "twoseats": yield return TwoSeatTests(); break; // (Dec 10 2026, "make the trucks and dump trucks have two seats")
+                        case "blast": yield return BlastTests(); break; // (Dec 10 2026, "a sticky bomb of sorts to throw onto the wall to explode the stone into rocks")
                         case "freebucket": yield return FreeBucketTests(); break;
                         case "armweight": yield return ArmWeightTests(); break;
                         case "jack": yield return JackTests(); break;
@@ -459,7 +467,6 @@ namespace FPSBase.DebugTools
                         case "soil": yield return SoilTests(); break;
                         case "washfuel": yield return WashFuelTests(); break;
                         case "fasttravel": yield return FastTravelTests(); break;
-                        case "blast": yield return BlastTests(); break; // (Dec 10 2026, "a sticky bomb of sorts to throw onto the wall to explode the stone into rocks")
                         case "fasttravelold": FPSBase.World.CountryGround.Spread = false; FPSBase.World.CountryNature.Spread = false; FPSBase.Core.MoveJobs.Spread = false; yield return FastTravelTests(); FPSBase.World.CountryGround.Spread = true; FPSBase.World.CountryNature.Spread = true; break;
                         case "slosh": yield return SloshTests(DigSite.Instance, FindFirstObjectByType<DumpPickup>()); break;
                         case "materials": yield return MaterialsTests(DigSite.Instance, Economy.Instance, FindFirstObjectByType<WashPlant>(), FindFirstObjectByType<DumpPickup>()); break;
@@ -1601,6 +1608,25 @@ namespace FPSBase.DebugTools
             log.AppendLine($"INFO  wake: {BoatWaves.SamplesFor(boat)} points of it laid down, up to {wakeTris} triangles drawn, crest 9 m behind up to {waveMax * 100f:0} cm");
             Check(waveMax > 0.03f && waveMax < 0.4f, $"it leaves a wake: waves off the stern ({waveMax * 100f:0} cm tall 9 m behind)");
             Check(wakeTris > 40, $"and they're drawn on the water ({wakeTris} triangles)");
+            // (Dec 11 2026, "make turning at higher speed easier") flat out, wheel hard over for a second: toward the river's line ahead
+            {
+                int near = pj; float nd = 1e9f;
+                for (int j = 0; j < path.Count; j++) { float dd = (path[j] - boat.transform.position).sqrMagnitude; if (dd < nd) { nd = dd; near = j; } }
+                Vector3 aim = path[Mathf.Min(path.Count - 1, near + 6)] - boat.transform.position; aim.y = 0f;
+                float side = Vector3.SignedAngle(Vector3.ProjectOnPlane(boat.transform.forward, Vector3.up), aim, Vector3.up) >= 0f ? 1f : -1f;
+                float v0 = boat.SpeedKmh, yawA = boat.transform.eulerAngles.y, upMin = 1f, vEnd = v0;
+                for (float s = 0f; s < 1f; s += Time.deltaTime)
+                {
+                    boat.TestDrive(1f, side);
+                    upMin = Mathf.Min(upMin, boat.transform.up.y);
+                    vEnd = boat.SpeedKmh;
+                    Cam(boat.transform); yield return null;
+                }
+                float fast = Mathf.Abs(Mathf.DeltaAngle(yawA, boat.transform.eulerAngles.y));
+                log.AppendLine($"INFO  flat out at {v0:0} km/h, wheel hard over 1 s: turned {fast:0}° (down to {vEnd:0} km/h), heeled to {Mathf.Acos(Mathf.Clamp01(upMin)) * Mathf.Rad2Deg:0}° ({(JetBoat.SharpTurn ? "new" : "old")} turning)");
+                Check(v0 < 30f || fast > 30f, $"at speed the wheel turns it smartly ({fast:0}° in 1 s at {v0:0} km/h)");
+                Check(upMin > 0.8f && boat.Afloat, $"and it stays upright on the water in the turn (heeled {Mathf.Acos(Mathf.Clamp01(upMin)) * Mathf.Rad2Deg:0}°)");
+            }
             // the jet turns it (back in the deep water where it started, the bank wherever the run ended well out of the way)
             boat.TestDrive(0f, 0f);
             brb.position = deep + Vector3.up * 0.3f; brb.rotation = Quaternion.LookRotation(dir); boat.transform.SetPositionAndRotation(brb.position, brb.rotation);
@@ -1834,7 +1860,9 @@ namespace FPSBase.DebugTools
                         yield return null;
                     }
                     log.AppendLine($"INFO  set 0.5 m down in the bank: {in0:0.00} m in the ground, lifted out {JetBoat.GroundRescues - r0} times, {boat.InGround():0.00} m in it after, lowest {lowest:0.00} m from where it was put");
-                    Check(boat.InGround() < 0.15f && lowest > -1f, $"a boat caught down in the ground is lifted out of it, not dropped through ({in0:0.00} m in -> {boat.InGround():0.00})");
+                    // (Dec 11 2026: it may slide down a bank into the water after; it mustn't end up under the ground)
+                    Vector3 bAt = boat.transform.position; float floorAt = VehicleSpot.Floor(bAt + Vector3.up * 30f).y;
+                    Check(boat.InGround() < 0.15f && (lowest > -1f || bAt.y > floorAt - 1.2f), $"a boat caught down in the ground is lifted out of it, not dropped through ({in0:0.00} m in -> {boat.InGround():0.00}, {bAt.y - floorAt:0.00} m over the ground below it)");
                 }
             }
             Destroy(boat.gameObject); Destroy(trl.gameObject);
@@ -12574,10 +12602,11 @@ namespace FPSBase.DebugTools
             w.TestPutHose(hoseAt + Vector3.up * 0.1f);
             w.SetPump(WaterTruck.Pump.Fill);
             float t0 = Time.time;
-            bool swirled = false;
+            bool swirled = false; string why = "";
             for (float s = 0f; s < 30f; s += Time.deltaTime)
             {
                 swirled |= w.Swirling;
+                if (w.PumpWhy.Length > 0) why = w.PumpWhy;
                 if (cam != null) cam.transform.SetPositionAndRotation(hoseAt + new Vector3(0f, 6f, -10f), Quaternion.LookRotation(new Vector3(0f, -6f, 10f)));
                 yield return null;
             }
@@ -12585,7 +12614,7 @@ namespace FPSBase.DebugTools
             for (int i = 0; i < 10; i++) yield return null;
             float vol1 = FPSBase.World.RiverWater.VolumeNear(hoseAt, 12f);
             FPSBase.World.RiverWater.DepthAt(hoseAt, out float dep1, out float top1);
-            log.AppendLine($"INFO  pumped {Time.time - t0:0} s: {w.Water * 1000f:0} L in the tank ({w.PumpWhy}); the water at the hose {top0:0.000} -> {top1:0.000} m, {vol0:0.00} -> {vol1:0.00} m³ within 12 m");
+            log.AppendLine($"INFO  pumped {Time.time - t0:0} s: {w.Water * 1000f:0} L in the tank ({why}; truck {Vector3.Distance(park, hoseAt):0.0} m off, {park.y - hoseAt.y:0.00} m over the hose end); the water at the hose {top0:0.000} -> {top1:0.000} m, {vol0:0.00} -> {vol1:0.00} m³ within 12 m");
             Check(w.Water > 0.3f, $"the hose in the pond, the pump fills the tank ({w.Water * 1000f:0} L in 30 s)");
             Check(swirled, "the water's seen swirling down into the hose end as it sucks");
             if (pondArea > 0f)
@@ -12702,7 +12731,7 @@ namespace FPSBase.DebugTools
             Check(FPSBase.City.Culvert.Count == 1 && run != null && run.sections == 4, $"four sections laid end to end are one culvert ({FPSBase.City.Culvert.Count} culverts, {(run != null ? run.sections : 0)} sections, {(run != null ? Vector3.Distance(run.a, run.b) : 0f):0.0} m)");
             if (run == null) yield break;
             // the road: filled across over the middle of it, the ends left clear
-            float roadY = Mathf.Max(top0 + 0.9f, p.y + kd.size.y + 0.45f);
+            float roadY = Mathf.Max(top0 + 0.9f, p.y + kd.size.y + 0.6f); // (Dec 11 2026: was 0.45 over the pipe; with the creek running full it settled to 0.20, on the line)
             yield return FillAcross(site, p, dir, 1.5f, roadY, 0.4f);
             float cover = site.SurfaceY(p) - (pipes[1].transform.position.y + kd.size.y);
             Check(cover > 0.2f, $"the road's filled over the pipe ({cover:0.00} m of cover)");
@@ -13647,7 +13676,7 @@ namespace FPSBase.DebugTools
             FPSBase.Grains.GrainArgs.GrainDirt = false;
         }
 
-        IEnumerator GrainDigTests(bool intoTruck, string machine = null, int spot = 0)
+        IEnumerator GrainDigTests(bool intoTruck, string machine = null, int spot = 0, bool pourPit = false)
         {
             var site = DigSite.Instance;
             FPSBase.Grains.GrainArgs.GrainDirt = true;
@@ -13666,6 +13695,23 @@ namespace FPSBase.DebugTools
             e.SetPose(10f, -70f, 0f, 0f);
             e.bucketLoad = default; e.fuel = e.fuelCapacity;
             Physics.SyncTransforms();
+            if (pourPit)
+            {
+                // (Dec 10 2026, "the drawn indicator in 3rd person is way off") a hole 3 m deep where it tips: the load falls a long way
+                e.SetPose(44f, -40f, 18f, 90f); Physics.SyncTransforms();
+                Vector3 pc = e.GrainPourPoint(true); e.SetPose(10f, -70f, 0f, 0f); Physics.SyncTransforms();
+                float floor0 = site.SurfaceY(pc) - 3f;
+                for (int pass = 0; pass < 12; pass++)
+                    for (float dx = -3f; dx <= 3f; dx += 0.5f)
+                        for (float dz = -3f; dz <= 3f; dz += 0.5f)
+                        {
+                            if (dx * dx + dz * dz > 9f) continue;
+                            Vector3 q = pc + new Vector3(dx, 0f, dz); float sy = site.SurfaceY(q);
+                            if (sy > floor0 + 0.05f) DigSite.DigAnywhere(new Vector3(q.x, Mathf.Max(floor0, sy - 0.5f), q.z), 0.5f, 2f);
+                        }
+                site.Flush(99999); site.SettleNow();
+                log.AppendLine($"INFO  a hole dug where it tips: {pc:0.00}, its floor {site.SurfaceY(pc):0.00} ({at.y - site.SurfaceY(pc):0.0} m under the machine)");
+            }
             // (clods an earlier test left lying about settle into the ground while this one runs: they're counted on both sides)
             float ground0 = site.TotalLoose() + NativeVolume(site, at, 14f) + DirtGrains.VolumeNear(at, 9999f, out _);
             e.TestControl(new MiniExcavator.Inputs());
@@ -14002,6 +14048,15 @@ namespace FPSBase.DebugTools
                 }
             }
             if (grainPerf) StartCoroutine(PourWatch());
+            // (pour pit) the marker's spot as it pours, and the ground round it before
+            Vector3 markAt = default; Vector3 markAway = default; float[,] pitH0 = null; const int pitN = 48; const float pitCell = 0.25f;
+            if (pourPit)
+            {
+                var dmk = e.GetComponent<DumpMarker>();
+                markAt = e.GrainPourPoint(true); markAway = markAt - e.transform.position; markAway.y = 0f; markAway.Normalize();
+                pitH0 = new float[pitN, pitN];
+                for (int i = 0; i < pitN; i++) for (int j = 0; j < pitN; j++) pitH0[i, j] = site.SurfaceY(markAt + new Vector3((i - pitN / 2) * pitCell, 0f, (j - pitN / 2) * pitCell));
+            }
             yield return To(44f, -40f, 18f, 90f, 5f);
             yield return Hold(new MiniExcavator.Inputs(), 4f);
             tipDone = true;
@@ -14175,6 +14230,21 @@ namespace FPSBase.DebugTools
             float tw = 0f; for (; tw < 20f && Loose() > 30; tw += Time.deltaTime) yield return null;
             log.AppendLine($"INFO  {tw:0.0} s later: {sim.AliveCount} grains left, {sim.SettledGrains} settled into the ground ({FPSBase.Grains.GrainGround.LooseFlushed:0.00} m³, {FPSBase.Grains.GrainGround.LooseLost:0.000} off the ground), ledger {sim.Ledger()}");
             Check(Loose() < 200, $"the poured heap turns back into ground ({Loose()} grains still about after {tw:0.0} s)");
+            if (pourPit)
+            {
+                // where the ground came up in the hole, against where the marker showed it would
+                Vector3 side = Vector3.Cross(Vector3.up, markAway); float wsum = 0f, fa = 0f, fs = 0f;
+                for (int i = 0; i < pitN; i++) for (int j = 0; j < pitN; j++)
+                {
+                    Vector3 o = new Vector3((i - pitN / 2) * pitCell, 0f, (j - pitN / 2) * pitCell);
+                    float rise = site.SurfaceY(markAt + o) - pitH0[i, j];
+                    if (rise < 0.02f) continue;
+                    wsum += rise; fa += rise * Vector3.Dot(o, markAway); fs += rise * Vector3.Dot(o, side);
+                }
+                float ra = wsum > 0f ? fa / wsum : 99f, rs = wsum > 0f ? fs / wsum : 99f;
+                log.AppendLine($"INFO  poured from {markAt.y - site.SurfaceY(markAt):0.0} m up over the hole: the heap's middle {ra:0.00} m beyond the marker, {rs:0.00} m to the side ({wsum * pitCell * pitCell:0.00} m³ came up round it)");
+                Check(wsum * pitCell * pitCell > 0.5f && Mathf.Abs(ra) < 0.6f && Mathf.Abs(rs) < 0.6f, $"poured from high over a hole, it comes down where the marker shows ({ra:0.00} m beyond it, {rs:0.00} m to the side)");
+            }
             site.SettleNow();
             float ground1 = site.TotalLoose() + NativeVolume(site, at, 14f) + sim.AliveCount * FPSBase.Grains.GrainSim.Vg + sim.PendingVolume + DirtGrains.VolumeNear(at, 9999f, out _);
             // every grain is dirt that was dug, and goes back: dug = settled + still out + not yet made
@@ -16330,6 +16400,81 @@ namespace FPSBase.DebugTools
         /// (its bucket in the piece of ground it stands on, and reaching over into the next).</summary>
         // (Dec 8 2026, "the roads are poking through and dont adjust if i change the road. and it dosent delete the old road. it should
         // be counted as a road but a differnt way. like maybe a blue boarder outlining the road?")
+        /// <summary>(Dec 10 2026, "make the pings on the map appear in game ... like a tall yellow translucent obolisk")</summary>
+        IEnumerator PingBeaconTests()
+        {
+            var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+            Vector3 at = new Vector3(20f, 0f, -90f);
+            for (int i = 0; i < 10; i++) yield return null;
+            Check(FPSBase.Core.PingBeacons.Drawn == 0, "no pings: no obelisks");
+            FPSBase.Core.MapPings.Place(new Vector2(at.x, at.z), 0f);
+            for (int i = 0; i < 30; i++) { if (cam != null) cam.transform.SetPositionAndRotation(at + new Vector3(0f, 12f, -60f), Quaternion.LookRotation(new Vector3(0f, 6f, 60f))); yield return null; }
+            var b = FPSBase.Core.PingBeacons.LastAt;
+            float gy = DigSite.Instance != null && DigSite.Instance.Contains(at) ? DigSite.Instance.SurfaceY(at) : FPSBase.World.WorldGen.GroundY(at.x, at.z);
+            log.AppendLine($"INFO  ping obelisk at {b}, ground {gy:0.00}");
+            Check(FPSBase.Core.PingBeacons.Drawn == 1, "you ping the map: an obelisk stands in the world");
+            Check(Mathf.Abs(b.x - at.x) < 0.01f && Mathf.Abs(b.z - at.z) < 0.01f && Mathf.Abs(b.y + 0.5f - gy) < 0.6f, $"where you pinged, standing on the ground ({b.y + 0.5f:0.00} vs ground {gy:0.00})");
+            if (System.Environment.GetEnvironmentVariable("PING_SHOTS") == "1" && cam != null)
+            {
+                for (float t = 0f; t < 5f; t += Time.deltaTime) { cam.transform.SetPositionAndRotation(at + new Vector3(8f, 6f, -45f), Quaternion.LookRotation(new Vector3(-8f, 8f, 45f))); yield return null; } // (the eye gets used to the light)
+                var rt = new RenderTexture(1600, 900, 24); var was = cam.targetTexture; cam.targetTexture = rt;
+                yield return RenderLate(cam, rt, "Screenshots/ping_obelisk_near.png", at + new Vector3(4f, 3f, -14f), Quaternion.LookRotation(new Vector3(-4f, 9f, 14f)));
+                yield return RenderLate(cam, rt, "Screenshots/ping_obelisk.png", at + new Vector3(8f, 6f, -45f), Quaternion.LookRotation(new Vector3(-8f, 8f, 45f)));
+                cam.targetTexture = was;
+            }
+            FPSBase.Core.MapPings.Place(new Vector2(at.x, at.z), 5f); // (pinged again on it: taken away)
+            for (int i = 0; i < 5; i++) yield return null;
+            Check(FPSBase.Core.PingBeacons.Drawn == 0, "you take the ping away: the obelisk goes");
+        }
+
+        /// <summary>(Dec 10 2026, "theres also road issues still": the dirt road broken up where it meets a forest bridge, folded on a sharp corner)</summary>
+        IEnumerator BridgeRoadTests()
+        {
+            float worstOld = 0f, worstNew = 0f, stepNew = 0f; int nb = 0; string worstWhere = "";
+            foreach (int seed in new[] { 12345, 822204, 4242 })
+                foreach (bool ease in new[] { false, true })
+                {
+                    FPSBase.World.WorldGen.BridgeEase = ease; FPSBase.World.WorldGen.BridgeEased = 0;
+                    var ms = FPSBase.World.MapSettings.Default; ms.seed = seed; ms.hills = ease ? 0.6f + 1e-5f : 0.6f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2; // (a hair different: the same map, made again, not "already this map")
+                    FPSBase.World.WorldGen.Generate(ms);
+                    yield return null;
+                    var roads = FPSBase.World.WorldGen.ForestRoads;
+                    float worst = 0f; int wr = -1, wi = -1; string wh = "";
+                    foreach (var (r, a, b) in FPSBase.World.WorldGen.ForestBridges)
+                    {
+                        var rd = roads[r]; if (ease) nb++;
+                        foreach (int end in new[] { a, b })
+                            for (int i = Mathf.Max(1, end - 10); i <= Mathf.Min(rd.Count - 2, end + 10); i++)
+                            {
+                                Vector3 u = rd[i] - rd[i - 1], v = rd[i + 1] - rd[i]; u.y = v.y = 0f;
+                                if (u.sqrMagnitude < 0.01f || v.sqrMagnitude < 0.01f) continue;
+                                float ang = Vector3.Angle(u, v);
+                                if (ease) stepNew = Mathf.Max(stepNew, Mathf.Abs(rd[i + 1].y - rd[i].y) / Mathf.Max(0.1f, v.magnitude));
+                                if (ang > worst) { worst = ang; wr = r; wi = i; wh = $"road {r} point {i} of {rd.Count}, bridge {a}..{b}, pieces {u.magnitude:0.0} and {v.magnitude:0.0} m"; }
+                            }
+                    }
+                    if (ease) { if (worst > worstNew) { worstNew = worst; worstWhere = wh; } } else worstOld = Mathf.Max(worstOld, worst);
+                    log.AppendLine($"INFO  seed {seed}, {(ease ? "eased" : "the old way")}: {FPSBase.World.WorldGen.ForestBridges.Count} forest bridges ({FPSBase.World.WorldGen.BridgeEased} points eased), sharpest turn by a bridge {worst:0}° ({wh})");
+                    if (seed == 12345 && wr >= 0 && System.Environment.GetEnvironmentVariable("BRIDGE_SHOTS") == "1")
+                    {
+                        var cam = Camera.main != null ? Camera.main : TuftRenderer.ActiveCamera();
+                        Vector3 at = roads[wr][wi];
+                        for (int i = 0; i < 60; i++) { FPSBase.World.CountryGround.Step(at); yield return null; }
+                        for (float t = 0f; t < 3f; t += Time.deltaTime) yield return null;
+                        if (cam != null)
+                        {
+                            var rt = new RenderTexture(1600, 900, 24); var was = cam.targetTexture; cam.targetTexture = rt;
+                            yield return RenderLate(cam, rt, $"Screenshots/bridge_end_{(ease ? "new" : "old")}.png", at + new Vector3(0f, 16f, -11f), Quaternion.LookRotation(new Vector3(0f, -16f, 11f)));
+                            cam.targetTexture = was;
+                        }
+                    }
+                }
+            FPSBase.World.WorldGen.BridgeEase = true;
+            Check(nb > 0, $"forest roads with bridges ({nb})");
+            Check(worstNew < 65f && worstNew < worstOld * 0.6f, $"the road comes onto its bridges without a sharp corner (worst {worstNew:0}°, {worstWhere}; the old way {worstOld:0}°)");
+            Check(stepNew < 0.36f, $"and without a step up or down ({stepNew * 100f:0} % at most)");
+        }
+
         IEnumerator RoadDigTests()
         {
             var ms = FPSBase.World.MapSettings.Default; ms.seed = 12345; ms.hills = 0.21f; ms.cliffs = 1f; ms.mountains = 1f; ms.rivers = 4; ms.size = 2;
@@ -16423,8 +16568,11 @@ namespace FPSBase.DebugTools
                 Check(over == 0, $"nothing drawn standing over the dug road ({over} things)");
             }
             Check(FPSBase.World.ForestRoadLive.Changed(at), $"dug: the road there counts as changed ({FPSBase.World.ForestRoadLive.ChangedPoints} points)");
-            Check(dirt1 < dirt0, $"the old dirt strip's gone there ({dirt0} -> {dirt1} strip pieces)");
-            Check(blue1 > 0, $"and a blue line runs along each edge ({blue1} pieces)");
+            // (Dec 10 2026, "the dirt roads turn to the blue lined roads like my property on property i dont own, and on roads that are public")
+            int draped1 = FPSBase.World.ForestRoadLive.DrapedNow;
+            log.AppendLine($"INFO  the dug public road: {dirt0} -> {dirt1} strip pieces, {draped1} lying on the dug ground, {blue1} blue");
+            Check(draped1 > 0 || dirt1 < dirt0, $"the dirt strip lies on the dug ground as it is now, or it's gone where it's dug deep ({draped1} pieces lying on it)");
+            Check(blue1 == 0, $"a public road dug: no blue lines (they're for roads on your own land) ({blue1} pieces)");
             Check(FPSBase.World.WorldGen.OnForestRoad(at.x, at.z, 0f), "it's still a road (the map, the drivers' routes)");
             if (cam != null) { cam.transform.position = at + Vector3.up * 9f - dir * 9f; cam.transform.rotation = Quaternion.LookRotation(at - cam.transform.position); }
             yield return null; yield return null;

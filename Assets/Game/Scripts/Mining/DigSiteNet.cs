@@ -71,6 +71,18 @@ namespace FPSBase.Mining
             int x = Mathf.Clamp(Mathf.RoundToInt((p.x - origin.x) / cell), 1, res - 2), z = Mathf.Clamp(Mathf.RoundToInt((p.z - origin.z) / cell), 1, res - 2);
             HoldForNet(z * res + x);
         }
+        /// <summary>(tests) everything about the square at p that says whether its loose dirt slides: who settles it, whether it's
+        /// queued, its step, and how far above each square round it it stands (* a block there).</summary>
+        public string CellNote(UnityEngine.Vector3 p)
+        {
+            if (!CellOf(p, out int x, out int z)) return $"{name}: not here";
+            int i = z * res + x;
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"{name} cell {x},{z}: owns {Owns(x, z)}, settles here {Owns(x, z) || !NeighbourSettles(x, z)}, awake {isActiveAndEnabled}, queued {next.Contains(i)} ({next.Count} in queue), sliding {(sliding != null && sliding[i])}, loose {loose[z, x]:0.00}, native {native[z, x]:0.00}, packed {packed[z, x]:0.00}, wet {WetAt(x, z):0.00}, step {MaxStepAt(x, z):0.00} (cell {cell:0.000}), held by friend {NetHeld(i)}, block {solid.ContainsKey(i)}; over the squares round it:");
+            float s = native[z, x] + loose[z, x];
+            for (int k = 0; k < 8; k++) { int ax = x + nx8[k], az = z + nz8[k]; sb.Append($" {s - Held(ax, az):0.00}{(solid.ContainsKey(az * res + ax) ? "*" : "")}"); }
+            return sb.ToString();
+        }
         /// <summary>(tests) the strip round a country piece: whether this piece settles the square at p.</summary>
         public bool TestSettlesAt(UnityEngine.Vector3 p)
         {

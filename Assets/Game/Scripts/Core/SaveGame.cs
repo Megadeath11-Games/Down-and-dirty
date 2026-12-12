@@ -49,6 +49,24 @@ namespace FPSBase.Core
             return Mode.SinglePlayer;
         }
 
+        /// <summary>The file for a world of this kind: its name's, unless a world of the other kind (single player / multiplayer) has that.</summary>
+        static string PathForMode(string name, Mode mode, string path)
+        {
+            for (int k = 0; k < 20; k++)
+            {
+                if (!File.Exists(path)) return path;
+                try
+                {
+                    using var r = new BinaryReader(File.OpenRead(path));
+                    var info = ReadHeader(r, path);
+                    if (info == null || info.mode == mode) return path;
+                }
+                catch (Exception) { return path; }
+                path = Path.Combine(Folder, name.Trim() + (mode == Mode.Multiplayer ? " (multiplayer)" : " (single player)") + (k > 0 ? " " + (k + 1) : "") + ".ddsave");
+            }
+            return path;
+        }
+
         static string PathFor(string name)
         {
             foreach (char c in Path.GetInvalidFileNameChars()) name = name.Replace(c, '_');
@@ -170,6 +188,10 @@ namespace FPSBase.Core
                 var gather = System.Diagnostics.Stopwatch.StartNew();
                 Directory.CreateDirectory(Folder);
                 string path = PathFor(name);
+                // (Dec 10 2026) a single player world and a multiplayer one with the same name had the one file between them: saving
+                // either put the other aside in the .bak, out of both lists (the user's multiplayer "My claim" was found only in the .bak,
+                // next to an old single player "My claim"). The other kind keeps its file; this one gets its own
+                path = PathForMode(name, mode, path);
                 var mainStream = new MemoryStream(1 << 20);
                 later = alongside ? new List<Later>() : null;
                 using (var w = new BinaryWriter(mainStream, System.Text.Encoding.UTF8, true))

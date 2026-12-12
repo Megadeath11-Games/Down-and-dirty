@@ -47,6 +47,10 @@ namespace FPSBase.World
         public static readonly List<(int road, int a, int b)> ForestBridges = new();
         /// <summary>A bridge deck's height over the water (m).</summary>
         const float BridgeClear = 1.3f;
+        /// <summary>(tests) false: the road turns onto a bridge in one point, the way before Dec 10 2026.</summary>
+        /// <summary>(tests) road points eased round onto bridges.</summary>
+        public static int BridgeEased;
+        public static bool BridgeEase = System.Environment.GetEnvironmentVariable("OLD_BRIDGE_ROADS") != "1";
         /// <summary>(tests) work out how much a road could reach with no hill too steep (DiagAnyGrade: grid points).</summary>
         public static bool RoadDiag; public static int DiagAnyGrade;
 
@@ -281,6 +285,34 @@ namespace FPSBase.World
                     lastB = b;
                     // (a bridge runs straight from bank to bank: one deck, no joints on a bend)
                     for (int q = a + 1; q < b; q++) pts[q] = Vector2.Lerp(pts[a], pts[b], (q - a) / (float)(b - a));
+                    // (Dec 10 2026, "theres also road issues still") and the road swings round onto the bridge's line over the 14 m before and
+                    // after it: it came at the bank at whatever angle it was going and turned onto the deck in one point, a sharp corner where its
+                    // dirt strip folded over on itself
+                    if (BridgeEase)
+                    {
+                        // (the approach smoothed out: the piece onto the deck lies on its line, the points before it eased in between, so
+                        // a road that came at the bank turning hard swings round over 20 m, not in a point)
+                        Vector2 bd = (pts[b] - pts[a]).normalized;
+                        int prevEnd = bridges.Count > 0 ? bridges[bridges.Count - 1].b : 0;
+                        const int Ease = 10;
+                        int a0 = Mathf.Max(Mathf.Max(1, prevEnd + 2), a - Ease), b1 = Mathf.Min(pts.Count - 2, b + Ease);
+                        // (a curve from the road's own way at the far end to the bridge's line at the deck: the turn spread along it)
+                        Vector2 Way(int q) { var d = pts[Mathf.Min(pts.Count - 1, q + 1)] - pts[Mathf.Max(0, q - 1)]; return d.sqrMagnitude > 1e-6f ? d.normalized : bd; }
+                        void Curve(int q0, int q1, Vector2 t0, Vector2 t1)
+                        {
+                            Vector2 P0 = pts[q0], P3 = pts[q1]; float L = Vector2.Distance(P0, P3) / 3f;
+                            Vector2 P1 = P0 + t0 * L, P2 = P3 - t1 * L;
+                            for (int q = q0 + 1; q < q1; q++)
+                            {
+                                float t = (q - q0) / (float)(q1 - q0), u = 1f - t;
+                                pts[q] = u * u * u * P0 + 3f * u * u * t * P1 + 3f * u * t * t * P2 + t * t * t * P3;
+                            }
+                        }
+                        if (a - a0 >= 2) Curve(a0, a, Way(a0), bd);
+                        if (b1 - b >= 2) Curve(b, b1, bd, Way(b1));
+                        for (int q = a0 + 1; q < a; q++) { hy[q] = GroundY(pts[q].x, pts[q].y); BridgeEased++; }
+                        for (int q = b + 1; q < b1; q++) { hy[q] = GroundY(pts[q].x, pts[q].y); BridgeEased++; }
+                    }
                     float deck = Mathf.Max(GroundY(pts[a].x, pts[a].y), GroundY(pts[b].x, pts[b].y));
                     for (int q = a; q <= b; q++) deck = Mathf.Max(deck, WaterLevel(pts[q].x, pts[q].y) + BridgeClear);
                     for (int q = a; q <= b; q++) { hy[q] = deck; fixedY[q] = true; }

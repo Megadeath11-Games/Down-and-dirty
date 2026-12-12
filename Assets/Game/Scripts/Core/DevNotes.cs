@@ -13,6 +13,20 @@ namespace FPSBase.Core
         /// <summary>Newest first.</summary>
         public static readonly Post[] Blog =
         {
+            new Post { date = "Update 128  ·  Dec 11, 2026", title = "Rivers stay in their banks, sharper jetboat turns, a sticky charge, two seats and smoother play",
+                body =
+                "• Fixed: rivers and creeks flooding out over their banks as you came close. In places the land beside a river was lower than its water, and the water near you started a little too high and surged over the banks. Every river's and creek's banks are now built up a little above its water, a gentle bank you can drive and back a trailer over, not a wall, and the water near you starts at the level it really runs at. On the test maps the water outside the banks went from 12,000–19,000 square metres to about 500, mostly shallow puddles where creeks start." + "\n" +
+                "• The jetboat turns much more sharply at speed: flat out, hard over on the wheel swings it round about three times as fast as before (around 55 degrees in a second at 55 km/h), leaning into the turn. It still needs throttle to turn." + "\n" +
+                "• Sticky charge: buy them at the equipment dealer (left side of the shop). Y takes one out; aim and hold R (or the left mouse button) and let go to throw. It sticks where it lands, beeps for four seconds and blasts the grey stone into loose rocks you can push with a dozer or grab with a bucket or thumb. Stand well back. Crown land can't be blasted. Works with friends and is saved." + "\n" +
+                "• The pickups, dump trucks and semis have a passenger seat: get in it from the look-at menu. A friend driving sees you sitting there. Works in VR." + "\n" +
+                "• Smoother with lots of machines: machines left parked go to sleep, and their rams, arms and tracks skip work when nothing's moving, so a yard of dozers and excavators costs much less. Hosting a friend no longer makes a pile of throwaway memory every frame sending your dug ground, so the short freezes while it's cleared happen about half as often. Clods are sent and drawn with less work." + "\n" +
+                "• Fixed: spikes of dirt standing up while dozing with the big dozer. The dirt that had to slide down was queued behind the fresh dirt the blade kept pushing and never got its turn; now it does, and the piles settle flat behind you." + "\n" +
+                "• Dirt in a truck bed settles into a mound of clods and stays put when you drive off and brake, instead of floating in a column." + "\n" +
+                "• Map pings now show in the world as a tall yellow see-through column, so you can just look around and spot them." + "\n" +
+                "• Roads swing round onto bridges over the last 20 metres instead of turning in one sharp corner (that folded the dirt road over itself). Dozing on land you don't own, or on public roads, no longer lays your lot road's blue lines." + "\n" +
+                "• The dump marker in third person on the excavator shows where the load really comes down." + "\n" +
+                "• Fixed: a single-player world and a multiplayer world with the same name shared one save file, so saving one put the other aside. Each now keeps its own file." + "\n" +
+                "• The what-to-test list is off by default (turn it on in Options)." },
             new Post { date = "Update 128  ·  Dec 10, 2026", title = "Repositioning a truck and trailer on a hill works",
                 body =
                 "• Fixed: Reposition (or a tow) on a hill could leave the pickup's trailer stuck: the truck was set down dead level, so on a slope its nose or tail was in the ground, and the trailer was only tipped up and down behind it, never side to side, so on a side slope one side's wheels were in the hill. Facing up a steep hill the trailer couldn't tip down far enough and was left with its wheels in the air." + "\n" +
@@ -1035,6 +1049,18 @@ namespace FPSBase.Core
         /// <summary>What's new in this build to try out.</summary>
         public static readonly string[] TestList =
         {
+            "Make a new map and walk or drive up to a river and a creek: the water stays in its channel, it doesn't spill out over the banks as you get close",
+            "Back the boat trailer down a river bank on a new map and launch and load the jetboat: the trailer goes in and comes out over the bank",
+            "Drive the jetboat flat out and turn hard: it swings round quickly and stays upright",
+            "Buy sticky charges at the equipment dealer, throw one on a grey stone face (Y, then hold R) and stand back: it blasts out loose rocks you can push or grab",
+            "Get in the passenger seat of a pickup or dump truck from the look-at menu; with a friend driving, they see you sitting there",
+            "Park several dozers and excavators and check the frame rate is better than before",
+            "Doze dirt back and forth with the 66.5 t dozer: no tall spikes of dirt left standing, and none at the top of the blade",
+            "Load a dump truck and drive off: the dirt in the bed sits in a mound and doesn't float or slosh",
+            "Ping the map: a tall yellow column stands over the spot in the world",
+            "Drive a forest road onto a bridge: it bends round onto the deck smoothly",
+            "Host a friend while they doze: fewer short freezes than before",
+            "Save a single-player and a multiplayer world with the same name: both stay in their lists",
             "Hook a trailer on the pickup, park across a steep hillside and Reposition it: the truck and trailer sit along the slope on their wheels and you can drive off",
             "Reposition the pickup and trailer facing up a steep hill: the trailer's wheels are on the ground behind it, not in the air or in the hill",
             "Reposition the pickup and trailer on bumpy country ground: the trailer isn't left hung up on a hump and rolls when you pull away",

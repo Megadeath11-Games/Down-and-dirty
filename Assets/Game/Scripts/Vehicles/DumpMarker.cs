@@ -12,6 +12,8 @@ namespace FPSBase.Vehicles
     {
         public Transform source;     // the bucket's pour point (cutting edge)
         public System.Func<Vector3> sourceAt; // or: where the load will leave from (overrides source)
+        /// <summary>(Dec 10 2026) Where the line starts (the bucket's lip), when the load comes down out past it: null, straight down.</summary>
+        public System.Func<Vector3> lineFrom;
         public Transform ignore;     // the machine itself
         public float ringRadius = 0.6f;
         public bool Visible => drop != null && drop.enabled;
@@ -121,7 +123,7 @@ namespace FPSBase.Vehicles
             OverReceiver = receiver;
             var m = receiver ? matGood : matPlain;
             if (drop.sharedMaterial != m) { drop.sharedMaterial = m; ring.sharedMaterial = m; }
-            drop.SetPosition(0, from); drop.SetPosition(1, point + Vector3.up * 0.05f);
+            drop.SetPosition(0, lineFrom != null ? lineFrom() : from); drop.SetPosition(1, point + Vector3.up * 0.05f);
             for (int i = 0; i < RingPoints; i++)
             {
                 float a = i / (float)RingPoints * Mathf.PI * 2f;

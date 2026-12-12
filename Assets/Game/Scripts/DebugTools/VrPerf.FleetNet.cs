@@ -101,6 +101,12 @@ namespace FPSBase.DebugTools
                 long tm0 = Net.NetSession.TerrainMsgs, tc0 = Net.NetSession.TerrainMsgCells; int tf0 = Time.frameCount;
                 yield return Spot(log, reportPath, $"hosting, the friend driving a dozer: digging with the {ex.displayName}", n++, frames, dig);
                 log.AppendLine($"INFO    dug ground sent: {Net.NetSession.TerrainMsgs - tm0} messages, {Net.NetSession.TerrainMsgCells - tc0} squares in {Time.frameCount - tf0} frames; {Mining.DigSite.All.Count} dig grounds");
+                if (Mining.DigSite.NetWhyOn)
+                {
+                    log.AppendLine($"INFO    of the squares sent all game, {Mining.DigSite.NetSentSame} of {Mining.DigSite.NetSentAll} were the same as when last sent");
+                    var why = new List<KeyValuePair<string, int>>(Mining.DigSite.NetWhy); why.Sort((a, b) => b.Value.CompareTo(a.Value));
+                    for (int i = 0; i < Mathf.Min(25, why.Count); i++) log.AppendLine($"INFO    marked x{why[i].Value * 500}: {why[i].Key}");
+                }
                 Controls.TestHeld.Clear();
                 log.AppendLine("PASS  measured");
                 Quit();

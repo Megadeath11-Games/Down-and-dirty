@@ -1459,6 +1459,7 @@ namespace FPSBase.Net
                     }
                     else rawLen = site.WriteCells(cells, s, n, ref cellBuf);
                 }
+                if (DigSite.NetWhyOn && !OldCellWrite && !to.HasValue) site.NetWhyCount(cells, s, n, cellBuf);
                 var packed = packedCells; packed.SetLength(0);
                 using (pmTDeflate.Auto())
                 using (var z = new DeflateStream(packed, System.IO.Compression.CompressionLevel.Fastest, true)) z.Write(cellBuf, 0, rawLen);

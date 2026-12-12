@@ -368,8 +368,44 @@ namespace FPSBase.Mining
             scratchTouched?.Add(i); // (changed by this game's own machines during a scratch)
             everChanged.Add(i);
             netChanged.Add(i);
+            if (NetWhyOn && (++netWhyN % 500) == 0) NetWhySample();
             // a country piece: the strips it shares with the pieces round it are kept the same in both
             if (countryTile && !edgeSyncing && (x <= 33 || z <= 33 || x >= res - 34 || z >= res - 34)) FPSBase.World.CountryGround.SyncCell(this, x, z);
+        }
+
+        // ------------------------------------------------------------------ (tests, NET_WHY=1) why squares are sent to friends
+
+        /// <summary>(tests) sample one marked square in 500: what changed it (the methods above NetMark), counted.</summary>
+        public static readonly bool NetWhyOn = System.Environment.GetEnvironmentVariable("NET_WHY") == "1";
+        static int netWhyN;
+        public static readonly Dictionary<string, int> NetWhy = new();
+        static void NetWhySample()
+        {
+            var st = new System.Diagnostics.StackTrace(2, false);
+            var sb = new System.Text.StringBuilder();
+            for (int f = 0; f < st.FrameCount && f < 7; f++)
+            {
+                var m = st.GetFrame(f).GetMethod(); if (m == null) continue;
+                string n = m.Name;
+                if (n == "MarkChunks" || n == "MarkHeights" || n == "NetMark") continue;
+                sb.Append(m.DeclaringType != null ? m.DeclaringType.Name : "?").Append('.').Append(n).Append(" < ");
+            }
+            string k = sb.ToString(); NetWhy.TryGetValue(k, out int c); NetWhy[k] = c + 1;
+        }
+        /// <summary>(tests) of the squares sent, how many were the same bytes as when last sent (counted per send).</summary>
+        public static long NetSentSame, NetSentAll;
+        readonly Dictionary<int, ulong> netSentHash = new();
+        /// <summary>(tests, NET_WHY=1) count the squares in this send that hadn't changed since they were last sent.</summary>
+        public void NetWhyCount(List<int> cells, int from, int count, byte[] buf)
+        {
+            for (int k = 0; k < count; k++)
+            {
+                ulong h = 1469598103934665603UL; int o = k * NetCellBytes;
+                for (int b = 4; b < NetCellBytes; b++) h = (h ^ buf[o + b]) * 1099511628211UL;
+                int i = cells[from + k];
+                if (netSentHash.TryGetValue(i, out ulong was) && was == h) NetSentSame++;
+                netSentHash[i] = h; NetSentAll++;
+            }
         }
 
         /// <summary>Cells changed since the last call (cleared). `all` = every cell changed since the start.</summary>

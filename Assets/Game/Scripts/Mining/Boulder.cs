@@ -336,11 +336,33 @@ namespace FPSBase.Mining
             if (body != null && !body.isKinematic) body.AddForceAtPosition(F, p);
         }
 
+        // (Dec 12 2026, the player's save: 350-611 rocks, 1-1.8 ms a frame) the ground piece it's on is kept (DigSite.At looked through every
+        // one of ~140 pieces, for every rock, every step); one sat in the ground looks at the ground round it again only once that piece's
+        // heights have changed (or once a second); the sand & gravel yard is only looked for under it with a yard nearby
+        DigSite siteHere; int siteEdits = -1; float siteLookAt;
+        /// <summary>(tests) false: every rock looks for its ground and round it every step (the way before Dec 12 2026; OLD_ROCKS=1).</summary>
+        public static bool QuietRocks = System.Environment.GetEnvironmentVariable("OLD_ROCKS") != "1";
+        DigSite SiteHere()
+        {
+            if (!QuietRocks) return DigSite.At(transform.position);
+            Vector3 p = transform.position;
+            if (siteHere == null || !siteHere.isActiveAndEnabled || !siteHere.Contains(p)) { siteHere = DigSite.At(p); siteEdits = -1; }
+            return siteHere;
+        }
+        static AggregateYard[] yards; static float yardsAt = -99f;
+        static bool YardNear(Vector3 p)
+        {
+            if (!QuietRocks) return true;
+            if (Time.time - yardsAt > 5f) { yards = FindObjectsByType<AggregateYard>(FindObjectsSortMode.None); yardsAt = Time.time; }
+            foreach (var y in yards) if (y != null && (y.transform.position - p).sqrMagnitude < 60f * 60f) return true;
+            return false;
+        }
+
         void FixedUpdate()
         {
             if (Held || !NetMine || Parked) return; // (a friend's game runs it: it follows what they send; lying still far off)
             if (!embedded) Carry();
-            var site = DigSite.At(transform.position);
+            var site = SiteHere();
             if (embedded && float.IsNaN(looseBelow))
             {
                 // (a drawn rock sat in the ground: it's loose once the ground round it is dug a third of its size below where it was)
@@ -352,7 +374,7 @@ namespace FPSBase.Mining
             if (!embedded && (sellCheck -= Time.fixedDeltaTime) <= 0f)
             {
                 sellCheck = 0.5f;
-                if (rb.linearVelocity.sqrMagnitude < 1f && MaterialTransfer.FindReceiverBelow(transform.position + Vector3.up * radius, null, out _) is AggregateYard yard)
+                if (rb.linearVelocity.sqrMagnitude < 1f && YardNear(transform.position) && MaterialTransfer.FindReceiverBelow(transform.position + Vector3.up * radius, null, out _) is AggregateYard yard)
                 {
                     yard.Receive(MaterialLoad.Rocks(volume));
                     NetGone?.Invoke(this);
@@ -360,6 +382,12 @@ namespace FPSBase.Mining
                     return;
                 }
             }
+            if (embedded && QuietRocks && site != null && site.HeightEdits == siteEdits && Time.time < siteLookAt)
+            {
+                shoved = Mathf.Max(0f, shoved - Time.fixedDeltaTime * 0.5f); // (nothing's changed round it since it last looked)
+                return;
+            }
+            if (embedded && site != null) { siteEdits = site.HeightEdits; siteLookAt = Time.time + 1f; }
             if (embedded)
             {
                 if (DrawnLook) { if (site != null && site.Contains(transform.position) && EdgeGround(site) < looseBelow) Free(); }

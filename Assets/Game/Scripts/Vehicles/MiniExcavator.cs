@@ -196,7 +196,9 @@ namespace FPSBase.Vehicles
         public static float TestFull = 1f;
         internal static float ResFull => ResistFromSettings ? GameSettings.ExFullResist : TestFull;
         /// <summary>(tests) what the last dig step saw: how hard the levers were pushed, how the edge moved against the mouth and the teeth.</summary>
-        public string DbgScoop { get; private set; }
+        /// <summary>(tests) the last frame's scoop test, as words: put together only when asked for (Dec 12 2026: it was made every frame).</summary>
+        public string DbgScoop => $"dig {dbgDig:0.00}, tip {dbgTsp:0.00} m/s, steep {dbgSteep:0.00}, edge in {dbgEdgeIn}, mouth {dbgMouth:0.00} (up {Vector3.Dot(dbgMouth, Vector3.up):0.00}), along the mouth {(dbgTsp > 1e-4f ? Vector3.Dot(dbgVTip, dbgMouth) / dbgTsp : 0f):0.00}, along the teeth {(dbgTsp > 1e-4f ? Vector3.Dot(dbgVTip, dbgTeeth) / dbgTsp : 0f):0.00}";
+        float dbgDig, dbgTsp, dbgSteep; bool dbgEdgeIn; Vector3 dbgMouth, dbgVTip, dbgTeeth;
         /// <summary>
         /// How much of the hydraulics' power the dig is asking for at the arm's speed (1 = all of it). Cutting costs power
         /// (clay more than sand, a deep bite more than a skim): past full power the rams slow to what the power can push
@@ -764,7 +766,7 @@ namespace FPSBase.Vehicles
             // put in it through the steel. The edge has to be in the ground.
             bool edgeIn = !EdgeMustCut || site.SurfaceY(bucketTip.position) > bucketTip.position.y - 0.03f * sizeScale;
             bool scooping = digInput > 0.05f && tsp > 0.01f && Vector3.Dot(vTip, mouthW) > 0.2f * tsp && steep < 1f && edgeIn;
-            DbgScoop = $"dig {digInput:0.00}, tip {tsp:0.00} m/s, steep {steep:0.00}, edge in {edgeIn}, mouth {mouthW:0.00} (up {Vector3.Dot(mouthW, Vector3.up):0.00}), along the mouth {(tsp > 1e-4f ? Vector3.Dot(vTip, mouthW) / tsp : 0f):0.00}, along the teeth {(tsp > 1e-4f ? Vector3.Dot(vTip, teethW) / tsp : 0f):0.00}";
+            dbgDig = digInput; dbgTsp = tsp; dbgSteep = steep; dbgEdgeIn = edgeIn; dbgMouth = mouthW; dbgVTip = vTip; dbgTeeth = teethW;
             // (a skim: the mouth facing up, the edge leading along the ground)
             if (!scooping && FlatSkim && digInput > 0.05f && tsp > 0.01f && steep < 1f && edgeIn && Vector3.Dot(mouthW, Vector3.up) > 0.45f && Vector3.Dot(vTip, teethW) > 0.6f * tsp && Vector3.Dot(vTip, mouthW) > -0.3f * tsp)
                 scooping = true;
